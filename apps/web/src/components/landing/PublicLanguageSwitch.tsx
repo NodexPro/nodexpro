@@ -1,6 +1,5 @@
 import { useI18n } from '../../i18n/I18nProvider';
 import { useAuth } from '../../contexts/AuthContext';
-import { EnglishLangFlag, HebrewLangFlag } from '../public/PublicLanguageFlags';
 import '../../styles/nx-public-shell.css';
 
 export function PublicLanguageSwitch({ compact = false }: { compact?: boolean }) {
@@ -22,6 +21,11 @@ export function PublicLanguageSwitch({ compact = false }: { compact?: boolean })
     });
   };
 
+  const hebrewFirst = lang === 'he';
+  const buttons = hebrewFirst
+    ? (['he', 'en'] as const)
+    : (['en', 'he'] as const);
+
   return (
     <div
       className={`nx-public-lang${compact ? ' nx-public-lang--compact' : ''} nx-landing__lang`}
@@ -29,28 +33,19 @@ export function PublicLanguageSwitch({ compact = false }: { compact?: boolean })
       aria-label={t('landing.lang.aria')}
       data-testid="public-language-switch"
     >
-      <button
-        type="button"
-        className={`nx-public-lang__btn${lang === 'en' ? ' is-selected' : ''}`}
-        aria-pressed={lang === 'en'}
-        aria-label={t('landing.lang.en')}
-        title={t('landing.lang.en')}
-        onClick={() => select('en')}
-      >
-        <EnglishLangFlag />
-        <span className="nx-public-sr-only">{t('landing.lang.en')}</span>
-      </button>
-      <button
-        type="button"
-        className={`nx-public-lang__btn${lang === 'he' ? ' is-selected' : ''}`}
-        aria-pressed={lang === 'he'}
-        aria-label={t('landing.lang.he')}
-        title={t('landing.lang.he')}
-        onClick={() => select('he')}
-      >
-        <HebrewLangFlag />
-        <span className="nx-public-sr-only">{t('landing.lang.he')}</span>
-      </button>
+      {buttons.map((code) => (
+        <button
+          key={code}
+          type="button"
+          className={`nx-public-lang__btn${lang === code ? ' is-selected' : ''}`}
+          aria-pressed={lang === code}
+          aria-label={t(code === 'en' ? 'landing.lang.en' : 'landing.lang.he')}
+          title={t(code === 'en' ? 'landing.lang.en' : 'landing.lang.he')}
+          onClick={() => select(code)}
+        >
+          {t(code === 'en' ? 'landing.lang.shortEn' : 'landing.lang.shortHe')}
+        </button>
+      ))}
     </div>
   );
 }

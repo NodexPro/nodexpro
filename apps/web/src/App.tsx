@@ -37,6 +37,7 @@ import { VerifyAdditionalEmail } from './pages/VerifyAdditionalEmail';
 import { PlatformOwnerModulesPage } from './pages/owner-modules/PlatformOwnerModulesPage';
 import { PlatformOwnerModuleDetailPage } from './pages/owner-modules/PlatformOwnerModuleDetailPage';
 import { LandingPage } from './pages/LandingPage';
+import { LandingClientOperationsPage } from './pages/LandingClientOperationsPage';
 import { I18nProvider } from './i18n/I18nProvider';
 import { ClientOperationsRouteErrorBoundary } from './components/client-operations/ClientOperationsRouteErrorBoundary';
 
@@ -151,6 +152,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/modules/client-operations" element={<LandingClientOperationsPage />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/confirm" element={<AuthConfirm />} />
       <Route path="/auth/callback" element={<AuthConfirm />} />

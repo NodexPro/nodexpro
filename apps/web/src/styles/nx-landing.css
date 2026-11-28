@@ -622,6 +622,70 @@
   color: rgba(203, 213, 225, 0.88);
 }
 
+.nx-landing__showcase-more {
+  margin-top: 14px;
+}
+
+#pricing,
+#about,
+#contact {
+  scroll-margin-top: 72px;
+}
+
+.nx-landing__page {
+  padding-top: 96px;
+  min-height: 100vh;
+}
+
+.nx-landing__page-hero {
+  margin-bottom: 28px;
+}
+
+.nx-landing__feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+
+.nx-landing__feature:nth-of-type(even) .nx-landing__feature-shot {
+  order: -1;
+}
+
+.nx-landing__shot-slot {
+  min-height: 220px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(2, 6, 23, 0.45);
+}
+
+.nx-landing__shot-slot.is-filled {
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+.nx-landing__shot-slot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.nx-landing__feature-shot figcaption {
+  margin-top: 10px;
+}
+
+.nx-landing__page-cta {
+  display: flex;
+  justify-content: center;
+  margin-top: 28px;
+  padding-bottom: 24px;
+}
+
 @media (min-width: 961px) {
   /* Peek the strip into the hero fade so it sits right under Get Started. */
   .nx-landing__showcase {
@@ -758,6 +822,18 @@
 
   .nx-landing__showcase-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nx-landing__feature {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nx-landing__feature:nth-of-type(even) .nx-landing__feature-shot {
+    order: 0;
+  }
+
+  .nx-landing__page {
+    padding-top: 88px;
   }
 }
 

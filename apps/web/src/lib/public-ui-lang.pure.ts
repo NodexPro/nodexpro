@@ -66,7 +66,22 @@ export function localizeLineList(
   baseKey: string,
   lines: string[],
 ): string[] {
-  return lines.map((line, index) => localizeOrFallback(t, `${baseKey}.${index}`, line));
+  const out: string[] = [];
+  const limit = Math.max(lines.length, 24);
+  for (let index = 0; index < limit; index += 1) {
+    const key = `${baseKey}.${index}`;
+    const localized = t(key);
+    if (localized && localized !== key) {
+      out.push(localized);
+      continue;
+    }
+    if (index < lines.length) {
+      out.push(lines[index]);
+      continue;
+    }
+    break;
+  }
+  return out;
 }
 
 export function formatLandingPriceDisplay(input: {

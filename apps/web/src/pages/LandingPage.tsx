@@ -52,6 +52,29 @@ export function LandingPage() {
       </section>
 
       <LandingSecurityTrust />
+
+      <section id="about" className="nx-landing__trust" aria-labelledby="nx-landing-about-heading">
+        <div className="nx-landing__trust-inner">
+          <p className="nx-landing__eyebrow">{t('landing.about.eyebrow')}</p>
+          <h2 id="nx-landing-about-heading" className="nx-landing__trust-title">
+            {t('landing.about.title')}
+          </h2>
+          <p className="nx-landing__trust-lead">{t('landing.about.lead')}</p>
+        </div>
+      </section>
+
+      <section id="contact" className="nx-landing__trust" aria-labelledby="nx-landing-contact-heading">
+        <div className="nx-landing__trust-inner">
+          <p className="nx-landing__eyebrow">{t('landing.contact.eyebrow')}</p>
+          <h2 id="nx-landing-contact-heading" className="nx-landing__trust-title">
+            {t('landing.contact.title')}
+          </h2>
+          <p className="nx-landing__trust-lead">{t('landing.contact.lead')}</p>
+          <Link to="/register" className="nx-landing__btn nx-landing__btn--primary">
+            {t('landing.signIn')}
+          </Link>
+        </div>
+      </section>
     </PublicSiteShell>
   );
 }

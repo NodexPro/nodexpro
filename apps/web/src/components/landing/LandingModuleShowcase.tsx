@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   fetchLandingModuleShowcase,
   type LandingModuleShowcaseAggregate,
@@ -38,7 +39,7 @@ export function LandingModuleShowcase() {
 
   if (failed) {
     return (
-      <section className="nx-landing__showcase" aria-label={t('landing.showcaseAria')}>
+      <section id="pricing" className="nx-landing__showcase" aria-label={t('landing.showcaseAria')}>
         <div className="nx-landing__showcase-inner">
           <p className="nx-landing__showcase-status-msg" role="status">
             {t('landing.loadFailed')}
@@ -49,7 +50,7 @@ export function LandingModuleShowcase() {
   }
 
   return (
-    <section className="nx-landing__showcase" aria-label={t('landing.showcaseAria')}>
+    <section id="pricing" className="nx-landing__showcase" aria-label={t('landing.showcaseAria')}>
       <div className="nx-landing__showcase-inner">
         <div className="nx-landing__showcase-grid">
           {aggregate
@@ -140,9 +141,9 @@ function ShowcaseCard({
       </button>
       {open ? (
         <div id={panelId} className="nx-landing__showcase-panel">
-          <p className="nx-landing__showcase-summary">{summary}</p>
+          {available ? null : <p className="nx-landing__showcase-summary">{summary}</p>}
           <h4 className="nx-landing__showcase-list-title">
-            {available ? t('landing.whatYouGet') : t('landing.alreadyBuilt')}
+            {available ? t('landing.includedHeading') : t('landing.alreadyBuilt')}
           </h4>
           <ul className="nx-landing__showcase-list">
             {existing.map((line) => (
@@ -158,6 +159,14 @@ function ShowcaseCard({
                 ))}
               </ul>
             </>
+          ) : null}
+          {mod.module_code === 'client-operations' ? (
+            <Link
+              to="/modules/client-operations"
+              className="nx-landing__btn nx-landing__btn--primary nx-landing__showcase-more"
+            >
+              {t('landing.learnMore')}
+            </Link>
           ) : null}
         </div>
       ) : null}

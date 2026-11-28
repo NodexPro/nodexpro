@@ -806,9 +806,71 @@
   "landing": {
     "brandHome": "NodexPro home",
     "navAria": "Account",
-    "login": "Login",
-    "signIn": "Sign in",
+    "navMainAria": "Site",
+    "login": "Log in",
+    "signIn": "Sign up",
     "getStarted": "Get Started",
+    "nav": {
+      "home": "Home",
+      "modules": "Modules",
+      "pricing": "Pricing",
+      "about": "About",
+      "contact": "Contact",
+      "menu": "Menu",
+      "modulesAria": "Modules",
+      "clientOperations": "Client Operations",
+      "docflow": "DocFlow",
+      "invoicing": "Invoicing"
+    },
+    "includedHeading": "What's included?",
+    "learnMore": "Learn more",
+    "about": {
+      "eyebrow": "About",
+      "title": "A platform for the accounting office",
+      "lead": "NodexPro connects client operations, reporting, and office tasks in one system."
+    },
+    "contact": {
+      "eyebrow": "Contact",
+      "title": "Start working with NodexPro",
+      "lead": "Create an account to begin using the module that is available now."
+    },
+    "clientOpsPage": {
+      "lead": "Your clients, reporting, and office tasks — all in one place.",
+      "cta": "Get started with NodexPro",
+      "shotPending": "Screenshot will be added here",
+      "shots": {
+        "dashboard": "NodexPro office dashboard with KPIs, upcoming reports, and tasks",
+        "reporting": "NodexPro reporting workspace on a laptop",
+        "clientProfile": "Sample client profile in NodexPro",
+        "employees": "Employee and permissions screen in NodexPro"
+      },
+      "sections": {
+        "dashboard": {
+          "title": "Dashboard",
+          "body": "An office overview of clients, tasks, upcoming and overdue reports, and expected income from fee agreements."
+        },
+        "reporting": {
+          "title": "Reporting Workspace",
+          "body": "Monthly tabs, applicable tax reports, filing statuses, due dates, color indicators, search, and table customization."
+        },
+        "clientProfile": {
+          "title": "Client Profile",
+          "body": "Client details, tax settings, annual reports, capital declarations, and related working information."
+        },
+        "employees": {
+          "title": "Employee Management",
+          "body": "Office employees, access permissions, responsible assignees, and client allocation."
+        },
+        "tasks": {
+          "title": "Task Management",
+          "body": "Work assignments, priorities, due dates, a to-do list, completion, and task history."
+        },
+        "fees": {
+          "title": "Fee Agreements",
+          "body": "Service fee agreements, engagement rates, and expected income from active agreements. The forecast is not cash received and is not outstanding receivables."
+        }
+      }
+    },
     "heroAria": "NodexPro introduction",
     "heroTitleLead": "One Platform.",
     "heroTitleTail": "All Your Business",
@@ -862,7 +924,9 @@
     "lang": {
       "aria": "Language",
       "en": "English",
-      "he": "עברית"
+      "he": "עברית",
+      "shortEn": "EN",
+      "shortHe": "עברית"
     },
     "loading": "Loading…",
     "emptyModules": "Modules will appear here shortly.",
@@ -895,16 +959,18 @@
     },
     "catalog": {
       "client-operations": {
-        "name": "Client Management",
-        "tagline": "Run your whole client roster from one live monthly spreadsheet.",
-        "summary": "Client Operations gives accounting offices a single working grid for every client and every reporting period.",
+        "name": "Client Operations",
+        "tagline": "Manage clients, reporting, and tasks — all in one platform.",
+        "summary": "Manage clients, reporting, and tasks — all in one platform.",
         "existing": {
-          "0": "Client registry spreadsheet with monthly period tabs",
-          "1": "Status tracking for VAT, income-tax advances, national insurance and deductions",
-          "2": "Custom columns and manual rows for work specific to your office",
-          "3": "Search, filters and printable client lists",
-          "4": "ToDo board with priorities and an archive",
-          "5": "Office and per-employee workspaces with client-level access control"
+          "0": "Office dashboard with an overview of daily operations",
+          "1": "Monthly workspace for tracking tax filings and payments",
+          "2": "Annual report and capital declaration tracking",
+          "3": "Client profiles with tax settings and essential information",
+          "4": "Employee management, permissions, and client assignments",
+          "5": "Task management, priorities, and task history",
+          "6": "Customizable workspace with search and filtering",
+          "7": "Fee agreements and revenue forecasting"
         }
       },
       "docflow": {
@@ -923,7 +989,7 @@
         }
       },
       "invoice": {
-        "name": "Invoices",
+        "name": "Invoicing",
         "tagline": "Issue and track income documents for your office and your clients.",
         "summary": "Invoices lets you create income documents, deliver them and follow payment status from one workspace.",
         "existing": {

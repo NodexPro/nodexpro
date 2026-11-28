@@ -123,16 +123,45 @@ test('phone hero only: hologram in the upper band, copy+CTA as one lower block',
   assert.doesNotMatch(css, /background-size:\s*contain/);
 });
 
-test('public language switch uses local flag marks, not remote images', () => {
+test('public language switch uses text labels, not flags or remote images', () => {
   const sw = read('src/components/landing/PublicLanguageSwitch.tsx');
-  const flags = read('src/components/public/PublicLanguageFlags.tsx');
-  assert.match(sw, /EnglishLangFlag/);
-  assert.match(sw, /HebrewLangFlag/);
-  assert.match(sw, /aria-label=\{t\('landing\.lang\.en'\)\}/);
-  assert.match(sw, /title=\{t\('landing\.lang\.he'\)\}/);
-  assert.match(flags, /<svg /);
+  assert.match(sw, /landing\.lang\.shortEn/);
+  assert.match(sw, /landing\.lang\.shortHe/);
+  assert.doesNotMatch(sw, /EnglishLangFlag|HebrewLangFlag/);
   assert.doesNotMatch(sw, /flagcdn|countryflags|twemoji|unpkg|jsdelivr/i);
-  assert.doesNotMatch(flags, /https?:\/\//);
+  assert.equal((en as { landing: { lang: { shortEn: string } } }).landing.lang.shortEn, 'EN');
+  assert.equal((he as { landing: { lang: { shortEn: string } } }).landing.lang.shortEn, 'ENG');
+});
+
+test('public header is one row with modules dropdown and account actions', () => {
+  const header = read('src/components/public/PublicHeader.tsx');
+  assert.match(header, /nx-public-header__wordmark/);
+  assert.match(header, /landing\.nav\.home/);
+  assert.match(header, /landing\.nav\.modules/);
+  assert.match(header, /to="\/modules\/client-operations"/);
+  assert.match(header, /hash="pricing"/);
+  assert.match(header, /hash="about"/);
+  assert.match(header, /hash="contact"/);
+  assert.match(header, /to="\/login"/);
+  assert.match(header, /to="\/register"/);
+  assert.match(header, /PublicLanguageSwitch/);
+  assert.match(header, /nx-public-header__horizon/);
+  assert.doesNotMatch(header, /EnglishLangFlag|HebrewLangFlag/);
+});
+
+test('client operations marketing page is a public route with screenshot slots', () => {
+  const app = read('src/App.tsx');
+  const page = read('src/pages/LandingClientOperationsPage.tsx');
+  assert.match(app, /path="\/modules\/client-operations"/);
+  assert.match(page, /PublicSiteShell/);
+  assert.match(page, /to="\/register"/);
+  assert.match(page, /nx-landing__shot-slot/);
+  assert.match(page, /landing\.clientOpsPage\.cta/);
+  assert.match(page, /\/landing\/client-operations-dashboard\.jpg/);
+  assert.match(page, /\/landing\/client-operations-reporting\.jpg/);
+  assert.match(page, /\/landing\/client-operations-client-profile\.jpg/);
+  assert.match(page, /\/landing\/client-operations-employees\.jpg/);
+  assert.doesNotMatch(page, /unsplash|placeholder\.com|dall-e|generated/i);
 });
 
 test('Sign in reuses the Create account glass shell', () => {
@@ -152,6 +181,10 @@ test('showcase still reads backend catalog and does not invent prices', () => {
   assert.match(src, /mod\.price\.amount/);
   assert.match(src, /mod\.price\.currency/);
   assert.match(src, /mod\.availability/);
+  assert.match(src, /landing\.details/);
+  assert.match(src, /landing\.hideDetails/);
+  assert.match(src, /to="\/modules\/client-operations"/);
+  assert.match(src, /landing\.learnMore/);
   assert.doesNotMatch(src, /₪|\bILS\b|\$\d|\b(99|49|60)\b|\bfree\b/i);
   assert.match(read('src/api/public-catalog.ts'), /apiJsonPublic<LandingModuleShowcaseAggregate>\('\/public\/landing-module-showcase'\)/);
 });
@@ -171,6 +204,10 @@ test('price presentation uses backend amount/currency and i18n period labels', (
   );
   assert.equal(trial, 'First 2 months free');
   assert.deepEqual(localizeLineList((key) => (key.endsWith('.0') ? 'שורה' : key), 'x', ['raw']), ['שורה']);
+  assert.deepEqual(
+    localizeLineList((key) => (key.endsWith('.1') ? 'שנייה' : key.endsWith('.0') ? 'שורה' : key), 'x', ['raw']),
+    ['שורה', 'שנייה'],
+  );
 });
 
 test('Security & Trust is a conservative i18n section with a future security_trust block id', () => {
