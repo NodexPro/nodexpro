@@ -1,6 +1,7 @@
 /**
- * Office Documents list — Deep Ocean V3 controls only.
- * Does not restyle the document table, Cosmic Horizon, or document access flows.
+ * Office Documents list — Deep Ocean V3 controls + Dashboard glass cards.
+ * Scoped to `.nx-documents.nx-documents--deep-ocean` only.
+ * Does not restyle document detail, Cosmic Horizon, Client Folder, or document access flows.
  */
 
 .nx-documents--deep-ocean .nx-glass-toolbar .nx-glass-btn,
@@ -85,4 +86,67 @@
 .nx-documents--deep-ocean .nx-glass-toolbar .nx-glass-input option {
   background: #102d49;
   color: #ffffff;
+}
+
+/* /documents list cards only — Dashboard Deep Ocean glass. Layout tokens unchanged. */
+.nx-documents.nx-documents--deep-ocean .nx-glass-card:not(.nx-glass-modal) {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 28%),
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%),
+    rgba(16, 45, 73, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(54, 169, 198, 0.28),
+    0 0 28px rgba(19, 191, 208, 0.18),
+    0 16px 36px rgba(16, 45, 73, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(19, 191, 208, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-card:not(.nx-glass-modal)::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.34) 48%,
+    rgba(19, 191, 208, 0.28) 78%,
+    transparent
+  );
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-table th,
+.nx-documents.nx-documents--deep-ocean .nx-glass-table td {
+  border-bottom-color: rgba(54, 169, 198, 0.22);
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-table th {
+  color: #eef6ff;
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-table thead th {
+  background:
+    linear-gradient(180deg, rgba(51, 116, 147, 0.38) 0%, rgba(16, 45, 73, 0.92) 100%);
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-table tbody tr.is-clickable:hover td {
+  background: rgba(19, 191, 208, 0.12);
+}
+
+.nx-documents.nx-documents--deep-ocean .nx-glass-badge {
+  color: #eef6ff;
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  border: 1px solid rgba(54, 169, 198, 0.58);
 }

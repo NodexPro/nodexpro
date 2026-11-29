@@ -10,14 +10,24 @@
   margin-bottom: 16px;
   padding: 12px 14px;
   color: #ffffff;
-  border: 1px solid rgba(19, 191, 208, 0.42);
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(54, 169, 198, 0.62);
   border-radius: 12px;
   background:
-    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.16), transparent 52%),
-    linear-gradient(180deg, rgba(16, 45, 73, 0.72) 0%, rgba(8, 36, 71, 0.58) 100%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 28%),
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%),
+    rgba(16, 45, 73, 0.62);
   box-shadow:
-    0 0 0 1px rgba(70, 213, 255, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    0 0 0 1px rgba(54, 169, 198, 0.28),
+    0 0 28px rgba(19, 191, 208, 0.18),
+    0 16px 36px rgba(16, 45, 73, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(19, 191, 208, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .nx-modules--deep-ocean .nx-modules-banner__icon {
@@ -29,7 +39,7 @@
 }
 
 .nx-modules--deep-ocean .nx-modules-banner--ok {
-  border-color: rgba(19, 191, 208, 0.38);
+  border-color: rgba(54, 169, 198, 0.62);
 }
 
 .nx-modules--deep-ocean .nx-modules-banner--critical {
@@ -42,6 +52,44 @@
   gap: 0;
   padding: 0;
   overflow: hidden;
+}
+
+/* /modules cards only — Dashboard Deep Ocean glass. 45/55 grid unchanged. */
+.nx-modules.nx-modules--deep-ocean .nx-glass-card:not(.nx-glass-modal) {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 28%),
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%),
+    rgba(16, 45, 73, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(54, 169, 198, 0.28),
+    0 0 28px rgba(19, 191, 208, 0.18),
+    0 16px 36px rgba(16, 45, 73, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(19, 191, 208, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.nx-modules.nx-modules--deep-ocean .nx-glass-card:not(.nx-glass-modal)::before,
+.nx-modules--deep-ocean .nx-modules-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.34) 48%,
+    rgba(19, 191, 208, 0.28) 78%,
+    transparent
+  );
 }
 
 .nx-modules--deep-ocean .nx-modules-card__commerce,

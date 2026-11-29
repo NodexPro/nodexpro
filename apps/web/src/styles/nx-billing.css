@@ -1,5 +1,122 @@
 /* Billing uses Organization Settings (nx-settings-deep-ocean + nx-glass-*) as the visual system.
-   This file only adds the six-tab chrome and density that Settings does not have. */
+   This file only adds the six-tab chrome and density that Settings does not have.
+   Office `/billing` Deep Ocean glass is scoped to [data-testid="nx-billing"] so Owner Payments stays icy. */
+
+[data-testid="nx-billing"].nx-billing .nx-glass-card:not(.nx-glass-modal) {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 28%),
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%),
+    rgba(16, 45, 73, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(54, 169, 198, 0.28),
+    0 0 28px rgba(19, 191, 208, 0.18),
+    0 16px 36px rgba(16, 45, 73, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(19, 191, 208, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-card:not(.nx-glass-modal)::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.34) 48%,
+    rgba(19, 191, 208, 0.28) 78%,
+    transparent
+  );
+}
+
+[data-testid="nx-billing"].nx-billing .nx-settings-identity-table dt,
+[data-testid="nx-billing"].nx-billing .nx-settings-identity-table dd {
+  border-bottom-color: rgba(54, 169, 198, 0.28);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-settings-identity-table dt {
+  color: #b8d9ff;
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-subtitle,
+[data-testid="nx-billing"].nx-billing .nx-settings-muted {
+  color: #b8d9ff;
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-link {
+  color: #13bfd0;
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing__tabs {
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(19, 191, 208, 0.04);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing__tab {
+  color: #8edfff;
+  border-inline-end-color: rgba(54, 169, 198, 0.28);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing__tab.is-active {
+  color: #eef6ff;
+  background: linear-gradient(180deg, rgba(19, 191, 208, 0.34) 0%, rgba(16, 45, 73, 0.55) 100%);
+  box-shadow: inset 0 -2px 0 rgba(19, 191, 208, 0.85);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing__tab:focus-visible {
+  box-shadow: 0 0 0 2px rgba(19, 191, 208, 0.45);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing-staff-kpi {
+  border: 1px solid rgba(54, 169, 198, 0.58);
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(19, 191, 208, 0.04);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing-staff-kpi__label {
+  color: #b8d9ff;
+}
+
+[data-testid="nx-billing"].nx-billing .nx-billing-staff-kpi__value,
+[data-testid="nx-billing"].nx-billing .nx-billing__qty {
+  color: #eef6ff;
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-table th,
+[data-testid="nx-billing"].nx-billing .nx-glass-table td {
+  border-bottom-color: rgba(54, 169, 198, 0.22);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-table thead th {
+  background:
+    linear-gradient(180deg, rgba(51, 116, 147, 0.38) 0%, rgba(16, 45, 73, 0.92) 100%);
+}
+
+[data-testid="nx-billing"].nx-billing .nx-glass-table tbody tr:hover td {
+  background: rgba(19, 191, 208, 0.12);
+}
 
 .nx-billing .nx-glass-subtitle {
   margin-bottom: 16px;
