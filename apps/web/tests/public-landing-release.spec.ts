@@ -152,16 +152,21 @@ test('public header is one row with modules dropdown and account actions', () =>
 test('client operations marketing page is a public route with screenshot slots', () => {
   const app = read('src/App.tsx');
   const page = read('src/pages/LandingClientOperationsPage.tsx');
+  const css = read('src/styles/nx-landing.css');
   assert.match(app, /path="\/modules\/client-operations"/);
   assert.match(page, /PublicSiteShell/);
   assert.match(page, /to="\/register"/);
-  assert.match(page, /nx-landing__shot-slot/);
+  assert.match(page, /nx-landing__co-row/);
+  assert.match(page, /nx-landing__lightbox/);
   assert.match(page, /landing\.clientOpsPage\.cta/);
   assert.match(page, /\/landing\/client-operations-dashboard\.jpg/);
   assert.match(page, /\/landing\/client-operations-reporting\.jpg/);
   assert.match(page, /\/landing\/client-operations-client-profile\.jpg/);
   assert.match(page, /\/landing\/client-operations-employees\.jpg/);
+  assert.doesNotMatch(page, /shotPending|nx-landing__shot-slot/);
   assert.doesNotMatch(page, /unsplash|placeholder\.com|dall-e|generated/i);
+  assert.match(css, /\.nx-landing__co-row \{/);
+  assert.match(css, /object-fit:\s*contain/);
 });
 
 test('Sign in reuses the Create account glass shell', () => {

@@ -837,6 +837,7 @@
     "clientOpsPage": {
       "lead": "Your clients, reporting, and office tasks — all in one place.",
       "cta": "Get started with NodexPro",
+      "closeShot": "Close",
       "shotPending": "Screenshot will be added here",
       "shots": {
         "dashboard": "NodexPro office dashboard with KPIs, upcoming reports, and tasks",
@@ -847,27 +848,27 @@
       "sections": {
         "dashboard": {
           "title": "Dashboard",
-          "body": "An office overview of clients, tasks, upcoming and overdue reports, and expected income from fee agreements."
+          "body": "The office dashboard is the daily picture of the practice: active and new clients, tasks that need attention, upcoming and overdue filings, and expected income from fee agreements. It helps the team see what is waiting today — without treating the forecast as cash received or as outstanding receivables."
         },
         "reporting": {
           "title": "Reporting Workspace",
-          "body": "Monthly tabs, applicable tax reports, filing statuses, due dates, color indicators, search, and table customization."
+          "body": "The monthly workspace is the working grid for every client and every period. Month tabs, applicable tax reports, filing status, due dates and colour cues sit in one table, with search, filters and layout controls so the office can follow VAT, advances, annual reports and capital declarations as the work actually runs."
         },
         "clientProfile": {
           "title": "Client Profile",
-          "body": "Client details, tax settings, annual reports, capital declarations, and related working information."
+          "body": "Each client file holds the details the office needs for ongoing work: identity and contact information, tax settings, annual reports, capital declarations and related working data. The team opens one profile instead of reconstructing the file from scattered notes."
         },
         "employees": {
           "title": "Employee Management",
-          "body": "Office employees, access permissions, responsible assignees, and client allocation."
+          "body": "Manage office staff, access permissions and who is responsible for which clients. Invite users, assign roles and keep client allocation aligned with how the practice is organised."
         },
         "tasks": {
           "title": "Task Management",
-          "body": "Work assignments, priorities, due dates, a to-do list, completion, and task history."
+          "body": "Create and follow work assignments with priorities and due dates. The to-do list, completion tracking and archive keep open items visible and finished work out of the way."
         },
         "fees": {
           "title": "Fee Agreements",
-          "body": "Service fee agreements, engagement rates, and expected income from active agreements. The forecast is not cash received and is not outstanding receivables."
+          "body": "Record service fee agreements and the rates that apply to each engagement. Expected income from active agreements is shown as a forecast of charges — not money already received and not a client balance."
         }
       }
     },
