@@ -21,7 +21,24 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { NextFunction, Request, Response } from 'express';
 
-type TimingStore = { startedAt: number; calls: number; sumMs: number; maxMs: number };
+type TimingStore = { startedAt: number; calls: number; sumMs: number; maxMs: number; applied?: boolean };
+
+export function mergeServerTiming(existing: string | undefined, measured: string): string {
+  const prior = typeof existing === 'string' ? existing.trim() : '';
+  if (!prior) return measured;
+  return `${measured}, ${prior}`;
+}
+
+function readExistingServerTiming(res: Response): string | undefined {
+  if (typeof res.getHeader !== 'function') return undefined;
+  const raw = res.getHeader('Server-Timing');
+  if (typeof raw === 'string' && raw.trim()) return raw;
+  if (Array.isArray(raw)) {
+    const joined = raw.filter((part) => typeof part === 'string' && part.trim()).join(', ');
+    return joined || undefined;
+  }
+  return undefined;
+}
 
 const storage = new AsyncLocalStorage<TimingStore>();
 
@@ -52,12 +69,16 @@ export function formatServerTiming(store: TimingStore, at: number = now()): stri
 }
 
 export function requestTimingMiddleware(_req: Request, res: Response, next: NextFunction): void {
-  const store: TimingStore = { startedAt: now(), calls: 0, sumMs: 0, maxMs: 0 };
+  const store: TimingStore = { startedAt: now(), calls: 0, sumMs: 0, maxMs: 0, applied: false };
   const writeHead = res.writeHead;
   res.writeHead = function patchedWriteHead(this: Response, ...args: unknown[]) {
     try {
-      if (!this.headersSent && !this.hasHeader('Server-Timing')) {
-        this.setHeader('Server-Timing', formatServerTiming(store));
+      if (!this.headersSent && !store.applied) {
+        store.applied = true;
+        this.setHeader(
+          'Server-Timing',
+          mergeServerTiming(readExistingServerTiming(this), formatServerTiming(store)),
+        );
       }
     } catch {
       // measurement must never affect a response

@@ -68,6 +68,21 @@ export function canReuseInFlightSession(input: {
   return true;
 }
 
+/**
+ * Login starts GET /auth/session before SIGNED_IN writes the user id.
+ * That first fetch is the live identity — only discard when a *known* starter id
+ * differs from the current one (switch / sign-out).
+ */
+export function isStaleSessionRefetchIdentity(input: {
+  startedAuthUserId?: string | null;
+  currentAuthUserId?: string | null;
+}): boolean {
+  const started = String(input.startedAuthUserId ?? '').trim();
+  const current = String(input.currentAuthUserId ?? '').trim();
+  if (!started) return false;
+  return started !== current;
+}
+
 /** A late getSession() must not overwrite a newer live identity with an empty or other user. */
 export function shouldApplyBootstrappedSession(input: {
   bootAuthUserId?: string | null;

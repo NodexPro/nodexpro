@@ -682,6 +682,14 @@ test('T2 Server-Timing: middleware counts data calls made during a request and s
   assert.equal(headers.get('Server-Timing'), 'keep');
 });
 
+test('T2b Server-Timing: route-level header is merged with total/db once', () => {
+  assert.equal(
+    timing.mergeServerTiming('office_operations;dur=12', 'total;dur=40, db;dur=30'),
+    'total;dur=40, db;dur=30, office_operations;dur=12',
+  );
+  assert.equal(timing.mergeServerTiming(undefined, 'total;dur=40'), 'total;dur=40');
+});
+
 test('T3 timedFetch is transparent: same result outside a request, same error inside one', async () => {
   const prev = globalThis.fetch;
   const ok = new Response('hello', { status: 201 });

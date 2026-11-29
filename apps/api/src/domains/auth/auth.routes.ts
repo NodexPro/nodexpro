@@ -63,9 +63,10 @@ import { enqueueSecurityAlert, processSecurityAlertDeliveries } from '../../shar
 import { officeAlertDedupeKey } from '../../shared/office-login-alert.pure.js';
 import { maskAttemptedIdentifier, publicLoginFailure, waitPublicLoginMinimum } from '../../shared/failed-login-policy.pure.js';
 import { displaySourceIp } from '../../shared/trusted-proxy.pure.js';
+import { timedFetch } from '../../shared/request-timing.js';
 
 const router = Router();
-const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey);
+const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey, { global: { fetch: timedFetch } });
 
 function resolveUiLanguage(ctx: RequestContext): UiLanguageCode {
   const stored = ctx.user.uiLanguage;
@@ -308,11 +309,13 @@ function toAuthSessionAggregate(
 }
 
 async function resolveSessionMfa(ctx: RequestContext): Promise<MfaSessionSnapshot> {
-  const listed = ctx.user.authUserId
-    ? await supabaseAdmin.auth.admin.mfa.listFactors({ userId: ctx.user.authUserId }).catch(() => null)
-    : null;
+  const [listed, highRiskPending] = await Promise.all([
+    ctx.user.authUserId
+      ? supabaseAdmin.auth.admin.mfa.listFactors({ userId: ctx.user.authUserId }).catch(() => null)
+      : Promise.resolve(null),
+    isHighRiskLoginPending(ctx.user.authUserId).catch(() => false),
+  ]);
   const enrollment = classifyMfaEnrollmentFromListed(listed);
-  const highRiskPending = await isHighRiskLoginPending(ctx.user.authUserId).catch(() => false);
   const challenge = decideMfaChallenge({
     enrollment,
     assurance: ctx.authenticatorAssurance ?? 'aal1',
@@ -550,8 +553,7 @@ router.post('/logout', authMiddleware, async (req, res, next) => {
 router.get('/me', authMiddleware, async (req, res, next) => {
   try {
     const ctx = req.context!;
-    const body = await buildMeResponse(ctx);
-    const mfa = await resolveSessionMfa(ctx);
+    const [body, mfa] = await Promise.all([buildMeResponse(ctx), resolveSessionMfa(ctx)]);
     return res.json(toAuthSessionAggregate(body, mfa));
   } catch (e) {
     next(e);
@@ -561,8 +563,7 @@ router.get('/me', authMiddleware, async (req, res, next) => {
 router.get('/session', authMiddleware, async (req, res, next) => {
   try {
     const ctx = req.context!;
-    const me = await buildMeResponse(ctx);
-    const mfa = await resolveSessionMfa(ctx);
+    const [me, mfa] = await Promise.all([buildMeResponse(ctx), resolveSessionMfa(ctx)]);
     return res.json(toAuthSessionAggregate(me, mfa));
   } catch (e) {
     next(e);

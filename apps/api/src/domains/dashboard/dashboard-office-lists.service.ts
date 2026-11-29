@@ -48,8 +48,8 @@ import type {
   OfficeDashboardSection,
 } from './dashboard-office.types.js';
 import type { DashboardFeeClientInput } from './dashboard-office-fees.pure.js';
+import { fetchAllOrgRows } from './dashboard-org-rows.js';
 
-const PAGE = 500;
 const DASHBOARD_CALENDAR_KEYS = [...REPORTING_OBLIGATION_KEYS] as const;
 
 function chunkIds(ids: string[], size: number): string[][] {
@@ -60,24 +60,6 @@ function chunkIds(ids: string[], size: number): string[][] {
 
 function asBool(v: unknown): boolean {
   return v === true || v === 'true' || v === 1;
-}
-
-async function fetchAllOrgRows<T>(table: string, columns: string, orgCol: string, orgId: string): Promise<T[]> {
-  const out: T[] = [];
-  let from = 0;
-  for (;;) {
-    const { data, error } = await supabaseAdmin
-      .from(table)
-      .select(columns)
-      .eq(orgCol, orgId)
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as T[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-    from += PAGE;
-  }
-  return out;
 }
 
 async function fetchOrgRowsForClientIds<T>(
@@ -319,6 +301,7 @@ async function loadOfficeControlDeadlines(
 async function loadDashboardReportingInputs(
   ctx: RequestContext,
   today: string,
+  preloadedClients?: DashboardFeeClientInput[] | null,
 ): Promise<{
   entries: DashboardReportingCalendarEntry[];
   taxClients: DashboardReportingClientTax[];
@@ -335,7 +318,7 @@ async function loadDashboardReportingInputs(
     liveClients: [] as DashboardReportingLiveClient[],
     officeControlDeadlines: [] as DashboardOfficeControlDeadline[],
   };
-  const clients = await authorizedClients(ctx);
+  const clients = preloadedClients ?? await authorizedClients(ctx);
   const live = clients.filter((c) => !c.is_archived);
   const liveClients: DashboardReportingLiveClient[] = live.map((c) => ({
     client_id: c.id,
@@ -343,6 +326,13 @@ async function loadDashboardReportingInputs(
   }));
   if (live.length === 0) return empty;
   const liveIds = live.map((c) => c.id);
+  const taxRowsPromise = fetchOrgRowsForClientIds<Record<string, unknown>>(
+    'client_tax_settings',
+    'client_id, vat_type, vat_due_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_frequency',
+    orgId,
+    liveIds,
+  );
+  const filingsPromise = loadFiledReportingObligations(orgId, liveIds);
   const [officeControlDeadlines, ruleset] = await Promise.all([
     loadOfficeControlDeadlines(orgId, liveIds),
     resolveOrganizationActiveRuleset(orgId, today),
@@ -371,13 +361,8 @@ async function loadDashboardReportingInputs(
       if (calendarError) throw new Error(calendarError.message);
       return calendarRows ?? [];
     })(),
-    fetchOrgRowsForClientIds<Record<string, unknown>>(
-      'client_tax_settings',
-      'client_id, vat_type, vat_due_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_frequency',
-      orgId,
-      liveIds,
-    ),
-    loadFiledReportingObligations(orgId, liveIds),
+    taxRowsPromise,
+    filingsPromise,
   ]);
   const entries: DashboardReportingCalendarEntry[] = calendarPack.map((r) => ({
     obligation_key: String(r.obligation_key),
@@ -461,12 +446,13 @@ export async function loadOfficeUpcomingDeadlines(
   ctx: RequestContext,
   locale: DashboardLocale,
   today: string,
+  preloadedClients?: DashboardFeeClientInput[] | null,
 ): Promise<OfficeDashboardSection['deadlines']> {
   const copy = officeCopy(locale);
   const empty = emptyDeadlineGroups(copy);
   if (!ctx.organizationId) return empty;
   try {
-    const loaded = await loadDashboardReportingInputs(ctx, today);
+    const loaded = await loadDashboardReportingInputs(ctx, today, preloadedClients);
     if (!loaded) return empty;
     const summaries = buildDashboardReportingSummaries({
       entries: loaded.entries,

@@ -17,8 +17,8 @@ type DueReminder = {
   type_label_key?: string | null;
 };
 
-/** Defer first fetch slightly so it does not stack with registry / session on cold load. */
-const INITIAL_FETCH_DELAY_MS = 800;
+/** Defer first fetch so it does not compete with login, dashboard, or registry on cold load. */
+const INITIAL_FETCH_DELAY_MS = 4000;
 
 function formatReminderDate(iso: string, locale: string): string {
   try {

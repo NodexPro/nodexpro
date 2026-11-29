@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   canReuseInFlightSession,
   classifyAuthIdentityTransition,
+  isStaleSessionRefetchIdentity,
   shouldApplyBootstrappedSession,
   shouldDropAuthenticatedUi,
   shouldInvalidateInFlightSession,
@@ -218,4 +219,42 @@ test('token refresh, MFA and stale responses do not look like a failed password'
   assert.match(auth, /bumpWorkspaceGeneration/);
   const client = read('../src/api/client.ts');
   assert.match(client, /discard_stale/);
+});
+
+test('login session GET started before SIGNED_IN is kept; user switch is discarded', () => {
+  assert.equal(
+    isStaleSessionRefetchIdentity({ startedAuthUserId: null, currentAuthUserId: 'user-b' }),
+    false,
+  );
+  assert.equal(
+    isStaleSessionRefetchIdentity({ startedAuthUserId: 'user-b', currentAuthUserId: 'user-b' }),
+    false,
+  );
+  assert.equal(
+    isStaleSessionRefetchIdentity({ startedAuthUserId: 'user-a', currentAuthUserId: 'user-b' }),
+    true,
+  );
+  assert.equal(
+    isStaleSessionRefetchIdentity({ startedAuthUserId: 'user-a', currentAuthUserId: null }),
+    true,
+  );
+  const auth = read('../src/contexts/AuthContext.tsx');
+  assert.match(auth, /isStaleSessionRefetchIdentity/);
+  assert.doesNotMatch(auth, /startedUserId !== authUserIdRef\.current/);
+  assert.equal(
+    canReuseInFlightSession({
+      inFlightGeneration: 1,
+      currentGeneration: 1,
+      inFlightAuthUserId: null,
+      currentAuthUserId: 'user-b',
+    }),
+    true,
+  );
+});
+
+test('login navigates after session without waiting to persist public language', () => {
+  const login = read('../src/pages/Login.tsx');
+  assert.match(login, /void persistPublicUiLanguage\(\)/);
+  assert.doesNotMatch(login, /await persistPublicUiLanguage\(\)/);
+  assert.match(login, /setUiLanguageCommand/);
 });

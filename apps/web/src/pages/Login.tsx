@@ -161,7 +161,7 @@ export function Login() {
     if (persisted) {
       if (isStoredUiLang(sessionLang)) setLang(sessionLang);
     } else {
-      await persistPublicUiLanguage();
+      void persistPublicUiLanguage();
     }
     if (didFinishLoginNavRef.current) return;
     didFinishLoginNavRef.current = true;

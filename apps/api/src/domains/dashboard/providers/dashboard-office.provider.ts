@@ -3,7 +3,6 @@
  * client status, and period KPIs. Composes existing domain tables; does not persist
  * a second fee ledger.
  */
-import { supabaseAdmin } from '../../../db/client.js';
 import { forbidden } from '../../../shared/errors.js';
 import type { RequestContext } from '../../../shared/context.js';
 import type { DashboardOverviewPartial } from '../dashboard-overview.types.js';
@@ -48,6 +47,7 @@ import {
   selectFeeAttentionClients,
 } from '../dashboard-office-fee-breakdown.pure.js';
 import { countOfficeAttentionWorkItems, loadOfficeUpcomingDeadlines } from '../dashboard-office-lists.service.js';
+import { fetchAllOrgRows } from '../dashboard-org-rows.js';
 import type {
   DashboardFeeBreakdownQuery,
   DashboardOverviewQuery,
@@ -55,8 +55,6 @@ import type {
   OfficeFeeBreakdownAggregate,
 } from '../dashboard-office.types.js';
 import type { DashboardStatus } from '../dashboard-status.js';
-
-const PAGE = 500;
 
 function hasPermission(ctx: RequestContext, p: string): boolean {
   return (ctx.membership?.permissions ?? []).includes(p);
@@ -242,22 +240,20 @@ function emptyOfficeSection(
   };
 }
 
-async function fetchAllOrgRows<T>(table: string, columns: string, orgCol: string, orgId: string): Promise<T[]> {
-  const out: T[] = [];
-  let from = 0;
-  for (;;) {
-    const { data, error } = await supabaseAdmin
-      .from(table)
-      .select(columns)
-      .eq(orgCol, orgId)
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as T[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-    from += PAGE;
-  }
-  return out;
+function mapOfficeClientRows(
+  clientRows: Record<string, unknown>[],
+  authorizedSet: Set<string> | null,
+): DashboardFeeClientInput[] {
+  return clientRows
+    .map((r) => ({
+      id: String(r.id),
+      display_name: r.display_name != null ? String(r.display_name) : null,
+      status: r.status != null ? String(r.status) : null,
+      is_archived: asBool(r.is_archived),
+      created_at: r.created_at != null ? String(r.created_at) : null,
+      ended_at: r.ended_at != null ? String(r.ended_at) : null,
+    }))
+    .filter((c) => (authorizedSet ? authorizedSet.has(c.id) : true));
 }
 
 async function countWorkItems(params: {
@@ -336,13 +332,15 @@ export const dashboardOfficeProvider: DashboardProvider = {
     const authorizedSet = allowIds ? new Set(allowIds) : null;
     const viewFees = canViewFees(ctx);
 
-    const [clientRows, feePack, attentionPack, reportingDeadlines] = await Promise.all([
-      fetchAllOrgRows<Record<string, unknown>>(
-        'clients',
-        'id, display_name, status, is_archived, created_at, ended_at',
-        'organization_id',
-        orgId,
-      ),
+    const clientsP = fetchAllOrgRows<Record<string, unknown>>(
+      'clients',
+      'id, display_name, status, is_archived, created_at, ended_at',
+      'organization_id',
+      orgId,
+    );
+    const mappedClientsP = clientsP.then((rows) => mapOfficeClientRows(rows, authorizedSet));
+    const [clients, feePack, attentionPack, reportingDeadlines] = await Promise.all([
+      mappedClientsP,
       viewFees
         ? Promise.all([
             fetchAllOrgRows<Record<string, unknown>>(
@@ -365,19 +363,8 @@ export const dashboardOfficeProvider: DashboardProvider = {
         countWorkItems({ orgId, allowIds, listKey: 'due_today', today }),
         countWorkItems({ orgId, allowIds, listKey: 'review_pending', today }),
       ]).catch(() => null),
-      loadOfficeUpcomingDeadlines(ctx, locale, today.date),
+      mappedClientsP.then((mapped) => loadOfficeUpcomingDeadlines(ctx, locale, today.date, mapped)),
     ]);
-
-    const clients: DashboardFeeClientInput[] = clientRows
-      .map((r) => ({
-        id: String(r.id),
-        display_name: r.display_name != null ? String(r.display_name) : null,
-        status: r.status != null ? String(r.status) : null,
-        is_archived: asBool(r.is_archived),
-        created_at: r.created_at != null ? String(r.created_at) : null,
-        ended_at: r.ended_at != null ? String(r.ended_at) : null,
-      }))
-      .filter((c) => (authorizedSet ? authorizedSet.has(c.id) : true));
 
     const visible = clients.filter((c) => !c.is_archived);
     const activeClients = visible.filter((c) => String(c.status ?? '') === 'active');

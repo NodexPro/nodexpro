@@ -693,6 +693,18 @@ export async function listClientOperationsRegistry(
   });
   const selectedPeriodKey = resolveRegistryOperationalPeriodKey(query.operational_period_key);
   const defaultPeriodKey = resolveDefaultOperationalPeriodKey();
+  const personalFormattingPromise = Promise.all([
+    loadClientOperationsCellPresentationsForUser({
+      organizationId: orgId,
+      userId: ctx.user.id,
+      operationalPeriodKey: selectedPeriodKey,
+    }),
+    loadClientOperationsUserSheetLayoutForUser({
+      organizationId: orgId,
+      userId: ctx.user.id,
+    }),
+    loadOrganizationClientsAddedGeneration(orgId),
+  ]);
   const canEditRegistry =
     ctx.membership?.permissions?.includes('client_operations.edit') === true;
   const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
@@ -806,18 +818,7 @@ export async function listClientOperationsRegistry(
 
   // Personal formatting is request-scoped (user + period). Never store it in the
   // shared pre-search materialization cache — that cache is not user-keyed.
-  const [user_cell_formatting, userSheetLayout, clientsAddedGeneration] = await Promise.all([
-    loadClientOperationsCellPresentationsForUser({
-      organizationId: orgId,
-      userId: ctx.user.id,
-      operationalPeriodKey: selectedPeriodKey,
-    }),
-    loadClientOperationsUserSheetLayoutForUser({
-      organizationId: orgId,
-      userId: ctx.user.id,
-    }),
-    loadOrganizationClientsAddedGeneration(orgId),
-  ]);
+  const [user_cell_formatting, userSheetLayout, clientsAddedGeneration] = await personalFormattingPromise;
 
   const response: ClientOperationsRegistryResponse = {
     title_he: 'תפעול לקוחות',
@@ -1224,6 +1225,13 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         loadGrantedFileAssigneesByClient(orgId, phase1EarlyIds),
       ])
     : null;
+  const niMonthSettingsEarlyPromise = phase1EarlyIds
+    ? loadSelfEmployedNiMonthSettings({
+        organizationId: orgId,
+        clientIds: phase1EarlyIds,
+        throughPeriodKey: selectedPeriodKey,
+      })
+    : null;
   const activeClientsResult = await timed('active_clients', setupMs, activeClientsQuery);
   const { data: activeClients } = activeClientsResult;
 
@@ -1259,6 +1267,13 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const clientIds = safeClients.map((c) => c.id);
+  const niMonthSettingsPromise =
+    niMonthSettingsEarlyPromise
+    ?? loadSelfEmployedNiMonthSettings({
+      organizationId: orgId,
+      clientIds,
+      throughPeriodKey: selectedPeriodKey,
+    });
 
   // Phase 1 — set-based inputs required to compute row filter facets (all clients).
   const phase1Ms = Date.now();
@@ -1361,11 +1376,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     });
   }
 
-  const niMonthSettingsByClient = await loadSelfEmployedNiMonthSettings({
-    organizationId: orgId,
-    clientIds,
-    throughPeriodKey: selectedPeriodKey,
-  });
+  const niMonthSettingsByClient = await niMonthSettingsPromise;
 
   const periodSources: ClientPeriodSourceRow[] = safeClients
     // Never invent historical applicability for archived clients — membership only via frozen snapshot/material.

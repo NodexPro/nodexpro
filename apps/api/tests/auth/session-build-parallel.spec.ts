@@ -27,3 +27,13 @@ test('auth session aggregate loads org list, preferences, modules, and income on
   assert.match(src, /preloadedCommercialModuleCodes/);
   assert.doesNotMatch(src, /const preferenceSlices = await loadSessionPreferenceSlices\(ctx\);/);
 });
+
+test('session MFA listing and high-risk check overlap; me body is not a waterfall before MFA', () => {
+  const src = readFileSync(join(root, 'src/domains/auth/auth.routes.ts'), 'utf8');
+  assert.match(
+    src,
+    /const \[listed, highRiskPending\] = await Promise\.all\(\[[\s\S]*listFactors[\s\S]*isHighRiskLoginPending/,
+  );
+  assert.match(src, /const \[body, mfa\] = await Promise\.all\(\[buildMeResponse\(ctx\), resolveSessionMfa\(ctx\)\]\)/);
+  assert.match(src, /const \[me, mfa\] = await Promise\.all\(\[buildMeResponse\(ctx\), resolveSessionMfa\(ctx\)\]\)/);
+});

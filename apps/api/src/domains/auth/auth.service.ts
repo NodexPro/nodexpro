@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { config } from '../../config.js';
+import { timedFetch } from '../../shared/request-timing.js';
 import { supabaseAdmin } from '../../db/client.js';
 import { badRequest, unauthorized } from '../../shared/errors.js';
 import { ENUMERATION_SAFE_REGISTER_MESSAGE } from '../../shared/api-security.pure.js';
@@ -12,7 +13,7 @@ import {
 } from './nodexpro-verification-email.pure.js';
 import { maskAttemptedIdentifier } from '../../shared/failed-login-policy.pure.js';
 
-const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey);
+const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey, { global: { fetch: timedFetch } });
 
 export async function register(params: {
   email: string;

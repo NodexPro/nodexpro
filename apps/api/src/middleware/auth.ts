@@ -32,6 +32,8 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     return;
   }
 
+  // Live GoTrue check every request. A process-local getUser TTL would keep a revoked
+  // access token authorized until expiry of that window — logout/revocation must fail closed.
   const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser(token);
   if (error || !authUser) {
     next(unauthorized('Invalid or expired token'));

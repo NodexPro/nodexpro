@@ -7,6 +7,7 @@ import {
   canReuseInFlightSession,
   classifyAuthIdentityTransition,
   isStaleRequestGeneration,
+  isStaleSessionRefetchIdentity,
   nextRequestGeneration,
   shouldApplyBootstrappedSession,
   shouldApplySignedOutUi,
@@ -266,7 +267,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (
           signal?.aborted
           || isStaleRequestGeneration(started, generationRef.current)
-          || startedUserId !== authUserIdRef.current
+          || isStaleSessionRefetchIdentity({
+            startedAuthUserId: startedUserId,
+            currentAuthUserId: authUserIdRef.current,
+          })
         ) {
           return null;
         }
@@ -279,7 +283,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (
           signal?.aborted
           || isStaleRequestGeneration(started, generationRef.current)
-          || startedUserId !== authUserIdRef.current
+          || isStaleSessionRefetchIdentity({
+            startedAuthUserId: startedUserId,
+            currentAuthUserId: authUserIdRef.current,
+          })
         ) {
           return null;
         }
