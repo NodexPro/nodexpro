@@ -19,7 +19,9 @@ router.get('/overview', authMiddleware, requireOrg, requireOfficeAdministration,
   try {
     const period = typeof req.query.period === 'string' ? req.query.period : undefined;
     const locale = typeof req.query.locale === 'string' ? req.query.locale : undefined;
-    const overview = await dashboardService.getDashboardOverview(req.context!, { period, locale });
+    const timings: string[] = [];
+    const overview = await dashboardService.getDashboardOverview(req.context!, { period, locale }, timings);
+    if (timings.length > 0) res.setHeader('Server-Timing', timings.join(', '));
     return res.json(overview);
   } catch (e) {
     next(e);

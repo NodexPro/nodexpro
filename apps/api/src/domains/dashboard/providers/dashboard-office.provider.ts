@@ -334,13 +334,40 @@ export const dashboardOfficeProvider: DashboardProvider = {
     const accessScope = await resolveOrganizationClientAccessScopeFromContext(ctx);
     const allowIds = accessScope.authorized_client_ids;
     const authorizedSet = allowIds ? new Set(allowIds) : null;
+    const viewFees = canViewFees(ctx);
 
-    const clientRows = await fetchAllOrgRows<Record<string, unknown>>(
-      'clients',
-      'id, display_name, status, is_archived, created_at, ended_at',
-      'organization_id',
-      orgId,
-    );
+    const [clientRows, feePack, attentionPack, reportingDeadlines] = await Promise.all([
+      fetchAllOrgRows<Record<string, unknown>>(
+        'clients',
+        'id, display_name, status, is_archived, created_at, ended_at',
+        'organization_id',
+        orgId,
+      ),
+      viewFees
+        ? Promise.all([
+            fetchAllOrgRows<Record<string, unknown>>(
+              'client_fee_agreements',
+              'id, client_id, agreement_status, agreement_start_date, agreement_end_date, discount_has, discount_type, discount_percent, discount_amount_ils',
+              'organization_id',
+              orgId,
+            ),
+            fetchAllOrgRows<Record<string, unknown>>(
+              'client_fee_service_lines',
+              'client_id, agreement_id, is_active, charging_type, line_kind, catalog_code, price_ils, vat_mode, quantity, currency_code, exchange_rate_to_ils, payslip_count, unit_price_ils, line_total_ils',
+              'organization_id',
+              orgId,
+            ),
+            resolveOfficeCountryPackVatRate(orgId, today.date),
+          ])
+        : Promise.resolve(null),
+      Promise.all([
+        countWorkItems({ orgId, allowIds, listKey: 'overdue', today }),
+        countWorkItems({ orgId, allowIds, listKey: 'due_today', today }),
+        countWorkItems({ orgId, allowIds, listKey: 'review_pending', today }),
+      ]).catch(() => null),
+      loadOfficeUpcomingDeadlines(ctx, locale, today.date),
+    ]);
+
     const clients: DashboardFeeClientInput[] = clientRows
       .map((r) => ({
         id: String(r.id),
@@ -394,25 +421,11 @@ export const dashboardOfficeProvider: DashboardProvider = {
     const historyGap = canReconstructMonthlyExpectedFromFeeHistory([]);
     const feeScheduleBasis = feeScheduleBasisForPeriod(allowUndatedCurrent);
 
-    if (!canViewFees(ctx)) {
+    if (!viewFees || !feePack) {
       expectedStatus = 'unavailable';
       feeNote = copy.no_fees_permission;
     } else {
-      const [agreementRows, lineRows, vatRate] = await Promise.all([
-        fetchAllOrgRows<Record<string, unknown>>(
-          'client_fee_agreements',
-          'id, client_id, agreement_status, agreement_start_date, agreement_end_date, discount_has, discount_type, discount_percent, discount_amount_ils',
-          'organization_id',
-          orgId,
-        ),
-        fetchAllOrgRows<Record<string, unknown>>(
-          'client_fee_service_lines',
-          'client_id, agreement_id, is_active, charging_type, line_kind, catalog_code, price_ils, vat_mode, quantity, currency_code, exchange_rate_to_ils, payslip_count, unit_price_ils, line_total_ils',
-          'organization_id',
-          orgId,
-        ),
-        resolveOfficeCountryPackVatRate(orgId, today.date),
-      ]);
+      const [agreementRows, lineRows, vatRate] = feePack;
       const agreementsByClient = new Map<string, DashboardFeeAgreementInput[]>();
       for (const row of agreementRows) {
         const id = String(row.client_id);
@@ -537,16 +550,11 @@ export const dashboardOfficeProvider: DashboardProvider = {
     let reviewPending: number | null = null;
     let weStatus: DashboardStatus = 'ready';
     let weUnavailable: string | null = null;
-    try {
-      const [o, d, r] = await Promise.all([
-        countWorkItems({ orgId, allowIds, listKey: 'overdue', today }),
-        countWorkItems({ orgId, allowIds, listKey: 'due_today', today }),
-        countWorkItems({ orgId, allowIds, listKey: 'review_pending', today }),
-      ]);
-      overdue = o;
-      dueToday = d;
-      reviewPending = r;
-    } catch {
+    if (attentionPack) {
+      overdue = attentionPack[0];
+      dueToday = attentionPack[1];
+      reviewPending = attentionPack[2];
+    } else {
       weStatus = 'unavailable';
       weUnavailable = copy.we_unavailable;
     }
@@ -560,7 +568,6 @@ export const dashboardOfficeProvider: DashboardProvider = {
     const expectedSecondary =
       periodKey === 'current_year' ? copy.kpi_expected_secondary_year : copy.kpi_expected_secondary;
     const historicalBasisHe = copy.historical_basis(historyGap.missing.join(', '));
-    const reportingDeadlines = await loadOfficeUpcomingDeadlines(ctx, locale, today.date);
 
     const office: OfficeDashboardSection = {
       title_he: copy.title,

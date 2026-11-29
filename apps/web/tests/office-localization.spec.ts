@@ -40,7 +40,7 @@ test('5-6. one shared switcher writes the language command and applies the retur
   assert.match(i18n, /document\.documentElement\.dir = lang === 'he' \? 'rtl' : 'ltr'/);
   assert.match(shell, /SessionLanguageSync/);
   assert.doesNotMatch(sidebar, /UiLanguageSwitch/);
-  assert.match(read('../src/pages/Dashboard.tsx'), /<UiLanguageSwitch compact \/>/);
+  assert.doesNotMatch(read('../src/pages/Dashboard.tsx'), /UiLanguageSwitch/);
   assert.doesNotMatch(header, /t\('topBar\.language'\)/);
 });
 

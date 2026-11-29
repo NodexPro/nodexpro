@@ -74,13 +74,13 @@ test('agreement status column is dropped while discount and monthly columns rema
   assert.match(dashCss, /\.nx-dashboard-breakdown__table-wrap \{[\s\S]*overflow-x: auto/);
 });
 
-test('Dashboard language switch reuses setUiLanguage and existing I18n', () => {
-  assert.match(dashSrc, /<UiLanguageSwitch/);
+test('Dashboard language switch is hidden; session locale still drives the overview aggregate', () => {
+  assert.doesNotMatch(dashSrc, /UiLanguageSwitch/);
   assert.match(langSwitchSrc, /auth\.setUiLanguage\(code\)/);
   assert.match(langSwitchSrc, /setLang\(code\)/);
   assert.match(enI18n, /"en": "English"/);
   assert.match(heI18n, /"he": "עברית"/);
-  assert.match(dashSrc, /locale=\$\{encodeURIComponent\(lang\)\}/);
+  assert.match(dashSrc, /locale=\$\{encodeURIComponent\(sessionLocale\)\}/);
   assert.match(dashSrc, /dir=\{dir\}/);
   assert.match(modalSrc, /locale=\{lang\}|locale,/);
 });

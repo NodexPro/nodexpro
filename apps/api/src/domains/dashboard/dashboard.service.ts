@@ -77,8 +77,12 @@ export async function getDashboardSummary(ctx: RequestContext): Promise<Dashboar
   };
 }
 
-export async function getDashboardOverview(ctx: RequestContext, query?: DashboardOverviewQuery) {
-  return getDashboardOverviewAggregated(ctx, query);
+export async function getDashboardOverview(
+  ctx: RequestContext,
+  query?: DashboardOverviewQuery,
+  timings?: string[],
+) {
+  return getDashboardOverviewAggregated(ctx, query, timings);
 }
 
 export async function getOfficeFeeBreakdown(ctx: RequestContext, query?: DashboardFeeBreakdownQuery) {

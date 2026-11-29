@@ -34,10 +34,10 @@ test('1. sidebar no longer renders a language selector', () => {
   assert.match(sidebar, /logout_action/);
 });
 
-test('2. Dashboard EN/עב switcher still writes the language command', () => {
+test('2. Dashboard does not render EN/עב chips; language command stays on the shared switcher', () => {
   const dash = read('../src/pages/Dashboard.tsx');
   const switcher = read('../src/components/glass/UiLanguageSwitch.tsx');
-  assert.match(dash, /<UiLanguageSwitch compact \/>/);
+  assert.doesNotMatch(dash, /UiLanguageSwitch/);
   assert.match(switcher, /auth\.setUiLanguage\(code\)/);
   assert.match(switcher, /AUTH\.setUiLanguageCommand|setUiLanguage/);
 });

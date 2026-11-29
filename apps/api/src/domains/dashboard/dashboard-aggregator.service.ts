@@ -104,12 +104,15 @@ registerDashboardProvider(dashboardOfficeProvider);
 export async function getDashboardOverviewAggregated(
   ctx: RequestContext,
   query?: DashboardOverviewQuery,
+  timings?: string[],
 ): Promise<DashboardOverview> {
   const providers: DashboardProvider[] = getDashboardProviders();
   const result = makeBaseOverview();
+  const started = Date.now();
 
   const parts = await Promise.all(
     providers.map(async (provider) => {
+      const providerStarted = Date.now();
       try {
         const supported = provider.supports ? await provider.supports(ctx) : true;
         if (!supported) return null;
@@ -118,6 +121,8 @@ export async function getDashboardOverviewAggregated(
         if (provider.required) throw e;
         if (provider.getUnavailablePart) return provider.getUnavailablePart(ctx, e);
         return null;
+      } finally {
+        timings?.push(`${provider.code};dur=${Date.now() - providerStarted}`);
       }
     }),
   );
@@ -126,6 +131,7 @@ export async function getDashboardOverviewAggregated(
     if (part) mergeOverviewPartial(result, part);
   }
 
+  timings?.unshift(`dashboard-overview;dur=${Date.now() - started}`);
   return result;
 }
 

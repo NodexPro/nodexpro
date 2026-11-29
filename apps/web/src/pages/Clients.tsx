@@ -98,6 +98,11 @@ function lookupLabel(t: (key: string) => string, key: string, raw: string): stri
   return translated === key ? raw : translated;
 }
 
+function businessTypeDisplay(row: { business_type_display?: string; business_type_display_he: string }): string {
+  const localized = String(row.business_type_display ?? '').trim();
+  return localized || row.business_type_display_he;
+}
+
 function getSortParams(sortOption: string): { sort_by: string; sort_dir: 'asc' | 'desc' } {
   const found = SORT_OPTIONS.find((o) => o.value === sortOption);
   if (found) return { sort_by: found.sort_by, sort_dir: found.sort_dir };
@@ -116,6 +121,7 @@ interface ClientRow {
   is_archived: boolean;
   created_at: string;
   updated_at?: string;
+  business_type_display?: string;
   business_type_display_he: string;
 }
 
@@ -213,6 +219,7 @@ export function Clients() {
     params.set('sort_dir', sort_dir);
     params.set('limit', String(limit));
     params.set('offset', String(offset));
+    params.set('locale', lang === 'he' ? 'he' : 'en');
     apiJson<{ items: ClientRow[]; total: number; limit: number; offset: number; has_more: boolean }>(orgClients(orgId) + '?' + params.toString(), { signal: ac.signal })
       .then((data) => {
         if (!cancelled) {
@@ -231,7 +238,7 @@ export function Clients() {
       cancelled = true;
       ac.abort();
     };
-  }, [orgId, view, searchApplied, includeArchived, refreshTrigger, sortOption, limit, offset]);
+  }, [orgId, view, searchApplied, includeArchived, refreshTrigger, sortOption, limit, offset, lang]);
 
   const applySearch = useCallback(() => {
     setSearchApplied(searchInput.trim());
@@ -928,10 +935,10 @@ export function Clients() {
                   <div className="nx-clients-card-item__body">
                     <strong>{c.display_name}</strong>
                     <p className="nx-clients-table__mono"><span className="nx-ltr">{c.tax_id ?? '—'}</span></p>
-                    <p>{c.business_type_display_he}</p>
+                    <p>{businessTypeDisplay(c)}</p>
                     <p>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</p>
                     <p className="nx-clients-table__muted">
-                      {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : '—'}
+                      {c.updated_at ? new Date(c.updated_at).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB') : '—'}
                       {c.is_archived ? ` · ${t('common.archived')}` : ''}
                     </p>
                   </div>
@@ -974,10 +981,10 @@ export function Clients() {
                   <td className="nx-clients-table__tax nx-clients-table__mono">
                     <span className="nx-ltr">{c.tax_id ?? '—'}</span>
                   </td>
-                  <td>{c.business_type_display_he}</td>
+                  <td>{businessTypeDisplay(c)}</td>
                   <td>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</td>
                   <td className="nx-clients-table__muted">
-                    {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : '—'}
+                    {c.updated_at ? new Date(c.updated_at).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB') : '—'}
                   </td>
                   <td>{c.is_archived ? <span className="nx-clients-table__muted">{t('common.archived')}</span> : null}</td>
                 </tr>

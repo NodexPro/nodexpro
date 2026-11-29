@@ -59,7 +59,7 @@ test('office pages opt into Deep Ocean V3; Modules commercial cards do not', () 
 test('Dashboard period chips use Deep Ocean V3 without changing period commands', () => {
   assert.match(dashboardSrc, /office\.period\.options\.map/);
   assert.match(dashboardSrc, /setPeriod\(opt\.key\)/);
-  assert.match(dashboardSrc, /<UiLanguageSwitch compact \/>/);
+  assert.doesNotMatch(dashboardSrc, /UiLanguageSwitch/);
   assert.match(dashboardCss, /\.nx-dashboard-period__chip \{[\s\S]*color:\s*#ffffff/);
   assert.match(dashboardCss, /\.nx-dashboard-period__chip\.is-selected \{[\s\S]*rgba\(19, 191, 208, 0\.78\)/);
   assert.match(dashboardCss, /\.nx-dashboard-period__chip:focus-visible/);

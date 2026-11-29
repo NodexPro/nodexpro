@@ -30,7 +30,7 @@ test('mobile hides page language chips and keeps the sidebar language selector',
   assert.match(mobile, /\.nx-dashboard__header-tools \.nx-glass-lang[\s\S]*display:\s*none/);
   assert.match(sidebar, /onSetLanguage\(code\)/);
   assert.match(sidebar, /sidebar-language-selector/);
-  assert.match(dashboard, /UiLanguageSwitch compact/);
+  assert.doesNotMatch(dashboard, /UiLanguageSwitch/);
 });
 
 test('mobile dashboard and CO KPIs use a two-column grid without page-level KPI scroll', () => {

@@ -11,7 +11,10 @@ import {
 } from '../client-operations/organization-client-access.js';
 import { assertOfficeAdministration } from '../../shared/office-administration.js';
 import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
-import { formatCoreClientsListBusinessTypeDisplayHe } from './clients-list-presentation.pure.js';
+import {
+  formatCoreClientsListBusinessTypeDisplay,
+  parseClientsListLocale,
+} from './clients-list-presentation.pure.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 const ALLOWED_CLIENT_TYPES = new Set([
@@ -85,6 +88,7 @@ export interface ListClientsOptions {
   sort_dir?: 'asc' | 'desc';
   limit?: number;
   offset?: number;
+  locale?: string;
 }
 
 export interface ListClientsResult {
@@ -99,7 +103,9 @@ export interface ListClientsResult {
     is_archived: boolean;
     created_at: string;
     updated_at?: string;
-    /** Ready-to-render legal business type from client_operational_profiles. */
+    /** Ready-to-render legal business type from client_operational_profiles (active UI locale). */
+    business_type_display: string;
+    /** Hebrew display kept for existing HE consumers. */
     business_type_display_he: string;
   }[];
   total: number;
@@ -282,10 +288,15 @@ export async function listClients(
     }
   }
 
-  const items = rows.map((row) => ({
-    ...row,
-    business_type_display_he: formatCoreClientsListBusinessTypeDisplayHe(typeByClientId.get(row.id)),
-  }));
+  const locale = parseClientsListLocale(options.locale);
+  const items = rows.map((row) => {
+    const stored = typeByClientId.get(row.id);
+    return {
+      ...row,
+      business_type_display: formatCoreClientsListBusinessTypeDisplay(stored, locale),
+      business_type_display_he: formatCoreClientsListBusinessTypeDisplay(stored, 'he'),
+    };
+  });
 
   return {
     items,

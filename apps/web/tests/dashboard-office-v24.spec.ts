@@ -34,9 +34,9 @@ test('office Clients and Roles routes are the existing office screens, not owner
   assert.match(layoutSrc, /const isOfficeClients/);
 });
 
-test('Dashboard header is one horizontal toolbar with period then compact EN/עב', () => {
+test('Dashboard header is one horizontal toolbar of period chips without EN/עב', () => {
   assert.match(dashSrc, /data-testid="nx-dashboard-toolbar"/);
-  assert.match(dashSrc, /<UiLanguageSwitch compact \/>/);
+  assert.doesNotMatch(dashSrc, /UiLanguageSwitch/);
   assert.match(dashCss, /\.nx-dashboard__header-tools \{[^}]*flex-direction: row/);
   assert.doesNotMatch(dashCss, /\.nx-dashboard__header-tools \{[^}]*flex-direction: column/);
   assert.match(langSwitchSrc, /compact \? t\('dashboard\.lang\.enCompact'\)/);

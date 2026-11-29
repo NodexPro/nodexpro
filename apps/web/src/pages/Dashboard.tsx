@@ -11,7 +11,6 @@ import {
 } from '../api/endpoints';
 import { DashboardDrilldownModal } from '../components/dashboard/DashboardDrilldownModal';
 import { DashboardFeeBreakdownModal } from '../components/dashboard/DashboardFeeBreakdownModal';
-import { UiLanguageSwitch } from '../components/glass/UiLanguageSwitch';
 import '../styles/nx-dashboard.css';
 import '../styles/nx-mobile-office.css';
 
@@ -381,12 +380,10 @@ export function Dashboard() {
   const auth = useAuth();
   const navigate = useNavigate();
   const { lang, t } = useI18n();
+  const sessionLanguage =
+    auth.status === 'authenticated' ? auth.me.sidebar_account_block.language_selector.current_value : null;
   const sessionLocale =
-    auth.status === 'authenticated' &&
-    (auth.me.sidebar_account_block.language_selector.current_value === 'he' ||
-      auth.me.sidebar_account_block.language_selector.current_value === 'en')
-      ? auth.me.sidebar_account_block.language_selector.current_value
-      : lang;
+    sessionLanguage === 'he' || sessionLanguage === 'en' || sessionLanguage === 'ru' ? sessionLanguage : lang;
   const dir = sessionLocale === 'he' ? 'rtl' : 'ltr';
   const [overview, setOverview] = useState<DashboardOverviewData | null>(null);
   const [period, setPeriod] = useState('current_month');
@@ -534,7 +531,6 @@ export function Dashboard() {
                 </button>
               ))}
             </div>
-            <UiLanguageSwitch compact />
           </div>
         </div>
 

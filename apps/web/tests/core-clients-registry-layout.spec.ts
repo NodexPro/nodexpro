@@ -53,10 +53,11 @@ test('client name is plain text — no card navigation from the list', () => {
   assert.match(src, /\{c\.display_name\}/);
 });
 
-test('lifecycle column is not rendered; סוג uses backend business_type_display_he', () => {
+test('lifecycle column is not rendered; סוג uses backend locale-aware business_type_display', () => {
   assert.doesNotMatch(src, /clients\.table\.lifecycle/);
   assert.doesNotMatch(src, /c\.lifecycle_state/);
-  assert.match(src, /c\.business_type_display_he/);
+  assert.match(src, /businessTypeDisplay\(c\)/);
+  assert.match(src, /params\.set\('locale'/);
   assert.doesNotMatch(src, /t\(`clients\.type\.\$\{c\.client_type\}`\)/);
   assert.doesNotMatch(src, /statusToUi|TABLE_COLUMNS\.match/);
 });

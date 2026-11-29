@@ -45,6 +45,8 @@ router.get('/:id/clients', authMiddleware, requireOrg, requirePermission('client
     const sort_dir = req.query.sort_dir === 'desc' ? 'desc' : 'asc';
     const limit = req.query.limit != null ? parseInt(String(req.query.limit), 10) : undefined;
     const offset = req.query.offset != null ? parseInt(String(req.query.offset), 10) : undefined;
+    const localeQuery = typeof req.query.locale === 'string' ? req.query.locale : undefined;
+    const locale = localeQuery || resolvePersistedUiLanguage(req.context!.user.uiLanguage);
     const result = await clientsService.listClients(req.context!, req.params.id, {
       view,
       search,
@@ -53,6 +55,7 @@ router.get('/:id/clients', authMiddleware, requireOrg, requirePermission('client
       sort_dir,
       limit,
       offset,
+      locale,
     });
     return res.json(result);
   } catch (e) {
