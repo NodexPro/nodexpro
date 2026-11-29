@@ -27,6 +27,10 @@ test('Settings uses Dashboard glass cards and does not reveal the current passwo
   assert.match(css, /rgba\(70,\s*213,\s*255/);
   assert.match(dashboard, /rgba\(248,\s*252,\s*255,\s*0\.2\)/);
   assert.match(css, /rgba\(248,\s*252,\s*255,\s*0\.2\)/);
+  assert.match(css, /:not\(\.nx-billing\):not\(\.nx-owner-taxes\) \.nx-glass-card \{[\s\S]*rgba\(51, 116, 147, 0\.34\)/);
+  assert.match(css, /:not\(\.nx-billing\):not\(\.nx-owner-taxes\) \.nx-glass-card \{[\s\S]*backdrop-filter: blur\(18px\)/);
+  assert.match(css, /:not\(\.nx-billing\):not\(\.nx-owner-taxes\) \.nx-glass-card \{[\s\S]*rgba\(54, 169, 198, 0\.62\)/);
+  assert.doesNotMatch(css, /nx-deep-ocean-modal/);
 });
 
 test('Settings consolidates identity, profile localization, and document pairs', () => {
