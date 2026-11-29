@@ -20,16 +20,18 @@ import {
   nodexproVerificationConfirmUrl,
   nodexproVerificationEmailHtml,
   nodexproVerificationEmailText,
+  signupAuthEmailLanguageMetadata,
 } from '../../src/domains/auth/nodexpro-verification-email.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const authServiceSrc = readFileSync(join(dir, '../../src/domains/auth/auth.service.ts'), 'utf8');
 
-test('NodexPro verification email is English, branded, and does not embed secrets', () => {
+test('NodexPro verification email is branded and does not embed secrets', () => {
   const url = nodexproVerificationConfirmUrl('https://www.nodexpro.com', 'abc.def');
   assert.equal(url, 'https://www.nodexpro.com/auth/confirm?token_hash=abc.def&type=signup');
   const html = nodexproVerificationEmailHtml({ confirmUrl: url });
   const text = nodexproVerificationEmailText({ confirmUrl: url });
+  const heHtml = nodexproVerificationEmailHtml({ confirmUrl: url, locale: 'he' });
   assert.match(NODEXPRO_VERIFICATION_SUBJECT, /NodexPro/);
   assert.match(NODEXPRO_VERIFICATION_FROM_DISPLAY, /^NodexPro <noreply@nodexpro.com>$/);
   assert.match(html, /Confirm Email/);
@@ -37,8 +39,12 @@ test('NodexPro verification email is English, branded, and does not embed secret
   assert.match(html, /#061428/);
   assert.match(html, /#268cff/);
   assert.doesNotMatch(html, /[\u0590-\u05FF]/);
+  assert.match(heHtml, /[\u0590-\u05FF]/);
+  assert.match(heHtml, /dir="rtl"/);
   assert.match(text, /Confirm your email/);
   assert.equal(NODEXPRO_VERIFICATION_TOKEN_TTL_HOURS, 24);
+  assert.deepEqual(signupAuthEmailLanguageMetadata('he'), { language_code: 'he' });
+  assert.deepEqual(signupAuthEmailLanguageMetadata('fr'), {});
   assert.ok(NODEXPRO_AUTH_REDIRECT_ALLOWLIST.includes('https://www.nodexpro.com/login'));
   assert.ok(NODEXPRO_AUTH_REDIRECT_ALLOWLIST.includes('https://www.nodexpro.com/auth/confirm'));
   assert.ok(NODEXPRO_AUTH_REDIRECT_ALLOWLIST.includes('https://www.nodexpro.com/reset-password'));
@@ -46,6 +52,7 @@ test('NodexPro verification email is English, branded, and does not embed secret
   const steps = NODEXPRO_SUPABASE_AUTH_EMAIL_DASHBOARD_STEPS.join('\n');
   assert.match(steps, /smtp\.resend\.com/);
   assert.match(steps, /NodexPro <noreply@nodexpro.com>/);
+  assert.match(steps, /language_code/);
   assert.doesNotMatch(steps, /https:\/\/www\.nodexpro\.com\/\*\*/);
   const blob = `${html}\n${text}\n${steps}`;
   assert.doesNotMatch(blob, /sk_live|service_role|SUPABASE_SERVICE_ROLE|RESEND_API_KEY|smtp-password/i);
@@ -62,9 +69,11 @@ test('Dashboard GoTrue templates use only ConfirmationURL and cover all Auth ema
     assert.doesNotMatch(html, /\{\{\s*\.\s*Token/);
     assert.doesNotMatch(html, /token_hash=/i);
     assert.doesNotMatch(html, /sk_live|RESEND_API_KEY|service_role/i);
-    assert.doesNotMatch(html, /[\u0590-\u05FF]/);
+    assert.match(html, /index \.Data "language_code"/);
+    assert.match(html, /[\u0590-\u05FF]/);
   }
   assert.match(nodexproGoTrueDashboardHtml('signup'), /Confirm Email/);
+  assert.match(nodexproGoTrueEmailSubject('signup'), /index \.Data "language_code"/);
   assert.match(nodexproGoTrueDashboardHtml('recovery'), /Reset Password/);
   assert.match(nodexproGoTrueDashboardHtml('invite'), /Accept Invitation/);
   assert.match(nodexproGoTrueDashboardHtml('magic_link'), /Sign in/);
@@ -93,4 +102,5 @@ test('signup redirect is allowlisted and rejects open redirects', () => {
   assert.equal(isAllowedNodexProAuthRedirect('javascript:alert(1)'), false);
   assert.match(authServiceSrc, /emailRedirectTo:\s*nodexproSignupEmailRedirectTo/);
   assert.match(authServiceSrc, /emailRedirectTo/);
+  assert.match(authServiceSrc, /signupAuthEmailLanguageMetadata/);
 });

@@ -6,7 +6,10 @@ import { ENUMERATION_SAFE_REGISTER_MESSAGE } from '../../shared/api-security.pur
 import { APP_USER_NOT_ACTIVE_CODE, APP_USER_NOT_ACTIVE_MESSAGE, isAppUserStatusActive } from './user-authorization.pure.js';
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import { allowedPasswordResetRedirect, normalizePasswordResetEmail, publicPasswordResetResponse } from './password-reset.pure.js';
-import { nodexproSignupEmailRedirectTo } from './nodexpro-verification-email.pure.js';
+import {
+  nodexproSignupEmailRedirectTo,
+  signupAuthEmailLanguageMetadata,
+} from './nodexpro-verification-email.pure.js';
 import { maskAttemptedIdentifier } from '../../shared/failed-login-policy.pure.js';
 
 const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey);
@@ -21,7 +24,10 @@ export async function register(params: {
     email: params.email,
     password: params.password,
     options: {
-      data: { full_name: params.fullName ?? '' },
+      data: {
+        full_name: params.fullName ?? '',
+        ...signupAuthEmailLanguageMetadata(params.languageCode),
+      },
       emailRedirectTo: nodexproSignupEmailRedirectTo({
         appUrl: process.env.APP_URL,
         frontendUrl: process.env.FRONTEND_URL,

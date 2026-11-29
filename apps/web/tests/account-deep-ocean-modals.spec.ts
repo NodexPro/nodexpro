@@ -183,5 +183,16 @@ test('Business-module, owner, and public pages are not opted into account Deep O
   assert.doesNotMatch(incomeSrc, /nx-account-deep-ocean|withAccountDeepOceanClass/);
   assert.doesNotMatch(ownerLegalSrc, /nx-account-deep-ocean|withAccountDeepOceanClass/);
   assert.doesNotMatch(loginSrc, /nx-account-deep-ocean|AccountRequiredMark/);
-  assert.doesNotMatch(registerSrc, /nx-account-deep-ocean|AccountRequiredMark/);
+  assert.doesNotMatch(registerSrc, /AccountRequiredMark/);
+});
+
+test('Register email confirmation modal reuses Client Folder Deep Ocean Glass', () => {
+  assert.match(registerSrc, /appearance="account-deep-ocean"/);
+  assert.match(registerSrc, /fillRegisteredEmail\(t\('auth.confirmEmailBody'\), confirmEmail/);
+  assert.doesNotMatch(registerSrc, /dir="ltr"/);
+  assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-glass-modal/);
+  assert.match(oceanCss, /radial-gradient\(ellipse at 12% 0%/);
+  assert.match(oceanCss, /radial-gradient\(ellipse at 90% 108%/);
+  assert.match(createOceanCss, /radial-gradient\(ellipse at 12% 0%/);
+  assert.match(createOceanCss, /backdrop-filter:\s*blur\(22px\)/);
 });

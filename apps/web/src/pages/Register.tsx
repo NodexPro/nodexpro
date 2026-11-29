@@ -165,6 +165,7 @@ export function Register() {
         open={Boolean(confirmEmail)}
         title={t('auth.confirmEmailTitle')}
         testId="nx-register-confirm-email"
+        appearance="account-deep-ocean"
         onClose={() => navigate(loginTo)}
         footer={
           <Link className="nx-glass-btn nx-glass-btn--purple" to={loginTo}>
@@ -175,11 +176,6 @@ export function Register() {
         <p className="nx-glass-copy">
           {fillRegisteredEmail(t('auth.confirmEmailBody'), confirmEmail ?? '')}
         </p>
-        {confirmEmail ? (
-          <p className="nx-glass-copy" dir="ltr">
-            {confirmEmail}
-          </p>
-        ) : null}
       </GlassModal>
     </PublicAuthShell>
   );
