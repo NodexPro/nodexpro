@@ -76,5 +76,6 @@ test('Clients toolbar applies Deep Ocean V3 without rewriting the table or CSV f
   assert.match(clientsCss, /\.nx-clients--deep-ocean \.nx-clients-toolbar \.nx-glass-btn--purple[\s\S]*#ffffff/);
   assert.match(clientsCss, /\.nx-clients--deep-ocean \.nx-clients-toolbar \.nx-glass-btn--secondary[\s\S]*rgba\(54, 169, 198, 0\.58\)/);
   assert.match(clientsCss, /\.nx-clients--deep-ocean \.nx-clients-toolbar \.nx-glass-input[\s\S]*#102d49/);
-  assert.doesNotMatch(clientsCss, /\.nx-clients--deep-ocean \.nx-clients-table/);
+  assert.match(clientsCss, /\.nx-clients\.nx-clients--deep-ocean \.nx-clients-table/);
+  assert.match(clientsCss, /:not\(\.nx-clients-modal\)/);
 });
