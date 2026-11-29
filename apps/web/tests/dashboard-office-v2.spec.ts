@@ -91,9 +91,10 @@ test('Missing-fee clients deep-link to the fees workspace tab', () => {
 });
 
 test('Nested Dashboard V2 tiles use the same translucent glass as production cards', () => {
-  assert.match(dashCss, /linear-gradient\(180deg, rgba\(248, 252, 255, 0\.2\)/);
-  assert.match(dashCss, /rgba\(210, 238, 255, 0\.5\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*rgba\(51, 116, 147, 0\.34\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*rgba\(54, 169, 198, 0\.62\)/);
   assert.doesNotMatch(dashCss, /background: rgba\(8, 38, 82, 0\.28\)/);
-  assert.match(dashCss, /\.nx-dashboard-list__row[\s\S]*rgba\(248, 252, 255/);
-  assert.match(dashCss, /\.nx-dashboard-attention__item[\s\S]*rgba\(248, 252, 255/);
+  assert.match(dashCss, /\.nx-dashboard-list__row[\s\S]*rgba\(51, 116, 147, 0\.28\)/);
+  assert.match(dashCss, /\.nx-dashboard-attention__item[\s\S]*rgba\(51, 116, 147, 0\.28\)/);
+  assert.doesNotMatch(dashSrc, /nx-deep-ocean-modal/);
 });

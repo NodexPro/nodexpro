@@ -25,8 +25,8 @@ test('Dashboard uses translucent glass cards and keeps the five metric slots', (
   assert.match(dashSrc, /new_clients/);
   assert.match(dashSrc, /clients_left/);
   assert.match(dashCss, /\.nx-dashboard-card/);
-  assert.match(dashCss, /linear-gradient\(180deg, rgba\(248, 252, 255, 0\.2\)/);
-  assert.match(dashCss, /backdrop-filter: blur\(12px\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*rgba\(51, 116, 147, 0\.34\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*backdrop-filter: blur\(18px\)/);
   assert.match(dashCss, /font-family: Arial, sans-serif/);
   assert.doesNotMatch(dashCss, /background: rgba\(8, 38, 82, 0\.28\)/);
   assert.doesNotMatch(dashSrc, /background: '#FFFFFF'/);

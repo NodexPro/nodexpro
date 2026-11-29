@@ -1,6 +1,9 @@
 /**
- * Dashboard inner surface — navy glass matching Client Workspace מיסים.
- * Does not restyle the global sidebar.
+ * Dashboard inner surface — Deep Ocean Premium Glass.
+ * Visual tokens copied from Client Folder Modal
+ * (`nx-workspace-modal-premium.css` / nested dialogs).
+ * Scoped to `.nx-dashboard*` only. Does not restyle sidebar, folder modal,
+ * or other pages. Layout, grid, and copy stay unchanged.
  */
 
 .nx-dashboard {
@@ -115,7 +118,7 @@
 
 .nx-dashboard__subtitle {
   font-size: 13px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   margin: 0;
 }
 
@@ -137,19 +140,42 @@
 }
 
 .nx-dashboard-card {
+  position: relative;
+  isolation: isolate;
   background:
-    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.2), transparent 48%),
-    linear-gradient(180deg, rgba(248, 252, 255, 0.2) 0%, rgba(186, 216, 246, 0.14) 100%);
-  border: 1px solid rgba(210, 238, 255, 0.5);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 28%),
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%),
+    rgba(16, 45, 73, 0.62);
+  border: 1px solid rgba(54, 169, 198, 0.62);
   border-radius: 14px;
   box-shadow:
-    0 0 0 1px rgba(70, 213, 255, 0.14),
-    0 8px 18px rgba(8, 38, 82, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    0 0 0 1px rgba(54, 169, 198, 0.28),
+    0 0 28px rgba(19, 191, 208, 0.18),
+    0 16px 36px rgba(16, 45, 73, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(19, 191, 208, 0.12);
   padding: 16px 18px;
   min-width: 0;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.nx-dashboard-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 255, 255, 0.34) 48%,
+    rgba(19, 191, 208, 0.28) 78%,
+    transparent
+  );
 }
 
 .nx-dashboard[dir='rtl'] .nx-dashboard-card,
@@ -206,12 +232,12 @@ button.nx-dashboard-card--kpi {
 button.nx-dashboard-card--kpi:hover,
 .nx-dashboard-list__row:hover,
 .nx-dashboard-attention__item:hover {
-  border-color: rgba(70, 213, 255, 0.55);
+  border-color: rgba(19, 191, 208, 0.7);
 }
 
 .nx-dashboard-card__note {
   font-size: 11px;
-  color: rgba(238, 246, 255, 0.62);
+  color: #b8d9ff;
   margin-top: 6px;
   line-height: 1.35;
 }
@@ -236,14 +262,16 @@ button.nx-dashboard-card--kpi:hover,
   width: 100%;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(210, 238, 255, 0.4);
+  border: 1px solid rgba(54, 169, 198, 0.58);
   background:
-    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.16), transparent 48%),
-    linear-gradient(180deg, rgba(248, 252, 255, 0.14) 0%, rgba(186, 216, 246, 0.1) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(19, 191, 208, 0.04);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  color: #eef6ff;
+  color: #ffffff;
   font-size: 13px;
   font-weight: 600;
   font-family: Arial, sans-serif;
@@ -256,7 +284,7 @@ button.nx-dashboard-card--kpi:hover,
 
 .nx-dashboard-list__tag {
   font-size: 11px;
-  color: #7decf7;
+  color: #13bfd0;
   white-space: nowrap;
 }
 
@@ -272,11 +300,13 @@ button.nx-dashboard-card--kpi:hover,
   min-width: 0;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(210, 238, 255, 0.4);
+  border: 1px solid rgba(54, 169, 198, 0.58);
   background:
-    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.16), transparent 48%),
-    linear-gradient(180deg, rgba(248, 252, 255, 0.14) 0%, rgba(186, 216, 246, 0.1) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(19, 191, 208, 0.04);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   color: inherit;
@@ -293,7 +323,7 @@ button.nx-dashboard-card--kpi:hover,
 .nx-dashboard-card__label {
   font-size: 11px;
   font-weight: 700;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-bottom: 8px;
@@ -302,14 +332,14 @@ button.nx-dashboard-card--kpi:hover,
 .nx-dashboard-card__value {
   font-size: 28px;
   font-weight: 700;
-  color: #eef6ff;
+  color: #ffffff;
   line-height: 1.15;
   margin-bottom: 6px;
 }
 
 .nx-dashboard-card__secondary {
   font-size: 12px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   line-height: 1.35;
 }
 
@@ -359,7 +389,7 @@ button.nx-dashboard-card--kpi:hover,
 
 .nx-dashboard-card__hint {
   font-size: 13px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   margin-bottom: 10px;
 }
 
@@ -372,13 +402,13 @@ button.nx-dashboard-card--kpi:hover,
 
 .nx-dashboard-empty__subtitle {
   font-size: 13px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   line-height: 1.4;
 }
 
 .nx-dashboard-field__label {
   font-size: 12px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
 }
 
 .nx-dashboard-field__value {
@@ -424,7 +454,7 @@ button.nx-dashboard-card--kpi:hover,
 
 .nx-dashboard-deadlines__row span:first-child {
   font-size: 13px;
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
 }
 
 .nx-dashboard-deadlines__row span:last-child {
@@ -452,16 +482,23 @@ button.nx-dashboard-card--kpi:hover,
 }
 
 .nx-dashboard-btn--primary {
-  border: 1px solid rgba(70, 213, 255, 0.42);
+  border: 1px solid rgba(19, 191, 208, 0.78);
   color: #ffffff;
-  background: linear-gradient(115deg, #277cff 0%, #165dff 52%, #268cff 100%);
-  box-shadow: 0 6px 14px rgba(18, 76, 154, 0.28);
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.34), transparent 48%),
+    linear-gradient(180deg, rgba(54, 169, 198, 0.62) 0%, rgba(19, 191, 208, 0.48) 100%);
+  box-shadow:
+    0 0 16px rgba(19, 191, 208, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .nx-dashboard-btn--secondary {
-  border: 1px solid rgba(210, 238, 255, 0.45);
-  color: #eef6ff;
-  background: rgba(8, 38, 82, 0.35);
+  border: 1px solid rgba(54, 169, 198, 0.58);
+  color: #ffffff;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.14), transparent 52%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.22) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .nx-dashboard-btn:disabled {
@@ -572,7 +609,7 @@ button.nx-dashboard-card--kpi:hover,
 }
 
 .nx-dashboard-deadlines-table th {
-  color: rgba(238, 246, 255, 0.72);
+  color: #b8d9ff;
   font-weight: 600;
   font-size: 11px;
 }
@@ -598,7 +635,7 @@ button.nx-dashboard-card--kpi:hover,
 }
 
 .nx-dashboard-deadlines__hit:hover {
-  color: #7decf7;
+  color: #13bfd0;
 }
 
 .nx-dashboard-deadlines__hit:focus-visible {

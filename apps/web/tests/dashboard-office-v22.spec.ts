@@ -53,10 +53,10 @@ test('second and third desktop rows are equal three-column grids that wrap on na
 });
 
 test('glass recipe is unchanged while only grid placement is adjusted', () => {
-  assert.match(dashCss, /linear-gradient\(180deg, rgba\(248, 252, 255, 0\.2\)/);
-  assert.match(dashCss, /backdrop-filter: blur\(12px\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*rgba\(51, 116, 147, 0\.34\)/);
+  assert.match(dashCss, /\.nx-dashboard-card \{[\s\S]*backdrop-filter: blur\(18px\)/);
   assert.match(dashCss, /border-radius: 14px/);
-  assert.match(dashCss, /rgba\(70, 213, 255/);
+  assert.match(dashCss, /rgba\(54, 169, 198/);
   assert.doesNotMatch(dashCss, /background:\s*#FFFFFF/);
   assert.doesNotMatch(dashSrc, /background: '#F8FAFC'/);
 });
