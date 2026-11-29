@@ -214,43 +214,45 @@
   }
 }
 
-.nx-client-create--deep-ocean-glass.nx-co-setup-warning-overlay .nx-clients-modal.nx-glass-card {
+.nx-clients-overlay.nx-co-setup-warning-overlay.nx-deep-ocean-overlay {
+  background: rgba(16, 45, 73, 0.48);
+}
+
+.nx-co-setup-warning-modal.nx-deep-ocean-modal {
   width: min(560px, 96vw);
-  max-height: min(72vh, 520px);
+  max-height: min(72vh, 560px);
+  padding: 0;
+  overflow: hidden;
 }
 
-.nx-client-create--deep-ocean-glass.nx-co-setup-warning-overlay .nx-clients-modal.nx-co-setup-warning-modal--taxes {
-  width: min(520px, 96vw);
-  max-height: min(68vh, 480px);
-  padding: 12px 14px 10px;
-  border-radius: 14px;
-  color: #eef6ff;
-  border: 1px solid rgba(210, 238, 255, 0.5);
-  background:
-    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
-    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
-    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%);
-  box-shadow:
-    0 0 0 1px rgba(70, 213, 255, 0.14),
-    0 8px 18px rgba(8, 38, 82, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+.nx-co-setup-warning-modal.nx-deep-ocean-modal .nx-clients-modal__head {
+  margin-bottom: 0;
 }
 
-.nx-co-setup-warning-modal--taxes .nx-clients-modal__head h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: #eef6ff;
-  line-height: 1.25;
+.nx-co-setup-warning-modal.nx-deep-ocean-modal .nx-modal-title {
+  font-size: 16px;
+}
+
+.nx-co-setup-warning-modal.nx-deep-ocean-modal .nx-modal-body.nx-clients-form {
+  padding: 12px 16px 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.nx-co-setup-warning-modal.nx-deep-ocean-modal .nx-modal-footer.nx-co-setup-warning-footer {
+  justify-content: space-between;
+  padding-inline: 16px;
 }
 
 .nx-co-setup-warning-modal--taxes .nx-clients-form__body p {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: #eef6ff;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .nx-client-create--deep-ocean-glass.nx-co-setup-warning-overlay .nx-clients-form__body {
@@ -266,6 +268,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .nx-co-setup-warning-logo {
@@ -283,9 +286,10 @@
 
 .nx-co-setup-warning-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
-  font-size: 12px;
-  line-height: 1.3;
+  font-size: 13px;
+  line-height: 1.35;
   font-family: Arial, sans-serif;
 }
 
@@ -293,19 +297,35 @@
 .nx-co-setup-warning-table td {
   border: none;
   border-bottom: 1px solid rgba(232, 244, 255, 0.18);
-  padding: 7px 0;
+  padding-block: 8px;
+  padding-inline: 0 12px;
   text-align: start;
   vertical-align: top;
   color: #eef6ff;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.nx-co-setup-warning-table th:first-child,
+.nx-co-setup-warning-table td:first-child {
+  width: 42%;
+  padding-inline-end: 16px;
+}
+
+.nx-co-setup-warning-table th:last-child,
+.nx-co-setup-warning-table td:last-child {
+  width: 58%;
+  padding-inline-end: 0;
 }
 
 .nx-co-setup-warning-table th {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 12px;
-  color: #eef6ff;
-  background: transparent;
+  color: #e8f4ff;
+  background: #102d49;
   position: sticky;
   top: 0;
+  z-index: 1;
 }
 
 .nx-co-setup-warning-table tr:last-child td {
@@ -314,13 +334,15 @@
 }
 
 .nx-co-setup-warning-name {
+  display: inline;
   background: none;
   border: none;
-  color: inherit;
+  color: #7decf7;
   font: inherit;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   text-decoration: underline;
+  text-underline-offset: 2px;
   padding: 0;
   text-align: inherit;
 }
@@ -331,21 +353,25 @@
   gap: 8px;
 }
 
-.nx-co-setup-warning-modal--taxes .nx-btn.nx-btn-taxes-compact {
-  border-radius: 6px;
-  height: auto;
-  min-height: 0;
-  min-width: 96px;
-  padding: 8px 20px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
 .nx-co-setup-warning-checkbox {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
+  font-weight: 600;
+  color: #eef6ff;
   margin-inline-end: auto;
+  min-width: 0;
+}
+
+.nx-co-setup-warning-checkbox input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: #13bfd0;
+}
+
+.nx-co-setup-warning-checkbox span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

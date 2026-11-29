@@ -606,8 +606,10 @@ button.nx-dashboard-card--kpi:hover,
   outline-offset: 2px;
 }
 
-.t1-pageMain--dashboard {
-  padding-top: 0;
+@media (min-width: 769px) {
+  .t1-pageMain--dashboard {
+    padding-top: 0;
+  }
 }
 
 @media (max-width: 1100px) {

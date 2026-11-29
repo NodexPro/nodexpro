@@ -45,6 +45,10 @@ import {
 import { isIgnorableClientOperationsRegistryLoadFailure } from '../lib/client-operations-registry-load-error.pure';
 import '../styles/nx-clients.css';
 import '../styles/nx-client-create-deep-ocean-glass.css';
+import {
+  withDeepOceanModalClass,
+  withDeepOceanOverlayClass,
+} from '../components/glass/deep-ocean-modal';
 import { CLIENT_OPERATIONS_SETUP_WARNING_DISMISSED_COMMAND } from '../lib/client-operations-setup-warning-session.pure';
 
 type ClientOperationsReportingDashboard = {
@@ -1097,30 +1101,38 @@ export function ClientOperationsRegistry() {
       }}
     />
     {setupWarningOpen && clientsNeedingSetup && clientsNeedingSetup.visible ? (
-      <div className="nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass nx-co-setup-warning-overlay">
+      <div
+        className={withDeepOceanOverlayClass(
+          'nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass nx-co-setup-warning-overlay',
+        )}
+        dir={lang === 'he' ? 'rtl' : 'ltr'}
+      >
         <div
-            className="nx-glass-card nx-clients-modal nx-co-setup-warning-modal nx-co-setup-warning-modal--taxes"
+          className={withDeepOceanModalClass(
+            'nx-clients-modal nx-co-setup-warning-modal nx-co-setup-warning-modal--taxes',
+          )}
           role="dialog"
           aria-modal="true"
           aria-labelledby="nx-co-setup-warning-title"
-          dir={lang === 'he' ? 'rtl' : 'ltr'}
           data-testid="client-operations-setup-warning"
         >
-          <div className="nx-clients-modal__head">
+          <div className="nx-modal-header nx-clients-modal__head">
             <div className="nx-co-setup-warning-brand">
               <img className="nx-co-setup-warning-logo" src={logoSrc} alt="" />
-              <h3 id="nx-co-setup-warning-title">{t(clientsNeedingSetup.title_key)}</h3>
+              <h3 id="nx-co-setup-warning-title" className="nx-modal-title">
+                {t(clientsNeedingSetup.title_key)}
+              </h3>
             </div>
             <button
               type="button"
               onClick={() => closeSetupWarningForVisit(String(clientsNeedingSetup.clients_added_token ?? '').trim())}
-              className="nx-clients-modal__close"
+              className="nx-modal-close nx-clients-modal__close"
               aria-label={t(clientsNeedingSetup.close_key)}
             >
               ×
             </button>
           </div>
-          <div className="nx-clients-form">
+          <div className="nx-modal-body nx-clients-form">
             <div className="nx-clients-form__body">
               <p>{t(clientsNeedingSetup.count_key).replace('{{count}}', String(clientsNeedingSetup.count))}</p>
               <p>{t(clientsNeedingSetup.explanation_key)}</p>
@@ -1158,7 +1170,8 @@ export function ClientOperationsRegistry() {
                 </table>
               </div>
             </div>
-            <div className="nx-clients-form__footer nx-co-setup-warning-footer">
+          </div>
+          <div className="nx-modal-footer nx-tax-nested-modal-footer nx-clients-form__footer nx-co-setup-warning-footer">
               <label className="nx-co-setup-warning-checkbox">
                 <input
                   type="checkbox"
@@ -1172,14 +1185,13 @@ export function ClientOperationsRegistry() {
               </label>
               <button
                 type="button"
-                className="nx-btn nx-btn-taxes-compact"
+                className="nx-btn nx-btn-primary nx-btn-taxes-compact"
                 onClick={() =>
                   closeSetupWarningForVisit(String(clientsNeedingSetup.clients_added_token ?? '').trim())
                 }
               >
                 {t(clientsNeedingSetup.close_key)}
               </button>
-            </div>
           </div>
         </div>
       </div>

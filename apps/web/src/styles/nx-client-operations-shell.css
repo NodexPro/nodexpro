@@ -564,12 +564,20 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
   }
 
   .t1-appShell--client-operations .t1-pageMain {
-    padding-top: 56px;
+    padding-top: 12px;
+    padding-left: 52px;
   }
 
   .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain {
-    padding-block: 56px 18px;
+    padding-top: 56px;
+    padding-bottom: 18px;
     padding-inline: 12px;
+  }
+
+  .t1-appShell--client-operations.t1-appShell--general .t1-pageMain--dashboard {
+    padding-top: 12px;
+    padding-left: 52px;
+    padding-right: 12px;
   }
 
   .t1-appShell--client-operations:has(.nx-co-app-header) .t1-pageMain,

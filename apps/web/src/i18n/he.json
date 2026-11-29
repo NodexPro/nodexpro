@@ -447,9 +447,9 @@
     }
   },
   "dashboard": {
-    "unavailableTitle": "סקירת המשרד",
+    "unavailableTitle": "ניהול משרד",
     "unavailableSubtitle": "אגרגט המשרד אינו זמין בשרת זה.",
-    "loadFailed": "לא ניתן לטעון את סקירת המשרד.",
+    "loadFailed": "לא ניתן לטעון את ניהול המשרד.",
     "growthEmpty": "אין נתוני צמיחה להצגה.",
     "breakdownLoadFailed": "לא ניתן לטעון את פירוט השכ״ט.",
     "lang": {

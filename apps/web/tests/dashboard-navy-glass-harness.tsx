@@ -31,7 +31,7 @@ createRoot(document.getElementById('root')!).render(
           <div className="nx-dashboard__inner">
             <div className="nx-dashboard__header">
               <div>
-                <h1 className="nx-dashboard__title">{dir === 'ltr' ? 'Office overview' : 'סקירת המשרד'}</h1>
+                <h1 className="nx-dashboard__title">{dir === 'ltr' ? 'Office Management' : 'ניהול משרד'}</h1>
                 <div className="nx-dashboard__subtitle">{dir === 'ltr' ? 'A snapshot of the office' : 'תמונת מצב של המשרד'}</div>
               </div>
               <div className="nx-dashboard-period">

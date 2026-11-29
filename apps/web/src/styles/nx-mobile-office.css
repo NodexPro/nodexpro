@@ -17,8 +17,8 @@
   }
 
   .t1-pageMain {
-    padding-top: 56px;
-    padding-left: 12px;
+    padding-top: 12px;
+    padding-left: 52px;
     padding-right: 12px;
     box-sizing: border-box;
   }
@@ -26,7 +26,8 @@
   .t1-pageMain--dashboard,
   .t1-pageMain--settings,
   .t1-pageMain--work-engine-queue {
-    padding-top: 56px;
+    padding-top: 12px;
+    padding-left: 52px;
   }
 
   .t1-appShell--client-operations:has(.nx-co-app-header) .t1-pageMain,
@@ -94,6 +95,7 @@
   .nx-dashboard .nx-dashboard__metrics,
   .nx-dashboard .nx-dashboard-attention {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .nx-dashboard-card,
@@ -101,6 +103,32 @@
   .nx-dashboard-attention__item {
     min-width: 0;
     max-width: 100%;
+  }
+
+  .nx-dashboard-card--kpi {
+    padding: 10px;
+  }
+
+  .nx-dashboard-card--kpi .nx-dashboard-card__value {
+    font-size: 18px;
+    line-height: 1.15;
+  }
+
+  .nx-dashboard-card--kpi .nx-dashboard-card__label,
+  .nx-dashboard-card--kpi .nx-dashboard-card__secondary,
+  .nx-dashboard-card--kpi .nx-dashboard-card__note {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .nx-dashboard__header {
+    align-items: flex-start;
+    margin-bottom: 12px;
+  }
+
+  .nx-dashboard__title {
+    font-size: 18px;
+    margin-bottom: 4px;
   }
 
   .nx-dashboard-card__label,
@@ -339,8 +367,8 @@
 
 @media (max-width: 430px) {
   .t1-pageMain {
-    padding-top: 56px;
-    padding-left: 8px;
+    padding-top: 10px;
+    padding-left: 52px;
     padding-right: 8px;
     padding-bottom: 16px;
   }
@@ -348,7 +376,8 @@
   .t1-pageMain--dashboard,
   .t1-pageMain--settings,
   .t1-pageMain--work-engine-queue {
-    padding-top: 56px;
+    padding-top: 10px;
+    padding-left: 52px;
   }
 
   .t1-appShell--client-operations:has(.nx-co-app-header) .t1-pageMain,

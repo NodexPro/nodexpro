@@ -158,7 +158,7 @@ type OfficeCopy = {
 };
 
 const HE: OfficeCopy = {
-  title: 'סקירת המשרד',
+  title: 'ניהול משרד',
   subtitle: 'תמונת מצב של המשרד',
   load_failed: 'לא ניתן לטעון את נתוני המשרד כרגע.',
   no_fees_permission: 'אין הרשאה לצפייה בשכ״ט.',
@@ -311,7 +311,7 @@ const HE: OfficeCopy = {
 };
 
 const EN: OfficeCopy = {
-  title: 'Office overview',
+  title: 'Office Management',
   subtitle: 'A snapshot of the office',
   load_failed: 'Office data could not be loaded right now.',
   no_fees_permission: 'You do not have permission to view fees.',

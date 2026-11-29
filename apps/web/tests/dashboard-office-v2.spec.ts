@@ -30,7 +30,7 @@ test('Dashboard V2 renders aggregate labels and follows application language dir
   assert.match(dashSrc, /office\.title_he/);
   assert.match(dashSrc, /office\.missing_fees/);
   assert.match(dashSrc, /office\.attention/);
-  assert.match(officeCopy, /סקירת המשרד/);
+  assert.match(officeCopy, /ניהול משרד/);
   assert.match(officeCopy, /לקוחות ללא שכ״ט מוגדר/);
   assert.match(officeCopy, /הכנסה חודשית צפויה משכ״ט/);
   assert.match(officeCopy, /משימות דורשות תשומת לב/);

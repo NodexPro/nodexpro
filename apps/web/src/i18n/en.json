@@ -447,9 +447,9 @@
     }
   },
   "dashboard": {
-    "unavailableTitle": "Office overview",
+    "unavailableTitle": "Office Management",
     "unavailableSubtitle": "The office aggregate is not available on this server.",
-    "loadFailed": "The office overview could not be loaded.",
+    "loadFailed": "Office Management could not be loaded.",
     "growthEmpty": "No growth data to display.",
     "breakdownLoadFailed": "The fee breakdown could not be loaded.",
     "lang": {

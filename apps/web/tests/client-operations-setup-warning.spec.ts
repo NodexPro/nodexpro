@@ -98,6 +98,9 @@ test('Client Operations warning is aggregate-owned Deep Ocean table and opens th
   assert.match(registrySrc, /clients_needing_setup/);
   assert.match(registrySrc, /CLIENT_OPERATIONS_SETUP_WARNING_DISMISSED_COMMAND/);
   assert.match(registrySrc, /nx-client-create--deep-ocean-glass/);
+  assert.match(registrySrc, /withDeepOceanOverlayClass/);
+  assert.match(registrySrc, /withDeepOceanModalClass/);
+  assert.match(registrySrc, /nx-btn-primary/);
   assert.match(registrySrc, /client-operations-setup-warning/);
   assert.match(registrySrc, /nx-co-setup-warning-table/);
   assert.match(registrySrc, /dont_show_again_key/);

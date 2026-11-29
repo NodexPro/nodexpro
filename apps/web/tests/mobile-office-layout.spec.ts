@@ -23,7 +23,7 @@ test('mobile hamburger is physical left and imported into the working shell', ()
     tokens.slice(tokens.indexOf('@media (max-width: 768px)')),
     /inset-inline-start:\s*10px/,
   );
-  assert.match(tokens, /@media \(max-width: 430px\)[\s\S]*padding:\s*56px 8px 16px/);
+  assert.match(tokens, /@media \(max-width: 430px\)[\s\S]*padding:\s*10px 8px 16px 52px/);
 });
 
 test('mobile hides page language chips and keeps the sidebar language selector', () => {
@@ -37,6 +37,12 @@ test('mobile dashboard and CO KPIs use a two-column grid without page-level KPI 
   assert.match(dashCss, /@media \(max-width: 640px\)[\s\S]*repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(coCss, /nx-co-registry__kpis \{\s*overflow-x:\s*hidden/);
   assert.match(mobile, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+});
+
+test('mobile dashboard sits beside the hamburger and hides the closed sidebar orb', () => {
+  assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-left:\s*52px/);
+  assert.match(tokens, /t1-mobile-nav-toggle__bars/);
+  assert.match(tokens, /\.t1-sidebar--mobile:not\(\.is-open\)[\s\S]*visibility:\s*hidden/);
 });
 
 test('dashboard overview uses session locale so language sync does not double-fetch', () => {

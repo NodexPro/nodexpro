@@ -218,13 +218,21 @@ export function AppSidebar({
     {overlayNav ? (
       <button
         type="button"
-        className="t1-mobile-nav-toggle"
+        className={`t1-mobile-nav-toggle${showExpanded ? ' is-open' : ''}`}
         aria-expanded={showExpanded}
         aria-controls="t1-sidebar"
         aria-label={showExpanded ? t('nav.collapse') : t('nav.expand')}
         onClick={() => setExpanded((open) => !open)}
       >
-        <span aria-hidden="true">{showExpanded ? '×' : '☰'}</span>
+        {showExpanded ? (
+          <span aria-hidden="true">×</span>
+        ) : (
+          <span className="t1-mobile-nav-toggle__bars" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        )}
       </button>
     ) : null}
     {overlayNav && showExpanded ? (
