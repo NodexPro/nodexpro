@@ -188,6 +188,7 @@
     },
     "import": {
       "title": "ייבוא לקוחות",
+      "excelTitle": "ייבוא לקוחות Excel",
       "hint": "חובה למלא שם לקוח ומספר זהות / ח.פ. / מספר עוסק. ללא נתונים אלה לא ניתן לייבא את הקובץ.",
       "preview": "תצוגה מקדימה",
       "confirm": "אישור ייבוא",
@@ -253,7 +254,27 @@
         "GENERIC": "לא ניתן לייבא את השורה",
         "EMPTY_FIELDS_FILLED": "שדות ריקים מולאו",
         "SAVE_FAILED": "שגיאת שמירה במסד הנתונים",
-        "RECONCILIATION_MISMATCH": "לקוחות שנוצרו לא נמצאו בנתוני הארגון"
+        "RECONCILIATION_MISMATCH": "לקוחות שנוצרו לא נמצאו בנתוני הארגון",
+        "SKIPPED_BY_USER": "דולג לפי בחירת המשתמש",
+        "IMPORT_REVIEW_INCOMPLETE": "יש לטפל בכל השורות הבעייתיות לפני הייבוא"
+      },
+      "review": {
+        "title": "בדיקת שגיאות ייבוא",
+        "openAll": "כל הבעיות",
+        "include": "להכניס",
+        "exclude": "לא להכניס",
+        "continue": "המשך ייבוא",
+        "pending": "נדרשת החלטה",
+        "included": "יובא",
+        "excluded": "לא יובא",
+        "cannotInclude": "לא ניתן ליצור לקוח משורה זו. יש לתקן את קובץ Excel או לדלג על השורה.",
+        "matchExcel": "שורה תואמת ב-Excel {{row}}",
+        "matchOrg": "לקוח תואם בארגון",
+        "sourceValues": "ערכים מקובץ Excel",
+        "colProblem": "בעיה",
+        "colDecision": "החלטה",
+        "fieldSame": "זהה",
+        "fieldDifferent": "שונה"
       },
       "results": {
         "title": "תוצאות ייבוא לקוחות",
@@ -265,11 +286,13 @@
         "filterCreated": "נוצרו",
         "filterUpdated": "עודכנו",
         "filterUnchanged": "כבר קיימים",
+        "filterSkipped": "דולגו",
         "filterErrors": "שגיאות",
         "kpiDataRows": "שורות נתונים",
         "kpiCreated": "לקוחות חדשים",
         "kpiUpdated": "עודכנו",
         "kpiUnchanged": "כבר קיימים",
+        "kpiSkipped": "דולגו לפי בחירה",
         "kpiRejected": "נדחו",
         "kpiFailed": "שגיאות שמירה",
         "colExcelRow": "שורת Excel",
@@ -281,6 +304,7 @@
           "created": "נוצר",
           "updated": "עודכן",
           "unchanged": "כבר קיים",
+          "skipped": "דולג לפי בחירת המשתמש",
           "rejected": "נדחה",
           "failed": "נכשל"
         }

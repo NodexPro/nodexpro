@@ -49,6 +49,7 @@ function classifyLocal(csv: string): ClientImportRowResult[] {
         name,
         tax_id,
         outcome: 'rejected',
+        decision: 'auto',
         reason_code: issues[0],
         problem_fields: importIssueProblemFields(issues),
         source_value: importIssueSourceValue(row, issues),
@@ -60,11 +61,12 @@ function classifyLocal(csv: string): ClientImportRowResult[] {
         name,
         tax_id,
         outcome: 'rejected',
+        decision: 'auto',
         reason_code: 'DUPLICATE_IN_FILE',
         problem_fields: importIssueProblemFields(['DUPLICATE_IN_FILE']),
       };
     }
-    return { excel_row, name, tax_id, outcome: 'created', problem_fields: [] };
+    return { excel_row, name, tax_id, outcome: 'created', decision: 'auto', problem_fields: [] };
   });
 }
 
@@ -160,9 +162,9 @@ test('xlsx keeps physical row numbers and mixed-language names', () => {
 
 test('save failure is failed, not success; unchanged is not mixed into created', () => {
   const rows: ClientImportRowResult[] = [
-    { excel_row: 2, name: 'A', tax_id: 'ID-001', outcome: 'created', problem_fields: [] },
-    { excel_row: 3, name: 'B', tax_id: 'ID-002', outcome: 'unchanged', reason_code: 'DUPLICATE_IN_ORGANIZATION', problem_fields: [] },
-    { excel_row: 4, name: 'C', tax_id: 'ID-003', outcome: 'failed', reason_code: 'SAVE_FAILED', problem_fields: [] },
+    { excel_row: 2, name: 'A', tax_id: 'ID-001', outcome: 'created', decision: 'auto', problem_fields: [] },
+    { excel_row: 3, name: 'B', tax_id: 'ID-002', outcome: 'unchanged', decision: 'auto', reason_code: 'DUPLICATE_IN_ORGANIZATION', problem_fields: [] },
+    { excel_row: 4, name: 'C', tax_id: 'ID-003', outcome: 'failed', decision: 'auto', reason_code: 'SAVE_FAILED', problem_fields: [] },
   ];
   const summary = summarizeImportRowResults(rows);
   assert.equal(summary.created_count, 1);
@@ -170,15 +172,15 @@ test('save failure is failed, not success; unchanged is not mixed into created',
   assert.equal(summary.failed_count, 1);
   assert.equal(summary.completion, 'partial');
   assert.equal(
-    importCompletionStatus({ created_count: 0, updated_count: 0, unchanged_count: 0, rejected_count: 0, failed_count: 3 }, true),
+    importCompletionStatus({ created_count: 0, updated_count: 0, unchanged_count: 0, skipped_count: 0, rejected_count: 0, failed_count: 3 }, true),
     'failed',
   );
 });
 
 test('import report grid has every row and does not translate client names', () => {
   const rows: ClientImportRowResult[] = [
-    { excel_row: 14, name: 'יוסי כהן', tax_id: 'ID-014', outcome: 'created', problem_fields: [] },
-    { excel_row: 27, name: 'David Levi', tax_id: '123456780', outcome: 'rejected', reason_code: 'TAX_ID_INVALID_FORMAT', problem_fields: ['tax_id'] },
+    { excel_row: 14, name: 'יוסי כהן', tax_id: 'ID-014', outcome: 'created', decision: 'auto', problem_fields: [] },
+    { excel_row: 27, name: 'David Levi', tax_id: '123456780', outcome: 'rejected', decision: 'include', reason_code: 'TAX_ID_INVALID_FORMAT', problem_fields: ['tax_id'] },
   ];
   const heGrid = importResultsReportGrid('he', rows, (code) => (code === 'TAX_ID_INVALID_FORMAT' ? 'פורמט מספר הזהות אינו תקין' : ''));
   assert.deepEqual(heGrid.headers, [...CLIENT_IMPORT_REPORT_HEADERS.he]);
@@ -186,8 +188,8 @@ test('import report grid has every row and does not translate client names', () 
   assert.equal(heGrid.rows[0][1], 'יוסי כהן');
   assert.equal(heGrid.rows[1][1], 'David Levi');
   assert.equal(heGrid.rows[1][0], '27');
-  assert.equal(heGrid.rows[1][3], CLIENT_IMPORT_OUTCOME_LABELS.he.rejected);
-  assert.match(heGrid.rows[1][4], /פורמט/);
+  assert.equal(heGrid.rows[1][4], CLIENT_IMPORT_OUTCOME_LABELS.he.rejected);
+  assert.match(heGrid.rows[1][5], /פורמט/);
   assert.equal(CLIENT_IMPORT_REPORT_HEADERS.en[0], en.clients.import.results.colExcelRow);
   assert.equal(CLIENT_IMPORT_OUTCOME_LABELS.en.created, en.clients.import.results.outcome.created);
   assert.equal(CLIENT_IMPORT_OUTCOME_LABELS.he.created, he.clients.import.results.outcome.created);

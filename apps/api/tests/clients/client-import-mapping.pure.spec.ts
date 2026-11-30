@@ -10,6 +10,7 @@ import {
   describeImportHeaders,
   detectColumnMap,
   fieldForHeader,
+  fileDuplicateTaxIdGroupIndices,
   fileDuplicateTaxIdIndices,
   importIssueSourceValue,
   mapImportedBusinessType,
@@ -84,6 +85,10 @@ test('CSV UTF-8 Hebrew, extra columns, and in-file duplicates', () => {
   assert.equal(rows[0].email, 'dana@example.com');
   const dups = fileDuplicateTaxIdIndices(rows);
   assert.equal(dups.has(2), true);
+  const grouped = fileDuplicateTaxIdGroupIndices(rows);
+  assert.equal(grouped.has(0), true);
+  assert.equal(grouped.has(2), true);
+  assert.equal(grouped.has(1), false);
 });
 
 test('three isolated test clients with only required columns are valid', () => {

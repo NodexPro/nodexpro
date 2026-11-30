@@ -41,6 +41,7 @@ export function officeAdminActionsForPermissions(permissions: string[]): string[
       'create_client',
       'import_clients',
       'preview_client_import',
+      'review_client_import',
       'mark_client_inactive',
       'reactivate_client',
     );

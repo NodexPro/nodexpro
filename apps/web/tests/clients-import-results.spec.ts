@@ -39,6 +39,7 @@ test('KPI tiles render backend counts and never list.length as the client total'
   assert.match(src, /importResults\.created_count/);
   assert.match(src, /importResults\.updated_count/);
   assert.match(src, /importResults\.unchanged_count/);
+  assert.match(src, /importResults\.skipped_count/);
   assert.match(src, /importResults\.rejected_count/);
   assert.match(src, /importResults\.failed_count/);
   const kpis = src.slice(src.indexOf('clients-import-results-kpis'), src.indexOf('nx-clients-import-results-filters'));
@@ -58,6 +59,7 @@ test('Results table keeps Excel row, name, tax ID, outcome, reason and error fil
   assert.match(src, /filterCreated/);
   assert.match(src, /filterUpdated/);
   assert.match(src, /filterUnchanged/);
+  assert.match(src, /filterSkipped/);
   assert.match(src, /filterErrors/);
   assert.match(src, /nx-clients-import-results-row--error/);
   assert.match(src, /dir="auto"/);

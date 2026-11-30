@@ -111,11 +111,22 @@ function importPayload(body: unknown): clientImportExport.ImportFileInput {
   const rec = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   const columnMap =
     rec.column_map && typeof rec.column_map === 'object' ? (rec.column_map as clientImportExport.ImportFileInput['column_map']) : undefined;
+  const rowDecisions = Array.isArray(rec.row_decisions)
+    ? rec.row_decisions.flatMap((item) => {
+        if (!item || typeof item !== 'object') return [];
+        const row = item as Record<string, unknown>;
+        const excel_row = Number(row.excel_row);
+        const decision = row.decision;
+        if (!Number.isInteger(excel_row) || (decision !== 'include' && decision !== 'exclude')) return [];
+        return [{ excel_row, decision: decision as 'include' | 'exclude' }];
+      })
+    : undefined;
   return {
     csv: typeof rec.csv === 'string' ? rec.csv : undefined,
     filename: typeof rec.filename === 'string' ? rec.filename : undefined,
     file_base64: typeof rec.file_base64 === 'string' ? rec.file_base64 : undefined,
     column_map: columnMap,
+    row_decisions: rowDecisions,
   };
 }
 
@@ -124,6 +135,16 @@ router.post('/:id/clients/import/preview', authMiddleware, requireOrg, requirePe
     if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
     const preview = await clientImportExport.previewImport(req.context!, req.params.id, importPayload(req.body));
     return res.json(preview);
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post('/:id/clients/commands/review_client_import', authMiddleware, requireOrg, requirePermission('clients:write'), requireOfficeAdministration, async (req, res, next) => {
+  try {
+    if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+    const review = await clientImportExport.reviewImport(req.context!, req.params.id, importPayload(req.body));
+    return res.json(review);
   } catch (e) {
     next(e);
   }

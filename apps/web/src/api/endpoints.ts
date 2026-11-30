@@ -93,6 +93,8 @@ export const orgClients = (orgId: string) => `/organizations/${orgId}/clients`;
 export const orgClientsSearch = (orgId: string) => `/organizations/${orgId}/clients/search`;
 export const orgClientsImportPreview = (orgId: string) => `/organizations/${orgId}/clients/import/preview`;
 export const orgClientsImportCommand = (orgId: string) => `/organizations/${orgId}/clients/commands/import_clients`;
+export const orgClientsImportReviewCommand = (orgId: string) =>
+  `/organizations/${orgId}/clients/commands/review_client_import`;
 export const orgClientsImportTemplateCsv = (orgId: string, locale: string) =>
   `/organizations/${orgId}/clients/import/template.csv?locale=${encodeURIComponent(locale)}`;
 export const orgClientsImportTemplateXlsx = (orgId: string, locale: string) =>

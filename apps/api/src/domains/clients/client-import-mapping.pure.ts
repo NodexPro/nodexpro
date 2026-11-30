@@ -61,7 +61,9 @@ export type ClientImportIssueCode =
   | 'GENERIC'
   | 'EMPTY_FIELDS_FILLED'
   | 'SAVE_FAILED'
-  | 'RECONCILIATION_MISMATCH';
+  | 'RECONCILIATION_MISMATCH'
+  | 'SKIPPED_BY_USER'
+  | 'IMPORT_REVIEW_INCOMPLETE';
 
 export type ParsedImportGrid = {
   headers: string[];
@@ -498,6 +500,25 @@ export function fileDuplicateTaxIdIndices(rows: Record<string, string>[]): Set<n
     if (seen == null) first.set(key, index);
     else dup.add(index);
   });
+  return dup;
+}
+
+/** Every row that shares a tax ID with another row in the same file, including the first copy. */
+export function fileDuplicateTaxIdGroupIndices(rows: Record<string, string>[]): Set<number> {
+  const groups = new Map<string, number[]>();
+  rows.forEach((row, index) => {
+    const tax = preserveIdentifierText(row.tax_id ?? '');
+    if (!tax) return;
+    const key = taxIdDuplicateKey(tax);
+    const list = groups.get(key) ?? [];
+    list.push(index);
+    groups.set(key, list);
+  });
+  const dup = new Set<number>();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    for (const index of list) dup.add(index);
+  }
   return dup;
 }
 

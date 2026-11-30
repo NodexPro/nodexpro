@@ -188,6 +188,7 @@
     },
     "import": {
       "title": "Import clients",
+      "excelTitle": "Import Clients from Excel",
       "hint": "Client name and ID / company / business number are required. Files without these details cannot be imported.",
       "preview": "Preview",
       "confirm": "Confirm import",
@@ -253,7 +254,27 @@
         "GENERIC": "This row cannot be imported",
         "EMPTY_FIELDS_FILLED": "Empty fields were filled",
         "SAVE_FAILED": "Database save failed",
-        "RECONCILIATION_MISMATCH": "Created clients were not found in the organization data"
+        "RECONCILIATION_MISMATCH": "Created clients were not found in the organization data",
+        "SKIPPED_BY_USER": "Skipped by user",
+        "IMPORT_REVIEW_INCOMPLETE": "Resolve every problem row before importing"
+      },
+      "review": {
+        "title": "Review Import Problems",
+        "openAll": "All problems",
+        "include": "Include",
+        "exclude": "Exclude",
+        "continue": "Continue Import",
+        "pending": "Needs a decision",
+        "included": "Will be imported",
+        "excluded": "Will not be imported",
+        "cannotInclude": "This row cannot be created. Fix the Excel file or skip the row.",
+        "matchExcel": "Matching Excel row {{row}}",
+        "matchOrg": "Matching client in the organization",
+        "sourceValues": "Excel values",
+        "colProblem": "Problem",
+        "colDecision": "Decision",
+        "fieldSame": "same",
+        "fieldDifferent": "different"
       },
       "results": {
         "title": "Client Import Results",
@@ -265,11 +286,13 @@
         "filterCreated": "Created",
         "filterUpdated": "Updated",
         "filterUnchanged": "Already exists",
+        "filterSkipped": "Skipped",
         "filterErrors": "Errors",
         "kpiDataRows": "Data rows",
         "kpiCreated": "New clients",
         "kpiUpdated": "Updated",
         "kpiUnchanged": "Already exist",
+        "kpiSkipped": "Skipped by user",
         "kpiRejected": "Rejected",
         "kpiFailed": "Save errors",
         "colExcelRow": "Excel Row",
@@ -281,6 +304,7 @@
           "created": "Created",
           "updated": "Updated",
           "unchanged": "Already exists",
+          "skipped": "Skipped by user",
           "rejected": "Rejected",
           "failed": "Failed"
         }

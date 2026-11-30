@@ -22,6 +22,7 @@ const en = JSON.parse(readRepo('apps/web/src/i18n/en.json')) as {
     importExcel: string;
     import: {
       title: string;
+      excelTitle: string;
       hint: string;
       exampleButton: string;
       exampleTitle: string;
@@ -37,6 +38,7 @@ const he = JSON.parse(readRepo('apps/web/src/i18n/he.json')) as {
     importExcel: string;
     import: {
       title: string;
+      excelTitle: string;
       hint: string;
       exampleButton: string;
       exampleTitle: string;
@@ -50,6 +52,7 @@ const he = JSON.parse(readRepo('apps/web/src/i18n/he.json')) as {
 test('Import is a file → preview → named command path, not a second mechanism', () => {
   assert.match(endpoints, /orgClientsImportPreview/);
   assert.match(endpoints, /orgClientsImportCommand/);
+  assert.match(endpoints, /orgClientsImportReviewCommand/);
   assert.match(endpoints, /orgClientsImportTemplateCsv/);
   assert.match(endpoints, /orgClientsImportTemplateXlsx/);
   assert.match(endpoints, /orgClientsImportExample/);
@@ -61,16 +64,22 @@ test('Import is a file → preview → named command path, not a second mechanis
   assert.match(clientsPage, /clients\.importCsv/);
   assert.match(clientsPage, /clients\.importExcel/);
   assert.match(clientsPage, /clients\.import\.hint/);
+  assert.match(clientsPage, /clients\.import\.excelTitle/);
+  assert.match(clientsPage, /importAccept !== '\.xlsx'/);
+  assert.match(clientsPage, /clients-import-review-dialog/);
+  assert.match(clientsPage, /row_decisions/);
   assert.match(clientsPage, /GlassFilePicker/);
   assert.match(clientsPage, /handleImportPickedFile/);
   assert.match(clientsPage, /readAsText\(file, 'utf-8'\)/);
   assert.match(clientsPage, /orgClientsImportPreview\(orgId\)/);
   assert.match(clientsPage, /orgClientsImportCommand\(orgId\)/);
+  assert.match(clientsPage, /orgClientsImportReviewCommand\(orgId\)/);
   assert.doesNotMatch(clientsPage, /orgClientsImport\(/);
   assert.match(clientsPage, /column_map/);
   assert.match(clientsPage, /setRefreshTrigger/);
   assert.match(routes, /clients\/import\/preview[\s\S]{0,400}requirePermission\('clients:write'\)[\s\S]{0,80}requireOfficeAdministration/);
   assert.match(routes, /commands\/import_clients[\s\S]{0,400}requirePermission\('clients:write'\)[\s\S]{0,80}requireOfficeAdministration/);
+  assert.match(routes, /commands\/review_client_import[\s\S]{0,400}requirePermission\('clients:write'\)[\s\S]{0,80}requireOfficeAdministration/);
   assert.doesNotMatch(routes, /router\.post\('\/:id\/clients\/import'/);
   assert.match(routes, /clients\/import\/template\.csv/);
   assert.match(routes, /clients\/import\/template\.xlsx/);
@@ -82,7 +91,18 @@ test('Import is a file → preview → named command path, not a second mechanis
 test('Backend owns validation, tax_id-only org duplicates, audit, and refreshed list', () => {
   assert.match(svc, /validateImportRow/);
   assert.match(svc, /findOrgDuplicateTaxIds/);
-  assert.match(svc, /fileDuplicateTaxIdIndices/);
+  assert.match(svc, /fileDuplicateTaxIdGroupIndices/);
+  assert.match(svc, /problem_rows/);
+  assert.match(svc, /row_decisions/);
+  assert.match(svc, /IMPORT_REVIEW_INCOMPLETE/);
+  assert.match(svc, /SKIPPED_BY_USER/);
+  assert.match(svc, /applyImportReviewDecisions/);
+  assert.match(svc, /review_ready/);
+  assert.match(svc, /export async function reviewImport/);
+  const reviewFn = svc.slice(svc.indexOf('export async function reviewImport'), svc.indexOf('export type ImportCommandResults'));
+  assert.match(reviewFn, /previewImport/);
+  assert.doesNotMatch(reviewFn, /\.insert\(/);
+  assert.doesNotMatch(reviewFn, /mergeImportedClientFields/);
   assert.match(svc, /\.eq\('organization_id', orgId\)/);
   assert.match(svc, /assertOrg/);
   assert.match(svc, /assertClientsWrite/);
@@ -113,9 +133,10 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(insert, /website: incoming\.website \|\| null/);
   assert.match(insert, /postal_code: incoming\.postalCode \|\| null/);
   assert.match(execute, /upsertImportedBusinessType/);
-  assert.match(execute, /mergeImportedClientFields/);
+  assert.doesNotMatch(execute, /mergeImportedClientFields/);
   assert.match(execute, /resolveClientImportColumnMap/);
-  assert.match(execute, /allowed\.has\(excel_row\)/);
+  assert.match(execute, /preview\.review_ready/);
+  assert.match(execute, /parseImportRowDecisions/);
   assert.match(execute, /source_value: row\.source_value/);
   assert.match(execute, /import_results/);
   assert.match(execute, /buildImportResultsReport/);
@@ -159,6 +180,7 @@ test('Import buttons and required-fields note stay HE/EN and share one importer'
   assert.equal(en.clients.importCsv, 'Import CSV');
   assert.equal(en.clients.importExcel, 'Import Excel');
   assert.equal(en.clients.import.title, 'Import clients');
+  assert.equal(en.clients.import.excelTitle, 'Import Clients from Excel');
   assert.equal(
     en.clients.import.hint,
     'Client name and ID / company / business number are required. Files without these details cannot be imported.',
@@ -173,6 +195,7 @@ test('Import buttons and required-fields note stay HE/EN and share one importer'
   assert.equal(he.clients.importCsv, 'ייבוא CSV');
   assert.equal(he.clients.importExcel, 'ייבוא Excel');
   assert.equal(he.clients.import.title, 'ייבוא לקוחות');
+  assert.equal(he.clients.import.excelTitle, 'ייבוא לקוחות Excel');
   assert.equal(
     he.clients.import.hint,
     'חובה למלא שם לקוח ומספר זהות / ח.פ. / מספר עוסק. ללא נתונים אלה לא ניתן לייבא את הקובץ.',
