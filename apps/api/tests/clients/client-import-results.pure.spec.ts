@@ -88,7 +88,7 @@ function csv86(): string {
       continue;
     }
     if (i === 71) {
-      lines.push(`${name},${tax},שותפות`);
+      lines.push(`${name},${tax},עמותה`);
       continue;
     }
     lines.push(`${name},${tax},`);
@@ -127,7 +127,7 @@ test('three invalid rows keep Excel row numbers and original values', () => {
   const badType = results.find((row) => row.excel_row === 73);
   assert.equal(badType?.outcome, 'rejected');
   assert.equal(badType?.reason_code, 'BUSINESS_TYPE_UNMAPPED');
-  assert.equal(badType?.source_value, 'שותפות');
+  assert.equal(badType?.source_value, 'עמותה');
   const fileDup = results.find((row) => row.excel_row === 52);
   assert.equal(fileDup?.outcome, 'rejected');
   assert.equal(fileDup?.reason_code, 'DUPLICATE_IN_FILE');
@@ -158,6 +158,51 @@ test('xlsx keeps physical row numbers and mixed-language names', () => {
   const mapped = applyColumnMap(grid.headers, grid.rows, detectColumnMap(grid.headers).map);
   assert.equal(mapped[0].name, 'יוסי כהן');
   assert.equal(mapped[1].name, 'Sara Cohen');
+});
+
+test('created missing tax ID keeps Created plus the missing-identifier warning', () => {
+  const rows: ClientImportRowResult[] = [
+    {
+      excel_row: 2,
+      name: 'Dana',
+      tax_id: '',
+      outcome: 'created',
+      decision: 'include',
+      reason_code: 'TAX_ID_MISSING',
+      problem_fields: ['tax_id'],
+    },
+    {
+      excel_row: 3,
+      name: 'Noam',
+      tax_id: '',
+      outcome: 'skipped',
+      decision: 'exclude',
+      reason_code: 'SKIPPED_BY_USER',
+      problem_fields: [],
+    },
+    {
+      excel_row: 4,
+      name: 'Ido',
+      tax_id: '123456781',
+      outcome: 'rejected',
+      decision: 'include',
+      reason_code: 'TAX_ID_INVALID_FORMAT',
+      problem_fields: ['tax_id'],
+    },
+  ];
+  const summary = summarizeImportRowResults(rows);
+  assert.equal(summary.created_count, 1);
+  assert.equal(summary.skipped_count, 1);
+  assert.equal(summary.rejected_count, 1);
+  const grid = importResultsReportGrid('en', rows, (code) => {
+    if (code === 'TAX_ID_MISSING') return 'Identification number is missing';
+    if (code === 'SKIPPED_BY_USER') return 'Skipped by user';
+    if (code === 'TAX_ID_INVALID_FORMAT') return 'Identification number format is invalid';
+    return '';
+  });
+  assert.equal(grid.rows[0][4], CLIENT_IMPORT_OUTCOME_LABELS.en.created);
+  assert.equal(grid.rows[0][5], 'Identification number is missing');
+  assert.equal(grid.rows[1][4], CLIENT_IMPORT_OUTCOME_LABELS.en.skipped);
 });
 
 test('save failure is failed, not success; unchanged is not mixed into created', () => {

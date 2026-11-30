@@ -11,13 +11,14 @@ export const CORE_CLIENTS_BUSINESS_TYPE_UNSET_DISPLAY_EN = 'Not specified';
 
 /**
  * Official stored operational-profile tokens (same keys as
- * clientOperations.businessType.osekPatur / osekMurshe / company / corporation / other).
+ * clientOperations.businessType.osekPatur / osekMurshe / partnership / company / corporation / other).
  * Display only — stored Hebrew legal values are never rewritten.
  */
 const BUSINESS_TYPE_DISPLAY: Record<ClientsListLocale, Record<string, string>> = {
   he: {
     'עוסק פטור': 'עוסק פטור',
     'עוסק מורשה': 'עוסק מורשה',
+    שותפות: 'שותפות',
     חברה: 'חברה',
     תאגיד: 'תאגיד',
     אחר: 'אחר',
@@ -25,6 +26,7 @@ const BUSINESS_TYPE_DISPLAY: Record<ClientsListLocale, Record<string, string>> =
   en: {
     'עוסק פטור': 'VAT-exempt sole proprietor',
     'עוסק מורשה': 'VAT-registered sole proprietor',
+    שותפות: 'Partnership',
     חברה: 'Company',
     תאגיד: 'Corporation',
     אחר: 'Other',

@@ -65,6 +65,8 @@ test('Results table keeps Excel row, name, tax ID, outcome, reason and error fil
   assert.match(src, /dir="auto"/);
   assert.match(src, /className="nx-ltr"\{row\.tax_id\}|className="nx-ltr">\{row\.tax_id\}/);
   assert.match(src, /BUSINESS_TYPE_UNMAPPED/);
+  assert.equal(en.clients.import.issues.TAX_ID_MISSING, 'Identification number is missing');
+  assert.equal(he.clients.import.issues.TAX_ID_MISSING, 'מספר זהות חסר');
   assert.match(src, /report_xlsx_base64/);
   assert.match(src, /data-testid="clients-import-results-download"/);
   assert.doesNotMatch(src, /importResultsReportGrid/);

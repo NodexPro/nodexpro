@@ -38,6 +38,7 @@ export const CLIENT_IMPORT_REQUIRED_FIELDS = ['name', 'tax_id'] as const;
 export const CANONICAL_CLIENT_IMPORT_BUSINESS_TYPES = [
   'עוסק פטור',
   'עוסק מורשה',
+  'שותפות',
   'חברה',
   'תאגיד',
   'אחר',
@@ -228,6 +229,7 @@ const BUSINESS_TYPE_ALIAS_TO_CANONICAL: Record<string, CanonicalClientImportBusi
     'osek murshe',
     'osek_murshe',
   ]);
+  add('שותפות', ['partnership']);
   add('חברה', ['company', 'ltd', 'בע"מ', 'בע״מ', 'בעמ']);
   add('תאגיד', ['corporation', 'corporate', 'other corporation']);
   add('אחר', ['other']);
@@ -429,6 +431,12 @@ export function coalesceImportedValue(incoming: string, existing: string | null 
 
 export function preserveIdentifierText(value: string): string {
   return String(value ?? '').replace(/\u00a0/g, ' ').trim();
+}
+
+/** Persist blank tax IDs as NULL. Never invent a placeholder identifier. */
+export function persistImportedTaxId(raw: string): string | null {
+  const text = preserveIdentifierText(raw);
+  return text || null;
 }
 
 export function formatExcelNumericIdentifier(value: number): string {

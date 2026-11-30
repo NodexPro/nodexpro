@@ -51,6 +51,7 @@ export function isoToDateInputValue(iso: string | null | undefined): string {
 export const CLIENT_PROFILE_BUSINESS_TYPE_VALUES = [
   'עוסק פטור',
   'עוסק מורשה',
+  'שותפות',
   'חברה',
   'תאגיד',
   'אחר',
@@ -60,6 +61,7 @@ export const CLIENT_PROFILE_BUSINESS_TYPE_VALUES = [
 export const CLIENT_PROFILE_BUSINESS_TYPE_LABEL_KEY: Record<string, string> = {
   'עוסק פטור': 'clientOperations.businessType.osekPatur',
   'עוסק מורשה': 'clientOperations.businessType.osekMurshe',
+  שותפות: 'clientOperations.businessType.partnership',
   חברה: 'clientOperations.businessType.company',
   תאגיד: 'clientOperations.businessType.corporation',
   אחר: 'clientOperations.businessType.other',

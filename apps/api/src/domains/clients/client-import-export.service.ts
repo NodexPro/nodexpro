@@ -29,6 +29,7 @@ import {
   mapImportedBusinessType,
   needsClientImportColumnMapping,
   parseCsvGrid,
+  persistImportedTaxId,
   preserveIdentifierText,
   preserveImportedPhone,
   resolveClientImportColumnMap,
@@ -56,6 +57,7 @@ import {
   buildImportProblemRow,
   collectImportRowCodes,
   parseImportRowDecisions,
+  staticBlockingReasons,
   type ImportMappedRowView,
   type ImportProblemMatch,
   type ImportProblemRow,
@@ -608,7 +610,8 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     const orgDuplicate = Boolean(taxId) && orgTaxIds.has(taxKey);
     const fileDuplicate = Boolean(taxId) && includedTaxKeys.has(taxKey);
     const liveCodes = collectImportRowCodes(liveIssues, fileDuplicate, orgDuplicate);
-    if (liveCodes.length) {
+    const blocking = staticBlockingReasons(liveCodes);
+    if (blocking.length) {
       results.push(
         resultRow(
           excel_row,
@@ -629,7 +632,7 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
         .from('clients')
         .insert({
           organization_id: orgId,
-          tax_id: taxId,
+          tax_id: persistImportedTaxId(taxId),
           display_name: name,
           legal_name: (row.company_name ?? '').trim() || null,
           email: incoming.email || null,
@@ -664,8 +667,10 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
 
       const createdId = (client as { id: string }).id;
       createdIds.push(createdId);
-      if (taxKey) includedTaxKeys.add(taxKey);
-      orgTaxIds.add(taxKey);
+      if (taxId) {
+        includedTaxKeys.add(taxKey);
+        orgTaxIds.add(taxKey);
+      }
       try {
         await upsertImportedBusinessType(orgId, createdId, incoming.canonicalType);
         await upsertClientSearchIndex(orgId, createdId, buildClientSearchText(client));
@@ -682,7 +687,7 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
       } catch {
         // Client row already persisted; keep created so the row is not silently dropped.
       }
-      results.push(resultRow(excel_row, name, taxId, 'created', decision));
+      results.push(resultRow(excel_row, name, taxId, 'created', decision, liveIssues));
     } catch {
       results.push(resultRow(excel_row, name, taxId, 'failed', decision, ['SAVE_FAILED']));
     }

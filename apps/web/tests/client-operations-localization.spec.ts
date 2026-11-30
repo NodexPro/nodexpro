@@ -101,6 +101,8 @@ test('registry columns, filters, business types and tax cards have EN/HE diction
   assert.equal(heCo.businessType.osekPatur, 'עוסק פטור');
   assert.equal(enCo.businessType.osekMurshe, 'VAT-registered dealer');
   assert.equal(heCo.businessType.osekMurshe, 'עוסק מורשה');
+  assert.equal(enCo.businessType.partnership, 'Partnership');
+  assert.equal(heCo.businessType.partnership, 'שותפות');
   assert.equal(enCo.businessType.company, 'Company');
   assert.equal(heCo.businessType.company, 'חברה');
   assert.equal(enCo.yes, 'Yes');

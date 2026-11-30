@@ -82,6 +82,7 @@ test('enum cell displays map to translation keys; names and dates do not', () =>
   assert.equal(keys.notes, undefined);
   assert.equal(keys.vat_due, undefined);
   assert.equal(storedBusinessTypeLabelKey('עוסק פטור'), CO_UI.businessType.osekPatur);
+  assert.equal(storedBusinessTypeLabelKey('שותפות'), CO_UI.businessType.partnership);
   assert.equal(knownSystemDisplayLabelKey('כן'), CO_UI.yes);
 });
 

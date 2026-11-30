@@ -2553,6 +2553,7 @@
     "businessType": {
       "osekPatur": "עוסק פטור",
       "osekMurshe": "עוסק מורשה",
+      "partnership": "שותפות",
       "company": "חברה",
       "corporation": "תאגיד",
       "other": "אחר"

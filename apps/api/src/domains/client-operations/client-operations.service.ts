@@ -2346,7 +2346,7 @@ type UpdateClientOperationsClientProfileRequest = {
   ended_at?: string | null; // expects YYYY-MM-DD or null
 };
 
-const ALLOWED_BUSINESS_TYPES = new Set(['עוסק פטור', 'עוסק מורשה', 'חברה', 'תאגיד', 'אחר']);
+const ALLOWED_BUSINESS_TYPES = new Set(['עוסק פטור', 'עוסק מורשה', 'שותפות', 'חברה', 'תאגיד', 'אחר']);
 const ALLOWED_CLIENT_STATUSES = new Set(['active', 'inactive', 'pending']);
 
 function normalizeOptionalString(v: unknown): string | null {

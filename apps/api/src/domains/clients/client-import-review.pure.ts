@@ -19,6 +19,9 @@ const VALIDATION_ISSUE_CODES: ReadonlySet<ClientImportIssueCode> = new Set([
   'BUSINESS_TYPE_UNMAPPED',
 ]);
 
+/** Missing tax ID needs a decision but does not block include. Invalid non-empty tax ID still blocks. */
+const REVIEW_WARNING_CODES: ReadonlySet<ClientImportIssueCode> = new Set(['TAX_ID_MISSING']);
+
 export type ImportProblemMatch = {
   kind: 'excel_row' | 'organization_client';
   excel_row?: number;
@@ -73,7 +76,11 @@ export function importProblemCategory(codes: ClientImportIssueCode[]): ImportPro
 }
 
 export function staticBlockingReasons(codes: ClientImportIssueCode[]): ClientImportIssueCode[] {
-  return codes.filter((code) => VALIDATION_ISSUE_CODES.has(code) || code === 'DUPLICATE_IN_ORGANIZATION');
+  return codes.filter(
+    (code) =>
+      !REVIEW_WARNING_CODES.has(code) &&
+      (VALIDATION_ISSUE_CODES.has(code) || code === 'DUPLICATE_IN_ORGANIZATION'),
+  );
 }
 
 export function importRowIsImportable(codes: ClientImportIssueCode[]): boolean {

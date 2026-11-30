@@ -165,6 +165,7 @@ export const CO_UI = {
   businessType: {
     osekPatur: 'clientOperations.businessType.osekPatur',
     osekMurshe: 'clientOperations.businessType.osekMurshe',
+    partnership: 'clientOperations.businessType.partnership',
     company: 'clientOperations.businessType.company',
     corporation: 'clientOperations.businessType.corporation',
     other: 'clientOperations.businessType.other',
@@ -1087,6 +1088,7 @@ const FILTER_OPTION_LABEL_KEY: Record<string, string> = {
 const STORED_BUSINESS_TYPE_LABEL_KEY: Record<string, string> = {
   'עוסק פטור': CO_UI.businessType.osekPatur,
   'עוסק מורשה': CO_UI.businessType.osekMurshe,
+  שותפות: CO_UI.businessType.partnership,
   חברה: CO_UI.businessType.company,
   תאגיד: CO_UI.businessType.corporation,
   אחר: CO_UI.businessType.other,

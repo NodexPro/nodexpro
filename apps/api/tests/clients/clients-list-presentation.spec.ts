@@ -71,4 +71,6 @@ test('office editor business-type options include חברה and an empty fill-lat
   assert.equal(he[0]?.label, CORE_CLIENTS_BUSINESS_TYPE_UNSET_DISPLAY_HE);
   assert.ok(he.some((opt) => opt.value === 'חברה' && opt.label === 'חברה'));
   assert.ok(en.some((opt) => opt.value === 'חברה' && opt.label === 'Company'));
+  assert.ok(he.some((opt) => opt.value === 'שותפות' && opt.label === 'שותפות'));
+  assert.ok(en.some((opt) => opt.value === 'שותפות' && opt.label === 'Partnership'));
 });

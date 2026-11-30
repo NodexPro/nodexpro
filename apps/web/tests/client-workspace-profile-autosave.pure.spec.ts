@@ -118,11 +118,12 @@ test('business-type control does not use a disabled empty option that browsers d
   );
   assert.match(
     allowed,
-    /const ALLOWED_BUSINESS_TYPES = new Set\(\['עוסק פטור', 'עוסק מורשה', 'חברה', 'תאגיד', 'אחר'\]\)/,
+    /const ALLOWED_BUSINESS_TYPES = new Set\(\['עוסק פטור', 'עוסק מורשה', 'שותפות', 'חברה', 'תאגיד', 'אחר'\]\)/,
   );
   assert.deepEqual([...CLIENT_PROFILE_BUSINESS_TYPE_VALUES], [
     'עוסק פטור',
     'עוסק מורשה',
+    'שותפות',
     'חברה',
     'תאגיד',
     'אחר',

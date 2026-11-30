@@ -126,7 +126,9 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   const execute = svc.slice(svc.indexOf('export async function executeImport'), svc.indexOf('export function buildClientImportExample'));
   const insert = execute.slice(execute.indexOf('.insert({'), execute.indexOf('.select()'));
   assert.match(insert, /organization_id: orgId/);
-  assert.match(insert, /tax_id: taxId/);
+  assert.match(insert, /tax_id: persistImportedTaxId\(taxId\)/);
+  assert.match(execute, /staticBlockingReasons/);
+  assert.match(execute, /resultRow\(excel_row, name, taxId, 'created', decision, liveIssues\)/);
   assert.match(insert, /display_name: name/);
   assert.match(insert, /email: incoming\.email \|\| null/);
   assert.match(insert, /phone: incoming\.phone \|\| null/);

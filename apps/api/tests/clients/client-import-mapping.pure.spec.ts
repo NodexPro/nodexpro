@@ -16,6 +16,7 @@ import {
   mapImportedBusinessType,
   needsClientImportColumnMapping,
   parseCsvGrid,
+  persistImportedTaxId,
   preserveIdentifierText,
   preserveImportedPhone,
   resolveClientImportColumnMap,
@@ -58,6 +59,9 @@ test('required fields are only name and tax_id; optional blanks still validate',
   assert.deepEqual(validateImportRow({ name: 'Dana', tax_id: VALID_TZ, email: '', phone: '' }), []);
   assert.equal(validateImportRow({ name: '', tax_id: VALID_TZ }).includes('NAME_MISSING'), true);
   assert.equal(validateImportRow({ name: 'Dana', tax_id: '' }).includes('TAX_ID_MISSING'), true);
+  assert.equal(persistImportedTaxId(''), null);
+  assert.equal(persistImportedTaxId('  '), null);
+  assert.equal(persistImportedTaxId(VALID_TZ), VALID_TZ);
 });
 
 test('known IL identifiers use checksum; other shapes stay opaque; leading zeros kept', () => {
@@ -89,6 +93,17 @@ test('CSV UTF-8 Hebrew, extra columns, and in-file duplicates', () => {
   assert.equal(grouped.has(0), true);
   assert.equal(grouped.has(2), true);
   assert.equal(grouped.has(1), false);
+});
+
+test('two rows without tax ID are not treated as the same client', () => {
+  const rows = [
+    { name: 'Dana', tax_id: '' },
+    { name: 'Noam', tax_id: '' },
+  ];
+  assert.equal(fileDuplicateTaxIdIndices(rows).size, 0);
+  assert.equal(fileDuplicateTaxIdGroupIndices(rows).size, 0);
+  assert.equal(validateImportRow(rows[0]).includes('TAX_ID_MISSING'), true);
+  assert.equal(validateImportRow(rows[1]).includes('TAX_ID_MISSING'), true);
 });
 
 test('three isolated test clients with only required columns are valid', () => {
@@ -154,11 +169,12 @@ test('canonical business types stay Hebrew legal tokens; unknown values are not 
   assert.deepEqual(mapImportedBusinessType('אחר'), { ok: true, canonical: 'אחר' });
   assert.deepEqual(mapImportedBusinessType('Other'), { ok: true, canonical: 'אחר' });
   assert.deepEqual(mapImportedBusinessType(''), { ok: true, canonical: null });
-  assert.deepEqual(mapImportedBusinessType('שותפות'), { ok: false });
-  const unknownRow = { name: 'Dana', tax_id: VALID_TZ, business_type: 'שותפות' };
+  assert.deepEqual(mapImportedBusinessType('שותפות'), { ok: true, canonical: 'שותפות' });
+  assert.deepEqual(mapImportedBusinessType('Partnership'), { ok: true, canonical: 'שותפות' });
+  const unknownRow = { name: 'Dana', tax_id: VALID_TZ, business_type: 'עמותה' };
   const unknownIssues = validateImportRow(unknownRow);
   assert.equal(unknownIssues.includes('BUSINESS_TYPE_UNMAPPED'), true);
-  assert.equal(importIssueSourceValue(unknownRow, unknownIssues), 'שותפות');
+  assert.equal(importIssueSourceValue(unknownRow, unknownIssues), 'עמותה');
   assert.equal(importIssueSourceValue({ name: 'Dana', tax_id: VALID_TZ, business_type: 'חברה' }, []), undefined);
   assert.deepEqual(validateImportRow({ name: 'Dana', tax_id: VALID_TZ, business_type: 'חברה' }), []);
 });

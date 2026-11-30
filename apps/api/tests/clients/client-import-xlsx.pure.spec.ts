@@ -110,12 +110,25 @@ test('Excel with סוג עסק, email and phone maps, saves canonical type, and 
   assert.equal(detectColumnMap(grid.headers).map.business_type, 'סוג עסק');
 });
 
+test('שותפות and Partnership map to the canonical partnership type', () => {
+  const he = mapImportedBusinessType('שותפות');
+  const en = mapImportedBusinessType('Partnership');
+  assert.deepEqual(he, { ok: true, canonical: 'שותפות' });
+  assert.deepEqual(en, { ok: true, canonical: 'שותפות' });
+  if (he.ok) {
+    assert.equal(formatCoreClientsListBusinessTypeDisplay(he.canonical, 'he'), 'שותפות');
+    assert.equal(formatCoreClientsListBusinessTypeDisplay(he.canonical, 'en'), 'Partnership');
+  }
+  assert.deepEqual(validateImportRow({ name: 'Dana', tax_id: '123456782', business_type: 'שותפות' }), []);
+  assert.deepEqual(validateImportRow({ name: 'Dana', tax_id: '123456782', business_type: 'Partnership' }), []);
+});
+
 test('unknown business type is reported per row with original value; valid rows still pass', () => {
   const bytes = buildXlsxGrid(
     ['שם מלא', 'מספר עוסק', 'סוג עסק', 'אימייל', 'טלפון'],
     [
       ['חברת אלון', '123456782', 'חברה', 'alon@example.com', '0501234567'],
-      ['שותפות דנה', '000000018', 'שותפות', 'dana@example.com', '+972501111111'],
+      ['עמותת דנה', '000000018', 'עמותה', 'dana@example.com', '+972501111111'],
     ],
   );
   const grid = parseXlsxFirstSheet(bytes);
@@ -123,6 +136,6 @@ test('unknown business type is reported per row with original value; valid rows 
   assert.deepEqual(validateImportRow(rows[0]), []);
   const issues = validateImportRow(rows[1]);
   assert.equal(issues.includes('BUSINESS_TYPE_UNMAPPED'), true);
-  assert.equal(importIssueSourceValue(rows[1], issues), 'שותפות');
+  assert.equal(importIssueSourceValue(rows[1], issues), 'עמותה');
   assert.equal(rows[1].email, 'dana@example.com');
 });

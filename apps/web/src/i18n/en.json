@@ -2553,6 +2553,7 @@
     "businessType": {
       "osekPatur": "Exempt dealer",
       "osekMurshe": "VAT-registered dealer",
+      "partnership": "Partnership",
       "company": "Company",
       "corporation": "Corporation",
       "other": "Other"
