@@ -559,9 +559,16 @@
   opacity: 0.7;
 }
 
+.nx-clients-import-counts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 12px;
+}
+
 .nx-clients-import-review-table-wrap {
   overflow: auto;
-  max-height: min(52vh, 480px);
+  max-height: min(36vh, 280px);
   margin: 8px 0 12px;
 }
 

@@ -23,7 +23,7 @@ import {
   csvFromGrid,
   describeImportHeaders,
   detectColumnMap,
-  fileDuplicateTaxIdGroupIndices,
+  fileDuplicateTaxIdIndices,
   importIssueSourceValue,
   israeliIdentifierDigits,
   mapImportedBusinessType,
@@ -55,11 +55,11 @@ import {
 import {
   applyImportReviewDecisions,
   buildImportProblemRow,
-  collectImportRowCodes,
+  classifyClientImportRow,
   parseImportRowDecisions,
+  serializeImportRowDecisions,
   staticBlockingReasons,
   type ImportMappedRowView,
-  type ImportProblemMatch,
   type ImportProblemRow,
 } from './client-import-review.pure.js';
 import { buildXlsxClientImportTemplate, buildXlsxGrid, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
@@ -310,11 +310,15 @@ export interface ImportPreviewResult {
   suggested_map: ClientImportColumnMap;
   column_recognition: ClientImportHeaderRecognition;
   mapping_fields: Array<{ field: ClientImportField; required: boolean }>;
+  data_row_count: number;
   new_count: number;
   duplicate_count: number;
+  existing_skipped_count: number;
+  file_duplicate_skipped_count: number;
   invalid_count: number;
   problem_count: number;
   review_ready: boolean;
+  row_decisions: Array<{ excel_row: number; decision: 'include' | 'exclude' }>;
 }
 
 const MAPPING_FIELDS: ImportPreviewResult['mapping_fields'] = CLIENT_IMPORT_FIELDS.map((field) => ({
@@ -365,31 +369,6 @@ function mappedRowView(row: CsvRow, excelRow: number): ImportMappedRowView {
   };
 }
 
-function siblingFileMatches(
-  rows: CsvRow[],
-  excelRows: number[],
-  currentIndex: number,
-  taxKey: string,
-): ImportProblemMatch[] {
-  const matches: ImportProblemMatch[] = [];
-  rows.forEach((row, index) => {
-    if (index === currentIndex) return;
-    const otherTax = preserveIdentifierText(row.tax_id ?? '');
-    if (!otherTax || taxIdDuplicateKey(otherTax) !== taxKey) return;
-    const view = mappedRowView(row, excelRows[index] ?? index + 2);
-    matches.push({
-      kind: 'excel_row',
-      excel_row: view.excel_row,
-      name: view.name,
-      tax_id: view.tax_id,
-      email: view.email,
-      phone: view.phone,
-      business_type: view.business_type,
-    });
-  });
-  return matches;
-}
-
 function classifyRows(
   rows: CsvRow[],
   orgClients: Map<string, OrgDuplicateClient>,
@@ -400,6 +379,8 @@ function classifyRows(
   const duplicates: PreviewRow[] = [];
   const invalid_rows: ImportPreviewResult['invalid_rows'] = [];
   const problem_rows: ImportProblemRow[] = [];
+  let existing_skipped_count = 0;
+  let file_duplicate_skipped_count = 0;
   rows.forEach((row, index) => {
     const excelRow = excelRows[index] ?? index + 2;
     const issues = validateImportRow(row);
@@ -407,43 +388,43 @@ function classifyRows(
     const view = mappedRowView(row, excelRow);
     const taxKey = taxIdDuplicateKey(preview.tax_id);
     const orgMatch = preview.tax_id ? orgClients.get(taxKey) : undefined;
-    const codes = collectImportRowCodes(issues, fileDup.has(index), Boolean(orgMatch));
-    if (!codes.length) {
+    const classified = classifyClientImportRow({
+      issues,
+      hasTaxId: Boolean(preview.tax_id),
+      orgDuplicate: Boolean(orgMatch),
+      fileDuplicate: fileDup.has(index),
+    });
+    if (classified.kind === 'new') {
       valid_rows.push(preview);
       return;
     }
-    if (issues.length) {
-      invalid_rows.push({
-        row_index: excelRow,
-        codes: issues,
-        name: preview.name,
-        tax_id: preview.tax_id,
-        source_value: importIssueSourceValue(row, issues),
-      });
+    if (classified.kind === 'org_duplicate') {
+      existing_skipped_count += 1;
+      duplicates.push({ ...preview, reason_code: 'DUPLICATE_IN_ORGANIZATION' });
+      return;
     }
-    if (fileDup.has(index) || orgMatch) {
-      duplicates.push({
-        ...preview,
-        reason_code: orgMatch ? 'DUPLICATE_IN_ORGANIZATION' : 'DUPLICATE_IN_FILE',
-      });
+    if (classified.kind === 'file_duplicate') {
+      file_duplicate_skipped_count += 1;
+      duplicates.push({ ...preview, reason_code: 'DUPLICATE_IN_FILE' });
+      return;
     }
-    const matches: ImportProblemMatch[] = [];
-    if (orgMatch) {
-      matches.push({
-        kind: 'organization_client',
-        name: preserveIdentifierText(orgMatch.display_name),
-        tax_id: preserveIdentifierText(orgMatch.tax_id),
-        email: (orgMatch.email ?? '').trim(),
-        phone: preserveImportedPhone(orgMatch.phone ?? ''),
-        business_type: '',
-      });
-    }
-    if (fileDup.has(index) && taxKey) {
-      matches.push(...siblingFileMatches(rows, excelRows, index, taxKey));
-    }
-    problem_rows.push(buildImportProblemRow(view, codes, matches));
+    invalid_rows.push({
+      row_index: excelRow,
+      codes: issues,
+      name: preview.name,
+      tax_id: preview.tax_id,
+      source_value: importIssueSourceValue(row, issues),
+    });
+    problem_rows.push(buildImportProblemRow(view, classified.codes, []));
   });
-  return { valid_rows, duplicates, invalid_rows, problem_rows };
+  return {
+    valid_rows,
+    duplicates,
+    invalid_rows,
+    problem_rows,
+    existing_skipped_count,
+    file_duplicate_skipped_count,
+  };
 }
 
 export async function previewImport(ctx: RequestContext, orgId: string, input: ImportFileInput | string): Promise<ImportPreviewResult> {
@@ -468,32 +449,44 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
       suggested_map: detected.map,
       column_recognition: recognition,
       mapping_fields: MAPPING_FIELDS,
+      data_row_count: 0,
       new_count: 0,
       duplicate_count: 0,
+      existing_skipped_count: 0,
+      file_duplicate_skipped_count: 0,
       invalid_count: 0,
       problem_count: 0,
       review_ready: true,
+      row_decisions: [],
     };
   }
   const columnMap = resolveClientImportColumnMap(grid.headers, userMap);
   const rows = applyColumnMap(grid.headers, grid.rows, columnMap);
-  const fileDup = fileDuplicateTaxIdGroupIndices(rows);
+  const fileDup = fileDuplicateTaxIdIndices(rows);
   const orgClients = await findOrgDuplicateClients(orgId, rows);
   const classified = classifyRows(rows, orgClients, fileDup, grid.excel_rows);
-  const reviewed = applyImportReviewDecisions(classified.problem_rows, parseImportRowDecisions(source.row_decisions));
+  const decisions = parseImportRowDecisions(source.row_decisions);
+  const reviewed = applyImportReviewDecisions(classified.problem_rows, decisions);
+  const pending = reviewed.pending_problem_rows;
   return {
-    ...classified,
-    problem_rows: reviewed.problem_rows,
+    valid_rows: classified.valid_rows,
+    duplicates: classified.duplicates,
+    invalid_rows: classified.invalid_rows.filter((row) => pending.some((problem) => problem.excel_row === row.row_index)),
+    problem_rows: pending,
     needs_column_mapping: false,
     headers: grid.headers,
     suggested_map: columnMap,
     column_recognition: describeImportHeaders(grid.headers, grid.rows, columnMap),
     mapping_fields: MAPPING_FIELDS,
-    new_count: classified.valid_rows.length,
-    duplicate_count: classified.duplicates.length,
-    invalid_count: classified.invalid_rows.length,
-    problem_count: reviewed.problem_rows.length,
+    data_row_count: rows.length,
+    new_count: classified.valid_rows.length + reviewed.confirmed_count,
+    duplicate_count: classified.existing_skipped_count + classified.file_duplicate_skipped_count,
+    existing_skipped_count: classified.existing_skipped_count,
+    file_duplicate_skipped_count: classified.file_duplicate_skipped_count,
+    invalid_count: pending.length,
+    problem_count: pending.length,
     review_ready: reviewed.review_ready,
+    row_decisions: serializeImportRowDecisions(decisions),
   };
 }
 
@@ -579,7 +572,7 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   if (preview.needs_column_mapping) throw badRequest('Column mapping required', 'COLUMN_MAPPING_REQUIRED');
 
   const decisions = parseImportRowDecisions(source.row_decisions);
-  if (preview.problem_rows.length && !preview.review_ready) {
+  if (!preview.review_ready) {
     throw badRequest('Import review required', 'IMPORT_REVIEW_INCOMPLETE');
   }
 
@@ -587,7 +580,6 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   const columnMap = resolveClientImportColumnMap(grid.headers, source.column_map);
   const rows = applyColumnMap(grid.headers, grid.rows, columnMap);
   const excelRows = grid.excel_rows.length === rows.length ? grid.excel_rows : rows.map((_, index) => index + 2);
-  const problemByRow = new Map(preview.problem_rows.map((row) => [row.excel_row, row]));
   const orgTaxIds = await findOrgDuplicateTaxIds(orgId, rows);
   const results: ClientImportRowResult[] = [];
   const createdIds: string[] = [];
@@ -598,9 +590,8 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     const excel_row = excelRows[i] ?? i + 2;
     const name = preserveIdentifierText(row.name ?? '');
     const taxId = preserveIdentifierText(row.tax_id ?? '');
-    const problem = problemByRow.get(excel_row);
-    const decision: ClientImportRowDecision = problem ? (decisions.get(excel_row) ?? 'include') : 'auto';
-    if (problem && decision === 'exclude') {
+    const chosen = decisions.get(excel_row);
+    if (chosen === 'exclude') {
       results.push(resultRow(excel_row, name, taxId, 'skipped', 'exclude', ['SKIPPED_BY_USER']));
       continue;
     }
@@ -609,8 +600,26 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     const taxKey = taxIdDuplicateKey(taxId);
     const orgDuplicate = Boolean(taxId) && orgTaxIds.has(taxKey);
     const fileDuplicate = Boolean(taxId) && includedTaxKeys.has(taxKey);
-    const liveCodes = collectImportRowCodes(liveIssues, fileDuplicate, orgDuplicate);
-    const blocking = staticBlockingReasons(liveCodes);
+    const classified = classifyClientImportRow({
+      issues: liveIssues,
+      hasTaxId: Boolean(taxId),
+      orgDuplicate,
+      fileDuplicate,
+    });
+    if (classified.kind === 'org_duplicate') {
+      results.push(resultRow(excel_row, name, taxId, 'unchanged', 'auto', ['DUPLICATE_IN_ORGANIZATION']));
+      continue;
+    }
+    if (classified.kind === 'file_duplicate') {
+      results.push(resultRow(excel_row, name, taxId, 'unchanged', 'auto', ['DUPLICATE_IN_FILE']));
+      continue;
+    }
+    const decision: ClientImportRowDecision = chosen ?? 'auto';
+    if (liveIssues.includes('TAX_ID_MISSING') && chosen !== 'include') {
+      results.push(resultRow(excel_row, name, taxId, 'rejected', decision, ['TAX_ID_MISSING']));
+      continue;
+    }
+    const blocking = staticBlockingReasons(classified.codes);
     if (blocking.length) {
       results.push(
         resultRow(
@@ -619,8 +628,8 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
           taxId,
           'rejected',
           decision,
-          liveCodes,
-          importIssueSourceValue(row, liveCodes),
+          classified.codes,
+          importIssueSourceValue(row, classified.codes),
         ),
       );
       continue;
@@ -687,7 +696,7 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
       } catch {
         // Client row already persisted; keep created so the row is not silently dropped.
       }
-      results.push(resultRow(excel_row, name, taxId, 'created', decision, liveIssues));
+      results.push(resultRow(excel_row, name, taxId, 'created', decision, []));
     } catch {
       results.push(resultRow(excel_row, name, taxId, 'failed', decision, ['SAVE_FAILED']));
     }
@@ -711,7 +720,7 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   const summary = summarizeImportRowResults(results, {
     skipped_blank_count: grid.skipped_blank_count,
     header_excel_row: grid.header_excel_row,
-    file_duplicate_count: preview.problem_rows.filter((row) => row.codes.includes('DUPLICATE_IN_FILE')).length,
+    file_duplicate_count: preview.file_duplicate_skipped_count,
     reconciliation_ok,
   });
   const report = buildImportResultsReport(locale, results);

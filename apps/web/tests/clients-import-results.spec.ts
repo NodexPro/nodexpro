@@ -34,33 +34,26 @@ test('Import command opens results modal from backend import_results, not a seco
   assert.doesNotMatch(src, /navigate\('\/client-operations/);
 });
 
-test('KPI tiles render backend counts and never list.length as the client total', () => {
-  assert.match(src, /importResults\.data_row_count/);
+test('KPI tiles render backend added / skipped / failed and never list.length as the client total', () => {
   assert.match(src, /importResults\.created_count/);
-  assert.match(src, /importResults\.updated_count/);
-  assert.match(src, /importResults\.unchanged_count/);
-  assert.match(src, /importResults\.skipped_count/);
-  assert.match(src, /importResults\.rejected_count/);
-  assert.match(src, /importResults\.failed_count/);
-  const kpis = src.slice(src.indexOf('clients-import-results-kpis'), src.indexOf('nx-clients-import-results-filters'));
+  assert.match(src, /importSkippedResultCount\(importResults\)/);
+  assert.match(src, /importFailedResultCount\(importResults\)/);
+  assert.match(src, /clients\.import\.results\.summaryAdded/);
+  assert.match(src, /clients\.import\.results\.summarySkipped/);
+  assert.match(src, /clients\.import\.results\.summaryFailed/);
+  const kpis = src.slice(src.indexOf('clients-import-results-kpis'), src.indexOf('importResultErrorRows.length'));
   assert.doesNotMatch(kpis, /list\.length/);
   assert.doesNotMatch(kpis, /created_count \+/);
   assert.match(src, /typeof res\.clients_list\.total === 'number'\) setTotal\(res\.clients_list\.total\)/);
   assert.match(src, /\{t\('clients\.of'\)\} \{total\}/);
 });
 
-test('Results table keeps Excel row, name, tax ID, outcome, reason and error filters', () => {
+test('Failed rows keep Excel row, name, tax ID, outcome and reason', () => {
   assert.match(src, /clients\.import\.results\.colExcelRow/);
   assert.match(src, /clients\.import\.results\.colName/);
   assert.match(src, /clients\.import\.results\.colTaxId/);
   assert.match(src, /clients\.import\.results\.colStatus/);
   assert.match(src, /clients\.import\.results\.colReason/);
-  assert.match(src, /filterAll/);
-  assert.match(src, /filterCreated/);
-  assert.match(src, /filterUpdated/);
-  assert.match(src, /filterUnchanged/);
-  assert.match(src, /filterSkipped/);
-  assert.match(src, /filterErrors/);
   assert.match(src, /nx-clients-import-results-row--error/);
   assert.match(src, /dir="auto"/);
   assert.match(src, /className="nx-ltr"\{row\.tax_id\}|className="nx-ltr">\{row\.tax_id\}/);

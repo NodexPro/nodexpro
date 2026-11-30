@@ -11,6 +11,9 @@ export type ImportRowDecision = (typeof IMPORT_ROW_DECISIONS)[number];
 export const IMPORT_PROBLEM_CATEGORIES = ['duplicate', 'error'] as const;
 export type ImportProblemCategory = (typeof IMPORT_PROBLEM_CATEGORIES)[number];
 
+export const CLASSIFIED_IMPORT_KINDS = ['new', 'org_duplicate', 'file_duplicate', 'problem'] as const;
+export type ClassifiedImportKind = (typeof CLASSIFIED_IMPORT_KINDS)[number];
+
 const VALIDATION_ISSUE_CODES: ReadonlySet<ClientImportIssueCode> = new Set([
   'NAME_MISSING',
   'TAX_ID_MISSING',
@@ -58,6 +61,8 @@ export type ImportProblemRow = ImportMappedRowView & {
   can_import: boolean;
   blocking_reasons: ClientImportIssueCode[];
   review_required: boolean;
+  decision: ImportRowDecision | null;
+  review_status: 'pending' | 'confirmed' | 'excluded';
 };
 
 export function collectImportRowCodes(
@@ -71,16 +76,31 @@ export function collectImportRowCodes(
   return codes;
 }
 
+/**
+ * Org/file duplicates auto-skip. Empty tax_id is never a duplicate.
+ * Name match is not a duplicate signal.
+ */
+export function classifyClientImportRow(input: {
+  issues: ClientImportIssueCode[];
+  hasTaxId: boolean;
+  orgDuplicate: boolean;
+  fileDuplicate: boolean;
+}): { kind: ClassifiedImportKind; codes: ClientImportIssueCode[] } {
+  const orgDuplicate = Boolean(input.hasTaxId && input.orgDuplicate);
+  const fileDuplicate = Boolean(input.hasTaxId && input.fileDuplicate);
+  const codes = collectImportRowCodes(input.issues, fileDuplicate, orgDuplicate);
+  if (orgDuplicate) return { kind: 'org_duplicate', codes };
+  if (fileDuplicate) return { kind: 'file_duplicate', codes };
+  if (input.issues.length) return { kind: 'problem', codes };
+  return { kind: 'new', codes };
+}
+
 export function importProblemCategory(codes: ClientImportIssueCode[]): ImportProblemCategory {
   return codes.some((code) => VALIDATION_ISSUE_CODES.has(code)) ? 'error' : 'duplicate';
 }
 
 export function staticBlockingReasons(codes: ClientImportIssueCode[]): ClientImportIssueCode[] {
-  return codes.filter(
-    (code) =>
-      !REVIEW_WARNING_CODES.has(code) &&
-      (VALIDATION_ISSUE_CODES.has(code) || code === 'DUPLICATE_IN_ORGANIZATION'),
-  );
+  return codes.filter((code) => !REVIEW_WARNING_CODES.has(code) && VALIDATION_ISSUE_CODES.has(code));
 }
 
 export function importRowIsImportable(codes: ClientImportIssueCode[]): boolean {
@@ -101,7 +121,7 @@ export function compareImportFields(
 export function buildImportProblemRow(
   view: ImportMappedRowView,
   codes: ClientImportIssueCode[],
-  matches: ImportProblemMatch[],
+  matches: ImportProblemMatch[] = [],
 ): ImportProblemRow {
   const primary = matches[0];
   const field_comparisons = primary
@@ -125,13 +145,34 @@ export function buildImportProblemRow(
     can_import,
     blocking_reasons,
     review_required: true,
+    decision: null,
+    review_status: 'pending',
   };
+}
+
+function reviewStatusForDecision(
+  decision: ImportRowDecision | undefined,
+  can_import: boolean,
+): { review_required: boolean; review_status: ImportProblemRow['review_status']; decision: ImportRowDecision | null } {
+  if (decision === 'exclude') {
+    return { review_required: false, review_status: 'excluded', decision: 'exclude' };
+  }
+  if (decision === 'include' && can_import) {
+    return { review_required: false, review_status: 'confirmed', decision: 'include' };
+  }
+  return { review_required: true, review_status: 'pending', decision: decision === 'include' ? 'include' : null };
 }
 
 export function applyImportReviewDecisions(
   problemRows: ImportProblemRow[],
   decisions: Map<number, ImportRowDecision>,
-): { problem_rows: ImportProblemRow[]; review_ready: boolean } {
+): {
+  problem_rows: ImportProblemRow[];
+  pending_problem_rows: ImportProblemRow[];
+  confirmed_count: number;
+  excluded_count: number;
+  review_ready: boolean;
+} {
   const claimer = new Map<string, number>();
   const includeOrder = [...problemRows]
     .filter((row) => decisions.get(row.excel_row) === 'include' && staticBlockingReasons(row.codes).length === 0)
@@ -150,22 +191,24 @@ export function applyImportReviewDecisions(
       blocking_reasons.push('DUPLICATE_IN_FILE');
     }
     const can_import = blocking_reasons.length === 0;
+    const status = reviewStatusForDecision(decisions.get(row.excel_row), can_import);
     return {
       ...row,
       can_import,
       importable: can_import,
       blocking_reasons,
-      review_required: true,
+      ...status,
     };
   });
 
-  const review_ready =
-    problem_rows.length === 0 ||
-    problem_rows.every((row) => {
-      const decision = decisions.get(row.excel_row);
-      return decision === 'exclude' || (decision === 'include' && row.can_import);
-    });
-  return { problem_rows, review_ready };
+  const pending_problem_rows = problem_rows.filter((row) => row.review_required);
+  return {
+    problem_rows,
+    pending_problem_rows,
+    confirmed_count: problem_rows.filter((row) => row.review_status === 'confirmed').length,
+    excluded_count: problem_rows.filter((row) => row.review_status === 'excluded').length,
+    review_ready: pending_problem_rows.length === 0,
+  };
 }
 
 export function parseImportRowDecisions(raw: unknown): Map<number, ImportRowDecision> {
@@ -183,9 +226,19 @@ export function parseImportRowDecisions(raw: unknown): Map<number, ImportRowDeci
   return decisions;
 }
 
+export function serializeImportRowDecisions(
+  decisions: Map<number, ImportRowDecision>,
+): Array<{ excel_row: number; decision: ImportRowDecision }> {
+  return [...decisions.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([excel_row, decision]) => ({ excel_row, decision }));
+}
+
 export function missingImportReviewRows(
-  problemRows: Array<{ excel_row: number }>,
+  problemRows: Array<{ excel_row: number; review_required?: boolean }>,
   decisions: Map<number, ImportRowDecision>,
 ): number[] {
-  return problemRows.filter((row) => !decisions.has(row.excel_row)).map((row) => row.excel_row);
+  return problemRows
+    .filter((row) => row.review_required !== false && !decisions.has(row.excel_row))
+    .map((row) => row.excel_row);
 }

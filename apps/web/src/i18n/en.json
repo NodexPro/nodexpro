@@ -193,6 +193,10 @@
       "preview": "Preview",
       "confirm": "Confirm import",
       "valid": "New clients: {{count}}",
+      "totalRows": "Total rows: {{count}}",
+      "existingSkipped": "{{count}} existing clients — skipped automatically",
+      "fileDuplicatesSkipped": "{{count}} repeated rows in the file — skipped automatically",
+      "problemsNeedReview": "Rows that need a decision: {{count}}",
       "duplicates": "Duplicates: {{count}}",
       "invalid": "Rows with errors: {{count}}",
       "validRows": "New clients",
@@ -268,6 +272,7 @@
         "included": "Will be imported",
         "excluded": "Will not be imported",
         "cannotInclude": "This row cannot be created. Fix the Excel file or skip the row.",
+        "confirmedWithoutTaxId": "Will be imported without identification number",
         "matchExcel": "Matching Excel row {{row}}",
         "matchOrg": "Matching client in the organization",
         "sourceValues": "Excel values",
@@ -277,6 +282,9 @@
         "fieldDifferent": "different"
       },
       "results": {
+        "summaryAdded": "Added",
+        "summarySkipped": "Skipped",
+        "summaryFailed": "Failed",
         "title": "Client Import Results",
         "partial": "Import partially completed. Some clients were not imported.",
         "success": "Import completed successfully",

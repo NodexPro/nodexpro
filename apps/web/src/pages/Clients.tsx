@@ -37,9 +37,10 @@ import {
 import { AccountRequiredMark } from '../components/glass/AccountRequiredMark';
 import { clientImportExamplePresentation } from './client-import-example.pure';
 import {
+  decisionsFromPreview,
+  importFailedResultCount,
   importRowDecisionsPayload,
-  visibleImportProblemRows,
-  type ImportReviewFilter,
+  importSkippedResultCount,
   type ImportRowDecision,
 } from './client-import-review.pure';
 import '../styles/nx-glass-surface.css';
@@ -146,7 +147,6 @@ interface ClientRow {
 }
 
 type ImportRowOutcome = 'created' | 'updated' | 'unchanged' | 'skipped' | 'rejected' | 'failed';
-type ImportResultsFilter = 'all' | 'created' | 'updated' | 'unchanged' | 'skipped' | 'errors';
 
 type ImportResultRow = {
   excel_row: number;
@@ -185,6 +185,8 @@ type ImportProblemRow = {
   can_import: boolean;
   blocking_reasons?: string[];
   review_required?: boolean;
+  decision?: ImportRowDecision | null;
+  review_status?: 'pending' | 'confirmed' | 'excluded';
 };
 
 type ImportCommandResults = {
@@ -262,21 +264,22 @@ export function Clients() {
       unmapped_with_values: string[];
     };
     mapping_fields?: Array<{ field: string; required: boolean }>;
+    data_row_count?: number;
     new_count: number;
     duplicate_count: number;
+    existing_skipped_count?: number;
+    file_duplicate_skipped_count?: number;
     invalid_count: number;
     problem_count?: number;
     problem_rows?: ImportProblemRow[];
     review_ready?: boolean;
+    row_decisions?: Array<{ excel_row: number; decision: ImportRowDecision }>;
   } | null>(null);
-  const [showImportReview, setShowImportReview] = useState(false);
-  const [importReviewFilter, setImportReviewFilter] = useState<ImportReviewFilter>('all');
   const [importRowDecisions, setImportRowDecisions] = useState<Record<number, ImportRowDecision>>({});
   const [importReviewRefreshing, setImportReviewRefreshing] = useState(false);
   const [showImportExample, setShowImportExample] = useState(false);
   const [importExampleLoading, setImportExampleLoading] = useState(false);
   const [importResults, setImportResults] = useState<ImportCommandResults | null>(null);
-  const [importResultsFilter, setImportResultsFilter] = useState<ImportResultsFilter>('all');
   const [importLoading, setImportLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -577,21 +580,23 @@ export function Clients() {
     return label === key ? t('clients.import.issues.GENERIC') : label;
   };
 
-  const importRequestBody = (columnMap?: Record<string, string | undefined>) => {
+  const importRequestBody = (
+    columnMap?: Record<string, string | undefined>,
+    decisions: Record<number, ImportRowDecision | undefined> = importRowDecisions,
+  ) => {
     const map = columnMap?.name && columnMap?.tax_id ? columnMap : undefined;
     return {
       csv: importFile?.csv,
       filename: importFile?.filename,
       file_base64: importFile?.file_base64,
       column_map: map,
+      row_decisions: importRowDecisionsPayload(decisions),
     };
   };
 
   const closeImportPanel = () => {
     setShowImport(false);
     setShowImportExample(false);
-    setShowImportReview(false);
-    setImportReviewFilter('all');
     setImportRowDecisions({});
     setImportReviewRefreshing(false);
     setImportPickedFile(null);
@@ -605,8 +610,6 @@ export function Clients() {
     setImportAccept(accept);
     setShowImport(true);
     setShowImportExample(false);
-    setShowImportReview(false);
-    setImportReviewFilter('all');
     setImportRowDecisions({});
     setImportReviewRefreshing(false);
     setImportPickedFile(null);
@@ -647,7 +650,6 @@ export function Clients() {
     setImportPreview(null);
     setImportColumnMap({});
     setImportRowDecisions({});
-    setShowImportReview(false);
     setImportReviewRefreshing(false);
     setError('');
     if (!file) {
@@ -697,8 +699,7 @@ export function Clients() {
     })
       .then((preview) => {
         setImportPreview(preview);
-        setImportRowDecisions({});
-        setShowImportReview(false);
+        setImportRowDecisions(decisionsFromPreview(preview.row_decisions));
         setImportReviewRefreshing(false);
         setImportColumnMap({
           ...preview.suggested_map,
@@ -711,11 +712,6 @@ export function Clients() {
       .finally(() => setImportLoading(false));
   };
 
-  const openImportReview = (filter: ImportReviewFilter) => {
-    setImportReviewFilter(filter);
-    setShowImportReview(true);
-  };
-
   const decideImportRow = (excelRow: number, decision: ImportRowDecision) => {
     if (!orgId || !importFile || !canImport) return;
     const next = { ...importRowDecisions, [excelRow]: decision };
@@ -724,13 +720,11 @@ export function Clients() {
     setError('');
     apiJson<NonNullable<typeof importPreview>>(orgClientsImportReviewCommand(orgId), {
       method: 'POST',
-      body: JSON.stringify({
-        ...importRequestBody(importColumnMap),
-        row_decisions: importRowDecisionsPayload(next),
-      }),
+      body: JSON.stringify(importRequestBody(importColumnMap, next)),
     })
       .then((preview) => {
         setImportPreview(preview);
+        setImportRowDecisions(decisionsFromPreview(preview.row_decisions));
       })
       .catch((e) => setError(userFacingApiMessage(e) || t('clients.errors.previewFailed')))
       .finally(() => setImportReviewRefreshing(false));
@@ -750,10 +744,7 @@ export function Clients() {
       orgClientsImportCommand(orgId),
       {
         method: 'POST',
-        body: JSON.stringify({
-          ...importRequestBody(importColumnMap),
-          row_decisions: importRowDecisionsPayload(importRowDecisions),
-        }),
+        body: JSON.stringify(importRequestBody(importColumnMap)),
       },
     )
       .then((res) => {
@@ -766,10 +757,8 @@ export function Clients() {
           setRefreshTrigger((n) => n + 1);
         }
         closeImportPanel();
-        setShowImportReview(false);
         if (res.import_results) {
           setImportResults(res.import_results);
-          setImportResultsFilter('all');
         }
       })
       .catch((e) => setError(userFacingApiMessage(e) || t('clients.errors.importFailed')))
@@ -777,17 +766,12 @@ export function Clients() {
   };
 
   const requestImport = () => {
-    const problems = importPreview?.problem_rows ?? [];
-    if (problems.length && !importPreview?.review_ready) {
-      openImportReview('all');
-      return;
-    }
+    if (!importPreview?.review_ready) return;
     confirmImport();
   };
 
   const closeImportResults = () => {
     setImportResults(null);
-    setImportResultsFilter('all');
   };
 
   const downloadImportReport = () => {
@@ -831,46 +815,21 @@ export function Clients() {
   if (!orgId) return <p className="nx-clients-empty">{t('clients.selectOrganization')}</p>;
 
   const dir = lang === 'he' ? 'rtl' : 'ltr';
-  const importPreviewRows = importPreview && !importPreview.needs_column_mapping
-    ? [
-        ...importPreview.valid_rows.map((r) => ({ row_index: r.row_index, name: r.name, tax_id: r.tax_id, remark: '' })),
-        ...importPreview.duplicates.map((r) => ({
-          row_index: r.row_index,
-          name: r.name,
-          tax_id: r.tax_id,
-          remark: importIssueLabel(r.reason_code),
-        })),
-        ...importPreview.invalid_rows.map((r) => ({
-          row_index: r.row_index,
-          name: r.name,
-          tax_id: r.tax_id,
-          remark: r.codes
-            .map((code) => {
-              const label = importIssueLabel(code);
-              return r.source_value && code === 'BUSINESS_TYPE_UNMAPPED' ? `${label}: ${r.source_value}` : label;
-            })
-            .join('; '),
-        })),
-      ]
-        .filter((row, index, list) => list.findIndex((item) => item.row_index === row.row_index) === index)
-        .sort((a, b) => a.row_index - b.row_index)
-    : [];
   const importProblemRows = importPreview?.problem_rows ?? [];
-  const importReviewRows = visibleImportProblemRows(importProblemRows, importReviewFilter);
   const importReviewReady = Boolean(importPreview?.review_ready);
+  const importExistingSkipped = importPreview?.existing_skipped_count ?? importPreview?.duplicate_count ?? 0;
+  const importFileDupSkipped = importPreview?.file_duplicate_skipped_count ?? 0;
 
   const importResultReason = (row: ImportResultRow): string => {
     if (!row.reason_code) return '—';
     const label = importIssueLabel(row.reason_code);
     return row.source_value && row.reason_code === 'BUSINESS_TYPE_UNMAPPED' ? `${label}: ${row.source_value}` : label;
   };
-  const importResultRowsVisible = !importResults
+  const importResultErrorRows = !importResults
     ? []
-    : importResultsFilter === 'all'
-      ? importResults.rows
-      : importResultsFilter === 'errors'
-        ? importResults.rows.filter((row) => row.outcome === 'rejected' || row.outcome === 'failed')
-        : importResults.rows.filter((row) => row.outcome === importResultsFilter);
+    : importResults.rows.filter((row) => row.outcome === 'rejected' || row.outcome === 'failed');
+  const importResultSkipped = importResults ? importSkippedResultCount(importResults) : 0;
+  const importResultFailed = importResults ? importFailedResultCount(importResults) : 0;
   const importResultsBannerKey =
     importResults?.completion === 'failed'
       ? 'clients.import.results.failed'
@@ -1081,66 +1040,109 @@ export function Clients() {
           )}
           {importPreview && !importPreview.needs_column_mapping && (
             <>
-              <div className="nx-clients-toolbar__row nx-clients-import-counts">
-                <span>{t('clients.import.valid').replace('{{count}}', String(importPreview.new_count))}</span>
-                <button
-                  type="button"
-                  className="nx-clients-import-count"
-                  onClick={() => openImportReview('duplicate')}
-                  disabled={!importPreview.duplicate_count}
-                >
-                  {t('clients.import.duplicates').replace('{{count}}', String(importPreview.duplicate_count))}
-                </button>
-                <button
-                  type="button"
-                  className="nx-clients-import-count"
-                  onClick={() => openImportReview('error')}
-                  disabled={!importPreview.invalid_count}
-                >
-                  {t('clients.import.invalid').replace('{{count}}', String(importPreview.invalid_count))}
-                </button>
-                {(importPreview.problem_rows?.length ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    className="nx-clients-import-count"
-                    onClick={() => openImportReview('all')}
-                  >
-                    {t('clients.import.review.openAll')}
-                  </button>
+              <div className="nx-clients-import-counts" data-testid="clients-import-summary">
+                <p>{t('clients.import.totalRows').replace('{{count}}', String(importPreview.data_row_count ?? 0))}</p>
+                <p>{t('clients.import.valid').replace('{{count}}', String(importPreview.new_count))}</p>
+                {importExistingSkipped > 0 && (
+                  <p data-testid="clients-import-existing-skipped">
+                    {t('clients.import.existingSkipped').replace('{{count}}', String(importExistingSkipped))}
+                  </p>
                 )}
+                {importFileDupSkipped > 0 && (
+                  <p>{t('clients.import.fileDuplicatesSkipped').replace('{{count}}', String(importFileDupSkipped))}</p>
+                )}
+                <p>{t('clients.import.problemsNeedReview').replace('{{count}}', String(importProblemRows.length))}</p>
               </div>
-              {importPreviewRows.length > 0 && (
-                <div className="nx-clients-preview">
-                  <table>
+              {importProblemRows.length > 0 && (
+                <div className="nx-clients-import-review-table-wrap" data-testid="clients-import-review-panel">
+                  <table className="nx-clients-import-review-table">
                     <thead>
                       <tr>
-                        <th>#</th>
+                        <th>{t('clients.import.results.colExcelRow')}</th>
                         <th>{t('clients.import.colName')}</th>
                         <th>{t('clients.import.colTaxId')}</th>
-                        <th>{t('clients.import.colReason')}</th>
+                        <th>{t('clients.import.review.colProblem')}</th>
+                        <th>{t('clients.import.review.colDecision')}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {importPreviewRows.slice(0, 20).map((r) => (
-                        <tr key={r.row_index}>
-                          <td>{r.row_index}</td>
-                          <td>{r.name}</td>
-                          <td className="nx-ltr">{r.tax_id}</td>
-                          <td>{r.remark || '—'}</td>
-                        </tr>
-                      ))}
+                      {importProblemRows.map((row) => {
+                        const decision = importRowDecisions[row.excel_row] ?? row.decision;
+                        return (
+                          <tr key={row.excel_row}>
+                            <td className="nx-ltr">{row.excel_row}</td>
+                            <td className="nx-clients-import-results-name" dir="auto">{row.name || '—'}</td>
+                            <td className="nx-ltr">{row.tax_id || '—'}</td>
+                            <td>
+                              <ul className="nx-clients-import-review-codes">
+                                {row.codes.map((code) => (
+                                  <li key={code}>
+                                    {importIssueLabel(code)}
+                                    {row.source_values?.business_type && code === 'BUSINESS_TYPE_UNMAPPED'
+                                      ? `: ${row.source_values.business_type}`
+                                      : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                              {row.codes.includes('TAX_ID_MISSING') && (
+                                <p className="nx-clients-hint">{t('clients.import.review.confirmedWithoutTaxId')}</p>
+                              )}
+                              {!row.can_import && (
+                                <p className="nx-clients-import-recognition__warn">
+                                  {(row.blocking_reasons ?? []).map((code) => importIssueLabel(code)).join('; ')}
+                                  {row.blocking_reasons?.length ? '. ' : ''}
+                                  {t('clients.import.review.cannotInclude')}
+                                </p>
+                              )}
+                            </td>
+                            <td>
+                              <div className="nx-clients-import-review-actions">
+                                <button
+                                  type="button"
+                                  className={`nx-clients-import-review-include${decision === 'include' ? ' is-active' : ''}`}
+                                  onClick={() => decideImportRow(row.excel_row, 'include')}
+                                  disabled={!row.can_import || importReviewRefreshing}
+                                  aria-pressed={decision === 'include'}
+                                  data-testid={`clients-import-include-${row.excel_row}`}
+                                >
+                                  ✓ {t('clients.import.review.include')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`nx-clients-import-review-exclude${decision === 'exclude' ? ' is-active' : ''}`}
+                                  onClick={() => decideImportRow(row.excel_row, 'exclude')}
+                                  disabled={importReviewRefreshing}
+                                  aria-pressed={decision === 'exclude'}
+                                >
+                                  ✕ {t('clients.import.review.exclude')}
+                                </button>
+                              </div>
+                              <p className="nx-clients-hint">
+                                {decision === 'include'
+                                  ? t('clients.import.review.included')
+                                  : decision === 'exclude'
+                                    ? t('clients.import.review.excluded')
+                                    : t('clients.import.review.pending')}
+                              </p>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
-                  {importPreviewRows.length > 20 && (
-                    <p className="nx-clients-hint">{t('clients.import.andMore').replace('{{count}}', String(importPreviewRows.length - 20))}</p>
-                  )}
                 </div>
               )}
               <button
                 type="button"
                 onClick={requestImport}
-                disabled={importLoading || (importPreview.valid_rows.length === 0 && (importPreview.problem_rows?.length ?? 0) === 0)}
+                disabled={
+                  importLoading ||
+                  importReviewRefreshing ||
+                  !importReviewReady ||
+                  (importPreview.data_row_count ?? 0) === 0
+                }
                 className="nx-glass-btn nx-glass-btn--purple"
+                data-testid="clients-import-confirm"
               >
                 {importLoading ? t('common.loading') : t('clients.import.confirm')}
               </button>
@@ -1215,183 +1217,6 @@ export function Clients() {
         </div>
       )}
 
-      {showImportReview && canImport && importPreview && (
-        <div className="nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass">
-          <div
-            className="nx-glass-card nx-clients-modal nx-clients-import-review-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="nx-clients-import-review-title"
-            data-testid="clients-import-review-dialog"
-            dir={lang === 'he' ? 'rtl' : 'ltr'}
-          >
-            <div className="nx-clients-modal__head">
-              <h3 id="nx-clients-import-review-title">{t('clients.import.review.title')}</h3>
-              <button
-                type="button"
-                onClick={() => setShowImportReview(false)}
-                className="nx-clients-modal__close"
-                aria-label={t('common.close')}
-              >
-                ×
-              </button>
-            </div>
-            <div className="nx-clients-import-results-filters" role="tablist">
-              {(
-                [
-                  ['all', 'openAll'],
-                  ['duplicate', 'duplicates'],
-                  ['error', 'invalid'],
-                ] as const
-              ).map(([id, labelKey]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={importReviewFilter === id}
-                  className={`nx-glass-btn nx-glass-btn--secondary${importReviewFilter === id ? ' is-active' : ''}`}
-                  onClick={() => setImportReviewFilter(id)}
-                >
-                  {labelKey === 'openAll'
-                    ? t('clients.import.review.openAll')
-                    : t(`clients.import.${labelKey}`).replace(
-                        '{{count}}',
-                        String(id === 'duplicate' ? importPreview.duplicate_count : importPreview.invalid_count),
-                      )}
-                </button>
-              ))}
-            </div>
-            <div className="nx-clients-import-review-table-wrap">
-              <table className="nx-clients-import-review-table">
-                <thead>
-                  <tr>
-                    <th>{t('clients.import.results.colExcelRow')}</th>
-                    <th>{t('clients.import.colName')}</th>
-                    <th>{t('clients.import.colTaxId')}</th>
-                    <th>{t('clients.import.review.colProblem')}</th>
-                    <th>{t('clients.import.review.sourceValues')}</th>
-                    <th>{t('clients.import.review.colDecision')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importReviewRows.map((row) => {
-                    const decision = importRowDecisions[row.excel_row];
-                    return (
-                      <tr
-                        key={row.excel_row}
-                        className={
-                          decision === 'include'
-                            ? 'nx-clients-import-review-row--include'
-                            : decision === 'exclude'
-                              ? 'nx-clients-import-review-row--exclude'
-                              : undefined
-                        }
-                      >
-                        <td className="nx-ltr">{row.excel_row}</td>
-                        <td className="nx-clients-import-results-name" dir="auto">{row.name || '—'}</td>
-                        <td className="nx-ltr">{row.tax_id || '—'}</td>
-                        <td>
-                          <ul className="nx-clients-import-review-codes">
-                            {row.codes.map((code) => (
-                              <li key={code}>
-                                {importIssueLabel(code)}
-                                {row.source_values?.business_type && code === 'BUSINESS_TYPE_UNMAPPED'
-                                  ? `: ${row.source_values.business_type}`
-                                  : ''}
-                              </li>
-                            ))}
-                          </ul>
-                          {!row.can_import && (
-                            <p className="nx-clients-import-recognition__warn">
-                              {(row.blocking_reasons ?? []).map((code) => importIssueLabel(code)).join('; ')}
-                              {row.blocking_reasons?.length ? '. ' : ''}
-                              {t('clients.import.review.cannotInclude')}
-                            </p>
-                          )}
-                          {(row.matches ?? []).map((match, index) => (
-                            <p key={`${match.kind}-${match.excel_row ?? index}`} className="nx-clients-hint">
-                              {match.kind === 'organization_client'
-                                ? t('clients.import.review.matchOrg')
-                                : t('clients.import.review.matchExcel').replace('{{row}}', String(match.excel_row ?? ''))}
-                              {`: ${match.name || '—'} / ${match.tax_id || '—'}`}
-                            </p>
-                          ))}
-                          {(row.field_comparisons ?? [])
-                            .filter((item) => item.excel_value || item.match_value)
-                            .map((item) => (
-                              <p key={item.field} className="nx-clients-hint">
-                                {t(`clients.import.mapField.${item.field}`)}:{' '}
-                                {item.excel_value || '—'} → {item.match_value || '—'} (
-                                {item.same ? t('clients.import.review.fieldSame') : t('clients.import.review.fieldDifferent')})
-                              </p>
-                            ))}
-                        </td>
-                        <td>
-                          {Object.entries(row.source_values ?? {})
-                            .filter(([, value]) => value)
-                            .map(([field, value]) => (
-                              <div key={field}>
-                                {t(`clients.import.mapField.${field}`)}: {value}
-                              </div>
-                            ))}
-                        </td>
-                        <td>
-                          <div className="nx-clients-import-review-actions">
-                            <button
-                              type="button"
-                              className={`nx-clients-import-review-include${decision === 'include' ? ' is-active' : ''}`}
-                              onClick={() => decideImportRow(row.excel_row, 'include')}
-                              disabled={!row.can_import || importReviewRefreshing}
-                              aria-pressed={decision === 'include'}
-                            >
-                              ✓ {t('clients.import.review.include')}
-                            </button>
-                            <button
-                              type="button"
-                              className={`nx-clients-import-review-exclude${decision === 'exclude' ? ' is-active' : ''}`}
-                              onClick={() => decideImportRow(row.excel_row, 'exclude')}
-                              disabled={importReviewRefreshing}
-                              aria-pressed={decision === 'exclude'}
-                            >
-                              ✕ {t('clients.import.review.exclude')}
-                            </button>
-                          </div>
-                          <p className="nx-clients-hint">
-                            {decision === 'include'
-                              ? t('clients.import.review.included')
-                              : decision === 'exclude'
-                                ? t('clients.import.review.excluded')
-                                : t('clients.import.review.pending')}
-                          </p>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="nx-clients-form__footer">
-              <button
-                type="button"
-                onClick={confirmImport}
-                disabled={importLoading || importReviewRefreshing || !importReviewReady}
-                className="nx-glass-btn nx-glass-btn--purple"
-                data-testid="clients-import-review-continue"
-              >
-                {importLoading ? t('common.loading') : t('clients.import.review.continue')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowImportReview(false)}
-                className="nx-glass-btn nx-glass-btn--secondary"
-              >
-                {t('common.close')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {importResults && (
         <div className="nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass">
           <div
@@ -1423,76 +1248,48 @@ export function Clients() {
               <p className="nx-clients-import-recognition__warn">{t('clients.import.issues.RECONCILIATION_MISMATCH')}</p>
             )}
             <div className="nx-clients-import-results-kpis" data-testid="clients-import-results-kpis">
-              {(
-                [
-                  ['kpiDataRows', importResults.data_row_count],
-                  ['kpiCreated', importResults.created_count],
-                  ['kpiUpdated', importResults.updated_count],
-                  ['kpiUnchanged', importResults.unchanged_count],
-                  ['kpiSkipped', importResults.skipped_count ?? 0],
-                  ['kpiRejected', importResults.rejected_count],
-                  ['kpiFailed', importResults.failed_count],
-                ] as const
-              ).map(([key, value]) => (
-                <div
-                  key={key}
-                  className={`nx-clients-import-results-kpi${key === 'kpiRejected' || key === 'kpiFailed' ? ' nx-clients-import-results-kpi--alert' : ''}`}
-                >
-                  <span className="nx-clients-import-results-kpi__label">{t(`clients.import.results.${key}`)}</span>
-                  <strong className="nx-clients-import-results-kpi__value">{value}</strong>
-                </div>
-              ))}
+              <div className="nx-clients-import-results-kpi">
+                <span className="nx-clients-import-results-kpi__label">{t('clients.import.results.summaryAdded')}</span>
+                <strong className="nx-clients-import-results-kpi__value">{importResults.created_count}</strong>
+              </div>
+              <div className="nx-clients-import-results-kpi">
+                <span className="nx-clients-import-results-kpi__label">{t('clients.import.results.summarySkipped')}</span>
+                <strong className="nx-clients-import-results-kpi__value">{importResultSkipped}</strong>
+              </div>
+              <div className="nx-clients-import-results-kpi nx-clients-import-results-kpi--alert">
+                <span className="nx-clients-import-results-kpi__label">{t('clients.import.results.summaryFailed')}</span>
+                <strong className="nx-clients-import-results-kpi__value">{importResultFailed}</strong>
+              </div>
             </div>
-            <div className="nx-clients-import-results-filters" role="tablist">
-              {(
-                [
-                  ['all', 'filterAll'],
-                  ['created', 'filterCreated'],
-                  ['updated', 'filterUpdated'],
-                  ['unchanged', 'filterUnchanged'],
-                  ['skipped', 'filterSkipped'],
-                  ['errors', 'filterErrors'],
-                ] as const
-              ).map(([id, labelKey]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={importResultsFilter === id}
-                  className={`nx-glass-btn nx-glass-btn--secondary${importResultsFilter === id ? ' is-active' : ''}`}
-                  onClick={() => setImportResultsFilter(id)}
-                >
-                  {t(`clients.import.results.${labelKey}`)}
-                </button>
-              ))}
-            </div>
-            <div className="nx-clients-import-results-table-wrap">
-              <table className="nx-clients-import-results-table">
-                <thead>
-                  <tr>
-                    <th>{t('clients.import.results.colExcelRow')}</th>
-                    <th>{t('clients.import.results.colName')}</th>
-                    <th>{t('clients.import.results.colTaxId')}</th>
-                    <th>{t('clients.import.results.colStatus')}</th>
-                    <th>{t('clients.import.results.colReason')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResultRowsVisible.map((row) => (
-                    <tr
-                      key={`${row.excel_row}-${row.tax_id}`}
-                      className={row.outcome === 'rejected' || row.outcome === 'failed' ? 'nx-clients-import-results-row--error' : undefined}
-                    >
-                      <td className="nx-ltr">{row.excel_row}</td>
-                      <td className="nx-clients-import-results-name" dir="auto">{row.name}</td>
-                      <td className="nx-ltr">{row.tax_id}</td>
-                      <td>{t(`clients.import.results.outcome.${row.outcome}`)}</td>
-                      <td>{importResultReason(row)}</td>
+            {importResultErrorRows.length > 0 && (
+              <div className="nx-clients-import-results-table-wrap">
+                <table className="nx-clients-import-results-table">
+                  <thead>
+                    <tr>
+                      <th>{t('clients.import.results.colExcelRow')}</th>
+                      <th>{t('clients.import.results.colName')}</th>
+                      <th>{t('clients.import.results.colTaxId')}</th>
+                      <th>{t('clients.import.results.colStatus')}</th>
+                      <th>{t('clients.import.results.colReason')}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {importResultErrorRows.map((row) => (
+                      <tr
+                        key={`${row.excel_row}-${row.tax_id}`}
+                        className="nx-clients-import-results-row--error"
+                      >
+                        <td className="nx-ltr">{row.excel_row}</td>
+                        <td className="nx-clients-import-results-name" dir="auto">{row.name}</td>
+                        <td className="nx-ltr">{row.tax_id}</td>
+                        <td>{t(`clients.import.results.outcome.${row.outcome}`)}</td>
+                        <td>{importResultReason(row)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="nx-clients-form__footer">
               <button
                 type="button"

@@ -193,6 +193,10 @@
       "preview": "תצוגה מקדימה",
       "confirm": "אישור ייבוא",
       "valid": "לקוחות חדשים: {{count}}",
+      "totalRows": "סה״כ שורות: {{count}}",
+      "existingSkipped": "{{count}} לקוחות קיימים — דולגו אוטומטית",
+      "fileDuplicatesSkipped": "{{count}} שורות כפולות בקובץ — דולגו אוטומטית",
+      "problemsNeedReview": "שורות שדורשות החלטה: {{count}}",
       "duplicates": "כפילויות: {{count}}",
       "invalid": "שורות עם שגיאות: {{count}}",
       "validRows": "לקוחות חדשים",
@@ -268,6 +272,7 @@
         "included": "יובא",
         "excluded": "לא יובא",
         "cannotInclude": "לא ניתן ליצור לקוח משורה זו. יש לתקן את קובץ Excel או לדלג על השורה.",
+        "confirmedWithoutTaxId": "יובא ללא מספר זהות",
         "matchExcel": "שורה תואמת ב-Excel {{row}}",
         "matchOrg": "לקוח תואם בארגון",
         "sourceValues": "ערכים מקובץ Excel",
@@ -277,6 +282,9 @@
         "fieldDifferent": "שונה"
       },
       "results": {
+        "summaryAdded": "נוספו",
+        "summarySkipped": "דולגו",
+        "summaryFailed": "נכשלו",
         "title": "תוצאות ייבוא לקוחות",
         "partial": "הייבוא הושלם חלקית. חלק מהלקוחות לא יובאו.",
         "success": "הייבוא הושלם בהצלחה",

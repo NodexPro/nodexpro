@@ -1,35 +1,62 @@
 /**
- * Import problem review: existing validation codes, both file copies, include cannot bypass uniqueness.
+ * Import review: org/file duplicates auto-skip; only real problems need a decision.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyImportReviewDecisions,
   buildImportProblemRow,
-  collectImportRowCodes,
+  classifyClientImportRow,
   importRowIsImportable,
   missingImportReviewRows,
   parseImportRowDecisions,
 } from '../../src/domains/clients/client-import-review.pure.js';
-import { fileDuplicateTaxIdGroupIndices, validateImportRow } from '../../src/domains/clients/client-import-mapping.pure.js';
+import { fileDuplicateTaxIdIndices, validateImportRow } from '../../src/domains/clients/client-import-mapping.pure.js';
 
-test('both Excel copies of the same tax ID are problem rows', () => {
-  const rows = [
-    { name: 'Dana', tax_id: '123456782', email: '', phone: '', business_type: '' },
-    { name: 'Dana Copy', tax_id: '123456782', email: '', phone: '', business_type: '' },
-  ];
-  const grouped = fileDuplicateTaxIdGroupIndices(rows);
-  assert.equal(grouped.has(0), true);
-  assert.equal(grouped.has(1), true);
-  const firstCodes = collectImportRowCodes(validateImportRow(rows[0]), grouped.has(0), false);
-  const secondCodes = collectImportRowCodes(validateImportRow(rows[1]), grouped.has(1), false);
-  assert.ok(firstCodes.includes('DUPLICATE_IN_FILE'));
-  assert.ok(secondCodes.includes('DUPLICATE_IN_FILE'));
-  assert.equal(importRowIsImportable(firstCodes), true);
+const missingTaxIdRow = (excel_row: number, name: string) =>
+  buildImportProblemRow(
+    {
+      excel_row,
+      name,
+      tax_id: '',
+      email: '',
+      phone: '',
+      business_type: '',
+      source_values: { name, tax_id: '', email: '', phone: '', business_type: '' },
+    },
+    ['TAX_ID_MISSING'],
+  );
+
+test('org duplicates auto-skip; empty tax_id and name matches are not duplicates', () => {
+  assert.equal(
+    classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: true, fileDuplicate: false }).kind,
+    'org_duplicate',
+  );
+  assert.equal(
+    classifyClientImportRow({ issues: ['TAX_ID_MISSING'], hasTaxId: false, orgDuplicate: true, fileDuplicate: true }).kind,
+    'problem',
+  );
+  assert.equal(
+    classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: false, fileDuplicate: true }).kind,
+    'file_duplicate',
+  );
+  assert.equal(
+    classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: false, fileDuplicate: false }).kind,
+    'new',
+  );
 });
 
-test('org uniqueness and missing identifiers are not importable', () => {
-  assert.equal(importRowIsImportable(['DUPLICATE_IN_ORGANIZATION']), false);
+test('second file copy of a tax ID is a file duplicate; first copy stays new', () => {
+  const rows = [
+    { name: 'Dana', tax_id: '123456782' },
+    { name: 'Dana Copy', tax_id: '123456782' },
+  ];
+  const later = fileDuplicateTaxIdIndices(rows);
+  assert.equal(later.has(0), false);
+  assert.equal(later.has(1), true);
+});
+
+test('missing name cannot be included; missing tax ID can', () => {
   assert.equal(importRowIsImportable(['NAME_MISSING']), false);
   assert.equal(importRowIsImportable(['TAX_ID_MISSING']), true);
   assert.equal(importRowIsImportable(['TAX_ID_INVALID_FORMAT']), false);
@@ -37,146 +64,38 @@ test('org uniqueness and missing identifiers are not importable', () => {
   assert.equal(importRowIsImportable(['INVALID_EMAIL']), false);
 });
 
-test('every problem row needs an include or exclude decision', () => {
-  const missing = missingImportReviewRows(
-    [{ excel_row: 2 }, { excel_row: 3 }],
+test('✓ include on missing tax ID confirms the row and drops it from pending problems', () => {
+  const missing = missingTaxIdRow(2, 'Dana');
+  assert.equal(missing.can_import, true);
+  assert.equal(missing.review_required, true);
+
+  const confirmed = applyImportReviewDecisions(
+    [missing],
     parseImportRowDecisions([{ excel_row: 2, decision: 'include' }]),
   );
-  assert.deepEqual(missing, [3]);
-  assert.deepEqual(
-    missingImportReviewRows(
-      [{ excel_row: 2 }, { excel_row: 3 }],
-      parseImportRowDecisions([
-        { excel_row: 2, decision: 'include' },
-        { excel_row: 3, decision: 'exclude' },
-      ]),
-    ),
-    [],
-  );
+  assert.equal(confirmed.review_ready, true);
+  assert.equal(confirmed.pending_problem_rows.length, 0);
+  assert.equal(confirmed.confirmed_count, 1);
+  assert.equal(confirmed.problem_rows[0].review_status, 'confirmed');
+  assert.equal(confirmed.problem_rows[0].decision, 'include');
 });
 
-test('problem row keeps all codes and match comparison from existing fields', () => {
-  const row = buildImportProblemRow(
-    {
-      excel_row: 4,
-      name: 'Dana',
-      tax_id: '123456782',
-      email: 'a@example.com',
-      phone: '0501111111',
-      business_type: 'חברה',
-      source_values: {
-        name: 'Dana',
-        tax_id: '123456782',
-        email: 'a@example.com',
-        phone: '0501111111',
-        business_type: 'חברה',
-      },
-    },
-    ['DUPLICATE_IN_ORGANIZATION'],
-    [
-      {
-        kind: 'organization_client',
-        name: 'Dana Cohen',
-        tax_id: '123456782',
-        email: 'old@example.com',
-        phone: '0501111111',
-        business_type: 'חברה',
-      },
-    ],
-  );
-  assert.equal(row.category, 'duplicate');
-  assert.equal(row.importable, false);
-  assert.equal(row.can_import, false);
-  assert.deepEqual(row.blocking_reasons, ['DUPLICATE_IN_ORGANIZATION']);
-  assert.equal(row.review_required, true);
-  assert.equal(row.field_comparisons.find((item) => item.field === 'name')?.same, false);
-  assert.equal(row.field_comparisons.find((item) => item.field === 'phone')?.same, true);
-});
-
-test('two file copies stay importable until one is included; then the other is blocked', () => {
-  const rows = [
-    buildImportProblemRow(
-      {
-        excel_row: 2,
-        name: 'Dana',
-        tax_id: '123456782',
-        email: '',
-        phone: '',
-        business_type: '',
-        source_values: { name: 'Dana', tax_id: '123456782', email: '', phone: '', business_type: '' },
-      },
-      ['DUPLICATE_IN_FILE'],
-      [],
-    ),
-    buildImportProblemRow(
-      {
-        excel_row: 3,
-        name: 'Dana Copy',
-        tax_id: '123456782',
-        email: '',
-        phone: '',
-        business_type: '',
-        source_values: { name: 'Dana Copy', tax_id: '123456782', email: '', phone: '', business_type: '' },
-      },
-      ['DUPLICATE_IN_FILE'],
-      [],
-    ),
-  ];
-  const initial = applyImportReviewDecisions(rows, parseImportRowDecisions([]));
-  assert.equal(initial.problem_rows[0].can_import, true);
-  assert.equal(initial.problem_rows[1].can_import, true);
-  assert.equal(initial.review_ready, false);
-
-  const oneIncluded = applyImportReviewDecisions(
-    rows,
-    parseImportRowDecisions([{ excel_row: 2, decision: 'include' }]),
-  );
-  assert.equal(oneIncluded.problem_rows[0].can_import, true);
-  assert.equal(oneIncluded.problem_rows[1].can_import, false);
-  assert.ok(oneIncluded.problem_rows[1].blocking_reasons.includes('DUPLICATE_IN_FILE'));
-  assert.equal(oneIncluded.review_ready, false);
-
-  const switched = applyImportReviewDecisions(
-    rows,
-    parseImportRowDecisions([
-      { excel_row: 2, decision: 'exclude' },
-      { excel_row: 3, decision: 'include' },
-    ]),
-  );
-  assert.equal(switched.problem_rows[0].can_import, false);
-  assert.equal(switched.problem_rows[1].can_import, true);
-  assert.equal(switched.review_ready, true);
-
-  const bothIncluded = applyImportReviewDecisions(
-    rows,
+test('two clients without tax ID are not duplicates and can both be included', () => {
+  const both = applyImportReviewDecisions(
+    [missingTaxIdRow(2, 'Dana'), missingTaxIdRow(4, 'Noam')],
     parseImportRowDecisions([
       { excel_row: 2, decision: 'include' },
-      { excel_row: 3, decision: 'include' },
+      { excel_row: 4, decision: 'include' },
     ]),
   );
-  assert.equal(bothIncluded.problem_rows[0].can_import, true);
-  assert.equal(bothIncluded.problem_rows[1].can_import, false);
-  assert.equal(bothIncluded.review_ready, false);
+  assert.equal(both.pending_problem_rows.length, 0);
+  assert.equal(both.confirmed_count, 2);
+  assert.equal(both.review_ready, true);
+  assert.equal(validateImportRow({ name: 'Dana', tax_id: '' }).includes('TAX_ID_MISSING'), true);
+  assert.equal(validateImportRow({ name: 'Noam', tax_id: '' }).includes('TAX_ID_MISSING'), true);
 });
 
-test('missing tax ID is a review warning: include creates, exclude skips, two blanks are not duplicates', () => {
-  const missing = buildImportProblemRow(
-    {
-      excel_row: 2,
-      name: 'Dana',
-      tax_id: '',
-      email: '',
-      phone: '',
-      business_type: '',
-      source_values: { name: 'Dana', tax_id: '', email: '', phone: '', business_type: '' },
-    },
-    ['TAX_ID_MISSING'],
-    [],
-  );
-  assert.equal(missing.can_import, true);
-  assert.deepEqual(missing.blocking_reasons, []);
-  assert.equal(missing.category, 'error');
-
+test('invalid tax ID stays blocked until excluded; missing name cannot create an empty client', () => {
   const invalid = buildImportProblemRow(
     {
       excel_row: 3,
@@ -188,41 +107,69 @@ test('missing tax ID is a review warning: include creates, exclude skips, two bl
       source_values: { name: 'Dana', tax_id: '123456781', email: '', phone: '', business_type: '' },
     },
     ['TAX_ID_INVALID_FORMAT'],
-    [],
   );
   assert.equal(invalid.can_import, false);
-  assert.deepEqual(invalid.blocking_reasons, ['TAX_ID_INVALID_FORMAT']);
+  const includedInvalid = applyImportReviewDecisions(
+    [invalid],
+    parseImportRowDecisions([{ excel_row: 3, decision: 'include' }]),
+  );
+  assert.equal(includedInvalid.review_ready, false);
+  assert.equal(includedInvalid.pending_problem_rows.length, 1);
 
-  const blanks = [
-    missing,
-    buildImportProblemRow(
-      {
-        excel_row: 4,
-        name: 'Noam',
-        tax_id: '',
-        email: '',
-        phone: '',
-        business_type: '',
-        source_values: { name: 'Noam', tax_id: '', email: '', phone: '', business_type: '' },
-      },
-      ['TAX_ID_MISSING'],
-      [],
+  const skippedInvalid = applyImportReviewDecisions(
+    [invalid],
+    parseImportRowDecisions([{ excel_row: 3, decision: 'exclude' }]),
+  );
+  assert.equal(skippedInvalid.review_ready, true);
+
+  const unnamed = buildImportProblemRow(
+    {
+      excel_row: 5,
+      name: '',
+      tax_id: '123456782',
+      email: '',
+      phone: '',
+      business_type: '',
+      source_values: { name: '', tax_id: '123456782', email: '', phone: '', business_type: '' },
+    },
+    ['NAME_MISSING'],
+  );
+  assert.equal(unnamed.can_import, false);
+  const includedUnnamed = applyImportReviewDecisions(
+    [unnamed],
+    parseImportRowDecisions([{ excel_row: 5, decision: 'include' }]),
+  );
+  assert.equal(includedUnnamed.review_ready, false);
+});
+
+test('100 existing clients produce zero pending problem rows', () => {
+  const kinds = Array.from({ length: 100 }, () =>
+    classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: true, fileDuplicate: false }).kind,
+  );
+  assert.equal(kinds.every((kind) => kind === 'org_duplicate'), true);
+  const reviewed = applyImportReviewDecisions([], parseImportRowDecisions([]));
+  assert.equal(reviewed.pending_problem_rows.length, 0);
+  assert.equal(reviewed.review_ready, true);
+});
+
+test('84 org duplicates plus 16 new leaves zero review rows', () => {
+  const rows = [
+    ...Array.from({ length: 84 }, () =>
+      classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: true, fileDuplicate: false }),
+    ),
+    ...Array.from({ length: 16 }, () =>
+      classifyClientImportRow({ issues: [], hasTaxId: true, orgDuplicate: false, fileDuplicate: false }),
     ),
   ];
-  const bothIncluded = applyImportReviewDecisions(
-    blanks,
-    parseImportRowDecisions([
-      { excel_row: 2, decision: 'include' },
-      { excel_row: 4, decision: 'include' },
-    ]),
-  );
-  assert.equal(bothIncluded.problem_rows[0].can_import, true);
-  assert.equal(bothIncluded.problem_rows[1].can_import, true);
-  assert.equal(bothIncluded.review_ready, true);
+  assert.equal(rows.filter((row) => row.kind === 'org_duplicate').length, 84);
+  assert.equal(rows.filter((row) => row.kind === 'new').length, 16);
+  assert.equal(rows.filter((row) => row.kind === 'problem').length, 0);
+});
 
-  const skipped = applyImportReviewDecisions(
-    [missing],
-    parseImportRowDecisions([{ excel_row: 2, decision: 'exclude' }]),
+test('pending review rows still require include or exclude', () => {
+  const missing = missingImportReviewRows(
+    [{ excel_row: 2 }, { excel_row: 3 }],
+    parseImportRowDecisions([{ excel_row: 2, decision: 'include' }]),
   );
-  assert.equal(skipped.review_ready, true);
+  assert.deepEqual(missing, [3]);
 });

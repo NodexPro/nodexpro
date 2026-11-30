@@ -66,7 +66,7 @@ test('Import is a file → preview → named command path, not a second mechanis
   assert.match(clientsPage, /clients\.import\.hint/);
   assert.match(clientsPage, /clients\.import\.excelTitle/);
   assert.match(clientsPage, /importAccept !== '\.xlsx'/);
-  assert.match(clientsPage, /clients-import-review-dialog/);
+  assert.match(clientsPage, /clients-import-review-panel/);
   assert.match(clientsPage, /row_decisions/);
   assert.match(clientsPage, /GlassFilePicker/);
   assert.match(clientsPage, /handleImportPickedFile/);
@@ -91,9 +91,12 @@ test('Import is a file → preview → named command path, not a second mechanis
 test('Backend owns validation, tax_id-only org duplicates, audit, and refreshed list', () => {
   assert.match(svc, /validateImportRow/);
   assert.match(svc, /findOrgDuplicateTaxIds/);
-  assert.match(svc, /fileDuplicateTaxIdGroupIndices/);
+  assert.match(svc, /fileDuplicateTaxIdIndices/);
   assert.match(svc, /problem_rows/);
   assert.match(svc, /row_decisions/);
+  assert.match(svc, /existing_skipped_count/);
+  assert.match(svc, /classifyClientImportRow/);
+  assert.match(svc, /pending_problem_rows/);
   assert.match(svc, /IMPORT_REVIEW_INCOMPLETE/);
   assert.match(svc, /SKIPPED_BY_USER/);
   assert.match(svc, /applyImportReviewDecisions/);
@@ -128,7 +131,10 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(insert, /organization_id: orgId/);
   assert.match(insert, /tax_id: persistImportedTaxId\(taxId\)/);
   assert.match(execute, /staticBlockingReasons/);
-  assert.match(execute, /resultRow\(excel_row, name, taxId, 'created', decision, liveIssues\)/);
+  assert.match(execute, /TAX_ID_MISSING'\) && chosen !== 'include'/);
+  assert.match(execute, /classified.kind === 'org_duplicate'/);
+  assert.doesNotMatch(execute, /\.from\('clients'\)[\s\S]{0,120}\.update\(/);
+  assert.match(execute, /resultRow\(excel_row, name, taxId, 'created', decision, \[\]\)/);
   assert.match(insert, /display_name: name/);
   assert.match(insert, /email: incoming\.email \|\| null/);
   assert.match(insert, /phone: incoming\.phone \|\| null/);
@@ -150,7 +156,7 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(execute, /locale = resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)/);
   assert.match(svc, /client_operational_profiles/);
   assert.match(svc, /importIssueSourceValue/);
-  assert.match(clientsPage, /source_value && code === 'BUSINESS_TYPE_UNMAPPED'/);
+  assert.match(clientsPage, /BUSINESS_TYPE_UNMAPPED/);
   assert.doesNotMatch(insert, /client_type/);
   assert.doesNotMatch(insert, /IMP-/);
   assert.doesNotMatch(insert, /@example\.|placeholder|invent|generated/i);
