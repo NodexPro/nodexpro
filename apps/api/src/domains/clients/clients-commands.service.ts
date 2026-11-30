@@ -5,6 +5,7 @@
 import type { RequestContext } from '../../shared/context.js';
 import { badRequest } from '../../shared/errors.js';
 import * as clientsService from './clients.service.js';
+import type { ListClientsOptions, ListClientsResult } from './clients.service.js';
 import * as contactsService from './client-contacts.service.js';
 import * as notesService from './client-notes.service.js';
 import { getClientCardData, type ClientCardData } from './client-card.service.js';
@@ -26,6 +27,10 @@ export type UpdateClientCommandBody = Partial<{
   lifecycle_state: string;
   owner_user_id: string | null;
 }>;
+
+export type UpdateClientCommandResult = ClientCardData & {
+  clients_list?: ListClientsResult;
+};
 
 export type ContactCommandBody = {
   full_name?: string;
@@ -60,6 +65,28 @@ function pickUpdateClientBody(body: Record<string, unknown>): UpdateClientComman
   return out;
 }
 
+function pickClientsListQuery(body: Record<string, unknown>): ListClientsOptions | null {
+  const raw = body.clients_list_query;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const q = raw as Record<string, unknown>;
+  return {
+    view: typeof q.view === 'string' ? q.view : undefined,
+    search: typeof q.search === 'string' ? q.search : undefined,
+    includeArchived: q.includeArchived === true,
+    sort_by: typeof q.sort_by === 'string' ? q.sort_by : undefined,
+    sort_dir: q.sort_dir === 'desc' ? 'desc' : 'asc',
+    limit: typeof q.limit === 'number' ? q.limit : undefined,
+    offset: typeof q.offset === 'number' ? q.offset : undefined,
+    locale: typeof q.locale === 'string' ? q.locale : undefined,
+  };
+}
+
+function pickBusinessType(body: Record<string, unknown>): string | null | undefined {
+  if (!Object.prototype.hasOwnProperty.call(body, 'business_type')) return undefined;
+  if (body.business_type == null) return null;
+  return String(body.business_type);
+}
+
 function pickContactBody(body: Record<string, unknown>): ContactCommandBody {
   const out: ContactCommandBody = {};
   if (typeof body.full_name === 'string') out.full_name = body.full_name;
@@ -79,9 +106,17 @@ export async function executeUpdateClientCommand(
   orgId: string,
   clientId: string,
   body: Record<string, unknown>,
-): Promise<ClientCardData> {
+): Promise<UpdateClientCommandResult> {
   await clientsService.updateClient(ctx, orgId, clientId, pickUpdateClientBody(body));
-  return refreshedCard(ctx, orgId, clientId);
+  const businessType = pickBusinessType(body);
+  if (businessType !== undefined) {
+    await clientsService.upsertClientListBusinessType(ctx, orgId, clientId, businessType);
+  }
+  const card = await refreshedCard(ctx, orgId, clientId);
+  const listQuery = pickClientsListQuery(body);
+  if (!listQuery) return card;
+  const clients_list = await clientsService.listClients(ctx, orgId, listQuery);
+  return { ...card, clients_list };
 }
 
 export async function executeAddContactCommand(

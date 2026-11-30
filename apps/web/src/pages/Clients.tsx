@@ -12,6 +12,7 @@ import {
   orgClientsBulkArchive,
   orgClientsBulkRestore,
   orgClientsBulkExport,
+  orgClientUpdateCommand,
 } from '../api/endpoints';
 import { useI18n } from '../i18n/I18nProvider';
 import { GlassFilePicker } from '../components/glass/GlassFilePicker';
@@ -23,6 +24,8 @@ import {
 import {
   beginExclusiveSubmit,
   buildCreateClientCommandPayload,
+  buildUpdateClientCommandPayload,
+  draftFromClientListRow,
   endExclusiveSubmit,
   firstInvalidCreateClientFocusField,
   mapCreateClientCommandError,
@@ -123,6 +126,12 @@ interface ClientRow {
   updated_at?: string;
   email?: string | null;
   phone?: string | null;
+  website?: string | null;
+  country_code?: string | null;
+  city?: string | null;
+  street?: string | null;
+  postal_code?: string | null;
+  business_type?: string | null;
   business_type_display?: string;
   business_type_display_he: string;
 }
@@ -152,6 +161,9 @@ export function Clients() {
   const [createCity, setCreateCity] = useState('');
   const [createStreet, setCreateStreet] = useState('');
   const [createPostalCode, setCreatePostalCode] = useState('');
+  const [createBusinessType, setCreateBusinessType] = useState('');
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [businessTypeOptions, setBusinessTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [createError, setCreateError] = useState('');
   const [createInvalidField, setCreateInvalidField] = useState<CreateClientField | null>(null);
@@ -222,12 +234,20 @@ export function Clients() {
     params.set('limit', String(limit));
     params.set('offset', String(offset));
     params.set('locale', lang === 'he' ? 'he' : 'en');
-    apiJson<{ items: ClientRow[]; total: number; limit: number; offset: number; has_more: boolean }>(orgClients(orgId) + '?' + params.toString(), { signal: ac.signal })
+    apiJson<{
+      items: ClientRow[];
+      total: number;
+      limit: number;
+      offset: number;
+      has_more: boolean;
+      business_type_options?: Array<{ value: string; label: string }>;
+    }>(orgClients(orgId) + '?' + params.toString(), { signal: ac.signal })
       .then((data) => {
         if (!cancelled) {
           setList(Array.isArray(data.items) ? data.items : []);
           setTotal(typeof data.total === 'number' ? data.total : 0);
           setHasMore(Boolean(data.has_more));
+          if (Array.isArray(data.business_type_options)) setBusinessTypeOptions(data.business_type_options);
         }
       })
       .catch((e) => {
@@ -323,8 +343,55 @@ export function Clients() {
       : target === 'display_name' ? createNameRef.current
       : target === 'client_type' ? createTypeRef.current
       : target === 'phone' ? createPhoneRef.current
+      : target === 'email' ? createEmailRef.current
       : null;
     node?.focus();
+  };
+
+  const resetClientForm = () => {
+    setCreateTaxId('');
+    setCreateName('');
+    setCreateType('business_customer');
+    setCreatePhone('');
+    setCreateEmail('');
+    setCreateWebsite('');
+    setCreateCountry('');
+    setCreateCity('');
+    setCreateStreet('');
+    setCreatePostalCode('');
+    setCreateBusinessType('');
+    setEditingClientId(null);
+    setCreateError('');
+    setCreateInvalidField(null);
+  };
+
+  const closeClientModal = () => {
+    setShowCreate(false);
+    resetClientForm();
+  };
+
+  const openCreateClient = () => {
+    resetClientForm();
+    setShowCreate(true);
+  };
+
+  const openEditClient = (row: ClientRow) => {
+    const draft = draftFromClientListRow(row);
+    setCreateTaxId(draft.tax_id);
+    setCreateName(draft.display_name);
+    setCreateType(draft.client_type);
+    setCreatePhone(draft.phone);
+    setCreateEmail(draft.email);
+    setCreateWebsite(draft.website);
+    setCreateCountry(draft.country_code);
+    setCreateCity(draft.city);
+    setCreateStreet(draft.street);
+    setCreatePostalCode(draft.postal_code);
+    setCreateBusinessType(draft.business_type ?? '');
+    setEditingClientId(row.id);
+    setCreateError('');
+    setCreateInvalidField(null);
+    setShowCreate(true);
   };
 
   const createClient = async (e: React.FormEvent) => {
@@ -345,6 +412,7 @@ export function Clients() {
       city: createCity,
       street: createStreet,
       postal_code: createPostalCode,
+      business_type: createBusinessType,
     };
     const validation = validateCreateClientDraft(draft);
     if (!validation.ok) {
@@ -356,6 +424,34 @@ export function Clients() {
       return;
     }
     try {
+      if (editingClientId) {
+        const { sort_by, sort_dir } = getSortParams(sortOption);
+        const updated = await apiJson<{
+          clients_list?: { items: ClientRow[]; total: number; has_more: boolean };
+        }>(orgClientUpdateCommand(orgId, editingClientId), {
+          method: 'POST',
+          body: JSON.stringify(buildUpdateClientCommandPayload(draft, {
+            view,
+            search: searchApplied.trim() || undefined,
+            includeArchived,
+            sort_by,
+            sort_dir,
+            limit,
+            offset,
+            locale: lang === 'he' ? 'he' : 'en',
+          })),
+        });
+        const refreshedList = updated.clients_list;
+        if (refreshedList && Array.isArray(refreshedList.items)) {
+          setList(refreshedList.items);
+          setTotal(typeof refreshedList.total === 'number' ? refreshedList.total : 0);
+          setHasMore(Boolean(refreshedList.has_more));
+        } else {
+          setRefreshTrigger((n) => n + 1);
+        }
+        closeClientModal();
+        return;
+      }
       const created = await apiJson<{ id: string }>(orgClients(orgId), {
         method: 'POST',
         body: JSON.stringify(buildCreateClientCommandPayload(draft)),
@@ -365,29 +461,16 @@ export function Clients() {
         setCreateError(t('clients.errors.retryable'));
         return;
       }
-      setShowCreate(false);
-      setCreateError('');
-      setCreateInvalidField(null);
-      setCreateTaxId('');
-      setCreateName('');
-      setCreateType('business_customer');
-      setCreatePhone('');
-      setCreateEmail('');
-      setCreateWebsite('');
-      setCreateCountry('');
-      setCreateCity('');
-      setCreateStreet('');
-      setCreatePostalCode('');
       const dest = createdClientDestination({ currentPath: location.pathname, clientId });
-      navigate('/m/client-operations', {
-        state: createdClientOpenLocationState({
-          clientId: dest.clientId,
-          displayName: createName,
-          taxId: createTaxId,
-          email: createEmail,
-          phone: createPhone,
-        }),
+      const openState = createdClientOpenLocationState({
+        clientId: dest.clientId,
+        displayName: createName,
+        taxId: createTaxId,
+        email: createEmail,
+        phone: createPhone,
       });
+      closeClientModal();
+      navigate('/m/client-operations', { state: openState });
     } catch (err) {
       const mapped = mapCreateClientCommandError(err);
       setCreateInvalidField(mapped.field);
@@ -581,7 +664,7 @@ export function Clients() {
         <div className="nx-clients-toolbar">
         <div className="nx-clients-toolbar__row">
           {canWrite && (
-            <button type="button" onClick={() => { setShowCreate(true); setCreateError(''); setCreateInvalidField(null); }} className="nx-glass-btn nx-glass-btn--purple">
+            <button type="button" onClick={openCreateClient} className="nx-glass-btn nx-glass-btn--purple">
               {t('clients.newClient')}
             </button>
           )}
@@ -773,20 +856,21 @@ export function Clients() {
         </div>
       )}
 
-      {showCreate && canWrite && (
+      {showCreate && (canWrite || editingClientId) && (
         <div className={createClientOverlayClass(CREATE_CLIENT_MODAL_APPEARANCE)}>
           <div
             className="nx-glass-card nx-clients-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="nx-clients-create-title"
+            data-testid="clients-editor-dialog"
             dir={lang === 'he' ? 'rtl' : 'ltr'}
           >
             <div className="nx-clients-modal__head">
-              <h3 id="nx-clients-create-title">{t('clients.create.title')}</h3>
+              <h3 id="nx-clients-create-title">{editingClientId ? t('clients.edit.title') : t('clients.create.title')}</h3>
               <button
                 type="button"
-                onClick={() => { setShowCreate(false); setCreateError(''); setCreateInvalidField(null); }}
+                onClick={closeClientModal}
                 className="nx-clients-modal__close"
                 aria-label={t('common.cancel')}
               >
@@ -830,6 +914,19 @@ export function Clients() {
               </label>
               <label>
                 {t('clients.create.type')}
+                {editingClientId ? (
+                  <select
+                    ref={createTypeRef}
+                    value={createBusinessType}
+                    onChange={(e) => setCreateBusinessType(e.target.value)}
+                    aria-invalid={createInvalidField === 'client_type'}
+                    className={`nx-glass-input${createInvalidField === 'client_type' ? ' is-invalid' : ''}`}
+                  >
+                    {(businessTypeOptions.length > 0 ? businessTypeOptions : [{ value: '', label: '' }]).map((opt) => (
+                      <option key={opt.value || 'unset'} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                ) : (
                 <select
                   ref={createTypeRef}
                   value={createType}
@@ -843,6 +940,7 @@ export function Clients() {
                   <option value="partner">{t('clients.type.partner')}</option>
                   <option value="other">{t('clients.type.other')}</option>
                 </select>
+                )}
               </label>
               <label>
                 {t('clients.contact.website')}
@@ -872,11 +970,11 @@ export function Clients() {
                   ref={createEmailRef}
                   type="email"
                   value={createEmail}
-                  onChange={(e) => { setCreateEmail(e.target.value); if (createInvalidField === 'contact') setCreateInvalidField(null); }}
+                  onChange={(e) => { setCreateEmail(e.target.value); if (createInvalidField === 'contact' || createInvalidField === 'email') setCreateInvalidField(null); }}
                   placeholder={t('clients.contact.emailPlaceholder')}
-                  aria-invalid={createInvalidField === 'contact'}
+                  aria-invalid={createInvalidField === 'contact' || createInvalidField === 'email'}
                   aria-describedby="nx-clients-create-contact-error"
-                  className={`nx-glass-input nx-ltr${createInvalidField === 'contact' ? ' is-invalid' : ''}`}
+                  className={`nx-glass-input nx-ltr${createInvalidField === 'contact' || createInvalidField === 'email' ? ' is-invalid' : ''}`}
                 />
               </label>
               <p
@@ -905,12 +1003,12 @@ export function Clients() {
               </label>
               </div>
               <div className="nx-clients-form__footer">
-                <button type="submit" disabled={createSubmitting} className="nx-glass-btn nx-glass-btn--purple">
-                  {createSubmitting ? t('common.loading') : t('common.create')}
+                <button type="submit" disabled={createSubmitting || !canWrite} className="nx-glass-btn nx-glass-btn--purple">
+                  {createSubmitting ? t('common.loading') : editingClientId ? t('clients.edit.save') : t('common.create')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setShowCreate(false); setCreateError(''); setCreateInvalidField(null); }}
+                  onClick={closeClientModal}
                   className="nx-glass-btn nx-glass-btn--secondary"
                 >
                   {t('common.cancel')}
@@ -930,8 +1028,8 @@ export function Clients() {
           {listLayout === 'cards' ? (
             <div className="nx-clients-cards">
               {list.map((c) => (
-                <div className="nx-clients-card-item" key={c.id}>
-                  <label className="nx-clients-table__check">
+                <div className="nx-clients-card-item" key={c.id} onDoubleClick={() => openEditClient(c)}>
+                  <label className="nx-clients-table__check" onDoubleClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
                       checked={selectedIds.has(c.id)}
@@ -943,6 +1041,8 @@ export function Clients() {
                     <strong>{c.display_name}</strong>
                     <p className="nx-clients-table__mono"><span className="nx-ltr">{c.tax_id ?? '—'}</span></p>
                     <p>{businessTypeDisplay(c)}</p>
+                    <p className="nx-ltr">{c.email?.trim() || '—'}</p>
+                    <p className="nx-ltr">{c.phone?.trim() || '—'}</p>
                     <p>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</p>
                     <p className="nx-clients-table__muted">
                       {c.updated_at ? new Date(c.updated_at).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB') : '—'}
@@ -968,6 +1068,8 @@ export function Clients() {
                 <th>{t('clients.table.name')}</th>
                 <th className="nx-clients-table__tax">{t('clients.table.taxId')}</th>
                 <th>{t('clients.table.type')}</th>
+                <th>{t('clients.table.email')}</th>
+                <th>{t('clients.table.phone')}</th>
                 <th>{t('clients.table.status')}</th>
                 <th>{t('clients.updated')}</th>
                 <th></th>
@@ -975,8 +1077,8 @@ export function Clients() {
             </thead>
             <tbody>
               {list.map((c) => (
-                <tr key={c.id}>
-                  <td className="nx-clients-table__check">
+                <tr key={c.id} data-testid="clients-row" onDoubleClick={() => openEditClient(c)}>
+                  <td className="nx-clients-table__check" onDoubleClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
                       checked={selectedIds.has(c.id)}
@@ -989,6 +1091,8 @@ export function Clients() {
                     <span className="nx-ltr">{c.tax_id ?? '—'}</span>
                   </td>
                   <td>{businessTypeDisplay(c)}</td>
+                  <td className="nx-clients-table__contact nx-ltr">{c.email?.trim() || '—'}</td>
+                  <td className="nx-clients-table__contact nx-ltr">{c.phone?.trim() || '—'}</td>
                   <td>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</td>
                   <td className="nx-clients-table__muted">
                     {c.updated_at ? new Date(c.updated_at).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB') : '—'}

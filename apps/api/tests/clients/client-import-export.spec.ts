@@ -84,6 +84,7 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(execute, /resolveClientImportColumnMap/);
   assert.match(execute, /allowed\.has\(i \+ 1\)/);
   assert.match(execute, /source_value: row\.source_value/);
+  assert.match(execute, /locale: resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)/);
   assert.match(svc, /client_operational_profiles/);
   assert.match(svc, /importIssueSourceValue/);
   assert.match(clientsPage, /source_value && code === 'BUSINESS_TYPE_UNMAPPED'/);

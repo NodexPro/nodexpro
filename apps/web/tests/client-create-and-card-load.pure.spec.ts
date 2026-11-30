@@ -51,6 +51,8 @@ test('create from any route stays on Client Operations and opens the workspace m
   const clientsSrc = readFileSync(join(dir, '../src/pages/Clients.tsx'), 'utf8');
   assert.match(clientsSrc, /navigate\('\/m\/client-operations'/);
   assert.match(clientsSrc, /createdClientOpenLocationState/);
+  assert.match(clientsSrc, /openEditClient/);
+  assert.doesNotMatch(clientsSrc, /openExistingClient/);
   assert.doesNotMatch(clientsSrc, /navigate\(dest\.path\)/);
   assert.deepEqual(
     createdClientOpenLocationState({

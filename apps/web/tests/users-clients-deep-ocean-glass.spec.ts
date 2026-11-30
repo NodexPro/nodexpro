@@ -50,7 +50,7 @@ test('Clients page cards and table use scoped Deep Ocean glass', () => {
 });
 
 test('Clients Excel layout tokens stay in place after glass restyle', () => {
-  assert.match(clientsCss, /\.nx-clients-table \{[\s\S]*min-width:\s*720px/);
+  assert.match(clientsCss, /\.nx-clients-table \{[\s\S]*min-width:\s*980px/);
   assert.match(clientsCss, /\.nx-clients-table-wrap \{[\s\S]*overflow-x:\s*auto/);
   assert.match(clientsCss, /\.nx-clients-table-wrap \{[\s\S]*max-height:\s*min\(62vh, 640px\)/);
   assert.match(clientsCss, /inset-inline-start:\s*44px/);

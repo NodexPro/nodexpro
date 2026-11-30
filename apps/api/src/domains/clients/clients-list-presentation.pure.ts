@@ -54,6 +54,26 @@ export function formatCoreClientsListBusinessTypeDisplay(
   return BUSINESS_TYPE_DISPLAY[locale][value] ?? value;
 }
 
+/** Ready-to-render select options for the office client editor. Empty = unset / fill later. */
+export function coreClientsBusinessTypeOptions(
+  locale: ClientsListLocale,
+): Array<{ value: string; label: string }> {
+  const values = Object.keys(BUSINESS_TYPE_DISPLAY.he);
+  return [
+    {
+      value: '',
+      label:
+        locale === 'en'
+          ? CORE_CLIENTS_BUSINESS_TYPE_UNSET_DISPLAY_EN
+          : CORE_CLIENTS_BUSINESS_TYPE_UNSET_DISPLAY_HE,
+    },
+    ...values.map((value) => ({
+      value,
+      label: formatCoreClientsListBusinessTypeDisplay(value, locale),
+    })),
+  ];
+}
+
 /** @deprecated Use formatCoreClientsListBusinessTypeDisplay(raw, 'he'). */
 export function formatCoreClientsListBusinessTypeDisplayHe(
   raw: string | null | undefined,

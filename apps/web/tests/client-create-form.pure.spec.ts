@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import {
   beginExclusiveSubmit,
   buildCreateClientCommandPayload,
+  buildUpdateClientCommandPayload,
   CORE_CREATE_CLIENT_CONTACT_REQUIRED,
+  CORE_INVALID_EMAIL,
+  draftFromClientListRow,
   endExclusiveSubmit,
   firstInvalidCreateClientFocusField,
   hasCreateClientContactMethod,
@@ -80,6 +83,51 @@ test('email-only draft is valid and payload keeps phone null', () => {
   assert.equal(payload.email, 'owner@acme.test');
 });
 
+test('invalid email format is rejected; empty email with phone is allowed', () => {
+  const invalid = validateCreateClientDraft(draft({ phone: '0501234567', email: 'not-an-email' }));
+  assert.equal(invalid.ok, false);
+  if (invalid.ok) throw new Error('expected invalid');
+  assert.equal(invalid.field, 'email');
+  assert.equal(invalid.messageKey, 'clients.errors.invalidEmail');
+  assert.equal(validateCreateClientDraft(draft({ phone: '0501234567', email: '' })).ok, true);
+});
+
+test('Excel-imported list row prefills editor fields and leaves blanks empty', () => {
+  const filled = draftFromClientListRow({
+    tax_id: '514000000',
+    display_name: 'Acme Ltd',
+    client_type: 'business_customer',
+    business_type: 'חברה',
+    email: 'example@company.com',
+    phone: '0501234567',
+    website: null,
+    country_code: null,
+    city: '',
+    street: null,
+    postal_code: null,
+  });
+  assert.equal(filled.business_type, 'חברה');
+  assert.equal(filled.email, 'example@company.com');
+  assert.equal(filled.phone, '0501234567');
+  assert.equal(filled.website, '');
+  assert.equal(filled.city, '');
+  assert.equal(filled.street, '');
+  assert.equal(filled.postal_code, '');
+  const update = buildUpdateClientCommandPayload(filled, {
+    view: 'all',
+    sort_by: 'display_name',
+    sort_dir: 'asc',
+    limit: 20,
+    offset: 0,
+    locale: 'he',
+  });
+  assert.equal(update.business_type, 'חברה');
+  assert.equal(update.email, 'example@company.com');
+  assert.equal(update.phone, '0501234567');
+  assert.equal(update.website, null);
+  assert.equal(update.clients_list_query.view, 'all');
+});
+
 test('backend 400 contact-method response maps to localized contact validation', () => {
   const mapped = mapCreateClientCommandError({
     status: 400,
@@ -93,6 +141,9 @@ test('backend 400 contact-method response maps to localized contact validation',
   const taxId = mapCreateClientCommandError({ status: 400, code: 'BAD_REQUEST', message: 'tax_id is required' });
   assert.equal(taxId.field, 'tax_id');
   assert.equal(taxId.messageKey, 'clients.errors.taxIdRequired');
+  const email = mapCreateClientCommandError({ status: 400, code: 'BAD_REQUEST', message: CORE_INVALID_EMAIL });
+  assert.equal(email.field, 'email');
+  assert.equal(email.messageKey, 'clients.errors.invalidEmail');
 });
 
 test('duplicate 409 maps to tax-id conflict, not generic failure', () => {
@@ -138,7 +189,7 @@ test('double-click Create is rejected while a request is pending', () => {
   endExclusiveSubmit(lock);
   assert.equal(beginExclusiveSubmit(lock), true);
   assert.match(clientsSrc, /beginExclusiveSubmit/);
-  assert.match(clientsSrc, /disabled=\{createSubmitting\}/);
+  assert.match(clientsSrc, /disabled=\{createSubmitting \|\| !canWrite\}/);
 });
 
 test('successful create still navigates with the canonical returned client id', () => {

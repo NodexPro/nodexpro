@@ -12,9 +12,12 @@ import {
 import { assertOfficeAdministration } from '../../shared/office-administration.js';
 import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
 import {
+  coreClientsBusinessTypeOptions,
   formatCoreClientsListBusinessTypeDisplay,
   parseClientsListLocale,
+  type ClientsListLocale,
 } from './clients-list-presentation.pure.js';
+import { mapImportedBusinessType } from './client-import-mapping.pure.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 const ALLOWED_CLIENT_TYPES = new Set([
@@ -50,11 +53,17 @@ function assertClientsArchive(ctx: RequestContext): void {
   assertPermission(ctx, 'clients:archive');
 }
 
+const CLIENT_EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** Client must have at least one contact method: phone OR email. */
 function assertContactMethod(phone: string | null | undefined, email: string | null | undefined): void {
   const p = (phone ?? '').trim();
   const e = (email ?? '').trim();
   if (!p && !e) throw badRequest('Client must have at least one contact method: phone or email.');
+}
+
+function assertEmailFormat(email: string | null): void {
+  if (email && !CLIENT_EMAIL_FORMAT.test(email)) throw badRequest('Invalid email');
 }
 
 const ALLOWED_SORT_FIELDS = new Set(['display_name', 'created_at', 'updated_at', 'status']);
@@ -91,8 +100,54 @@ export interface ListClientsOptions {
   locale?: string;
 }
 
+export type ClientsListItem = {
+  id: string;
+  tax_id?: string;
+  client_type: string;
+  display_name: string;
+  legal_name: string | null;
+  status: string;
+  lifecycle_state: string;
+  is_archived: boolean;
+  created_at: string;
+  updated_at?: string;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  country_code: string | null;
+  city: string | null;
+  street: string | null;
+  postal_code: string | null;
+  /** Canonical operational-profile token (Hebrew legal value), or null when unset. */
+  business_type: string | null;
+  /** Ready-to-render legal business type from client_operational_profiles (active UI locale). */
+  business_type_display: string;
+  /** Hebrew display kept for existing HE consumers. */
+  business_type_display_he: string;
+};
+
 export interface ListClientsResult {
-  items: {
+  items: ClientsListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  business_type_options: Array<{ value: string; label: string }>;
+}
+
+function emptyClientsList(limit: number, offset: number, locale: ClientsListLocale): ListClientsResult {
+  return {
+    items: [],
+    total: 0,
+    limit,
+    offset,
+    has_more: false,
+    business_type_options: coreClientsBusinessTypeOptions(locale),
+  };
+}
+
+function presentClientListItem(
+  row: {
     id: string;
     tax_id?: string;
     client_type: string;
@@ -105,15 +160,23 @@ export interface ListClientsResult {
     updated_at?: string;
     email: string | null;
     phone: string | null;
-    /** Ready-to-render legal business type from client_operational_profiles (active UI locale). */
-    business_type_display: string;
-    /** Hebrew display kept for existing HE consumers. */
-    business_type_display_he: string;
-  }[];
-  total: number;
-  limit: number;
-  offset: number;
-  has_more: boolean;
+    website: string | null;
+    country_code: string | null;
+    city: string | null;
+    address: string | null;
+    postal_code: string | null;
+  },
+  storedType: string | null | undefined,
+  locale: ClientsListLocale,
+): ClientsListItem {
+  const { address, ...rest } = row;
+  return {
+    ...rest,
+    street: address ?? null,
+    business_type: storedType ?? null,
+    business_type_display: formatCoreClientsListBusinessTypeDisplay(storedType, locale),
+    business_type_display_he: formatCoreClientsListBusinessTypeDisplay(storedType, 'he'),
+  };
 }
 
 export async function listClients(
@@ -126,10 +189,11 @@ export async function listClients(
   assertOfficeAdministration(ctx);
 
   const accessScope = await resolveOrganizationClientAccessScopeFromContext(ctx);
+  const locale = parseClientsListLocale(options.locale);
   if (accessScope.authorized_client_ids && accessScope.authorized_client_ids.length === 0) {
     const limit = Math.min(Math.max(1, Math.floor(Number(options.limit) || DEFAULT_LIMIT)), MAX_LIMIT);
     const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
-    return { items: [], total: 0, limit, offset, has_more: false };
+    return emptyClientsList(limit, offset, locale);
   }
 
   const view: ClientListView =
@@ -148,14 +212,14 @@ export async function listClients(
   const limit = Math.min(Math.max(1, Math.floor(Number(options.limit) || DEFAULT_LIMIT)), MAX_LIMIT);
   const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
   if (accessScope.kind === 'MEMBER_ALL' && view === 'archived') {
-    return { items: [], total: 0, limit, offset, has_more: false };
+    return emptyClientsList(limit, offset, locale);
   }
 
   if (view === 'recently_updated') {
     sortBy = 'updated_at';
   }
 
-  const selectCols = 'id, tax_id, client_type, display_name, legal_name, status, lifecycle_state, is_archived, created_at, updated_at, email, phone';
+  const selectCols = 'id, tax_id, client_type, display_name, legal_name, status, lifecycle_state, is_archived, created_at, updated_at, email, phone, website, country_code, city, address, postal_code';
 
   let clientIdsFilter: string[] | null = null;
   if (searchQ) {
@@ -165,7 +229,7 @@ export async function listClients(
       searchResults.map((r) => r.entityId),
     );
     if (clientIdsFilter.length === 0) {
-      return { items: [], total: 0, limit, offset, has_more: false };
+      return emptyClientsList(limit, offset, locale);
     }
   } else if (accessScope.authorized_client_ids) {
     clientIdsFilter = [...accessScope.authorized_client_ids];
@@ -274,6 +338,11 @@ export async function listClients(
     updated_at?: string;
     email: string | null;
     phone: string | null;
+    website: string | null;
+    country_code: string | null;
+    city: string | null;
+    address: string | null;
+    postal_code: string | null;
   }[];
 
   const typeByClientId = new Map<string, string | null>();
@@ -292,15 +361,7 @@ export async function listClients(
     }
   }
 
-  const locale = parseClientsListLocale(options.locale);
-  const items = rows.map((row) => {
-    const stored = typeByClientId.get(row.id);
-    return {
-      ...row,
-      business_type_display: formatCoreClientsListBusinessTypeDisplay(stored, locale),
-      business_type_display_he: formatCoreClientsListBusinessTypeDisplay(stored, 'he'),
-    };
-  });
+  const items = rows.map((row) => presentClientListItem(row, typeByClientId.get(row.id), locale));
 
   return {
     items,
@@ -308,6 +369,7 @@ export async function listClients(
     limit,
     offset,
     has_more: offset + items.length < totalCount,
+    business_type_options: coreClientsBusinessTypeOptions(locale),
   };
 }
 
@@ -385,6 +447,7 @@ export async function createClient(
   const phone = normalizeContactValue(body.phone);
   const email = normalizeContactValue(body.email);
   assertContactMethod(phone, email);
+  assertEmailFormat(email);
 
   const { data: existing } = await supabaseAdmin
     .from('clients')
@@ -485,6 +548,7 @@ export async function updateClient(
   const email = body.email !== undefined ? normalizeContactValue(body.email) : (existing.email ?? null);
   const phone = body.phone !== undefined ? normalizeContactValue(body.phone) : (existing.phone ?? null);
   assertContactMethod(phone, email);
+  assertEmailFormat(email);
 
   if (body.tax_id != null && body.tax_id !== existing.tax_id) {
     const taxId = String(body.tax_id).trim();
@@ -557,6 +621,52 @@ export async function updateClient(
   });
 
   return client;
+}
+
+/** Persist office-editor business type onto the org-scoped operational profile. Empty clears. */
+export async function upsertClientListBusinessType(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  incoming: string | null,
+): Promise<void> {
+  assertOrg(ctx, orgId);
+  assertClientsWrite(ctx);
+  await assertCanAccessClientFromContext(ctx, clientId);
+
+  const mapped = mapImportedBusinessType(incoming ?? '');
+  if (!mapped.ok) throw badRequest('Invalid business_type');
+  const next = mapped.canonical;
+
+  const { data: existing } = await supabaseAdmin
+    .from('client_operational_profiles')
+    .select('business_type')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+
+  const prev = String((existing as { business_type?: string | null } | null)?.business_type ?? '').trim() || null;
+  if (prev === next) return;
+
+  const now = new Date().toISOString();
+  if (existing) {
+    const { error } = await supabaseAdmin
+      .from('client_operational_profiles')
+      .update({ business_type: next, updated_at: now })
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+    if (error) throw new Error('Failed to update client business type');
+    return;
+  }
+  if (!next) return;
+  const { error } = await supabaseAdmin.from('client_operational_profiles').insert({
+    organization_id: orgId,
+    client_id: clientId,
+    business_type: next,
+    created_at: now,
+    updated_at: now,
+  });
+  if (error) throw new Error('Failed to update client business type');
 }
 
 export async function archiveClient(ctx: RequestContext, orgId: string, clientId: string) {

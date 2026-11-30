@@ -66,8 +66,10 @@
     },
     "table": {
       "name": "Name",
-      "taxId": "Tax ID",
-      "type": "Type",
+      "taxId": "Tax ID (HP)",
+      "type": "Business type",
+      "email": "Email",
+      "phone": "Phone",
       "status": "Status",
       "lifecycle": "Lifecycle"
     },
@@ -76,6 +78,10 @@
       "taxId": "Tax ID (HP)",
       "displayName": "Display name",
       "type": "Type"
+    },
+    "edit": {
+      "title": "Edit Client",
+      "save": "Save"
     },
     "details": {
       "section": "Details",
@@ -230,6 +236,7 @@
       "taxIdRequired": "Tax ID (HP) is required.",
       "displayNameRequired": "Display name is required.",
       "invalidType": "Client type is not valid.",
+      "invalidEmail": "Enter a valid email address.",
       "duplicateTaxId": "A client with this tax ID already exists in this organization.",
       "unauthorized": "You are not allowed to create a client. Sign in again if your session expired.",
       "validation": "The client could not be created. Check the highlighted fields.",

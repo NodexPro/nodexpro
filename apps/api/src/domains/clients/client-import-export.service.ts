@@ -33,6 +33,7 @@ import {
 } from './client-import-mapping.pure.js';
 import { buildXlsxTwoColumnTemplate, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
 import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
+import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2MB
@@ -431,7 +432,12 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   });
 
   const { listClients } = await import('./clients.service.js');
-  const clients_list = await listClients(ctx, orgId, { view: 'all', limit: 20, offset: 0 });
+  const clients_list = await listClients(ctx, orgId, {
+    view: 'all',
+    limit: 20,
+    offset: 0,
+    locale: resolvePersistedUiLanguage(ctx.user.uiLanguage),
+  });
   return { imported, skipped, errors, clients_list };
 }
 

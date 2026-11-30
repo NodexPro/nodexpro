@@ -51,6 +51,13 @@ test('client name is plain text — no card navigation from the list', () => {
   assert.doesNotMatch(src, /navigate\(clientCardPath/);
   assert.doesNotMatch(src, /<a[\s\S]*display_name/);
   assert.match(src, /\{c\.display_name\}/);
+  assert.match(src, /openEditClient/);
+  assert.doesNotMatch(src, /openExistingClient/);
+  assert.match(src, /createdClientOpenLocationState/);
+  assert.match(src, /clients\.table\.email/);
+  assert.match(src, /clients\.table\.phone/);
+  assert.match(src, /c\.email\?\.trim\(\)/);
+  assert.match(src, /c\.phone\?\.trim\(\)/);
 });
 
 test('lifecycle column is not rendered; סוג uses backend locale-aware business_type_display', () => {

@@ -118,7 +118,8 @@
   flex: 1 1 auto;
 }
 
-.nx-clients-card-item__body strong {
+.nx-clients-card-item__body strong,
+.nx-clients-card-item__body .nx-clients-table__open {
   display: block;
   font-size: 15px;
   line-height: 1.3;
@@ -132,8 +133,37 @@
 }
 
 .nx-clients-table {
-  min-width: 720px;
+  min-width: 980px;
   width: 100%;
+}
+
+.nx-clients-table__open {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(125, 236, 247, 0.45);
+  text-underline-offset: 2px;
+}
+
+.nx-clients-table__open:hover,
+.nx-clients-table__open:focus-visible {
+  color: #d7f6ff;
+  text-decoration-color: #7decf7;
+}
+
+.nx-clients-table__contact {
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nx-clients-table thead th {
