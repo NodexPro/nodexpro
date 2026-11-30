@@ -108,16 +108,23 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(insert, /organization_id: orgId/);
   assert.match(insert, /tax_id: taxId/);
   assert.match(insert, /display_name: name/);
-  assert.match(insert, /email: email \|\| null/);
-  assert.match(insert, /phone: phone \|\| null/);
-  assert.match(insert, /website: website \|\| null/);
-  assert.match(insert, /postal_code: postalCode \|\| null/);
+  assert.match(insert, /email: incoming\.email \|\| null/);
+  assert.match(insert, /phone: incoming\.phone \|\| null/);
+  assert.match(insert, /website: incoming\.website \|\| null/);
+  assert.match(insert, /postal_code: incoming\.postalCode \|\| null/);
   assert.match(execute, /upsertImportedBusinessType/);
   assert.match(execute, /mergeImportedClientFields/);
   assert.match(execute, /resolveClientImportColumnMap/);
-  assert.match(execute, /allowed\.has\(i \+ 1\)/);
+  assert.match(execute, /allowed\.has\(excel_row\)/);
   assert.match(execute, /source_value: row\.source_value/);
-  assert.match(execute, /locale: resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)/);
+  assert.match(execute, /import_results/);
+  assert.match(execute, /buildImportResultsReport/);
+  assert.match(execute, /reconciliation_ok/);
+  assert.match(execute, /SAVE_FAILED/);
+  assert.match(execute, /summarizeImportRowResults/);
+  assert.match(svc, /report_xlsx_base64/);
+  assert.doesNotMatch(execute, /allowed\.has\(i \+ 1\)/);
+  assert.match(execute, /locale = resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)/);
   assert.match(svc, /client_operational_profiles/);
   assert.match(svc, /importIssueSourceValue/);
   assert.match(clientsPage, /source_value && code === 'BUSINESS_TYPE_UNMAPPED'/);
@@ -196,6 +203,10 @@ test('Import issue codes are localized in EN and HE without mixing alphabets', (
   assert.match(he.clients.import.issues.NAME_MISSING, /[\u0590-\u05FF]/);
   assert.match(clientsPage, /importIssueLabel/);
   assert.match(clientsPage, /userFacingApiMessage/);
+  assert.match(clientsPage, /clients-import-results-dialog/);
+  assert.match(clientsPage, /import_results/);
+  assert.equal(en.clients.import.issues.SAVE_FAILED, 'Database save failed');
+  assert.equal(he.clients.import.issues.SAVE_FAILED, 'שגיאת שמירה במסד הנתונים');
 });
 
 test('Export CSV downloads org-scoped UTF-8 with escaped fields and no extra secrets', () => {

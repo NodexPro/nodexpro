@@ -250,7 +250,40 @@
         "TOO_MANY_ROWS": "יותר מדי שורות בקובץ",
         "COLUMN_MAPPING_REQUIRED": "יש לבחור התאמת עמודות",
         "SHEET_STRUCTURE_INVALID": "מבנה הגיליון אינו תקין",
-        "GENERIC": "לא ניתן לייבא את השורה"
+        "GENERIC": "לא ניתן לייבא את השורה",
+        "EMPTY_FIELDS_FILLED": "שדות ריקים מולאו",
+        "SAVE_FAILED": "שגיאת שמירה במסד הנתונים",
+        "RECONCILIATION_MISMATCH": "לקוחות שנוצרו לא נמצאו בנתוני הארגון"
+      },
+      "results": {
+        "title": "תוצאות ייבוא לקוחות",
+        "partial": "הייבוא הושלם חלקית. חלק מהלקוחות לא יובאו.",
+        "success": "הייבוא הושלם בהצלחה",
+        "failed": "הייבוא לא הושלם בגלל שגיאת מערכת.",
+        "downloadReport": "הורד דוח ייבוא",
+        "filterAll": "הכל",
+        "filterCreated": "נוצרו",
+        "filterUpdated": "עודכנו",
+        "filterUnchanged": "כבר קיימים",
+        "filterErrors": "שגיאות",
+        "kpiDataRows": "שורות נתונים",
+        "kpiCreated": "לקוחות חדשים",
+        "kpiUpdated": "עודכנו",
+        "kpiUnchanged": "כבר קיימים",
+        "kpiRejected": "נדחו",
+        "kpiFailed": "שגיאות שמירה",
+        "colExcelRow": "שורת Excel",
+        "colName": "שם לקוח",
+        "colTaxId": "ח.פ / מספר עוסק",
+        "colStatus": "תוצאה",
+        "colReason": "סיבה",
+        "outcome": {
+          "created": "נוצר",
+          "updated": "עודכן",
+          "unchanged": "כבר קיים",
+          "rejected": "נדחה",
+          "failed": "נכשל"
+        }
       }
     },
     "errors": {

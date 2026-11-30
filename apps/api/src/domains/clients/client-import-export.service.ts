@@ -41,10 +41,19 @@ import {
   type ClientImportField,
   type ClientImportHeaderRecognition,
   type ClientImportIssueCode,
+  type ParsedImportGrid,
 } from './client-import-mapping.pure.js';
-import { buildXlsxClientImportTemplate, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
+import {
+  importIssueProblemFields,
+  importResultsReportGrid,
+  summarizeImportRowResults,
+  type ClientImportResultsSummary,
+  type ClientImportRowResult,
+} from './client-import-results.pure.js';
+import { buildXlsxClientImportTemplate, buildXlsxGrid, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
 import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
 import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
+import { BUNDLED_UI_SOURCE_EN, BUNDLED_UI_SOURCE_HE } from '../platform-localization/bundled-ui-catalog.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2MB
@@ -85,7 +94,7 @@ function decodeBase64File(fileBase64: string): Buffer {
   return buf;
 }
 
-function parseImportGrid(input: ImportFileInput): { headers: string[]; rows: string[][] } {
+function parseImportGrid(input: ImportFileInput): ParsedImportGrid {
   const kind = fileKind(input.filename, input.csv);
   if (kind === 'xlsx') {
     if (!input.file_base64) throw badRequest('Unsupported file format', 'UNSUPPORTED_FILE_FORMAT');
@@ -153,32 +162,36 @@ async function upsertImportedBusinessType(
   orgId: string,
   clientId: string,
   incoming: CanonicalClientImportBusinessType | null,
-): Promise<void> {
-  const { data: existing } = await supabaseAdmin
+): Promise<boolean> {
+  const { data: existing, error: readError } = await supabaseAdmin
     .from('client_operational_profiles')
     .select('business_type')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .maybeSingle();
+  if (readError) throw readError;
   const prev = String((existing as { business_type?: string | null } | null)?.business_type ?? '').trim();
   const next = coalesceImportedValue(incoming ?? '', prev);
-  if (!next || prev === next) return;
+  if (!next || prev === next) return false;
   const now = new Date().toISOString();
   if (existing) {
-    await supabaseAdmin
+    const { error } = await supabaseAdmin
       .from('client_operational_profiles')
       .update({ business_type: next, updated_at: now })
       .eq('organization_id', orgId)
       .eq('client_id', clientId);
-    return;
+    if (error) throw error;
+    return true;
   }
-  await supabaseAdmin.from('client_operational_profiles').insert({
+  const { error } = await supabaseAdmin.from('client_operational_profiles').insert({
     organization_id: orgId,
     client_id: clientId,
     business_type: next,
     created_at: now,
     updated_at: now,
   });
+  if (error) throw error;
+  return true;
 }
 
 async function mergeImportedClientFields(
@@ -194,7 +207,7 @@ async function mergeImportedClientFields(
     postal_code: string;
     business_type: CanonicalClientImportBusinessType | null;
   },
-): Promise<void> {
+): Promise<boolean> {
   const email = coalesceImportedValue(incoming.email, existing.email);
   const phone = coalesceImportedValue(incoming.phone, existing.phone);
   const website = coalesceImportedValue(incoming.website, existing.website);
@@ -210,11 +223,14 @@ async function mergeImportedClientFields(
   if (city !== (existing.city ?? null)) patch.city = city;
   if (address !== (existing.address ?? null)) patch.address = address;
   if (postalCode !== (existing.postal_code ?? null)) patch.postal_code = postalCode;
+  let changed = false;
   if (Object.keys(patch).length > 0) {
-    await supabaseAdmin.from('clients').update(patch).eq('organization_id', orgId).eq('id', existing.id);
+    const { error } = await supabaseAdmin.from('clients').update(patch).eq('organization_id', orgId).eq('id', existing.id);
+    if (error) throw error;
+    changed = true;
   }
-  await upsertImportedBusinessType(orgId, existing.id, incoming.business_type);
-  if (Object.keys(patch).length > 0) {
+  const typeChanged = await upsertImportedBusinessType(orgId, existing.id, incoming.business_type);
+  if (changed) {
     const { data: client } = await supabaseAdmin
       .from('clients')
       .select('id, display_name, legal_name, tax_id, email, phone, website')
@@ -223,6 +239,7 @@ async function mergeImportedClientFields(
       .maybeSingle();
     if (client) await upsertClientSearchIndex(orgId, existing.id, buildClientSearchText(client));
   }
+  return changed || typeChanged;
 }
 
 export interface PreviewRow {
@@ -268,10 +285,10 @@ const MAPPING_FIELDS: ImportPreviewResult['mapping_fields'] = CLIENT_IMPORT_FIEL
   required: field === 'name' || field === 'tax_id',
 }));
 
-function toPreviewRow(row: CsvRow, rowIndex: number, reason_code?: ClientImportIssueCode): PreviewRow {
+function toPreviewRow(row: CsvRow, excelRow: number, reason_code?: ClientImportIssueCode): PreviewRow {
   const mappedType = mapImportedBusinessType(row.business_type ?? '');
   return {
-    row_index: rowIndex + 1,
+    row_index: excelRow,
     name: preserveIdentifierText(row.name ?? ''),
     email: (row.email ?? '').trim(),
     phone: preserveImportedPhone(row.phone ?? ''),
@@ -289,16 +306,17 @@ function toPreviewRow(row: CsvRow, rowIndex: number, reason_code?: ClientImportI
   };
 }
 
-function classifyRows(rows: CsvRow[], orgTaxIds: Set<string>, fileDup: Set<number>) {
+function classifyRows(rows: CsvRow[], orgTaxIds: Set<string>, fileDup: Set<number>, excelRows: number[]) {
   const valid_rows: PreviewRow[] = [];
   const duplicates: PreviewRow[] = [];
   const invalid_rows: ImportPreviewResult['invalid_rows'] = [];
   rows.forEach((row, index) => {
+    const excelRow = excelRows[index] ?? index + 2;
     const issues = validateImportRow(row);
-    const preview = toPreviewRow(row, index);
+    const preview = toPreviewRow(row, excelRow);
     if (issues.length) {
       invalid_rows.push({
-        row_index: index + 1,
+        row_index: excelRow,
         codes: issues,
         name: preview.name,
         tax_id: preview.tax_id,
@@ -349,7 +367,7 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
   const rows = applyColumnMap(grid.headers, grid.rows, columnMap);
   const fileDup = fileDuplicateTaxIdIndices(rows);
   const orgTaxIds = await findOrgDuplicateTaxIds(orgId, rows);
-  const classified = classifyRows(rows, orgTaxIds, fileDup);
+  const classified = classifyRows(rows, orgTaxIds, fileDup, grid.excel_rows);
   return {
     ...classified,
     needs_column_mapping: false,
@@ -363,11 +381,68 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
   };
 }
 
+export type ImportCommandResults = ClientImportResultsSummary & {
+  report_xlsx_base64: string;
+  report_filename: string;
+};
+
 export interface ImportResult {
   imported: number;
   skipped: number;
   errors: { row_index: number; code: ClientImportIssueCode; source_value?: string }[];
+  import_results: ImportCommandResults;
   clients_list?: unknown;
+}
+
+function issueCopy(locale: 'he' | 'en', code: ClientImportIssueCode | undefined): string {
+  if (!code) return '';
+  const catalog = locale === 'he' ? BUNDLED_UI_SOURCE_HE : BUNDLED_UI_SOURCE_EN;
+  return catalog[`clients.import.issues.${code}`] ?? code;
+}
+
+function buildImportResultsReport(locale: string, rows: ClientImportRowResult[]) {
+  const lang = clientImportTemplateLocale(locale);
+  const grid = importResultsReportGrid(lang, rows, (code) => issueCopy(lang, code));
+  const bytes = buildXlsxGrid(grid.headers, grid.rows, {
+    rtl: lang === 'he',
+    columnWidths: [14, 28, 18, 16, 42],
+  });
+  return {
+    report_xlsx_base64: Buffer.from(bytes).toString('base64'),
+    report_filename: lang === 'he' ? 'NodexPro_Clients_Import_Report_HE.xlsx' : 'NodexPro_Clients_Import_Report_EN.xlsx',
+  };
+}
+
+function incomingImportFields(row: CsvRow) {
+  const mappedType = mapImportedBusinessType(row.business_type ?? '');
+  return {
+    canonicalType: mappedType.ok ? mappedType.canonical : null,
+    email: (row.email ?? '').trim(),
+    phone: preserveImportedPhone(row.phone ?? ''),
+    website: (row.website ?? '').trim(),
+    countryCode: (row.country ?? '').trim().slice(0, 2) || null,
+    city: (row.city ?? '').trim(),
+    address: ((row.street ?? '').trim() || (row.address ?? '').trim()),
+    postalCode: (row.postal_code ?? '').trim(),
+  };
+}
+
+function rejectedRow(
+  excel_row: number,
+  name: string,
+  tax_id: string,
+  codes: ClientImportIssueCode[],
+  source_value?: string,
+): ClientImportRowResult {
+  return {
+    excel_row,
+    name,
+    tax_id,
+    outcome: 'rejected',
+    reason_code: codes[0] ?? 'GENERIC',
+    problem_fields: importIssueProblemFields(codes),
+    source_value,
+  };
 }
 
 export async function executeImport(ctx: RequestContext, orgId: string, input: ImportFileInput | string): Promise<ImportResult> {
@@ -382,97 +457,189 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   const grid = parseImportGrid(source);
   const columnMap = resolveClientImportColumnMap(grid.headers, source.column_map);
   const rows = applyColumnMap(grid.headers, grid.rows, columnMap);
+  const excelRows = grid.excel_rows.length === rows.length ? grid.excel_rows : rows.map((_, index) => index + 2);
   const allowed = new Set(preview.valid_rows.map((row) => row.row_index));
   const mergeable = new Set(
     preview.duplicates
       .filter((row) => row.reason_code === 'DUPLICATE_IN_ORGANIZATION')
       .map((row) => row.row_index),
   );
-  let imported = 0;
+  const invalidByRow = new Map(preview.invalid_rows.map((row) => [row.row_index, row]));
+  const fileDupRows = new Set(
+    preview.duplicates.filter((row) => row.reason_code === 'DUPLICATE_IN_FILE').map((row) => row.row_index),
+  );
+  const results: ClientImportRowResult[] = [];
+  const createdIds: string[] = [];
   let merged = 0;
-  const errors: ImportResult['errors'] = preview.invalid_rows.map((row) => ({
-    row_index: row.row_index,
-    code: row.codes[0] ?? 'NAME_MISSING',
-    source_value: row.source_value,
-  }));
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const mappedType = mapImportedBusinessType(row.business_type ?? '');
-    const canonicalType = mappedType.ok ? mappedType.canonical : null;
-    const email = (row.email ?? '').trim();
-    const phone = preserveImportedPhone(row.phone ?? '');
-    const website = (row.website ?? '').trim();
-    const countryCode = (row.country ?? '').trim().slice(0, 2) || null;
-    const city = (row.city ?? '').trim();
-    const address = ((row.street ?? '').trim() || (row.address ?? '').trim());
-    const postalCode = (row.postal_code ?? '').trim();
-    if (mergeable.has(i + 1)) {
-      const existing = await findExistingClientByTaxId(orgId, preserveIdentifierText(row.tax_id ?? ''));
-      if (existing) {
-        await mergeImportedClientFields(orgId, existing, {
-          email,
-          phone,
-          website,
-          country_code: countryCode,
-          city,
-          address,
-          postal_code: postalCode,
-          business_type: canonicalType,
+    const excel_row = excelRows[i] ?? i + 2;
+    const name = preserveIdentifierText(row.name ?? '');
+    const taxId = preserveIdentifierText(row.tax_id ?? '');
+    const invalid = invalidByRow.get(excel_row);
+    if (invalid) {
+      results.push(rejectedRow(excel_row, name, taxId, invalid.codes, invalid.source_value));
+      continue;
+    }
+    if (fileDupRows.has(excel_row)) {
+      results.push(rejectedRow(excel_row, name, taxId, ['DUPLICATE_IN_FILE']));
+      continue;
+    }
+    const incoming = incomingImportFields(row);
+    if (mergeable.has(excel_row)) {
+      try {
+        const existing = await findExistingClientByTaxId(orgId, taxId);
+        if (!existing) {
+          results.push({
+            excel_row,
+            name,
+            tax_id: taxId,
+            outcome: 'failed',
+            reason_code: 'SAVE_FAILED',
+            problem_fields: [],
+          });
+          continue;
+        }
+        const changed = await mergeImportedClientFields(orgId, existing, {
+          email: incoming.email,
+          phone: incoming.phone,
+          website: incoming.website,
+          country_code: incoming.countryCode,
+          city: incoming.city,
+          address: incoming.address,
+          postal_code: incoming.postalCode,
+          business_type: incoming.canonicalType,
         });
-        merged++;
+        if (changed) merged += 1;
+        results.push({
+          excel_row,
+          name,
+          tax_id: taxId,
+          outcome: changed ? 'updated' : 'unchanged',
+          reason_code: changed ? 'EMPTY_FIELDS_FILLED' : 'DUPLICATE_IN_ORGANIZATION',
+          problem_fields: [],
+        });
+      } catch {
+        results.push({
+          excel_row,
+          name,
+          tax_id: taxId,
+          outcome: 'failed',
+          reason_code: 'SAVE_FAILED',
+          problem_fields: [],
+        });
       }
       continue;
     }
-    if (!allowed.has(i + 1)) continue;
-    const name = preserveIdentifierText(row.name ?? '');
-    const taxId = preserveIdentifierText(row.tax_id ?? '');
-    const { data: client, error } = await supabaseAdmin
-      .from('clients')
-      .insert({
-        organization_id: orgId,
-        tax_id: taxId,
-        display_name: name,
-        legal_name: (row.company_name ?? '').trim() || null,
-        email: email || null,
-        phone: phone || null,
-        website: website || null,
-        country_code: countryCode,
-        address: address || null,
-        city: city || null,
-        postal_code: postalCode || null,
-        notes: (row.notes ?? '').trim() || null,
-        status: 'active',
-        lifecycle_state: 'lead',
-        created_by: ctx.user.id,
-      })
-      .select()
-      .single();
-
-    if (error || !client) {
-      const duplicate = error?.code === '23505' || /duplicate|unique/i.test(error?.message ?? '');
-      errors.push({ row_index: i + 1, code: duplicate ? 'DUPLICATE_IN_ORGANIZATION' : 'GENERIC' });
+    if (!allowed.has(excel_row)) {
+      results.push(rejectedRow(excel_row, name, taxId, ['GENERIC']));
       continue;
     }
+    try {
+      const { data: client, error } = await supabaseAdmin
+        .from('clients')
+        .insert({
+          organization_id: orgId,
+          tax_id: taxId,
+          display_name: name,
+          legal_name: (row.company_name ?? '').trim() || null,
+          email: incoming.email || null,
+          phone: incoming.phone || null,
+          website: incoming.website || null,
+          country_code: incoming.countryCode,
+          address: incoming.address || null,
+          city: incoming.city || null,
+          postal_code: incoming.postalCode || null,
+          notes: (row.notes ?? '').trim() || null,
+          status: 'active',
+          lifecycle_state: 'lead',
+          created_by: ctx.user.id,
+        })
+        .select()
+        .single();
 
-    await upsertImportedBusinessType(orgId, (client as { id: string }).id, canonicalType);
-    await upsertClientSearchIndex(orgId, client.id, buildClientSearchText(client));
-    await addTimelineEvent({
-      organizationId: orgId,
-      entityType: ENTITY_TYPE_CLIENT,
-      entityId: client.id,
-      eventType: TIMELINE_EVENTS.CLIENT_CREATED,
-      sourceType: TIMELINE_SOURCE.SYSTEM,
-      sourceModule: 'shared',
-      actorUserId: ctx.user.id,
-      payload: { display_name: (client as { display_name: string }).display_name, source: 'import' },
-    });
-    imported++;
+      if (error || !client) {
+        const duplicate = error?.code === '23505' || /duplicate|unique/i.test(error?.message ?? '');
+        results.push({
+          excel_row,
+          name,
+          tax_id: taxId,
+          outcome: duplicate ? 'unchanged' : 'failed',
+          reason_code: duplicate ? 'DUPLICATE_IN_ORGANIZATION' : 'SAVE_FAILED',
+          problem_fields: duplicate ? ['tax_id'] : [],
+        });
+        continue;
+      }
+
+      const createdId = (client as { id: string }).id;
+      createdIds.push(createdId);
+      try {
+        await upsertImportedBusinessType(orgId, createdId, incoming.canonicalType);
+        await upsertClientSearchIndex(orgId, createdId, buildClientSearchText(client));
+        await addTimelineEvent({
+          organizationId: orgId,
+          entityType: ENTITY_TYPE_CLIENT,
+          entityId: createdId,
+          eventType: TIMELINE_EVENTS.CLIENT_CREATED,
+          sourceType: TIMELINE_SOURCE.SYSTEM,
+          sourceModule: 'shared',
+          actorUserId: ctx.user.id,
+          payload: { display_name: (client as { display_name: string }).display_name, source: 'import' },
+        });
+      } catch {
+        // Client row already persisted; keep created so the row is not silently dropped.
+      }
+      results.push({
+        excel_row,
+        name,
+        tax_id: taxId,
+        outcome: 'created',
+        problem_fields: [],
+      });
+    } catch {
+      results.push({
+        excel_row,
+        name,
+        tax_id: taxId,
+        outcome: 'failed',
+        reason_code: 'SAVE_FAILED',
+        problem_fields: [],
+      });
+    }
   }
 
+  let reconciliation_ok = true;
+  if (createdIds.length > 0) {
+    const { data: persisted, error: persistError } = await supabaseAdmin
+      .from('clients')
+      .select('id')
+      .eq('organization_id', orgId)
+      .in('id', createdIds);
+    const found = new Set(((persisted ?? []) as Array<{ id: string }>).map((row) => row.id));
+    if (persistError || found.size !== createdIds.length) reconciliation_ok = false;
+  }
+
+  const imported = results.filter((row) => row.outcome === 'created').length;
   if (imported > 0 || merged > 0) invalidateClientOperationsRegistryMaterializationCache(orgId);
 
-  const skipped = preview.duplicate_count;
+  const locale = resolvePersistedUiLanguage(ctx.user.uiLanguage);
+  const summary = summarizeImportRowResults(results, {
+    skipped_blank_count: grid.skipped_blank_count,
+    header_excel_row: grid.header_excel_row,
+    file_duplicate_count: fileDupRows.size,
+    reconciliation_ok,
+  });
+  const report = buildImportResultsReport(locale, results);
+  const import_results: ImportCommandResults = { ...summary, ...report };
+  const errors = results
+    .filter((row) => row.outcome === 'rejected' || row.outcome === 'failed')
+    .map((row) => ({
+      row_index: row.excel_row,
+      code: row.reason_code ?? 'GENERIC',
+      source_value: row.source_value,
+    }));
+  const skipped = summary.unchanged_count + summary.file_duplicate_count;
   const idempotencyKey = crypto
     .createHash('sha256')
     .update(JSON.stringify({ orgId, tax_ids: preview.valid_rows.map((row) => row.tax_id) }))
@@ -485,10 +652,17 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     entityId: null,
     action: AUDIT_ACTIONS.CLIENTS_IMPORT,
     payload: {
-      imported_count: imported,
+      imported_count: summary.created_count,
+      updated_count: summary.updated_count,
+      unchanged_count: summary.unchanged_count,
+      rejected_count: summary.rejected_count,
+      failed_count: summary.failed_count,
+      data_row_count: summary.data_row_count,
       skipped_count: skipped,
       invalid_count: preview.invalid_count,
       total_rows: rows.length,
+      completion: summary.completion,
+      reconciliation_ok,
       idempotency_key: idempotencyKey,
       timestamp: new Date().toISOString(),
     },
@@ -499,9 +673,9 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     view: 'all',
     limit: 20,
     offset: 0,
-    locale: resolvePersistedUiLanguage(ctx.user.uiLanguage),
+    locale,
   });
-  return { imported, skipped, errors, clients_list };
+  return { imported, skipped, errors, import_results, clients_list };
 }
 
 export function buildClientImportExample(locale: string) {

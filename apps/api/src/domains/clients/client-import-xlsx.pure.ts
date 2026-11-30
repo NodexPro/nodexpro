@@ -4,7 +4,7 @@
  */
 
 import { inflateRawSync } from 'node:zlib';
-import { formatExcelNumericIdentifier } from './client-import-mapping.pure.js';
+import { formatExcelNumericIdentifier, type ParsedImportGrid } from './client-import-mapping.pure.js';
 
 const CRC_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -232,7 +232,7 @@ function cellText(cellXml: string, shared: string[]): string {
   return xmlUnescape(value).trim();
 }
 
-export function parseXlsxFirstSheet(buffer: Uint8Array): { headers: string[]; rows: string[][] } {
+export function parseXlsxFirstSheet(buffer: Uint8Array): ParsedImportGrid {
   const files = unzip(buffer);
   const sheetPath =
     [...files.keys()].find((name) => /xl\/worksheets\/sheet1\.xml$/i.test(name)) ??
@@ -245,9 +245,10 @@ export function parseXlsxFirstSheet(buffer: Uint8Array): { headers: string[]; ro
   const sharedPath = [...files.keys()].find((name) => /xl\/sharedStrings\.xml$/i.test(name));
   const shared = sharedPath ? parseSharedStrings(decodeUtf8(files.get(sharedPath)!)) : [];
   const xml = decodeUtf8(files.get(sheetPath)!);
-  const grid: string[][] = [];
+  const parsed: { excel_row: number; line: string[] }[] = [];
   const rowBlocks = xml.match(/<row\b[^>]*>[\s\S]*?<\/row>/g) ?? [];
   for (const rowXml of rowBlocks) {
+    const attrRow = Number(/<row\b[^>]*\br="(\d+)"/i.exec(rowXml)?.[1]);
     const cells = rowXml.match(/<c\b[^>]*(?:\/>|>[\s\S]*?<\/c>)/g) ?? [];
     const line: string[] = [];
     for (const cellXml of cells) {
@@ -256,20 +257,40 @@ export function parseXlsxFirstSheet(buffer: Uint8Array): { headers: string[]; ro
       while (line.length < col) line.push('');
       line[col] = cellText(cellXml, shared);
     }
-    if (line.some((cell) => cell.trim())) grid.push(line);
+    parsed.push({
+      excel_row: Number.isFinite(attrRow) && attrRow > 0 ? attrRow : parsed.length + 1,
+      line,
+    });
   }
-  if (!grid.length) {
+  const nonEmpty = parsed.filter((row) => row.line.some((cell) => cell.trim()));
+  if (!nonEmpty.length) {
     const err = new Error('SHEET_STRUCTURE_INVALID');
     err.name = 'SHEET_STRUCTURE_INVALID';
     throw err;
   }
+  const header = nonEmpty[0];
+  const last = nonEmpty[nonEmpty.length - 1];
+  let skipped_blank_count = 0;
+  for (const row of parsed) {
+    if (row.excel_row > header.excel_row && row.excel_row < last.excel_row && !row.line.some((cell) => cell.trim())) {
+      skipped_blank_count += 1;
+    }
+  }
+  const data = nonEmpty.slice(1);
+  const grid = [header, ...data].map((row) => row.line);
   const width = Math.max(...grid.map((row) => row.length), 0);
   const normalized = grid.map((row) => {
     const next = row.slice();
     while (next.length < width) next.push('');
     return next;
   });
-  return { headers: normalized[0], rows: normalized.slice(1) };
+  return {
+    headers: normalized[0],
+    rows: normalized.slice(1),
+    excel_rows: data.map((row) => row.excel_row),
+    skipped_blank_count,
+    header_excel_row: header.excel_row,
+  };
 }
 
 function colLetter(index: number): string {

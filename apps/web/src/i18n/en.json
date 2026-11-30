@@ -250,7 +250,40 @@
         "TOO_MANY_ROWS": "Too many rows in the file",
         "COLUMN_MAPPING_REQUIRED": "Column mapping is required",
         "SHEET_STRUCTURE_INVALID": "Spreadsheet structure is invalid",
-        "GENERIC": "This row cannot be imported"
+        "GENERIC": "This row cannot be imported",
+        "EMPTY_FIELDS_FILLED": "Empty fields were filled",
+        "SAVE_FAILED": "Database save failed",
+        "RECONCILIATION_MISMATCH": "Created clients were not found in the organization data"
+      },
+      "results": {
+        "title": "Client Import Results",
+        "partial": "Import partially completed. Some clients were not imported.",
+        "success": "Import completed successfully",
+        "failed": "Import did not complete because of a system error.",
+        "downloadReport": "Download Import Report",
+        "filterAll": "All",
+        "filterCreated": "Created",
+        "filterUpdated": "Updated",
+        "filterUnchanged": "Already exists",
+        "filterErrors": "Errors",
+        "kpiDataRows": "Data rows",
+        "kpiCreated": "New clients",
+        "kpiUpdated": "Updated",
+        "kpiUnchanged": "Already exist",
+        "kpiRejected": "Rejected",
+        "kpiFailed": "Save errors",
+        "colExcelRow": "Excel Row",
+        "colName": "Client Name",
+        "colTaxId": "Tax ID",
+        "colStatus": "Result",
+        "colReason": "Reason",
+        "outcome": {
+          "created": "Created",
+          "updated": "Updated",
+          "unchanged": "Already exists",
+          "rejected": "Rejected",
+          "failed": "Failed"
+        }
       }
     },
     "errors": {

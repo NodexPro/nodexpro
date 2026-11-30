@@ -377,8 +377,10 @@
 }
 
 .nx-client-create--deep-ocean-glass .nx-clients-modal.nx-clients-import-example-modal.nx-glass-card {
-  width: min(1080px, 100%);
-  max-height: min(88vh, 720px);
+  width: min(680px, calc(100% - 24px));
+  max-height: min(80vh, 420px);
+  height: auto;
+  padding: 14px 16px 12px;
   background: #123756;
   background-image:
     radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
@@ -391,5 +393,38 @@
 }
 
 .nx-client-create--deep-ocean-glass .nx-clients-import-example-modal .nx-clients-hint {
+  color: rgba(238, 246, 255, 0.86);
+}
+
+.nx-client-create--deep-ocean-glass .nx-clients-modal.nx-clients-import-results-modal.nx-glass-card {
+  width: min(1080px, 100%);
+  max-height: min(88vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: #123756;
+  background-image:
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(18, 55, 86, 0.92) 100%);
+}
+
+.nx-client-create--deep-ocean-glass .nx-clients-import-results-modal .nx-clients-form__footer {
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.nx-client-create--deep-ocean-glass .nx-clients-import-results-modal .nx-clients-form__footer .nx-btn,
+.nx-client-create--deep-ocean-glass .nx-clients-import-results-modal .nx-clients-form__footer .nx-glass-btn {
+  min-width: 96px;
+  height: auto;
+  min-height: 34px;
+  padding: 8px 20px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.nx-client-create--deep-ocean-glass .nx-clients-import-results-modal .nx-clients-hint {
   color: rgba(238, 246, 255, 0.86);
 }

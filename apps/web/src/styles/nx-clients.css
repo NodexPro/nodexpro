@@ -496,17 +496,17 @@
 }
 
 .nx-clients-import-example-table-wrap {
-  overflow-x: auto;
+  overflow-x: visible;
   max-width: 100%;
-  margin: 8px 0 4px;
+  margin: 6px 0 4px;
   border: 1px solid rgba(54, 169, 198, 0.45);
   border-radius: 8px;
   background: rgba(16, 45, 73, 0.28);
 }
 
 .nx-clients-import-example-table {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 13px;
   color: #eef6ff;
@@ -514,10 +514,21 @@
 
 .nx-clients-import-example-table th,
 .nx-clients-import-example-table td {
-  padding: 8px 12px;
+  padding: 6px 10px;
   text-align: start;
   white-space: nowrap;
   border-bottom: 1px solid rgba(54, 169, 198, 0.28);
+}
+
+@media (max-width: 640px) {
+  .nx-clients-import-example-table-wrap {
+    overflow-x: auto;
+  }
+
+  .nx-clients-import-example-table {
+    width: max-content;
+    min-width: 100%;
+  }
 }
 
 .nx-clients-import-example-table th {
@@ -528,6 +539,114 @@
 
 .nx-clients-import-example-table td {
   color: #ffffff;
+}
+
+.nx-clients-import-results-banner {
+  color: #fde68a;
+}
+
+.nx-clients-import-results-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.nx-clients-import-results-kpi {
+  border: 1px solid rgba(54, 169, 198, 0.45);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: rgba(16, 45, 73, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nx-clients-import-results-kpi__label {
+  font-size: 12px;
+  color: rgba(238, 246, 255, 0.72);
+}
+
+.nx-clients-import-results-kpi__value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #13bfd0;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-clients-import-results-kpi--alert .nx-clients-import-results-kpi__value {
+  color: #fca5a5;
+}
+
+.nx-clients-import-results-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.nx-clients-import-results-filters .nx-glass-btn.is-active {
+  border-color: rgba(19, 191, 208, 0.9);
+  color: #13bfd0;
+}
+
+.nx-clients-import-results-table-wrap {
+  overflow: auto;
+  max-height: min(42vh, 360px);
+  max-width: 100%;
+  margin: 0 0 8px;
+  border: 1px solid rgba(54, 169, 198, 0.45);
+  border-radius: 8px;
+  background: rgba(16, 45, 73, 0.28);
+  flex: 0 1 auto;
+}
+
+.nx-clients-import-results-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: #eef6ff;
+}
+
+.nx-clients-import-results-table th,
+.nx-clients-import-results-table td {
+  padding: 8px 12px;
+  text-align: start;
+  border-bottom: 1px solid rgba(54, 169, 198, 0.28);
+}
+
+.nx-clients-import-results-table th {
+  font-weight: 600;
+  color: #13bfd0;
+  background: rgba(19, 191, 208, 0.08);
+  position: sticky;
+  top: 0;
+}
+
+.nx-clients-import-results-name {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-width: 240px;
+}
+
+.nx-clients-import-results-row--error td {
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.nx-clients-import-results-row--error td:first-child {
+  box-shadow: inset 3px 0 0 #f87171;
+}
+
+[dir='rtl'] .nx-clients-import-results-row--error td:first-child {
+  box-shadow: inset -3px 0 0 #f87171;
+}
+
+@media (max-width: 720px) {
+  .nx-clients-import-results-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .nx-clients-section {
@@ -648,7 +767,9 @@
  */
 .nx-clients--deep-ocean .nx-clients-toolbar .nx-glass-btn,
 .nx-clients--deep-ocean .nx-clients-bulk .nx-glass-btn,
-.nx-clients--deep-ocean .nx-clients-import .nx-glass-btn {
+.nx-clients--deep-ocean .nx-clients-import .nx-glass-btn,
+.nx-clients--deep-ocean .nx-clients-import-results-filters .nx-glass-btn,
+.nx-clients--deep-ocean .nx-clients-import-results-modal .nx-glass-btn {
   min-width: 88px;
   height: auto;
   min-height: 34px;

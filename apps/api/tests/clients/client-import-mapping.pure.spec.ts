@@ -103,11 +103,6 @@ test('templates expose the official bilingual schema in the active language', ()
     'Business Type',
     'Email',
     'Phone',
-    'Website',
-    'Country',
-    'City',
-    'Street',
-    'Postal Code',
   ]);
   assert.deepEqual(templateHeaders('he'), [
     'שם לקוח',
@@ -115,12 +110,9 @@ test('templates expose the official bilingual schema in the active language', ()
     'סוג עסק',
     'אימייל',
     'טלפון',
-    'אתר אינטרנט',
-    'מדינה',
-    'עיר',
-    'רחוב',
-    'מיקוד',
   ]);
+  assert.equal(templateHeaders('en').length, 5);
+  assert.equal(templateHeaders('he').length, 5);
   for (const header of templateHeaders('en')) assert.ok(fieldForHeader(header), header);
   for (const header of templateHeaders('he')) assert.ok(fieldForHeader(header), header);
 });
@@ -273,9 +265,50 @@ test('downloaded example rows validate and keep official headers', () => {
   );
   assert.deepEqual(validateImportRow(heRows[0]), []);
   assert.deepEqual(validateImportRow(enRows[0]), []);
+  assert.equal(he.columns.length, 5);
+  assert.equal(en.columns.length, 5);
+  assert.equal(clientImportExampleRow('en').length, 5);
   assert.equal(heRows[0].phone, CLIENT_IMPORT_EXAMPLE_VALUES.phone);
   assert.equal(enRows[0].phone, CLIENT_IMPORT_EXAMPLE_VALUES.phone);
+  assert.equal(heRows[0].name, 'Joe Cohen');
+  assert.equal(heRows[0].tax_id, CLIENT_IMPORT_EXAMPLE_VALUES.tax_id);
   assert.deepEqual(mapImportedBusinessType(heRows[0].business_type), { ok: true, canonical: 'חברה' });
   assert.deepEqual(mapImportedBusinessType(enRows[0].business_type), { ok: true, canonical: 'חברה' });
   assert.equal(validateImportedTaxId(CLIENT_IMPORT_EXAMPLE_VALUES.tax_id), null);
+});
+
+test('legacy Excel with extra columns still maps website, city, street and postal code', () => {
+  const headers = [
+    'שם לקוח',
+    'ח.פ / מספר עוסק',
+    'סוג עסק',
+    'אימייל',
+    'טלפון',
+    'אתר אינטרנט',
+    'מדינה',
+    'עיר',
+    'רחוב',
+    'מיקוד',
+  ];
+  const detected = detectColumnMap(headers);
+  assert.equal(detected.map.website, 'אתר אינטרנט');
+  assert.equal(detected.map.city, 'עיר');
+  assert.equal(detected.map.street, 'רחוב');
+  assert.equal(detected.map.postal_code, 'מיקוד');
+  const rows = applyColumnMap(headers, [[
+    'Joe Cohen',
+    CLIENT_IMPORT_EXAMPLE_VALUES.tax_id,
+    'חברה',
+    'joe@example.com',
+    '0501234567',
+    'https://example.com',
+    'IL',
+    'Tel Aviv',
+    'Herzl 10',
+    '6100000',
+  ]], detected.map);
+  assert.equal(rows[0].website, 'https://example.com');
+  assert.equal(rows[0].city, 'Tel Aviv');
+  assert.equal(rows[0].postal_code, '6100000');
+  assert.deepEqual(validateImportRow(rows[0]), []);
 });

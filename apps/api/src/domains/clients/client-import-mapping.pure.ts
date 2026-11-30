@@ -29,11 +29,6 @@ export const CLIENT_IMPORT_TEMPLATE_FIELDS = [
   'business_type',
   'email',
   'phone',
-  'website',
-  'country',
-  'city',
-  'street',
-  'postal_code',
 ] as const;
 
 export type ClientImportTemplateField = (typeof CLIENT_IMPORT_TEMPLATE_FIELDS)[number];
@@ -63,7 +58,18 @@ export type ClientImportIssueCode =
   | 'TOO_MANY_ROWS'
   | 'COLUMN_MAPPING_REQUIRED'
   | 'SHEET_STRUCTURE_INVALID'
-  | 'GENERIC';
+  | 'GENERIC'
+  | 'EMPTY_FIELDS_FILLED'
+  | 'SAVE_FAILED'
+  | 'RECONCILIATION_MISMATCH';
+
+export type ParsedImportGrid = {
+  headers: string[];
+  rows: string[][];
+  excel_rows: number[];
+  skipped_blank_count: number;
+  header_excel_row: number;
+};
 
 export type ClientImportColumnMap = Partial<Record<ClientImportField, string>>;
 
@@ -91,11 +97,6 @@ export const CLIENT_IMPORT_TEMPLATE_COLUMNS: Array<{
   { field: 'business_type', he: 'סוג עסק', en: 'Business Type', width: 18 },
   { field: 'email', he: 'אימייל', en: 'Email', width: 24 },
   { field: 'phone', he: 'טלפון', en: 'Phone', width: 16 },
-  { field: 'website', he: 'אתר אינטרנט', en: 'Website', width: 28 },
-  { field: 'country', he: 'מדינה', en: 'Country', width: 12 },
-  { field: 'city', he: 'עיר', en: 'City', width: 16 },
-  { field: 'street', he: 'רחוב', en: 'Street', width: 20 },
-  { field: 'postal_code', he: 'מיקוד', en: 'Postal Code', width: 14 },
 ];
 
 /** Demo row only. Tax ID is checksum-valid so the downloaded file round-trips. */
@@ -106,13 +107,6 @@ export const CLIENT_IMPORT_EXAMPLE_VALUES = {
   business_type_en: 'Company',
   email: 'joe@example.com',
   phone: '0501234567',
-  website: 'https://example.com',
-  country: 'IL',
-  city_he: 'תל אביב',
-  city_en: 'Tel Aviv',
-  street_he: 'הרצל 10',
-  street_en: '10 Herzl St',
-  postal_code: '6100000',
 } as const;
 
 const NAME_ALIASES = [
@@ -537,16 +531,6 @@ export function clientImportExampleRow(locale: string): string[] {
         return demo.email;
       case 'phone':
         return demo.phone;
-      case 'website':
-        return demo.website;
-      case 'country':
-        return demo.country;
-      case 'city':
-        return lang === 'he' ? demo.city_he : demo.city_en;
-      case 'street':
-        return lang === 'he' ? demo.street_he : demo.street_en;
-      case 'postal_code':
-        return demo.postal_code;
       default:
         return '';
     }
@@ -574,7 +558,7 @@ export function clientImportExampleModel(locale: string): {
   };
 }
 
-export function parseCsvGrid(csv: string): { headers: string[]; rows: string[][] } {
+export function parseCsvGrid(csv: string): ParsedImportGrid {
   const text = stripBom(csv);
   const lines: string[] = [];
   let current = '';
@@ -601,11 +585,19 @@ export function parseCsvGrid(csv: string): { headers: string[]; rows: string[][]
   if (current.length) lines.push(current);
   const headers = parseCsvLine(lines[0] ?? '');
   const rows: string[][] = [];
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
+  const excel_rows: number[] = [];
+  let skipped_blank_count = 0;
+  let lastNonEmpty = lines.length - 1;
+  while (lastNonEmpty > 0 && !String(lines[lastNonEmpty] ?? '').trim()) lastNonEmpty -= 1;
+  for (let i = 1; i <= lastNonEmpty; i++) {
+    if (!lines[i].trim()) {
+      skipped_blank_count += 1;
+      continue;
+    }
     rows.push(parseCsvLine(lines[i]));
+    excel_rows.push(i + 1);
   }
-  return { headers, rows };
+  return { headers, rows, excel_rows, skipped_blank_count, header_excel_row: 1 };
 }
 
 function parseCsvLine(line: string): string[] {

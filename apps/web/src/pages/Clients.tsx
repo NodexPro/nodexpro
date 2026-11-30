@@ -6,7 +6,6 @@ import {
   orgClients,
   orgClientsImportPreview,
   orgClientsImportCommand,
-  orgClientsImportExample,
   orgClientsImportTemplateXlsx,
   orgClientsExport,
   orgClientsBulkMarkActive,
@@ -35,6 +34,7 @@ import {
   type CreateClientField,
 } from './client-create-form.pure';
 import { AccountRequiredMark } from '../components/glass/AccountRequiredMark';
+import { clientImportExamplePresentation } from './client-import-example.pure';
 import '../styles/nx-glass-surface.css';
 import '../styles/nx-clients.css';
 import '../styles/nx-office-deep-ocean.css';
@@ -138,11 +138,41 @@ interface ClientRow {
   business_type_display_he: string;
 }
 
+type ImportRowOutcome = 'created' | 'updated' | 'unchanged' | 'rejected' | 'failed';
+type ImportResultsFilter = 'all' | 'created' | 'updated' | 'unchanged' | 'errors';
+
+type ImportResultRow = {
+  excel_row: number;
+  name: string;
+  tax_id: string;
+  outcome: ImportRowOutcome;
+  reason_code?: string;
+  problem_fields?: string[];
+  source_value?: string;
+};
+
+type ImportCommandResults = {
+  completion: 'success' | 'partial' | 'failed';
+  reconciliation_ok: boolean;
+  data_row_count: number;
+  skipped_blank_count: number;
+  created_count: number;
+  updated_count: number;
+  unchanged_count: number;
+  rejected_count: number;
+  failed_count: number;
+  file_duplicate_count: number;
+  rows: ImportResultRow[];
+  report_xlsx_base64: string;
+  report_filename: string;
+};
+
 export function Clients() {
   const auth = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { t, lang } = useI18n();
+  const importExample = clientImportExamplePresentation(lang, (field) => t(`clients.import.mapField.${field}`));
   const [list, setList] = useState<ClientRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -200,13 +230,9 @@ export function Clients() {
     invalid_count: number;
   } | null>(null);
   const [showImportExample, setShowImportExample] = useState(false);
-  const [importExample, setImportExample] = useState<{
-    locale: string;
-    rtl: boolean;
-    filename: string;
-    columns: Array<{ field: string; label: string; value: string }>;
-  } | null>(null);
   const [importExampleLoading, setImportExampleLoading] = useState(false);
+  const [importResults, setImportResults] = useState<ImportCommandResults | null>(null);
+  const [importResultsFilter, setImportResultsFilter] = useState<ImportResultsFilter>('all');
   const [importLoading, setImportLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -539,17 +565,8 @@ export function Clients() {
   };
 
   const openImportExample = () => {
-    if (!orgId || !canImport) return;
+    if (!canImport) return;
     setShowImportExample(true);
-    setImportExampleLoading(true);
-    setError('');
-    apiJson<NonNullable<typeof importExample>>(orgClientsImportExample(orgId, lang))
-      .then((example) => setImportExample(example))
-      .catch((e) => {
-        setShowImportExample(false);
-        setError(userFacingApiMessage(e) || t('clients.errors.loadFailed'));
-      })
-      .finally(() => setImportExampleLoading(false));
   };
 
   const downloadImportExample = async () => {
@@ -563,8 +580,7 @@ export function Clients() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = importExample?.filename
-        || (lang === 'he' ? 'NodexPro_Clients_Example_HE.xlsx' : 'NodexPro_Clients_Example_EN.xlsx');
+      a.download = importExample.filename;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -641,7 +657,13 @@ export function Clients() {
     if (!orgId || !importFile || !canImport) return;
     setImportLoading(true);
     setError('');
-    apiJson<{ imported: number; skipped: number; errors: Array<{ row_index: number; code?: string }>; clients_list?: { items?: ClientRow[]; total?: number; has_more?: boolean } }>(
+    apiJson<{
+      imported: number;
+      skipped: number;
+      errors: Array<{ row_index: number; code?: string }>;
+      import_results?: ImportCommandResults;
+      clients_list?: { items?: ClientRow[]; total?: number; has_more?: boolean };
+    }>(
       orgClientsImportCommand(orgId),
       {
         method: 'POST',
@@ -658,9 +680,34 @@ export function Clients() {
           setRefreshTrigger((n) => n + 1);
         }
         closeImportPanel();
+        if (res.import_results) {
+          setImportResults(res.import_results);
+          setImportResultsFilter('all');
+        }
       })
       .catch((e) => setError(userFacingApiMessage(e) || t('clients.errors.importFailed')))
       .finally(() => setImportLoading(false));
+  };
+
+  const closeImportResults = () => {
+    setImportResults(null);
+    setImportResultsFilter('all');
+  };
+
+  const downloadImportReport = () => {
+    const report = importResults;
+    if (!report?.report_xlsx_base64) return;
+    const binary = atob(report.report_xlsx_base64);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = report.report_filename || (lang === 'he' ? 'NodexPro_Clients_Import_Report_HE.xlsx' : 'NodexPro_Clients_Import_Report_EN.xlsx');
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const downloadExport = async () => {
@@ -710,6 +757,25 @@ export function Clients() {
         })),
       ].sort((a, b) => a.row_index - b.row_index)
     : [];
+
+  const importResultReason = (row: ImportResultRow): string => {
+    if (!row.reason_code) return '—';
+    const label = importIssueLabel(row.reason_code);
+    return row.source_value && row.reason_code === 'BUSINESS_TYPE_UNMAPPED' ? `${label}: ${row.source_value}` : label;
+  };
+  const importResultRowsVisible = !importResults
+    ? []
+    : importResultsFilter === 'all'
+      ? importResults.rows
+      : importResultsFilter === 'errors'
+        ? importResults.rows.filter((row) => row.outcome === 'rejected' || row.outcome === 'failed')
+        : importResults.rows.filter((row) => row.outcome === importResultsFilter);
+  const importResultsBannerKey =
+    importResults?.completion === 'failed'
+      ? 'clients.import.results.failed'
+      : importResults?.completion === 'partial'
+        ? 'clients.import.results.partial'
+        : 'clients.import.results.success';
 
   return (
     <div className="nx-glass-page nx-glass-page--wide nx-clients nx-clients--deep-ocean nx-office-ocean" dir={dir} lang={lang}>
@@ -980,17 +1046,17 @@ export function Clients() {
               <table className="nx-clients-import-example-table">
                 <thead>
                   <tr>
-                    {(importExample?.columns ?? []).map((column) => (
+                    {importExample.columns.map((column) => (
                       <th key={column.field}>{column.label}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    {(importExample?.columns ?? []).map((column) => (
+                    {importExample.columns.map((column) => (
                       <td
                         key={column.field}
-                        className={column.field === 'email' || column.field === 'phone' || column.field === 'tax_id' || column.field === 'website' ? 'nx-ltr' : undefined}
+                        className={column.field === 'email' || column.field === 'phone' || column.field === 'tax_id' ? 'nx-ltr' : undefined}
                       >
                         {column.value}
                       </td>
@@ -1011,6 +1077,126 @@ export function Clients() {
               <button
                 type="button"
                 onClick={() => setShowImportExample(false)}
+                className="nx-glass-btn nx-glass-btn--secondary"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importResults && (
+        <div className="nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass">
+          <div
+            className="nx-glass-card nx-clients-modal nx-clients-import-results-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="nx-clients-import-results-title"
+            data-testid="clients-import-results-dialog"
+            dir={lang === 'he' ? 'rtl' : 'ltr'}
+          >
+            <div className="nx-clients-modal__head">
+              <h3 id="nx-clients-import-results-title">{t('clients.import.results.title')}</h3>
+              <button
+                type="button"
+                onClick={closeImportResults}
+                className="nx-clients-modal__close"
+                aria-label={t('common.close')}
+              >
+                ×
+              </button>
+            </div>
+            <p
+              className={`nx-clients-hint${importResults.completion === 'success' ? '' : ' nx-clients-import-results-banner'}`}
+              data-testid="clients-import-results-banner"
+            >
+              {t(importResultsBannerKey)}
+            </p>
+            {!importResults.reconciliation_ok && (
+              <p className="nx-clients-import-recognition__warn">{t('clients.import.issues.RECONCILIATION_MISMATCH')}</p>
+            )}
+            <div className="nx-clients-import-results-kpis" data-testid="clients-import-results-kpis">
+              {(
+                [
+                  ['kpiDataRows', importResults.data_row_count],
+                  ['kpiCreated', importResults.created_count],
+                  ['kpiUpdated', importResults.updated_count],
+                  ['kpiUnchanged', importResults.unchanged_count],
+                  ['kpiRejected', importResults.rejected_count],
+                  ['kpiFailed', importResults.failed_count],
+                ] as const
+              ).map(([key, value]) => (
+                <div
+                  key={key}
+                  className={`nx-clients-import-results-kpi${key === 'kpiRejected' || key === 'kpiFailed' ? ' nx-clients-import-results-kpi--alert' : ''}`}
+                >
+                  <span className="nx-clients-import-results-kpi__label">{t(`clients.import.results.${key}`)}</span>
+                  <strong className="nx-clients-import-results-kpi__value">{value}</strong>
+                </div>
+              ))}
+            </div>
+            <div className="nx-clients-import-results-filters" role="tablist">
+              {(
+                [
+                  ['all', 'filterAll'],
+                  ['created', 'filterCreated'],
+                  ['updated', 'filterUpdated'],
+                  ['unchanged', 'filterUnchanged'],
+                  ['errors', 'filterErrors'],
+                ] as const
+              ).map(([id, labelKey]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={importResultsFilter === id}
+                  className={`nx-glass-btn nx-glass-btn--secondary${importResultsFilter === id ? ' is-active' : ''}`}
+                  onClick={() => setImportResultsFilter(id)}
+                >
+                  {t(`clients.import.results.${labelKey}`)}
+                </button>
+              ))}
+            </div>
+            <div className="nx-clients-import-results-table-wrap">
+              <table className="nx-clients-import-results-table">
+                <thead>
+                  <tr>
+                    <th>{t('clients.import.results.colExcelRow')}</th>
+                    <th>{t('clients.import.results.colName')}</th>
+                    <th>{t('clients.import.results.colTaxId')}</th>
+                    <th>{t('clients.import.results.colStatus')}</th>
+                    <th>{t('clients.import.results.colReason')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importResultRowsVisible.map((row) => (
+                    <tr
+                      key={`${row.excel_row}-${row.tax_id}`}
+                      className={row.outcome === 'rejected' || row.outcome === 'failed' ? 'nx-clients-import-results-row--error' : undefined}
+                    >
+                      <td className="nx-ltr">{row.excel_row}</td>
+                      <td className="nx-clients-import-results-name" dir="auto">{row.name}</td>
+                      <td className="nx-ltr">{row.tax_id}</td>
+                      <td>{t(`clients.import.results.outcome.${row.outcome}`)}</td>
+                      <td>{importResultReason(row)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="nx-clients-form__footer">
+              <button
+                type="button"
+                onClick={downloadImportReport}
+                className="nx-glass-btn nx-glass-btn--purple"
+                data-testid="clients-import-results-download"
+              >
+                {t('clients.import.results.downloadReport')}
+              </button>
+              <button
+                type="button"
+                onClick={closeImportResults}
                 className="nx-glass-btn nx-glass-btn--secondary"
               >
                 {t('common.close')}

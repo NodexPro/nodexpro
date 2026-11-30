@@ -20,6 +20,7 @@ test('Excel template round-trip keeps Hebrew headers and tax_id as text', () => 
   const bytes = buildXlsxTwoColumnTemplate(['שם מלא', 'מספר עוסק']);
   const grid = parseXlsxFirstSheet(bytes);
   assert.deepEqual(grid.headers, ['שם מלא', 'מספר עוסק']);
+  assert.equal(grid.header_excel_row, 1);
   const detected = detectColumnMap(grid.headers);
   assert.equal(detected.missingRequired, false);
   assert.match(new TextDecoder().decode(bytes), /numFmtId="164"/);
@@ -35,7 +36,8 @@ test('Excel English example template round-trips official headers and keeps iden
   const xml = new TextDecoder().decode(bytes);
   const grid = parseXlsxFirstSheet(bytes);
   assert.deepEqual(grid.headers, headers);
-  assert.equal(grid.headers.length, 10);
+  assert.equal(grid.headers.length, 5);
+  assert.deepEqual(grid.excel_rows, [2]);
   assert.equal(grid.rows[0][4], '0501234567');
   assert.equal(detectColumnMap(grid.headers).missingRequired, false);
   assert.match(xml, /numFmtId="164"/);
@@ -54,6 +56,7 @@ test('Excel Hebrew example template is RTL and importable without renaming heade
   const xml = new TextDecoder().decode(bytes);
   const grid = parseXlsxFirstSheet(bytes);
   assert.deepEqual(grid.headers, headers);
+  assert.equal(grid.headers.length, 5);
   assert.match(xml, /rightToLeft="1"/);
   const mapped = applyColumnMap(grid.headers, grid.rows, detectColumnMap(grid.headers).map);
   assert.equal(mapped[0].phone, '0501234567');
