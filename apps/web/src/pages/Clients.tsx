@@ -121,6 +121,8 @@ interface ClientRow {
   is_archived: boolean;
   created_at: string;
   updated_at?: string;
+  email?: string | null;
+  phone?: string | null;
   business_type_display?: string;
   business_type_display_he: string;
 }
@@ -167,7 +169,7 @@ export function Clients() {
   const [importPreview, setImportPreview] = useState<{
     valid_rows: Array<{ row_index: number; name: string; email?: string; company_name?: string; tax_id: string }>;
     duplicates: Array<{ row_index: number; name: string; tax_id: string; reason_code?: string }>;
-    invalid_rows: Array<{ row_index: number; codes: string[]; name: string; tax_id: string }>;
+    invalid_rows: Array<{ row_index: number; codes: string[]; name: string; tax_id: string; source_value?: string }>;
     needs_column_mapping: boolean;
     headers: string[];
     suggested_map: { name?: string; tax_id?: string };
@@ -560,7 +562,12 @@ export function Clients() {
           row_index: r.row_index,
           name: r.name,
           tax_id: r.tax_id,
-          remark: r.codes.map((code) => importIssueLabel(code)).join('; '),
+          remark: r.codes
+            .map((code) => {
+              const label = importIssueLabel(code);
+              return r.source_value && code === 'BUSINESS_TYPE_UNMAPPED' ? `${label}: ${r.source_value}` : label;
+            })
+            .join('; '),
         })),
       ].sort((a, b) => a.row_index - b.row_index)
     : [];
@@ -758,7 +765,7 @@ export function Clients() {
                   )}
                 </div>
               )}
-              <button type="button" onClick={confirmImport} disabled={importLoading || importPreview.valid_rows.length === 0} className="nx-glass-btn nx-glass-btn--purple">
+              <button type="button" onClick={confirmImport} disabled={importLoading || (importPreview.valid_rows.length === 0 && !importPreview.duplicates.some((row) => row.reason_code === 'DUPLICATE_IN_ORGANIZATION'))} className="nx-glass-btn nx-glass-btn--purple">
                 {importLoading ? t('common.loading') : t('clients.import.confirm')}
               </button>
             </>

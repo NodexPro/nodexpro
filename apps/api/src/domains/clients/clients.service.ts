@@ -103,6 +103,8 @@ export interface ListClientsResult {
     is_archived: boolean;
     created_at: string;
     updated_at?: string;
+    email: string | null;
+    phone: string | null;
     /** Ready-to-render legal business type from client_operational_profiles (active UI locale). */
     business_type_display: string;
     /** Hebrew display kept for existing HE consumers. */
@@ -153,7 +155,7 @@ export async function listClients(
     sortBy = 'updated_at';
   }
 
-  const selectCols = 'id, tax_id, client_type, display_name, legal_name, status, lifecycle_state, is_archived, created_at, updated_at';
+  const selectCols = 'id, tax_id, client_type, display_name, legal_name, status, lifecycle_state, is_archived, created_at, updated_at, email, phone';
 
   let clientIdsFilter: string[] | null = null;
   if (searchQ) {
@@ -270,6 +272,8 @@ export async function listClients(
     is_archived: boolean;
     created_at: string;
     updated_at?: string;
+    email: string | null;
+    phone: string | null;
   }[];
 
   const typeByClientId = new Map<string, string | null>();

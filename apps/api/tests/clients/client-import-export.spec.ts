@@ -77,8 +77,16 @@ test('Import never invents tax_id, business type, or contacts; re-import and ten
   assert.match(insert, /organization_id: orgId/);
   assert.match(insert, /tax_id: taxId/);
   assert.match(insert, /display_name: name/);
-  assert.match(insert, /email: \(row\.email \?\? ''\)\.trim\(\) \|\| null/);
-  assert.match(insert, /phone: \(row\.phone \?\? ''\)\.trim\(\) \|\| null/);
+  assert.match(insert, /email: email \|\| null/);
+  assert.match(insert, /phone: phone \|\| null/);
+  assert.match(execute, /upsertImportedBusinessType/);
+  assert.match(execute, /mergeImportedClientFields/);
+  assert.match(execute, /resolveClientImportColumnMap/);
+  assert.match(execute, /allowed\.has\(i \+ 1\)/);
+  assert.match(execute, /source_value: row\.source_value/);
+  assert.match(svc, /client_operational_profiles/);
+  assert.match(svc, /importIssueSourceValue/);
+  assert.match(clientsPage, /source_value && code === 'BUSINESS_TYPE_UNMAPPED'/);
   assert.doesNotMatch(insert, /client_type/);
   assert.doesNotMatch(insert, /IMP-/);
   assert.doesNotMatch(insert, /@example\.|placeholder|invent|generated/i);
@@ -127,6 +135,7 @@ test('Import issue codes are localized in EN and HE without mixing alphabets', (
   const expected = {
     NAME_MISSING: { en: 'Client name is missing', he: 'שם הלקוח חסר' },
     TAX_ID_MISSING: { en: 'Identification number is missing', he: 'מספר זהות חסר' },
+    BUSINESS_TYPE_UNMAPPED: { en: 'Business type is not recognized', he: 'סוג העסק אינו מזוהה' },
     DUPLICATE_IN_ORGANIZATION: { en: 'Client already exists', he: 'לקוח כבר קיים' },
     UNSUPPORTED_FILE_FORMAT: { en: 'Unsupported file format', he: 'פורמט הקובץ אינו נתמך' },
   };

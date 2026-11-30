@@ -52,6 +52,7 @@ test('listClients attaches locale-aware display from client_operational_profiles
   assert.match(service, /business_type_display:/);
   assert.match(service, /formatCoreClientsListBusinessTypeDisplay/);
   assert.match(service, /\.eq\('organization_id', orgId\)/);
+  assert.match(service, /email, phone/);
   assert.match(routes, /resolvePersistedUiLanguage/);
   assert.match(routes, /req\.query\.locale/);
   assert.doesNotMatch(service, /tax_id\.length|display_name\.includes/);

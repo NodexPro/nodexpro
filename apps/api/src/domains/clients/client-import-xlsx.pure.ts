@@ -272,23 +272,41 @@ export function parseXlsxFirstSheet(buffer: Uint8Array): { headers: string[]; ro
   return { headers: normalized[0], rows: normalized.slice(1) };
 }
 
-export function buildXlsxTwoColumnTemplate(headers: [string, string]): Uint8Array {
-  const [nameHeader, taxHeader] = headers;
+function colLetter(index: number): string {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function xlsxInlineCell(ref: string, value: string, textStyle: boolean): string {
+  const style = textStyle ? ' s="1"' : '';
+  return `<c r="${ref}"${style} t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`;
+}
+
+export function buildXlsxGrid(headers: string[], rows: string[][]): Uint8Array {
+  const width = Math.max(headers.length, ...rows.map((row) => row.length), 1);
+  const colXml = `<col min="1" max="${width}" width="22" customWidth="1" style="1"/>`;
+  const headerCells = headers
+    .map((header, index) => xlsxInlineCell(`${colLetter(index)}1`, header, index > 0))
+    .join('');
+  const dataRows = (rows.length ? rows : [headers.map(() => '')]).map((row, rowIndex) => {
+    const r = rowIndex + 2;
+    const cells = Array.from({ length: width }, (_, index) =>
+      xlsxInlineCell(`${colLetter(index)}${r}`, String(row[index] ?? ''), index > 0),
+    ).join('');
+    return `<row r="${r}">${cells}</row>`;
+  });
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <cols>
-    <col min="1" max="1" width="24" customWidth="1"/>
-    <col min="2" max="2" width="22" customWidth="1" style="1"/>
-  </cols>
+  <cols>${colXml}</cols>
   <sheetData>
-    <row r="1">
-      <c r="A1" t="inlineStr"><is><t>${xmlEscape(nameHeader)}</t></is></c>
-      <c r="B1" s="1" t="inlineStr"><is><t>${xmlEscape(taxHeader)}</t></is></c>
-    </row>
-    <row r="2">
-      <c r="A2" t="inlineStr"><is><t/></is></c>
-      <c r="B2" s="1" t="inlineStr"><is><t/></is></c>
-    </row>
+    <row r="1">${headerCells}</row>
+    ${dataRows.join('\n    ')}
   </sheetData>
 </worksheet>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -332,4 +350,8 @@ export function buildXlsxTwoColumnTemplate(headers: [string, string]): Uint8Arra
     { name: 'xl/worksheets/sheet1.xml', data: encodeUtf8(sheet) },
     { name: 'xl/styles.xml', data: encodeUtf8(styles) },
   ]);
+}
+
+export function buildXlsxTwoColumnTemplate(headers: [string, string]): Uint8Array {
+  return buildXlsxGrid(headers, [['', '']]);
 }

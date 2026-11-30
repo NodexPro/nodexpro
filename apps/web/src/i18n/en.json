@@ -212,6 +212,7 @@
         "TAX_ID_MISSING": "Identification number is missing",
         "TAX_ID_INVALID_FORMAT": "Identification number format is invalid",
         "INVALID_EMAIL": "Email address is invalid",
+        "BUSINESS_TYPE_UNMAPPED": "Business type is not recognized",
         "DUPLICATE_IN_FILE": "Identification number is repeated in the file",
         "DUPLICATE_IN_ORGANIZATION": "Client already exists",
         "UNSUPPORTED_FILE_FORMAT": "Unsupported file format",

@@ -212,6 +212,7 @@
         "TAX_ID_MISSING": "מספר זהות חסר",
         "TAX_ID_INVALID_FORMAT": "פורמט מספר הזהות אינו תקין",
         "INVALID_EMAIL": "כתובת הדואר האלקטרוני אינה תקינה",
+        "BUSINESS_TYPE_UNMAPPED": "סוג העסק אינו מזוהה",
         "DUPLICATE_IN_FILE": "מספר זהות חוזר בקובץ",
         "DUPLICATE_IN_ORGANIZATION": "לקוח כבר קיים",
         "UNSUPPORTED_FILE_FORMAT": "פורמט הקובץ אינו נתמך",

@@ -10,6 +10,7 @@ export const CLIENT_IMPORT_FIELDS = [
   'tax_id',
   'email',
   'phone',
+  'business_type',
   'company_name',
   'address',
   'city',
@@ -19,11 +20,22 @@ export const CLIENT_IMPORT_FIELDS = [
 
 export type ClientImportField = (typeof CLIENT_IMPORT_FIELDS)[number];
 
+export const CANONICAL_CLIENT_IMPORT_BUSINESS_TYPES = [
+  'עוסק פטור',
+  'עוסק מורשה',
+  'חברה',
+  'תאגיד',
+  'אחר',
+] as const;
+
+export type CanonicalClientImportBusinessType = (typeof CANONICAL_CLIENT_IMPORT_BUSINESS_TYPES)[number];
+
 export type ClientImportIssueCode =
   | 'NAME_MISSING'
   | 'TAX_ID_MISSING'
   | 'TAX_ID_INVALID_FORMAT'
   | 'INVALID_EMAIL'
+  | 'BUSINESS_TYPE_UNMAPPED'
   | 'DUPLICATE_IN_FILE'
   | 'DUPLICATE_IN_ORGANIZATION'
   | 'UNSUPPORTED_FILE_FORMAT'
@@ -70,9 +82,10 @@ const TAX_ID_ALIASES = new Set([
 ]);
 
 const OPTIONAL_ALIASES: Record<Exclude<ClientImportField, 'name' | 'tax_id'>, string[]> = {
-  email: ['email', 'e-mail', 'אימייל', 'דוא"ל', 'דואל', 'דוא׳ל'],
-  phone: ['phone', 'tel', 'mobile', 'טלפון', 'פלאפון', 'נייד'],
-  company_name: ['company_name', 'company name', 'company', 'legal_name', 'legal name', 'חברה', 'שם חברה', 'שם_חברה'],
+  email: ['email', 'e-mail', 'e_mail', 'mail', 'אימייל', 'מייל', 'דוא"ל', 'דוא״ל', 'דואל', 'דוא׳ל'],
+  phone: ['phone', 'tel', 'telephone', 'mobile', 'cell', 'cellphone', 'טלפון', 'פלאפון', 'נייד'],
+  business_type: ['business_type', 'business type', 'סוג עסק', 'סוג_עסק'],
+  company_name: ['company_name', 'company name', 'company', 'legal_name', 'legal name', 'שם חברה', 'שם_חברה'],
   address: ['address', 'street', 'כתובת'],
   city: ['city', 'עיר'],
   country: ['country', 'country_code', 'מדינה'],
@@ -90,6 +103,21 @@ export function normalizeImportHeader(raw: string): string {
     .replace(/\s+/g, ' ')
     .toLowerCase();
 }
+
+const BUSINESS_TYPE_ALIAS_TO_CANONICAL: Record<string, CanonicalClientImportBusinessType> = (() => {
+  const map: Record<string, CanonicalClientImportBusinessType> = {};
+  const add = (canonical: CanonicalClientImportBusinessType, aliases: string[]) => {
+    for (const alias of [canonical, ...aliases]) {
+      map[normalizeImportHeader(alias)] = canonical;
+    }
+  };
+  add('עוסק פטור', ['vat-exempt sole proprietor', 'exempt dealer', 'osek patur', 'osek_patur']);
+  add('עוסק מורשה', ['vat-registered sole proprietor', 'registered dealer', 'osek murshe', 'osek_murshe']);
+  add('חברה', ['company', 'ltd', "בע\"מ", 'בע״מ', 'בעמ']);
+  add('תאגיד', ['corporation', 'other corporation']);
+  add('אחר', ['other']);
+  return map;
+})();
 
 export function fieldForHeader(raw: string): ClientImportField | null {
   const key = normalizeImportHeader(raw);
@@ -148,10 +176,54 @@ export function applyColumnMap(
         continue;
       }
       const index = indexByHeader.get(header);
-      row[field] = index == null ? '' : String(values[index] ?? '').trim();
+      const raw = index == null ? '' : String(values[index] ?? '');
+      row[field] = field === 'phone' ? preserveImportedPhone(raw) : raw.replace(/\u00a0/g, ' ').trim();
     }
     return row;
   });
+}
+
+/** Keep user-chosen name/tax_id columns and still auto-map email, phone, business type. */
+export function resolveClientImportColumnMap(
+  headers: string[],
+  userMap?: ClientImportColumnMap | null,
+): ClientImportColumnMap {
+  const detected = detectColumnMap(headers).map;
+  const name = String(userMap?.name ?? '').trim();
+  const taxId = String(userMap?.tax_id ?? '').trim();
+  if (name && taxId) return { ...detected, name, tax_id: taxId };
+  return detected;
+}
+
+export function mapImportedBusinessType(
+  raw: string,
+): { ok: true; canonical: CanonicalClientImportBusinessType | null } | { ok: false } {
+  const text = String(raw ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  if (!text) return { ok: true, canonical: null };
+  const canonical = BUSINESS_TYPE_ALIAS_TO_CANONICAL[normalizeImportHeader(text)];
+  if (!canonical) return { ok: false };
+  return { ok: true, canonical };
+}
+
+/** Keep +, leading zeros, and spacing. Recover a dropped Excel leading 0 on 9-digit IL mobiles. */
+export function preserveImportedPhone(raw: string): string {
+  const text = String(raw ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  if (!text) return '';
+  if (text.startsWith('+')) return text;
+  const compact = text.replace(/[\s-]/g, '');
+  if (/^5\d{8}$/.test(compact)) return `0${compact}`;
+  return text;
+}
+
+export function coalesceImportedValue(incoming: string, existing: string | null | undefined): string | null {
+  const next = String(incoming ?? '').trim();
+  const prev = String(existing ?? '').trim();
+  if (prev) return prev;
+  return next || null;
 }
 
 export function preserveIdentifierText(value: string): string {
@@ -200,7 +272,20 @@ export function validateImportRow(row: Record<string, string>): ClientImportIssu
   if (taxIssue) issues.push(taxIssue);
   const email = (row.email ?? '').trim();
   if (email && !EMAIL_REGEX.test(email)) issues.push('INVALID_EMAIL');
+  if (!mapImportedBusinessType(row.business_type ?? '').ok) issues.push('BUSINESS_TYPE_UNMAPPED');
   return issues;
+}
+
+/** Raw Excel/CSV value for an issue the UI must not swallow (unknown business type). */
+export function importIssueSourceValue(
+  row: Record<string, string>,
+  issues: ClientImportIssueCode[],
+): string | undefined {
+  if (!issues.includes('BUSINESS_TYPE_UNMAPPED')) return undefined;
+  const value = String(row.business_type ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  return value || undefined;
 }
 
 export function fileDuplicateTaxIdIndices(rows: Record<string, string>[]): Set<number> {
