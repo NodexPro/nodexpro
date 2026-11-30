@@ -17,10 +17,34 @@ const routes = readRepo('apps/api/src/domains/clients/clients.routes.ts');
 const clientsPage = readRepo('apps/web/src/pages/Clients.tsx');
 const endpoints = readRepo('apps/web/src/api/endpoints.ts');
 const en = JSON.parse(readRepo('apps/web/src/i18n/en.json')) as {
-  clients: { importCsv: string; importExcel: string; import: { title: string; hint: string; issues: Record<string, string> } };
+  clients: {
+    importCsv: string;
+    importExcel: string;
+    import: {
+      title: string;
+      hint: string;
+      exampleButton: string;
+      exampleTitle: string;
+      exampleHint: string;
+      exampleDownload: string;
+      issues: Record<string, string>;
+    };
+  };
 };
 const he = JSON.parse(readRepo('apps/web/src/i18n/he.json')) as {
-  clients: { importCsv: string; importExcel: string; import: { title: string; hint: string; issues: Record<string, string> } };
+  clients: {
+    importCsv: string;
+    importExcel: string;
+    import: {
+      title: string;
+      hint: string;
+      exampleButton: string;
+      exampleTitle: string;
+      exampleHint: string;
+      exampleDownload: string;
+      issues: Record<string, string>;
+    };
+  };
 };
 
 test('Import is a file → preview → named command path, not a second mechanism', () => {
@@ -28,6 +52,7 @@ test('Import is a file → preview → named command path, not a second mechanis
   assert.match(endpoints, /orgClientsImportCommand/);
   assert.match(endpoints, /orgClientsImportTemplateCsv/);
   assert.match(endpoints, /orgClientsImportTemplateXlsx/);
+  assert.match(endpoints, /orgClientsImportExample/);
   assert.doesNotMatch(endpoints, /orgClientsImport = /);
   assert.doesNotMatch(endpoints, /clients\/import`/);
   assert.match(clientsPage, /accept=\{importAccept\}/);
@@ -49,6 +74,9 @@ test('Import is a file → preview → named command path, not a second mechanis
   assert.doesNotMatch(routes, /router\.post\('\/:id\/clients\/import'/);
   assert.match(routes, /clients\/import\/template\.csv/);
   assert.match(routes, /clients\/import\/template\.xlsx/);
+  assert.match(routes, /clients\/import\/example/);
+  assert.match(clientsPage, /clients\.import\.exampleButton/);
+  assert.match(clientsPage, /clients-import-example-dialog/);
 });
 
 test('Backend owns validation, tax_id-only org duplicates, audit, and refreshed list', () => {
@@ -61,6 +89,9 @@ test('Backend owns validation, tax_id-only org duplicates, audit, and refreshed 
   assert.match(svc, /assertOfficeAdministration/);
   assert.match(svc, /reason_code/);
   assert.match(svc, /needs_column_mapping/);
+  assert.match(svc, /needsClientImportColumnMapping/);
+  assert.match(svc, /column_recognition/);
+  assert.match(svc, /clientImportExampleFilename/);
   assert.match(svc, /AUDIT_ACTIONS\.CLIENTS_IMPORT/);
   assert.match(svc, /idempotency_key/);
   assert.match(svc, /clients_list/);
@@ -72,13 +103,15 @@ test('Backend owns validation, tax_id-only org duplicates, audit, and refreshed 
 });
 
 test('Import never invents tax_id, business type, or contacts; re-import and tenant stay backend-owned', () => {
-  const execute = svc.slice(svc.indexOf('export async function executeImport'), svc.indexOf('export function buildImportTemplate'));
+  const execute = svc.slice(svc.indexOf('export async function executeImport'), svc.indexOf('export function buildClientImportExample'));
   const insert = execute.slice(execute.indexOf('.insert({'), execute.indexOf('.select()'));
   assert.match(insert, /organization_id: orgId/);
   assert.match(insert, /tax_id: taxId/);
   assert.match(insert, /display_name: name/);
   assert.match(insert, /email: email \|\| null/);
   assert.match(insert, /phone: phone \|\| null/);
+  assert.match(insert, /website: website \|\| null/);
+  assert.match(insert, /postal_code: postalCode \|\| null/);
   assert.match(execute, /upsertImportedBusinessType/);
   assert.match(execute, /mergeImportedClientFields/);
   assert.match(execute, /resolveClientImportColumnMap/);
@@ -123,6 +156,13 @@ test('Import buttons and required-fields note stay HE/EN and share one importer'
     en.clients.import.hint,
     'Client name and ID / company / business number are required. Files without these details cannot be imported.',
   );
+  assert.equal(en.clients.import.exampleButton, 'Example');
+  assert.equal(en.clients.import.exampleTitle, 'Excel File Example');
+  assert.equal(
+    en.clients.import.exampleHint,
+    'Column order does not matter. Hebrew and English headers are both supported.',
+  );
+  assert.equal(en.clients.import.exampleDownload, 'Download Example Excel');
   assert.equal(he.clients.importCsv, 'ייבוא CSV');
   assert.equal(he.clients.importExcel, 'ייבוא Excel');
   assert.equal(he.clients.import.title, 'ייבוא לקוחות');
@@ -130,6 +170,13 @@ test('Import buttons and required-fields note stay HE/EN and share one importer'
     he.clients.import.hint,
     'חובה למלא שם לקוח ומספר זהות / ח.פ. / מספר עוסק. ללא נתונים אלה לא ניתן לייבא את הקובץ.',
   );
+  assert.equal(he.clients.import.exampleButton, 'דוגמה');
+  assert.equal(he.clients.import.exampleTitle, 'דוגמה לקובץ Excel');
+  assert.equal(
+    he.clients.import.exampleHint,
+    'סדר העמודות אינו משנה. ניתן להשתמש בכותרות בעברית או באנגלית.',
+  );
+  assert.equal(he.clients.import.exampleDownload, 'הורד קובץ לדוגמה');
 });
 
 test('Import issue codes are localized in EN and HE without mixing alphabets', () => {

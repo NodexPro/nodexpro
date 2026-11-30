@@ -6,6 +6,8 @@ import {
   orgClients,
   orgClientsImportPreview,
   orgClientsImportCommand,
+  orgClientsImportExample,
+  orgClientsImportTemplateXlsx,
   orgClientsExport,
   orgClientsBulkMarkActive,
   orgClientsBulkMarkInactive,
@@ -177,18 +179,34 @@ export function Clients() {
   const [importAccept, setImportAccept] = useState<'.csv' | '.xlsx'>('.csv');
   const [importPickedFile, setImportPickedFile] = useState<File | null>(null);
   const [importFile, setImportFile] = useState<{ csv?: string; file_base64?: string; filename?: string } | null>(null);
-  const [importColumnMap, setImportColumnMap] = useState<{ name?: string; tax_id?: string }>({});
+  const [importColumnMap, setImportColumnMap] = useState<Record<string, string | undefined>>({});
   const [importPreview, setImportPreview] = useState<{
-    valid_rows: Array<{ row_index: number; name: string; email?: string; company_name?: string; tax_id: string }>;
+    valid_rows: Array<{ row_index: number; name: string; email?: string; company_name?: string; tax_id: string; phone?: string; business_type?: string }>;
     duplicates: Array<{ row_index: number; name: string; tax_id: string; reason_code?: string }>;
     invalid_rows: Array<{ row_index: number; codes: string[]; name: string; tax_id: string; source_value?: string }>;
     needs_column_mapping: boolean;
     headers: string[];
-    suggested_map: { name?: string; tax_id?: string };
+    suggested_map: Record<string, string | undefined>;
+    column_recognition?: {
+      recognized: Array<{ header: string; field: string }>;
+      unrecognized: string[];
+      collisions: Array<{ field: string; headers: string[] }>;
+      missing_required: Array<'name' | 'tax_id'>;
+      unmapped_with_values: string[];
+    };
+    mapping_fields?: Array<{ field: string; required: boolean }>;
     new_count: number;
     duplicate_count: number;
     invalid_count: number;
   } | null>(null);
+  const [showImportExample, setShowImportExample] = useState(false);
+  const [importExample, setImportExample] = useState<{
+    locale: string;
+    rtl: boolean;
+    filename: string;
+    columns: Array<{ field: string; label: string; value: string }>;
+  } | null>(null);
+  const [importExampleLoading, setImportExampleLoading] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -489,7 +507,7 @@ export function Clients() {
     return label === key ? t('clients.import.issues.GENERIC') : label;
   };
 
-  const importRequestBody = (columnMap?: { name?: string; tax_id?: string }) => {
+  const importRequestBody = (columnMap?: Record<string, string | undefined>) => {
     const map = columnMap?.name && columnMap?.tax_id ? columnMap : undefined;
     return {
       csv: importFile?.csv,
@@ -501,6 +519,7 @@ export function Clients() {
 
   const closeImportPanel = () => {
     setShowImport(false);
+    setShowImportExample(false);
     setImportPickedFile(null);
     setImportFile(null);
     setImportColumnMap({});
@@ -511,11 +530,48 @@ export function Clients() {
   const openImportPanel = (accept: '.csv' | '.xlsx') => {
     setImportAccept(accept);
     setShowImport(true);
+    setShowImportExample(false);
     setImportPickedFile(null);
     setImportFile(null);
     setImportColumnMap({});
     setImportPreview(null);
     setError('');
+  };
+
+  const openImportExample = () => {
+    if (!orgId || !canImport) return;
+    setShowImportExample(true);
+    setImportExampleLoading(true);
+    setError('');
+    apiJson<NonNullable<typeof importExample>>(orgClientsImportExample(orgId, lang))
+      .then((example) => setImportExample(example))
+      .catch((e) => {
+        setShowImportExample(false);
+        setError(userFacingApiMessage(e) || t('clients.errors.loadFailed'));
+      })
+      .finally(() => setImportExampleLoading(false));
+  };
+
+  const downloadImportExample = async () => {
+    if (!orgId || !canImport) return;
+    setImportExampleLoading(true);
+    setError('');
+    try {
+      const res = await apiFetch(orgClientsImportTemplateXlsx(orgId, lang));
+      if (!res.ok) throw new Error(t('clients.errors.exportFailed'));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = importExample?.filename
+        || (lang === 'he' ? 'NodexPro_Clients_Example_HE.xlsx' : 'NodexPro_Clients_Example_EN.xlsx');
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(userFacingApiMessage(e) || t('clients.errors.exportFailed'));
+    } finally {
+      setImportExampleLoading(false);
+    }
   };
 
   const handleImportPickedFile = (file: File | null) => {
@@ -570,12 +626,12 @@ export function Clients() {
     })
       .then((preview) => {
         setImportPreview(preview);
-        if (preview.needs_column_mapping) {
-          setImportColumnMap({
-            name: columnMap.name || preview.suggested_map.name,
-            tax_id: columnMap.tax_id || preview.suggested_map.tax_id,
-          });
-        }
+        setImportColumnMap({
+          ...preview.suggested_map,
+          ...Object.fromEntries(
+            Object.entries(columnMap).filter(([, value]) => Boolean(value)),
+          ),
+        });
       })
       .catch((e) => setError(userFacingApiMessage(e) || t('clients.errors.previewFailed')))
       .finally(() => setImportLoading(false));
@@ -769,6 +825,14 @@ export function Clients() {
               disabled={importLoading}
               onChange={handleImportPickedFile}
             />
+            <button
+              type="button"
+              onClick={openImportExample}
+              disabled={importExampleLoading}
+              className="nx-glass-btn nx-glass-btn--secondary"
+            >
+              {t('clients.import.exampleButton')}
+            </button>
             <button type="button" onClick={() => loadImportPreview()} disabled={!importFile || importLoading} className="nx-glass-btn nx-glass-btn--secondary">
               {importLoading ? t('common.loading') : t('clients.import.preview')}
             </button>
@@ -776,34 +840,68 @@ export function Clients() {
               {t('common.cancel')}
             </button>
           </div>
+          {importPreview?.column_recognition && (
+            <div className="nx-clients-import-recognition">
+              {importPreview.column_recognition.recognized.length > 0 && (
+                <p className="nx-clients-hint">
+                  {t('clients.import.recognizedColumns')}:{' '}
+                  {importPreview.column_recognition.recognized
+                    .map((item) => `${item.header} → ${t(`clients.import.mapField.${item.field}`)}`)
+                    .join(', ')}
+                </p>
+              )}
+              {importPreview.column_recognition.unrecognized.length > 0 && (
+                <p className="nx-clients-hint nx-clients-import-recognition__warn">
+                  {t('clients.import.unrecognizedColumns')}: {importPreview.column_recognition.unrecognized.join(', ')}
+                </p>
+              )}
+              {importPreview.column_recognition.missing_required.length > 0 && (
+                <p className="nx-clients-hint nx-clients-import-recognition__warn">
+                  {t('clients.import.missingRequiredColumns')}:{' '}
+                  {importPreview.column_recognition.missing_required
+                    .map((field) => t(`clients.import.mapField.${field}`))
+                    .join(', ')}
+                </p>
+              )}
+              {importPreview.column_recognition.collisions.length > 0 && (
+                <p className="nx-clients-hint nx-clients-import-recognition__warn">
+                  {t('clients.import.collisionColumns')}:{' '}
+                  {importPreview.column_recognition.collisions
+                    .map((item) => `${t(`clients.import.mapField.${item.field}`)} (${item.headers.join(', ')})`)
+                    .join('; ')}
+                </p>
+              )}
+              {importPreview.column_recognition.unmapped_with_values.length > 0 && importPreview.needs_column_mapping && (
+                <p className="nx-clients-hint nx-clients-import-recognition__warn">
+                  {t('clients.import.unmappedValuesHint')}: {importPreview.column_recognition.unmapped_with_values.join(', ')}
+                </p>
+              )}
+            </div>
+          )}
           {importPreview?.needs_column_mapping && (
-            <div className="nx-clients-toolbar__row">
-              <label className="nx-clients-label">
-                {t('clients.import.mapName')}
-                <select
-                  value={importColumnMap.name ?? ''}
-                  onChange={(e) => setImportColumnMap((prev) => ({ ...prev, name: e.target.value || undefined }))}
-                  className="nx-glass-input nx-glass-input--inline"
-                >
-                  <option value="">{t('clients.import.chooseColumn')}</option>
-                  {importPreview.headers.map((header) => (
-                    <option key={`name-${header}`} value={header}>{header}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="nx-clients-label">
-                {t('clients.import.mapTaxId')}
-                <select
-                  value={importColumnMap.tax_id ?? ''}
-                  onChange={(e) => setImportColumnMap((prev) => ({ ...prev, tax_id: e.target.value || undefined }))}
-                  className="nx-glass-input nx-glass-input--inline"
-                >
-                  <option value="">{t('clients.import.chooseColumn')}</option>
-                  {importPreview.headers.map((header) => (
-                    <option key={`tax-${header}`} value={header}>{header}</option>
-                  ))}
-                </select>
-              </label>
+            <div className="nx-clients-import-map">
+              <p className="nx-clients-hint">{t('clients.import.mapHint')}</p>
+              <div className="nx-clients-import-map__grid">
+                {(importPreview.mapping_fields ?? [
+                  { field: 'name', required: true },
+                  { field: 'tax_id', required: true },
+                ]).map((item) => (
+                  <label key={item.field} className="nx-clients-label">
+                    {t(`clients.import.mapField.${item.field}`)}
+                    {item.required ? ' *' : ''}
+                    <select
+                      value={importColumnMap[item.field] ?? ''}
+                      onChange={(e) => setImportColumnMap((prev) => ({ ...prev, [item.field]: e.target.value || undefined }))}
+                      className="nx-glass-input nx-glass-input--inline"
+                    >
+                      <option value="">{t('clients.import.chooseColumn')}</option>
+                      {importPreview.headers.map((header) => (
+                        <option key={`${item.field}-${header}`} value={header}>{header}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={() => loadImportPreview(importColumnMap)}
@@ -853,6 +951,72 @@ export function Clients() {
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {showImportExample && (
+        <div className="nx-clients-overlay nx-client-create nx-client-create--deep-ocean-glass">
+          <div
+            className="nx-glass-card nx-clients-modal nx-clients-import-example-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="nx-clients-import-example-title"
+            data-testid="clients-import-example-dialog"
+            dir={lang === 'he' ? 'rtl' : 'ltr'}
+          >
+            <div className="nx-clients-modal__head">
+              <h3 id="nx-clients-import-example-title">{t('clients.import.exampleTitle')}</h3>
+              <button
+                type="button"
+                onClick={() => setShowImportExample(false)}
+                className="nx-clients-modal__close"
+                aria-label={t('common.close')}
+              >
+                ×
+              </button>
+            </div>
+            <p className="nx-clients-hint">{t('clients.import.exampleHint')}</p>
+            <div className="nx-clients-import-example-table-wrap">
+              <table className="nx-clients-import-example-table">
+                <thead>
+                  <tr>
+                    {(importExample?.columns ?? []).map((column) => (
+                      <th key={column.field}>{column.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    {(importExample?.columns ?? []).map((column) => (
+                      <td
+                        key={column.field}
+                        className={column.field === 'email' || column.field === 'phone' || column.field === 'tax_id' || column.field === 'website' ? 'nx-ltr' : undefined}
+                      >
+                        {column.value}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="nx-clients-form__footer">
+              <button
+                type="button"
+                onClick={downloadImportExample}
+                disabled={importExampleLoading}
+                className="nx-glass-btn nx-glass-btn--purple"
+              >
+                {importExampleLoading ? t('common.loading') : t('clients.import.exampleDownload')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowImportExample(false)}
+                className="nx-glass-btn nx-glass-btn--secondary"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -97,6 +97,8 @@ export const orgClientsImportTemplateCsv = (orgId: string, locale: string) =>
   `/organizations/${orgId}/clients/import/template.csv?locale=${encodeURIComponent(locale)}`;
 export const orgClientsImportTemplateXlsx = (orgId: string, locale: string) =>
   `/organizations/${orgId}/clients/import/template.xlsx?locale=${encodeURIComponent(locale)}`;
+export const orgClientsImportExample = (orgId: string, locale: string) =>
+  `/organizations/${orgId}/clients/import/example?locale=${encodeURIComponent(locale)}`;
 export const orgClientsExport = (orgId: string) => `/organizations/${orgId}/clients/export`;
 export const orgClientsBulkMarkActive = (orgId: string) => `/organizations/${orgId}/clients/bulk/mark-active`;
 export const orgClientsBulkMarkInactive = (orgId: string) => `/organizations/${orgId}/clients/bulk/mark-inactive`;

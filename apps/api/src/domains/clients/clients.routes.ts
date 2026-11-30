@@ -169,6 +169,18 @@ router.get('/:id/clients/import/template.xlsx', authMiddleware, requireOrg, requ
   }
 });
 
+router.get('/:id/clients/import/example', authMiddleware, requireOrg, requirePermission('clients:write'), requireOfficeAdministration, async (req, res, next) => {
+  try {
+    if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+    const locale = resolvePersistedUiLanguage(
+      typeof req.query.locale === 'string' ? req.query.locale : req.context!.user.uiLanguage,
+    );
+    return res.json(clientImportExport.buildClientImportExample(locale));
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.get('/:id/clients/export', authMiddleware, requireOrg, requirePermission('clients:write'), async (req, res, next) => {
   try {
     if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });

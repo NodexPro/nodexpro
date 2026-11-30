@@ -288,21 +288,32 @@ function xlsxInlineCell(ref: string, value: string, textStyle: boolean): string 
   return `<c r="${ref}"${style} t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`;
 }
 
-export function buildXlsxGrid(headers: string[], rows: string[][]): Uint8Array {
+export function buildXlsxGrid(
+  headers: string[],
+  rows: string[][],
+  options?: { rtl?: boolean; columnWidths?: number[] },
+): Uint8Array {
   const width = Math.max(headers.length, ...rows.map((row) => row.length), 1);
-  const colXml = `<col min="1" max="${width}" width="22" customWidth="1" style="1"/>`;
+  const colXml = Array.from({ length: width }, (_, index) => {
+    const colWidth = options?.columnWidths?.[index] ?? 22;
+    return `<col min="${index + 1}" max="${index + 1}" width="${colWidth}" customWidth="1" style="1"/>`;
+  }).join('');
   const headerCells = headers
-    .map((header, index) => xlsxInlineCell(`${colLetter(index)}1`, header, index > 0))
+    .map((header, index) => xlsxInlineCell(`${colLetter(index)}1`, header, true))
     .join('');
   const dataRows = (rows.length ? rows : [headers.map(() => '')]).map((row, rowIndex) => {
     const r = rowIndex + 2;
     const cells = Array.from({ length: width }, (_, index) =>
-      xlsxInlineCell(`${colLetter(index)}${r}`, String(row[index] ?? ''), index > 0),
+      xlsxInlineCell(`${colLetter(index)}${r}`, String(row[index] ?? ''), true),
     ).join('');
     return `<row r="${r}">${cells}</row>`;
   });
+  const sheetView = options?.rtl
+    ? '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>'
+    : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${sheetView}
   <cols>${colXml}</cols>
   <sheetData>
     <row r="1">${headerCells}</row>
@@ -354,4 +365,12 @@ export function buildXlsxGrid(headers: string[], rows: string[][]): Uint8Array {
 
 export function buildXlsxTwoColumnTemplate(headers: [string, string]): Uint8Array {
   return buildXlsxGrid(headers, [['', '']]);
+}
+
+export function buildXlsxClientImportTemplate(
+  headers: string[],
+  row: string[],
+  options?: { rtl?: boolean; columnWidths?: number[] },
+): Uint8Array {
+  return buildXlsxGrid(headers, [row], options);
 }

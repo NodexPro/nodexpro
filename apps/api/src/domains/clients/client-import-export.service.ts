@@ -13,25 +13,36 @@ import { buildClientSearchText, upsertClientSearchIndex } from './search-index.s
 import { assertOfficeAdministration } from '../../shared/office-administration.js';
 import {
   applyColumnMap,
+  CLIENT_IMPORT_FIELDS,
+  CLIENT_IMPORT_TEMPLATE_COLUMNS,
+  clientImportExampleFilename,
+  clientImportExampleModel,
+  clientImportExampleRow,
+  clientImportTemplateLocale,
   coalesceImportedValue,
   csvFromGrid,
+  describeImportHeaders,
   detectColumnMap,
   fileDuplicateTaxIdIndices,
   importIssueSourceValue,
   israeliIdentifierDigits,
   mapImportedBusinessType,
+  needsClientImportColumnMapping,
   parseCsvGrid,
   preserveIdentifierText,
   preserveImportedPhone,
   resolveClientImportColumnMap,
   taxIdDuplicateKey,
   templateHeaders,
+  userProvidedClientImportMap,
   validateImportRow,
   type CanonicalClientImportBusinessType,
   type ClientImportColumnMap,
+  type ClientImportField,
+  type ClientImportHeaderRecognition,
   type ClientImportIssueCode,
 } from './client-import-mapping.pure.js';
-import { buildXlsxTwoColumnTemplate, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
+import { buildXlsxClientImportTemplate, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
 import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
 import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
 
@@ -115,6 +126,11 @@ type ExistingImportedClient = {
   id: string;
   email: string | null;
   phone: string | null;
+  website: string | null;
+  country_code: string | null;
+  city: string | null;
+  address: string | null;
+  postal_code: string | null;
 };
 
 async function findExistingClientByTaxId(orgId: string, taxId: string): Promise<ExistingImportedClient | null> {
@@ -125,7 +141,7 @@ async function findExistingClientByTaxId(orgId: string, taxId: string): Promise<
   if (digits && digits !== tax) lookup.push(digits);
   const { data } = await supabaseAdmin
     .from('clients')
-    .select('id, email, phone, tax_id')
+    .select('id, email, phone, website, country_code, city, address, postal_code, tax_id')
     .eq('organization_id', orgId)
     .in('tax_id', lookup)
     .limit(1);
@@ -168,13 +184,32 @@ async function upsertImportedBusinessType(
 async function mergeImportedClientFields(
   orgId: string,
   existing: ExistingImportedClient,
-  incoming: { email: string; phone: string; business_type: CanonicalClientImportBusinessType | null },
+  incoming: {
+    email: string;
+    phone: string;
+    website: string;
+    country_code: string | null;
+    city: string;
+    address: string;
+    postal_code: string;
+    business_type: CanonicalClientImportBusinessType | null;
+  },
 ): Promise<void> {
   const email = coalesceImportedValue(incoming.email, existing.email);
   const phone = coalesceImportedValue(incoming.phone, existing.phone);
+  const website = coalesceImportedValue(incoming.website, existing.website);
+  const countryCode = coalesceImportedValue(incoming.country_code ?? '', existing.country_code);
+  const city = coalesceImportedValue(incoming.city, existing.city);
+  const address = coalesceImportedValue(incoming.address, existing.address);
+  const postalCode = coalesceImportedValue(incoming.postal_code, existing.postal_code);
   const patch: Record<string, string | null> = {};
   if (email !== (existing.email ?? null)) patch.email = email;
   if (phone !== (existing.phone ?? null)) patch.phone = phone;
+  if (website !== (existing.website ?? null)) patch.website = website;
+  if (countryCode !== (existing.country_code ?? null)) patch.country_code = countryCode;
+  if (city !== (existing.city ?? null)) patch.city = city;
+  if (address !== (existing.address ?? null)) patch.address = address;
+  if (postalCode !== (existing.postal_code ?? null)) patch.postal_code = postalCode;
   if (Object.keys(patch).length > 0) {
     await supabaseAdmin.from('clients').update(patch).eq('organization_id', orgId).eq('id', existing.id);
   }
@@ -182,7 +217,7 @@ async function mergeImportedClientFields(
   if (Object.keys(patch).length > 0) {
     const { data: client } = await supabaseAdmin
       .from('clients')
-      .select('id, display_name, legal_name, tax_id, email, phone')
+      .select('id, display_name, legal_name, tax_id, email, phone, website')
       .eq('organization_id', orgId)
       .eq('id', existing.id)
       .maybeSingle();
@@ -198,9 +233,12 @@ export interface PreviewRow {
   business_type: string;
   company_name: string;
   tax_id: string;
+  website: string;
   address: string;
+  street: string;
   city: string;
   country: string;
+  postal_code: string;
   notes: string;
   reason_code?: ClientImportIssueCode;
 }
@@ -218,10 +256,17 @@ export interface ImportPreviewResult {
   needs_column_mapping: boolean;
   headers: string[];
   suggested_map: ClientImportColumnMap;
+  column_recognition: ClientImportHeaderRecognition;
+  mapping_fields: Array<{ field: ClientImportField; required: boolean }>;
   new_count: number;
   duplicate_count: number;
   invalid_count: number;
 }
+
+const MAPPING_FIELDS: ImportPreviewResult['mapping_fields'] = CLIENT_IMPORT_FIELDS.map((field) => ({
+  field,
+  required: field === 'name' || field === 'tax_id',
+}));
 
 function toPreviewRow(row: CsvRow, rowIndex: number, reason_code?: ClientImportIssueCode): PreviewRow {
   const mappedType = mapImportedBusinessType(row.business_type ?? '');
@@ -233,9 +278,12 @@ function toPreviewRow(row: CsvRow, rowIndex: number, reason_code?: ClientImportI
     business_type: mappedType.ok ? (mappedType.canonical ?? '') : String(row.business_type ?? '').trim(),
     company_name: (row.company_name ?? '').trim(),
     tax_id: preserveIdentifierText(row.tax_id ?? ''),
+    website: (row.website ?? '').trim(),
     address: (row.address ?? '').trim(),
+    street: (row.street ?? '').trim(),
     city: (row.city ?? '').trim(),
     country: (row.country ?? '').trim(),
+    postal_code: (row.postal_code ?? '').trim(),
     notes: (row.notes ?? '').trim(),
     reason_code,
   };
@@ -280,9 +328,9 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
   const grid = parseImportGrid(source);
   if (grid.rows.length > MAX_ROWS) throw badRequest('Too many rows', 'TOO_MANY_ROWS');
   const detected = detectColumnMap(grid.headers);
-  const userMap = source.column_map?.name && source.column_map?.tax_id ? source.column_map : null;
-  const requiredCollision = detected.collisions.some((field) => field === 'name' || field === 'tax_id');
-  if (!userMap && (detected.missingRequired || requiredCollision)) {
+  const recognition = describeImportHeaders(grid.headers, grid.rows);
+  const userMap = userProvidedClientImportMap(source.column_map) ? source.column_map ?? null : null;
+  if (needsClientImportColumnMapping(grid.headers, grid.rows, userMap)) {
     return {
       valid_rows: [],
       duplicates: [],
@@ -290,6 +338,8 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
       needs_column_mapping: true,
       headers: grid.headers,
       suggested_map: detected.map,
+      column_recognition: recognition,
+      mapping_fields: MAPPING_FIELDS,
       new_count: 0,
       duplicate_count: 0,
       invalid_count: 0,
@@ -305,6 +355,8 @@ export async function previewImport(ctx: RequestContext, orgId: string, input: I
     needs_column_mapping: false,
     headers: grid.headers,
     suggested_map: columnMap,
+    column_recognition: describeImportHeaders(grid.headers, grid.rows, columnMap),
+    mapping_fields: MAPPING_FIELDS,
     new_count: classified.valid_rows.length,
     duplicate_count: classified.duplicates.length,
     invalid_count: classified.invalid_rows.length,
@@ -350,12 +402,22 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     const canonicalType = mappedType.ok ? mappedType.canonical : null;
     const email = (row.email ?? '').trim();
     const phone = preserveImportedPhone(row.phone ?? '');
+    const website = (row.website ?? '').trim();
+    const countryCode = (row.country ?? '').trim().slice(0, 2) || null;
+    const city = (row.city ?? '').trim();
+    const address = ((row.street ?? '').trim() || (row.address ?? '').trim());
+    const postalCode = (row.postal_code ?? '').trim();
     if (mergeable.has(i + 1)) {
       const existing = await findExistingClientByTaxId(orgId, preserveIdentifierText(row.tax_id ?? ''));
       if (existing) {
         await mergeImportedClientFields(orgId, existing, {
           email,
           phone,
+          website,
+          country_code: countryCode,
+          city,
+          address,
+          postal_code: postalCode,
           business_type: canonicalType,
         });
         merged++;
@@ -365,7 +427,6 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
     if (!allowed.has(i + 1)) continue;
     const name = preserveIdentifierText(row.name ?? '');
     const taxId = preserveIdentifierText(row.tax_id ?? '');
-    const countryCode = (row.country ?? '').trim().slice(0, 2) || null;
     const { data: client, error } = await supabaseAdmin
       .from('clients')
       .insert({
@@ -375,9 +436,11 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
         legal_name: (row.company_name ?? '').trim() || null,
         email: email || null,
         phone: phone || null,
+        website: website || null,
         country_code: countryCode,
-        address: (row.address ?? '').trim() || null,
-        city: (row.city ?? '').trim() || null,
+        address: address || null,
+        city: city || null,
+        postal_code: postalCode || null,
         notes: (row.notes ?? '').trim() || null,
         status: 'active',
         lifecycle_state: 'lead',
@@ -441,19 +504,30 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   return { imported, skipped, errors, clients_list };
 }
 
+export function buildClientImportExample(locale: string) {
+  return clientImportExampleModel(locale);
+}
+
 export function buildImportTemplate(locale: string, format: 'csv' | 'xlsx'): { body: Buffer; contentType: string; filename: string } {
-  const headers = templateHeaders(locale === 'he' ? 'he' : 'en');
+  const lang = clientImportTemplateLocale(locale);
+  const headers = templateHeaders(lang);
+  const row = clientImportExampleRow(lang);
   if (format === 'xlsx') {
     return {
-      body: Buffer.from(buildXlsxTwoColumnTemplate([headers.name, headers.tax_id])),
+      body: Buffer.from(
+        buildXlsxClientImportTemplate(headers, row, {
+          rtl: lang === 'he',
+          columnWidths: CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column) => column.width),
+        }),
+      ),
       contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      filename: locale === 'he' ? 'clients-import-template-he.xlsx' : 'clients-import-template.xlsx',
+      filename: clientImportExampleFilename(lang),
     };
   }
   return {
-    body: Buffer.from(csvFromGrid([headers.name, headers.tax_id], []), 'utf8'),
+    body: Buffer.from(csvFromGrid(headers, [row]), 'utf8'),
     contentType: 'text/csv; charset=utf-8',
-    filename: locale === 'he' ? 'clients-import-template-he.csv' : 'clients-import-template.csv',
+    filename: lang === 'he' ? 'NodexPro_Clients_Example_HE.csv' : 'NodexPro_Clients_Example_EN.csv',
   };
 }
 

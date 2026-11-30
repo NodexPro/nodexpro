@@ -8,17 +8,37 @@ import { isValidIsraeliTeudatZehutChecksum } from '../trial/legal-identity.pure.
 export const CLIENT_IMPORT_FIELDS = [
   'name',
   'tax_id',
+  'business_type',
   'email',
   'phone',
-  'business_type',
+  'website',
+  'country',
+  'city',
+  'street',
+  'postal_code',
   'company_name',
   'address',
-  'city',
-  'country',
   'notes',
 ] as const;
 
 export type ClientImportField = (typeof CLIENT_IMPORT_FIELDS)[number];
+
+export const CLIENT_IMPORT_TEMPLATE_FIELDS = [
+  'name',
+  'tax_id',
+  'business_type',
+  'email',
+  'phone',
+  'website',
+  'country',
+  'city',
+  'street',
+  'postal_code',
+] as const;
+
+export type ClientImportTemplateField = (typeof CLIENT_IMPORT_TEMPLATE_FIELDS)[number];
+
+export const CLIENT_IMPORT_REQUIRED_FIELDS = ['name', 'tax_id'] as const;
 
 export const CANONICAL_CLIENT_IMPORT_BUSINESS_TYPES = [
   'עוסק פטור',
@@ -47,22 +67,70 @@ export type ClientImportIssueCode =
 
 export type ClientImportColumnMap = Partial<Record<ClientImportField, string>>;
 
+export type ClientImportColumnCollision = { field: ClientImportField; headers: string[] };
+
+export type ClientImportHeaderRecognition = {
+  recognized: Array<{ header: string; field: ClientImportField }>;
+  unrecognized: string[];
+  collisions: ClientImportColumnCollision[];
+  missing_required: Array<'name' | 'tax_id'>;
+  unmapped_with_values: string[];
+};
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const NAME_ALIASES = new Set([
+/** Official bilingual headers shared by mapping, preview, example modal, and .xlsx templates. */
+export const CLIENT_IMPORT_TEMPLATE_COLUMNS: Array<{
+  field: ClientImportTemplateField;
+  he: string;
+  en: string;
+  width: number;
+}> = [
+  { field: 'name', he: 'שם לקוח', en: 'Client Name', width: 22 },
+  { field: 'tax_id', he: 'ח.פ / מספר עוסק', en: 'Tax ID', width: 24 },
+  { field: 'business_type', he: 'סוג עסק', en: 'Business Type', width: 18 },
+  { field: 'email', he: 'אימייל', en: 'Email', width: 24 },
+  { field: 'phone', he: 'טלפון', en: 'Phone', width: 16 },
+  { field: 'website', he: 'אתר אינטרנט', en: 'Website', width: 28 },
+  { field: 'country', he: 'מדינה', en: 'Country', width: 12 },
+  { field: 'city', he: 'עיר', en: 'City', width: 16 },
+  { field: 'street', he: 'רחוב', en: 'Street', width: 20 },
+  { field: 'postal_code', he: 'מיקוד', en: 'Postal Code', width: 14 },
+];
+
+/** Demo row only. Tax ID is checksum-valid so the downloaded file round-trips. */
+export const CLIENT_IMPORT_EXAMPLE_VALUES = {
+  name: 'Joe Cohen',
+  tax_id: '515123453',
+  business_type_he: 'חברה',
+  business_type_en: 'Company',
+  email: 'joe@example.com',
+  phone: '0501234567',
+  website: 'https://example.com',
+  country: 'IL',
+  city_he: 'תל אביב',
+  city_en: 'Tel Aviv',
+  street_he: 'הרצל 10',
+  street_en: '10 Herzl St',
+  postal_code: '6100000',
+} as const;
+
+const NAME_ALIASES = [
   'name',
   'full_name',
   'full name',
   'display_name',
   'display name',
+  'client name',
+  'client_name',
   'שם',
   'שם מלא',
   'שם_מלא',
   'שם לקוח',
   'שם_לקוח',
-]);
+];
 
-const TAX_ID_ALIASES = new Set([
+const TAX_ID_ALIASES = [
   'tax_id',
   'tax id',
   'taxid',
@@ -79,16 +147,45 @@ const TAX_ID_ALIASES = new Set([
   'מספר_זהות',
   'מספר עוסק',
   'מספר_עוסק',
-]);
+  'ח.פ / מספר עוסק',
+  'ח.פ/מספר עוסק',
+  'ח.פ. / מספר עוסק',
+  'חפ / מספר עוסק',
+];
 
 const OPTIONAL_ALIASES: Record<Exclude<ClientImportField, 'name' | 'tax_id'>, string[]> = {
   email: ['email', 'e-mail', 'e_mail', 'mail', 'אימייל', 'מייל', 'דוא"ל', 'דוא״ל', 'דואל', 'דוא׳ל'],
-  phone: ['phone', 'tel', 'telephone', 'mobile', 'cell', 'cellphone', 'טלפון', 'פלאפון', 'נייד'],
-  business_type: ['business_type', 'business type', 'סוג עסק', 'סוג_עסק'],
-  company_name: ['company_name', 'company name', 'company', 'legal_name', 'legal name', 'שם חברה', 'שם_חברה'],
-  address: ['address', 'street', 'כתובת'],
+  phone: [
+    'phone',
+    'tel',
+    'telephone',
+    'mobile',
+    'cell',
+    'cellphone',
+    'cell phone',
+    'phone number',
+    'mobile phone',
+    'טלפון',
+    'פלאפון',
+    'נייד',
+    'מספר טלפון',
+    "מס' טלפון",
+  ],
+  business_type: [
+    'business_type',
+    'business type',
+    'business-type',
+    'סוג עסק',
+    'סוג_עסק',
+    'סוג העסק',
+  ],
+  website: ['website', 'web site', 'url', 'אתר אינטרנט', 'אתר', 'אתר_אינטרנט'],
+  country: ['country', 'country_code', 'country code', 'מדינה'],
   city: ['city', 'עיר'],
-  country: ['country', 'country_code', 'מדינה'],
+  street: ['street', 'street address', 'רחוב'],
+  postal_code: ['postal_code', 'postal code', 'zip', 'zip code', 'postcode', 'מיקוד'],
+  company_name: ['company_name', 'company name', 'company', 'legal_name', 'legal name', 'שם חברה', 'שם_חברה'],
+  address: ['address', 'כתובת'],
   notes: ['notes', 'note', 'הערות', 'הערה'],
 };
 
@@ -98,37 +195,58 @@ export function stripBom(text: string): string {
 
 export function normalizeImportHeader(raw: string): string {
   return stripBom(String(raw ?? ''))
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069]/g, '')
     .replace(/\u00a0/g, ' ')
+    .replace(/[‐‑‒–—―]/g, '-')
     .trim()
     .replace(/\s+/g, ' ')
     .toLowerCase();
+}
+
+function headerMatchKeys(raw: string): string[] {
+  const key = normalizeImportHeader(raw);
+  if (!key) return [];
+  const underscored = key.replace(/\s+/g, '_');
+  const compactSlash = key.replace(/\s*\/\s*/g, '/');
+  const compactSlashUnderscored = compactSlash.replace(/\s+/g, '_');
+  return [...new Set([key, underscored, compactSlash, compactSlashUnderscored])];
+}
+
+function aliasMatches(alias: string, headerKeys: string[]): boolean {
+  return headerMatchKeys(alias).some((key) => headerKeys.includes(key));
 }
 
 const BUSINESS_TYPE_ALIAS_TO_CANONICAL: Record<string, CanonicalClientImportBusinessType> = (() => {
   const map: Record<string, CanonicalClientImportBusinessType> = {};
   const add = (canonical: CanonicalClientImportBusinessType, aliases: string[]) => {
     for (const alias of [canonical, ...aliases]) {
-      map[normalizeImportHeader(alias)] = canonical;
+      for (const key of headerMatchKeys(alias)) map[key] = canonical;
     }
   };
   add('עוסק פטור', ['vat-exempt sole proprietor', 'exempt dealer', 'osek patur', 'osek_patur']);
-  add('עוסק מורשה', ['vat-registered sole proprietor', 'registered dealer', 'osek murshe', 'osek_murshe']);
-  add('חברה', ['company', 'ltd', "בע\"מ", 'בע״מ', 'בעמ']);
-  add('תאגיד', ['corporation', 'other corporation']);
+  add('עוסק מורשה', [
+    'vat-registered sole proprietor',
+    'registered dealer',
+    'authorized dealer',
+    'authorized_dealer',
+    'osek murshe',
+    'osek_murshe',
+  ]);
+  add('חברה', ['company', 'ltd', 'בע"מ', 'בע״מ', 'בעמ']);
+  add('תאגיד', ['corporation', 'corporate', 'other corporation']);
   add('אחר', ['other']);
   return map;
 })();
 
 export function fieldForHeader(raw: string): ClientImportField | null {
-  const key = normalizeImportHeader(raw);
-  if (!key) return null;
-  const underscored = key.replace(/\s+/g, '_');
-  if (NAME_ALIASES.has(key) || NAME_ALIASES.has(underscored)) return 'name';
-  if (TAX_ID_ALIASES.has(key) || TAX_ID_ALIASES.has(underscored)) return 'tax_id';
+  const headerKeys = headerMatchKeys(raw);
+  if (!headerKeys.length) return null;
+  if (NAME_ALIASES.some((alias) => aliasMatches(alias, headerKeys))) return 'name';
+  if (TAX_ID_ALIASES.some((alias) => aliasMatches(alias, headerKeys))) return 'tax_id';
   for (const [field, aliases] of Object.entries(OPTIONAL_ALIASES) as Array<
     [Exclude<ClientImportField, 'name' | 'tax_id'>, string[]]
   >) {
-    if (aliases.some((alias) => alias === key || alias === underscored)) return field;
+    if (aliases.some((alias) => aliasMatches(alias, headerKeys))) return field;
   }
   return null;
 }
@@ -138,26 +256,77 @@ export function detectColumnMap(headers: string[]): {
   ambiguous: boolean;
   missingRequired: boolean;
   collisions: ClientImportField[];
+  collision_details: ClientImportColumnCollision[];
 } {
   const map: ClientImportColumnMap = {};
-  const collisions: ClientImportField[] = [];
-  const claimed = new Set<ClientImportField>();
+  const claimed = new Map<ClientImportField, string[]>();
   for (const header of headers) {
     const field = fieldForHeader(header);
     if (!field) continue;
-    if (claimed.has(field)) {
-      if (!collisions.includes(field)) collisions.push(field);
-      continue;
-    }
-    claimed.add(field);
-    map[field] = header;
+    const list = claimed.get(field) ?? [];
+    list.push(header);
+    claimed.set(field, list);
+    if (list.length === 1) map[field] = header;
   }
+  const collision_details: ClientImportColumnCollision[] = [];
+  for (const [field, matched] of claimed) {
+    if (matched.length > 1) collision_details.push({ field, headers: matched });
+  }
+  const collisions = collision_details.map((row) => row.field);
   const missingRequired = !map.name || !map.tax_id;
   return {
     map,
     ambiguous: collisions.length > 0 || missingRequired,
     missingRequired,
     collisions,
+    collision_details,
+  };
+}
+
+export function headersWithValues(headers: string[], rows: string[][]): Set<string> {
+  const present = new Set<string>();
+  headers.forEach((header, index) => {
+    if (rows.some((row) => String(row[index] ?? '').replace(/\u00a0/g, ' ').trim())) {
+      present.add(header);
+    }
+  });
+  return present;
+}
+
+export function describeImportHeaders(
+  headers: string[],
+  rows: string[][] = [],
+  columnMap?: ClientImportColumnMap | null,
+): ClientImportHeaderRecognition {
+  const detected = detectColumnMap(headers);
+  const effective = columnMap ?? detected.map;
+  const mappedHeaders = new Set(Object.values(effective).filter((header): header is string => Boolean(header)));
+  const fieldByHeader = new Map<string, ClientImportField>();
+  for (const field of CLIENT_IMPORT_FIELDS) {
+    const header = effective[field];
+    if (header) fieldByHeader.set(header, field);
+  }
+  const recognized: ClientImportHeaderRecognition['recognized'] = [];
+  const unrecognized: string[] = [];
+  for (const header of headers) {
+    const field = fieldByHeader.get(header) ?? (mappedHeaders.has(header) ? fieldForHeader(header) : null);
+    if (!field) {
+      unrecognized.push(header);
+      continue;
+    }
+    recognized.push({ header, field });
+  }
+  const valued = headersWithValues(headers, rows);
+  const unmapped_with_values = headers.filter((header) => valued.has(header) && !mappedHeaders.has(header));
+  const missing_required: Array<'name' | 'tax_id'> = [];
+  if (!effective.name) missing_required.push('name');
+  if (!effective.tax_id) missing_required.push('tax_id');
+  return {
+    recognized,
+    unrecognized,
+    collisions: detected.collision_details,
+    missing_required,
+    unmapped_with_values,
   };
 }
 
@@ -183,16 +352,50 @@ export function applyColumnMap(
   });
 }
 
-/** Keep user-chosen name/tax_id columns and still auto-map email, phone, business type. */
+export function userProvidedClientImportMap(userMap?: ClientImportColumnMap | null): boolean {
+  return Boolean(String(userMap?.name ?? '').trim() && String(userMap?.tax_id ?? '').trim());
+}
+
+/** Keep user-chosen columns and still auto-map remaining recognized fields. */
 export function resolveClientImportColumnMap(
   headers: string[],
   userMap?: ClientImportColumnMap | null,
 ): ClientImportColumnMap {
   const detected = detectColumnMap(headers).map;
-  const name = String(userMap?.name ?? '').trim();
-  const taxId = String(userMap?.tax_id ?? '').trim();
-  if (name && taxId) return { ...detected, name, tax_id: taxId };
-  return detected;
+  if (!userMap) return detected;
+  const next: ClientImportColumnMap = {};
+  const claimedHeaders = new Set<string>();
+  for (const field of CLIENT_IMPORT_FIELDS) {
+    const chosen = String(userMap[field] ?? '').trim();
+    if (chosen && headers.includes(chosen) && !claimedHeaders.has(chosen)) {
+      next[field] = chosen;
+      claimedHeaders.add(chosen);
+    }
+  }
+  for (const field of CLIENT_IMPORT_FIELDS) {
+    if (next[field]) continue;
+    const auto = detected[field];
+    if (auto && !claimedHeaders.has(auto)) {
+      next[field] = auto;
+      claimedHeaders.add(auto);
+    }
+  }
+  return next;
+}
+
+export function needsClientImportColumnMapping(
+  headers: string[],
+  rows: string[][],
+  userMap?: ClientImportColumnMap | null,
+): boolean {
+  const resolved = resolveClientImportColumnMap(headers, userMap);
+  if (!resolved.name || !resolved.tax_id) return true;
+  const recognition = describeImportHeaders(headers, rows);
+  const confirmed = userProvidedClientImportMap(userMap);
+  const unresolvedCollisions = recognition.collisions.filter((collision) => !String(userMap?.[collision.field] ?? '').trim());
+  if (unresolvedCollisions.length) return true;
+  if (!confirmed && recognition.unmapped_with_values.length) return true;
+  return false;
 }
 
 export function mapImportedBusinessType(
@@ -202,7 +405,9 @@ export function mapImportedBusinessType(
     .replace(/\u00a0/g, ' ')
     .trim();
   if (!text) return { ok: true, canonical: null };
-  const canonical = BUSINESS_TYPE_ALIAS_TO_CANONICAL[normalizeImportHeader(text)];
+  const canonical = headerMatchKeys(text)
+    .map((key) => BUSINESS_TYPE_ALIAS_TO_CANONICAL[key])
+    .find(Boolean);
   if (!canonical) return { ok: false };
   return { ok: true, canonical };
 }
@@ -302,9 +507,71 @@ export function fileDuplicateTaxIdIndices(rows: Record<string, string>[]): Set<n
   return dup;
 }
 
-export function templateHeaders(locale: string): { name: string; tax_id: string } {
-  if (locale === 'he') return { name: 'שם מלא', tax_id: 'מספר עוסק' };
-  return { name: 'name', tax_id: 'tax_id' };
+export function clientImportTemplateLocale(locale: string): 'he' | 'en' {
+  return locale === 'he' ? 'he' : 'en';
+}
+
+export function templateHeaders(locale: string): string[] {
+  const lang = clientImportTemplateLocale(locale);
+  return CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column) => column[lang]);
+}
+
+export function clientImportExampleFilename(locale: string): string {
+  return clientImportTemplateLocale(locale) === 'he'
+    ? 'NodexPro_Clients_Example_HE.xlsx'
+    : 'NodexPro_Clients_Example_EN.xlsx';
+}
+
+export function clientImportExampleRow(locale: string): string[] {
+  const lang = clientImportTemplateLocale(locale);
+  const demo = CLIENT_IMPORT_EXAMPLE_VALUES;
+  return CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column) => {
+    switch (column.field) {
+      case 'name':
+        return demo.name;
+      case 'tax_id':
+        return demo.tax_id;
+      case 'business_type':
+        return lang === 'he' ? demo.business_type_he : demo.business_type_en;
+      case 'email':
+        return demo.email;
+      case 'phone':
+        return demo.phone;
+      case 'website':
+        return demo.website;
+      case 'country':
+        return demo.country;
+      case 'city':
+        return lang === 'he' ? demo.city_he : demo.city_en;
+      case 'street':
+        return lang === 'he' ? demo.street_he : demo.street_en;
+      case 'postal_code':
+        return demo.postal_code;
+      default:
+        return '';
+    }
+  });
+}
+
+export function clientImportExampleModel(locale: string): {
+  locale: 'he' | 'en';
+  rtl: boolean;
+  filename: string;
+  columns: Array<{ field: ClientImportTemplateField; label: string; value: string }>;
+} {
+  const lang = clientImportTemplateLocale(locale);
+  const headers = templateHeaders(lang);
+  const values = clientImportExampleRow(lang);
+  return {
+    locale: lang,
+    rtl: lang === 'he',
+    filename: clientImportExampleFilename(lang),
+    columns: CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column, index) => ({
+      field: column.field,
+      label: headers[index],
+      value: values[index] ?? '',
+    })),
+  };
 }
 
 export function parseCsvGrid(csv: string): { headers: string[]; rows: string[][] } {

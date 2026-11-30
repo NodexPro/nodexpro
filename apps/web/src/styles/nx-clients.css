@@ -473,6 +473,63 @@
   text-align: start;
 }
 
+.nx-clients-import-map {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nx-clients-import-map__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 16px;
+}
+
+.nx-clients-import-recognition {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nx-clients-import-recognition__warn {
+  color: #fecaca;
+}
+
+.nx-clients-import-example-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 8px 0 4px;
+  border: 1px solid rgba(54, 169, 198, 0.45);
+  border-radius: 8px;
+  background: rgba(16, 45, 73, 0.28);
+}
+
+.nx-clients-import-example-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: #eef6ff;
+}
+
+.nx-clients-import-example-table th,
+.nx-clients-import-example-table td {
+  padding: 8px 12px;
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid rgba(54, 169, 198, 0.28);
+}
+
+.nx-clients-import-example-table th {
+  font-weight: 600;
+  color: #13bfd0;
+  background: rgba(19, 191, 208, 0.08);
+}
+
+.nx-clients-import-example-table td {
+  color: #ffffff;
+}
+
 .nx-clients-section {
   margin-bottom: 24px;
 }

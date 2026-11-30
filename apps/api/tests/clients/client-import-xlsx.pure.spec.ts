@@ -2,16 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyColumnMap,
+  CLIENT_IMPORT_TEMPLATE_COLUMNS,
+  clientImportExampleRow,
   detectColumnMap,
   formatExcelNumericIdentifier,
   importIssueSourceValue,
   mapImportedBusinessType,
   preserveImportedPhone,
   resolveClientImportColumnMap,
+  templateHeaders,
   validateImportRow,
 } from '../../src/domains/clients/client-import-mapping.pure.js';
 import { formatCoreClientsListBusinessTypeDisplay } from '../../src/domains/clients/clients-list-presentation.pure.js';
-import { buildXlsxGrid, buildXlsxTwoColumnTemplate, parseXlsxFirstSheet } from '../../src/domains/clients/client-import-xlsx.pure.js';
+import { buildXlsxClientImportTemplate, buildXlsxGrid, buildXlsxTwoColumnTemplate, parseXlsxFirstSheet } from '../../src/domains/clients/client-import-xlsx.pure.js';
 
 test('Excel template round-trip keeps Hebrew headers and tax_id as text', () => {
   const bytes = buildXlsxTwoColumnTemplate(['שם מלא', 'מספר עוסק']);
@@ -23,11 +26,39 @@ test('Excel template round-trip keeps Hebrew headers and tax_id as text', () => 
   assert.match(new TextDecoder().decode(bytes), /formatCode="@"/);
 });
 
-test('Excel English template has only the two required columns', () => {
-  const bytes = buildXlsxTwoColumnTemplate(['name', 'tax_id']);
+test('Excel English example template round-trips official headers and keeps identifiers as text', () => {
+  const headers = templateHeaders('en');
+  const bytes = buildXlsxClientImportTemplate(headers, clientImportExampleRow('en'), {
+    rtl: false,
+    columnWidths: CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column) => column.width),
+  });
+  const xml = new TextDecoder().decode(bytes);
   const grid = parseXlsxFirstSheet(bytes);
-  assert.deepEqual(grid.headers, ['name', 'tax_id']);
-  assert.equal(grid.headers.length, 2);
+  assert.deepEqual(grid.headers, headers);
+  assert.equal(grid.headers.length, 10);
+  assert.equal(grid.rows[0][4], '0501234567');
+  assert.equal(detectColumnMap(grid.headers).missingRequired, false);
+  assert.match(xml, /numFmtId="164"/);
+  assert.match(xml, /formatCode="@"/);
+  assert.doesNotMatch(xml, /rightToLeft="1"/);
+  const mapped = applyColumnMap(grid.headers, grid.rows, detectColumnMap(grid.headers).map);
+  assert.deepEqual(validateImportRow(mapped[0]), []);
+});
+
+test('Excel Hebrew example template is RTL and importable without renaming headers', () => {
+  const headers = templateHeaders('he');
+  const bytes = buildXlsxClientImportTemplate(headers, clientImportExampleRow('he'), {
+    rtl: true,
+    columnWidths: CLIENT_IMPORT_TEMPLATE_COLUMNS.map((column) => column.width),
+  });
+  const xml = new TextDecoder().decode(bytes);
+  const grid = parseXlsxFirstSheet(bytes);
+  assert.deepEqual(grid.headers, headers);
+  assert.match(xml, /rightToLeft="1"/);
+  const mapped = applyColumnMap(grid.headers, grid.rows, detectColumnMap(grid.headers).map);
+  assert.equal(mapped[0].phone, '0501234567');
+  assert.deepEqual(mapImportedBusinessType(mapped[0].business_type), { ok: true, canonical: 'חברה' });
+  assert.deepEqual(validateImportRow(mapped[0]), []);
 });
 
 test('numeric Excel identifiers are not rendered in scientific notation', () => {
