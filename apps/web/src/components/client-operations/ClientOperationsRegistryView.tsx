@@ -389,6 +389,12 @@ export type ClientOperationsReportingCellPresentation = {
   filing_detail?: {
     openable: boolean;
     chrome: 'pending' | 'action_required' | 'filed_unpaid' | 'filed_paid' | 'not_applicable';
+    declaration_mark?: {
+      visible: boolean;
+      chrome: 'empty' | 'filed';
+      interactive: boolean;
+      tooltip_key: string;
+    } | null;
     period_key: string;
     period_display: string;
     filing_status_key: string;
@@ -761,6 +767,8 @@ function obligationApplicable(
   switch (columnKey) {
     case 'vat':
     case 'vat_due':
+      if (row.reporting?.cells?.vat?.applicable === true) return true;
+      if (row.vat_status) return null;
       return a.vat_applicable;
     case 'payroll':
       return a.payroll_applicable;
@@ -3820,8 +3828,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const periodKey = viewedCheckboxPeriodKey;
     const markKey = checkboxOptimisticMarkKey(row.client_id, `material:${stream}`, periodKey);
     if (pendingMarkKeysRef.current.has(markKey)) return;
-    const aggregateChecked =
-      stream === 'vat' ? Boolean(cell.value ?? row.material_brought_flag) : Boolean(cell.value);
+    const aggregateChecked = Boolean(cell.value);
     const current = resolveOptimisticCheckboxChecked({
       aggregateChecked,
       entry: optimisticChecksRef.current.get(markKey),
@@ -5519,11 +5526,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             }
             const editable = Boolean(stream.cell?.editable);
             const markKey = checkboxOptimisticMarkKey(r.client_id, `material:${stream.key}`, viewedCheckboxPeriodKey);
-            const aggregateChecked = Boolean(
-              stream.key === 'vat'
-                ? stream.cell?.value ?? r.material_brought_flag
-                : stream.cell?.value,
-            );
+            const aggregateChecked = Boolean(stream.cell?.value);
             const checked = resolveOptimisticCheckboxChecked({
               aggregateChecked,
               entry: optimisticChecks.get(markKey),
@@ -5806,6 +5809,41 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const reportingCell = r.reporting?.cells?.[col.key];
     const filingDetail = reportingCell?.filing_detail;
     if (filingDetail) {
+      const declarationMark = filingDetail.declaration_mark;
+      if (declarationMark?.visible) {
+        const identityText = displayForColumn(r, col, t).trim();
+        const markTooltip = t(declarationMark.tooltip_key);
+        const filedMark = declarationMark.chrome === 'filed';
+        return (
+          <span className="nx-co-sheet__vat-patur" data-testid="client-operations-exempt-declaration">
+            {identityText && identityText !== '—' ? (
+              <span className="nx-co-sheet__frequency-label">{identityText}</span>
+            ) : null}
+            <label className={`nx-co-sheet__vat-patur-square${declarationMark.interactive ? '' : ' is-inactive'}`}>
+              <input
+                type="checkbox"
+                className="nx-co-sheet__checkbox"
+                checked={filedMark}
+                disabled={!declarationMark.interactive || !canEdit}
+                title={markTooltip}
+                aria-label={markTooltip}
+                onClick={(event) => {
+                  event.stopPropagation();
+                }}
+                onChange={(event) => {
+                  event.stopPropagation();
+                  if (statusPaintMode) {
+                    paintCellManualStatus(r, col.key);
+                    return;
+                  }
+                  if (!declarationMark.interactive) return;
+                  openFilingDetailModal(r, col.key);
+                }}
+              />
+            </label>
+          </span>
+        );
+      }
       if (!filingDetail.openable || filingDetail.chrome === 'not_applicable') {
         const identityText = displayForColumn(r, col, t).trim();
         if (identityText && identityText !== '—') {
@@ -6142,7 +6180,6 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                         ? 'is-annual-capital-filed'
                         : '',
                       column.key === 'national_insurance' &&
-                      row.national_insurance_operations?.openable &&
                       row.national_insurance_operations?.ni_indicator_alert
                         ? 'is-ni-office-reminder'
                         : '',

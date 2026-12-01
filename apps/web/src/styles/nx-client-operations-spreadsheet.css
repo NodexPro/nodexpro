@@ -3298,6 +3298,28 @@ button.nx-co-sheet__ni-clip:disabled {
   box-shadow: 0 0 6px rgba(22, 163, 74, 0.85);
 }
 
+.nx-co-sheet__vat-patur {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.nx-co-sheet__vat-patur-square {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  cursor: pointer;
+}
+
+.nx-co-sheet__vat-patur-square.is-inactive {
+  cursor: default;
+}
+
+.nx-co-sheet__vat-patur-square .nx-co-sheet__checkbox {
+  margin: 0;
+}
+
 .nx-co-ops-modal__actions {
   display: flex;
   flex-wrap: wrap;

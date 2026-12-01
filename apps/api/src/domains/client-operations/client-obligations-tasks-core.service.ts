@@ -25,6 +25,7 @@ import {
 } from './client-operations-ui-labels.pure.js';
 import {
   incomeTaxAdvanceFilingPeriodIdentity,
+  isVatPaturApplicableForOperationalPeriod,
   osekPaturDeclarationTaxYear,
 } from './client-operations-operational-period.pure.js';
 import {
@@ -2780,15 +2781,18 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   }
 
   if (isOsekPaturBusinessType(businessType) || String(t.vat_type ?? '') === 'patur') {
-    const taxYear = osekPaturDeclarationTaxYear(businessPreviousMonthKey(now));
-    if (taxYear != null) {
-      out.push({
-        obligation_type: 'exempt_declaration',
-        period_key: String(taxYear),
-        due_date: null,
-        related_module: 'vat',
-        computed_status: 'ready_to_report',
-      });
+    const previousMonthKey = businessPreviousMonthKey(now);
+    if (isVatPaturApplicableForOperationalPeriod(previousMonthKey)) {
+      const taxYear = osekPaturDeclarationTaxYear(previousMonthKey);
+      if (taxYear != null) {
+        out.push({
+          obligation_type: 'exempt_declaration',
+          period_key: String(taxYear),
+          due_date: null,
+          related_module: 'vat',
+          computed_status: 'ready_to_report',
+        });
+      }
     }
   }
 

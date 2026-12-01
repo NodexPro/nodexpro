@@ -15,6 +15,7 @@ import {
   isVatBiMonthlyApplicableForOperationalPeriod,
   isVatMonthlyApplicableForOperationalPeriod,
   isVatPaturApplicableForOperationalPeriod,
+  exemptDeclarationInventWithoutFact,
   osekPaturDeclarationTaxYear,
   mapOperationalPeriodKeyToPayrollPeriodKey,
   resolveIncomeTaxAdvanceMaterialForPeriod,
@@ -86,7 +87,9 @@ test('3 — VAT patur: November N/A, December and January share one tax year', (
   assert.equal(isVatPaturApplicableForOperationalPeriod('2027-01'), true);
   assert.equal(osekPaturDeclarationTaxYear('2026-12'), 2026);
   assert.equal(osekPaturDeclarationTaxYear('2027-01'), 2026);
-  assert.equal(osekPaturDeclarationTaxYear('2026-11'), null);
+  assert.equal(osekPaturDeclarationTaxYear('2026-11'), 2025);
+  assert.equal(osekPaturDeclarationTaxYear('2027-02'), 2026);
+  assert.equal(osekPaturDeclarationTaxYear('2027-11'), 2026);
   assert.equal(
     resolveVatApplicabilityForOperationalPeriod({
       vat_type: 'patur',
@@ -111,6 +114,12 @@ test('3 — VAT patur: November N/A, December and January share one tax year', (
     }),
     true,
   );
+  assert.equal(exemptDeclarationInventWithoutFact('2026-11'), false);
+  assert.equal(exemptDeclarationInventWithoutFact('2026-12'), true);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-01'), true);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-02'), true);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-10'), true);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-11'), false);
 });
 
 test('4 — VAT bi-monthly + monthly advances: September visible; VAT N/A; advances applicable', () => {
@@ -183,6 +192,25 @@ test('7 — non-default period without fact does not use legacy profile flag', (
     legacy_profile_flag: true,
     operational_period_key: '2026-08',
     default_period_key: '2026-09',
+    vat_applicable: true,
+  });
+  assert.deepEqual(cell, {
+    configured: true,
+    due: true,
+    applicable: true,
+    editable: true,
+    completed: false,
+    value: false,
+  });
+});
+
+test('7b — default period without period fact does not inherit legacy profile flag', () => {
+  const cell = resolveMaterialBroughtForPeriod({
+    period_fact: undefined,
+    has_period_fact: false,
+    legacy_profile_flag: true,
+    operational_period_key: '2026-11',
+    default_period_key: '2026-11',
     vat_applicable: true,
   });
   assert.deepEqual(cell, {
@@ -967,5 +995,25 @@ test('erroneous operational mark can be cleared even when the month is not due',
   });
   assert.equal(empty.editable, false);
   assert.equal(empty.completed, null);
+});
+
+test('חומר completion is period-fact only (source)', () => {
+  const src = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-operational-period.pure.ts'),
+    'utf8',
+  );
+  assert.match(src, /export function resolveMaterialBroughtForPeriod[\s\S]*?resolveMaterialCompletion\(input\)/);
+  assert.match(
+    src,
+    /export function resolveIncomeTaxAdvanceMaterialForPeriod[\s\S]*?allow_legacy_profile_on_default: true/,
+  );
+});
+
+test('VAT registry identity uses סוג עסק without a parallel table truth (source)', () => {
+  const service = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
+    'utf8',
+  );
+  assert.match(service, /computeVatRegistryColumnDisplayHe\(\s*bt,/);
 });
 

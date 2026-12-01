@@ -241,7 +241,6 @@ test('self-employed NI modal is a compact two-column command surface', () => {
   assert.match(viewSource, /confirm_month_handled:\s*resolve/);
   assert.match(viewSource, /data-handling-method=\{ops\.handling_method \?\? 'unresolved'\}/);
   assert.match(viewSource, /ops\.ni_indicator_alert/);
-  assert.match(viewSource, /national_insurance_operations\?\.openable &&/);
   assert.match(viewSource, /data-january-confirmation/);
   assert.doesNotMatch(viewSource, /SELF_EMPLOYED_NI_OFFICE_REMINDER_DAY/);
   assert.doesNotMatch(viewSource, /standingOrderActive/);
@@ -326,4 +325,23 @@ test('VAT filing buttons stay command-gated; tab switch refreshes aggregate with
   assert.match(pageSource, /preferCache: true/);
   assert.doesNotMatch(pageSource, /setRows\(\(prev\)[\s\S]*filing_detail/);
   assert.match(pageSource, /setReportingDashboard\(data\?\.reporting_dashboard/);
+});
+
+test('עוסק פטור VAT cell paints identity + backend declaration square; tooltip is i18n', () => {
+  assert.match(viewSource, /declarationMark\?\.visible/);
+  assert.match(viewSource, /data-testid="client-operations-exempt-declaration"/);
+  assert.match(viewSource, /t\(declarationMark\.tooltip_key\)/);
+  assert.doesNotMatch(viewSource, /הצהרת עסק פטור/);
+  assert.equal(
+    (he.clientOperations.registry.reporting as { cell: { exemptDeclaration: string } }).cell.exemptDeclaration,
+    'הצהרת עסק פטור',
+  );
+  assert.equal(
+    (en.clientOperations.registry.reporting as { cell: { exemptDeclaration: string } }).cell.exemptDeclaration,
+    'Exempt business declaration',
+  );
+  assert.match(cssSource, /\.nx-co-sheet__vat-patur\b/);
+  assert.doesNotMatch(viewSource, /cell\.value \?\? row\.material_brought_flag/);
+  assert.doesNotMatch(viewSource, /stream\.cell\?\.value \?\? r\.material_brought_flag/);
+  assert.doesNotMatch(viewSource, /national_insurance_operations\?\.openable &&/);
 });

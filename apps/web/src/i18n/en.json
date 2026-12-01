@@ -2446,7 +2446,8 @@
           "informational": "Informational amount. Not a filing deadline.",
           "paymentOutstanding": "Report filed. Payment outstanding.",
           "paymentPartial": "Report filed. Payment partially paid.",
-          "paymentUnknown": "Report filed. Payment not confirmed."
+          "paymentUnknown": "Report filed. Payment not confirmed.",
+          "exemptDeclaration": "Exempt business declaration"
         },
         "period": {
           "monthly": "{{period}}",

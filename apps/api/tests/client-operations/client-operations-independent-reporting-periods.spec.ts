@@ -51,6 +51,7 @@ test('recompute_obligations only materializes wall-clock previous month VAT iden
   const next = core.indexOf('\nasync function loadNiSelfEmployedRelevantObligation', start + 1);
   const relevant = core.slice(start, next);
   assert.match(relevant, /operationalPeriodKey = businessPreviousMonthKey\(now\)/);
+  assert.match(relevant, /isVatPaturApplicableForOperationalPeriod\(previousMonthKey\)/);
   assert.match(relevant, /vatFilingPeriodIdentityForOperationalPeriod/);
   const previous = businessPreviousMonthKey(new Date('2026-11-15T10:00:00+02:00'));
   assert.equal(previous, '2026-10');

@@ -46,6 +46,7 @@ import {
   vatFilingPeriodIdentityForOperationalPeriod,
   vatObligationPeriodKeysForOperationalPeriod,
   vatReportingCanonicalAliases,
+  resolveExemptDeclarationTabPresentation,
   vatSelectedPeriodCanReport,
   vatSelectedPeriodCanReportWithoutObligation,
   type ClientOperationsReportingCellInput,
@@ -1044,7 +1045,11 @@ test('הצהרת עוסק פטור: Dec and Jan share one annual identity; Novem
     '2026-12',
     '2027-01',
   ]);
-  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-11', 'patur'), []);
+  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-11', 'patur'), [
+    '2025',
+    '2025-12',
+    '2026-01',
+  ]);
   assert.equal(
     canonicalVatObligationId({
       obligationPeriodKey: null,
@@ -1092,7 +1097,7 @@ test('הצהרת עוסק פטור: Dec and Jan share one annual identity; Novem
   assert.equal(december.canonical_id, 'exempt_declaration::2026');
   assert.equal(january.canonical_id, 'exempt_declaration::2026');
   assert.equal(december.submitted, true);
-  assert.equal(january.submitted, true);
+  assert.equal(january.submitted, false);
   assert.equal(december.payment_applies, false);
   assert.equal(january.payment_applies, false);
   const openDec = buildReportingCellPresentation(
@@ -1126,6 +1131,222 @@ test('הצהרת עוסק פטור: Dec and Jan share one annual identity; Novem
   assert.equal(november.filing_detail?.openable, false);
   assert.equal(november.overdue, false);
   assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-10'), ['2026-10']);
+});
+
+test('הצהרת עוסק פטור: tab square, persist unfiled, historical inactive, overdue only from calendar', () => {
+  const tooltip = 'clientOperations.registry.reporting.cell.exemptDeclaration';
+  const novNoFact = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-11',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(novNoFact.square, 'none');
+  assert.equal(novNoFact.applicable, false);
+
+  const novUnfiledPrior = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-11',
+    submitted: false,
+    has_obligation_fact: true,
+    last_reported_at: null,
+  });
+  assert.equal(novUnfiledPrior.tax_year, 2025);
+  assert.equal(novUnfiledPrior.square, 'active');
+  assert.equal(novUnfiledPrior.tooltip_key, tooltip);
+
+  const decOpen = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-12',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(decOpen.tax_year, 2026);
+  assert.equal(decOpen.square, 'active');
+
+  const janSame = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-01',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(janSame.tax_year, 2026);
+  assert.equal(janSame.square, 'active');
+
+  const febUnfiled = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-02',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(febUnfiled.tax_year, 2026);
+  assert.equal(febUnfiled.square, 'active');
+
+  const filedDec = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-12',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2026-12-20',
+  });
+  assert.equal(filedDec.square, 'filed_inactive');
+  assert.equal(filedDec.applicable, true);
+
+  const janAfterDecFiling = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-01',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2026-12-20',
+  });
+  assert.equal(janAfterDecFiling.square, 'none');
+  assert.equal(janAfterDecFiling.applicable, false);
+
+  const febAfterJanFiling = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-02',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2027-01-15',
+  });
+  assert.equal(febAfterJanFiling.square, 'none');
+
+  const nextCycle = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-12',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(nextCycle.tax_year, 2027);
+  assert.equal(nextCycle.square, 'active');
+
+  const priorYearStillOpenOnNewCycle = pickVatObligationFactForFrequency(
+    [
+      {
+        obligation_id: 'ob-2026',
+        obligation_type: 'exempt_declaration',
+        period_key: '2026',
+        status: 'ready_to_report',
+        due_date: null,
+        last_reported_at: null,
+      },
+      {
+        obligation_id: 'ob-2027',
+        obligation_type: 'exempt_declaration',
+        period_key: '2027',
+        status: 'ready_to_report',
+        due_date: null,
+        last_reported_at: null,
+      },
+    ],
+    '2027-12',
+    'not_relevant',
+    'patur',
+  );
+  assert.equal(priorYearStillOpenOnNewCycle?.period_key, '2027');
+  const priorOnHistoricalTab = pickVatObligationFactForFrequency(
+    [
+      {
+        obligation_id: 'ob-2026',
+        obligation_type: 'exempt_declaration',
+        period_key: '2026',
+        status: 'ready_to_report',
+        due_date: null,
+        last_reported_at: null,
+      },
+    ],
+    '2027-02',
+    'not_relevant',
+    'patur',
+  );
+  assert.equal(priorOnHistoricalTab?.period_key, '2026');
+
+  const overdue = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2027-02',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [],
+      calendarDueDate: '2027-01-31',
+    }),
+    '2027-02-15',
+  );
+  assert.equal(overdue.overdue, true);
+  assert.equal(overdue.filing_detail?.declaration_mark?.visible, true);
+  assert.equal(overdue.filing_detail?.declaration_mark?.tooltip_key, tooltip);
+
+  const unknownDue = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2027-02',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [],
+      calendarDueDate: null,
+    }),
+    '2027-02-15',
+  );
+  assert.equal(unknownDue.overdue, false);
+
+  const filedClearsOverdue = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-12',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [
+        {
+          obligation_id: 'ob-exempt-2026',
+          obligation_type: 'exempt_declaration',
+          period_key: '2026',
+          status: 'reported',
+          due_date: '2027-01-31',
+          last_reported_at: '2026-12-20',
+        },
+      ],
+      calendarDueDate: '2027-01-31',
+    }),
+    '2027-02-15',
+  );
+  assert.equal(filedClearsOverdue.overdue, false);
+  assert.equal(filedClearsOverdue.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(filedClearsOverdue.filing_detail?.openable, false);
+
+  const overdueRow = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        operationalPeriodKey: '2027-02',
+        vatFrequency: 'not_relevant',
+        vatType: 'patur',
+        facts: [],
+        calendarDueDate: '2027-01-31',
+      }),
+    ],
+    '2027-02-15',
+  );
+  const openRow = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        operationalPeriodKey: '2027-02',
+        vatFrequency: 'not_relevant',
+        vatType: 'patur',
+        facts: [],
+        calendarDueDate: null,
+      }),
+    ],
+    '2027-02-15',
+  );
+  assert.equal(overdueRow.row_tone, 'overdue');
+  assert.ok(
+    compareReportingPriorityRows(
+      { client_id: 'a', client_name: 'Beta', reporting: overdueRow },
+      { client_id: 'b', client_name: 'Alpha', reporting: openRow },
+    ) < 0,
+  );
 });
 
 test('annual incomplete is not overdue without a calendar due date', () => {

@@ -88,6 +88,7 @@ export const CO_UI = {
       paymentOutstanding: 'clientOperations.registry.reporting.cell.paymentOutstanding',
       paymentPartial: 'clientOperations.registry.reporting.cell.paymentPartial',
       paymentUnknown: 'clientOperations.registry.reporting.cell.paymentUnknown',
+      exemptDeclaration: 'clientOperations.registry.reporting.cell.exemptDeclaration',
     },
     period: {
       monthly: 'clientOperations.registry.reporting.period.monthly',

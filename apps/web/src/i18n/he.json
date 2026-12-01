@@ -2446,7 +2446,8 @@
           "informational": "סכום למידע בלבד. אינו מועד הגשה.",
           "paymentOutstanding": "הדוח הוגש. התשלום טרם שולם.",
           "paymentPartial": "הדוח הוגש. התשלום שולם חלקית.",
-          "paymentUnknown": "הדוח הוגש. התשלום לא אושר."
+          "paymentUnknown": "הדוח הוגש. התשלום לא אושר.",
+          "exemptDeclaration": "הצהרת עסק פטור"
         },
         "period": {
           "monthly": "{{period}}",

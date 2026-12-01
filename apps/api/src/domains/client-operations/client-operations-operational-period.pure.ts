@@ -227,20 +227,36 @@ export function isVatBiMonthlyApplicableForOperationalPeriod(periodKey: string):
 }
 
 /**
- * הצהרת עוסק פטור: December of tax year Y and January of Y+1 share one annual declaration.
+ * הצהרת עוסק פטור tax year for the selected operational tab.
+ * December Y → year Y. January–November of Y+1 → year Y (one declaration, not two).
  * Not a periodic VAT report. Legal due dates stay in Country Pack (unknown → never overdue).
  */
 export function osekPaturDeclarationTaxYear(periodKey: string): number | null {
   const parts = parseOperationalPeriodKey(periodKey);
   if (!parts) return null;
   if (parts.month === 12) return parts.year;
-  if (parts.month === 1) return parts.year - 1;
-  return null;
+  return parts.year - 1;
 }
 
-/** VAT פטור → December and the following January (one annual declaration). */
+/**
+ * Periodic VAT snapshot due for עוסק פטור: only December and the following January.
+ * Later months keep an unfiled declaration via reporting presentation, not vat_applicable.
+ */
 export function isVatPaturApplicableForOperationalPeriod(periodKey: string): boolean {
-  return osekPaturDeclarationTaxYear(periodKey) != null;
+  const parts = parseOperationalPeriodKey(periodKey);
+  if (!parts) return false;
+  return parts.month === 12 || parts.month === 1;
+}
+
+/** New obligation is inventable without a stored row from December through the following October. */
+export function exemptDeclarationInventWithoutFact(periodKey: string): boolean {
+  const parts = parseOperationalPeriodKey(periodKey);
+  if (!parts) return false;
+  if (parts.month === 12 || parts.month === 1) return true;
+  // February–October of Y+1: the December-Y square remains until filed (create-on-report view).
+  // November without a stored row stays identity-only so the auto-opened previous-month tab
+  // does not invent last year's declaration for every עוסק פטור.
+  return parts.month >= 2 && parts.month <= 10;
 }
 
 export function resolveVatApplicabilityForOperationalPeriod(input: {
@@ -780,9 +796,13 @@ function resolveMaterialCompletion(input: {
   legacy_profile_flag: boolean | null | undefined;
   operational_period_key: string;
   default_period_key: string;
+  allow_legacy_profile_on_default?: boolean;
 }): boolean {
   if (input.has_period_fact) return Boolean(input.period_fact);
-  if (input.operational_period_key === input.default_period_key) {
+  if (
+    input.allow_legacy_profile_on_default === true &&
+    input.operational_period_key === input.default_period_key
+  ) {
     return Boolean(input.legacy_profile_flag);
   }
   return false;
@@ -831,7 +851,7 @@ export function resolveIncomeTaxAdvanceMaterialForPeriod(input: {
   const configured =
     input.advance_configured ?? Boolean(input.advance_due ?? input.income_tax_advance_applicable);
   const due = Boolean(input.advance_due ?? input.income_tax_advance_applicable);
-  const completed = resolveMaterialCompletion(input);
+  const completed = resolveMaterialCompletion({ ...input, allow_legacy_profile_on_default: true });
   return buildObligationCheckboxCell({ configured, due, completed });
 }
 
