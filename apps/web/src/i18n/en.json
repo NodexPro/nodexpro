@@ -1385,7 +1385,9 @@
       "workYear": "Work year",
       "openYear": "Open a new work year",
       "openYearTitle": "Open work year",
-      "openNewWorkYear": "Open a new work year"
+      "openNewWorkYear": "Open a new work year",
+      "setWorkStart": "Set office work start",
+      "setWorkStartTitle": "Choose the month and year work starts"
     },
     "todo": {
       "newTask": "New task",

@@ -4,9 +4,14 @@
  */
 
 import { supabaseAdmin } from '../../db/client.js';
-import { AppError, serviceUnavailable } from '../../shared/errors.js';
-import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
+import { AppError, conflict, serviceUnavailable } from '../../shared/errors.js';
+import {
+  isSupabaseMissingColumnError,
+  isSupabaseMissingTableError,
+} from '../../shared/supabase-errors.js';
 import { isOperationalPeriodKey } from './client-operations-operational-period.pure.js';
+
+const WORK_START_COLUMN = 'client_operations_work_start_period_key';
 
 const OPENED_PERIODS_TABLE = 'client_operations_opened_operational_periods';
 
@@ -65,4 +70,50 @@ export async function insertOpenedWorkYearPeriodKeys(input: {
     assertQueryError(error, 'Failed to open work-year periods');
   }
   return { inserted: keys.length };
+}
+
+export async function loadOfficeWorkStartPeriodKey(organizationId: string): Promise<string | null> {
+  const { data, error } = await supabaseAdmin
+    .from('organizations')
+    .select('client_operations_work_start_period_key')
+    .eq('id', organizationId)
+    .maybeSingle();
+  if (error) {
+    if (isSupabaseMissingColumnError(error, WORK_START_COLUMN)) return null;
+    assertQueryError(error, 'Failed to load office work start');
+  }
+  const row = data as { client_operations_work_start_period_key?: string | null } | null;
+  const value = row?.client_operations_work_start_period_key;
+  return typeof value === 'string' && isOperationalPeriodKey(value) ? value : null;
+}
+
+export async function persistOfficeWorkStartPeriodKey(input: {
+  organizationId: string;
+  workStartPeriodKey: string;
+}): Promise<{ already_set: boolean }> {
+  if (!isOperationalPeriodKey(input.workStartPeriodKey)) {
+    throw new AppError(400, 'work_start_period_key is invalid', 'WORK_START_INVALID');
+  }
+  const existing = await loadOfficeWorkStartPeriodKey(input.organizationId);
+  if (existing === input.workStartPeriodKey) return { already_set: true };
+  if (existing) {
+    throw conflict('Office work start cannot be changed', 'WORK_START_IMMUTABLE');
+  }
+  const { error } = await supabaseAdmin
+    .from('organizations')
+    .update({ client_operations_work_start_period_key: input.workStartPeriodKey })
+    .eq('id', input.organizationId);
+  if (error) {
+    if (isSupabaseMissingColumnError(error, WORK_START_COLUMN)) {
+      throw serviceUnavailable(
+        'Office work-start store is not applied',
+        'CLIENT_OPERATIONS_WORK_START_STORE_UNAVAILABLE',
+      );
+    }
+    if (error.message?.includes('CLIENT_OPERATIONS_WORK_START_IMMUTABLE')) {
+      throw conflict('Office work start cannot be changed', 'WORK_START_IMMUTABLE');
+    }
+    assertQueryError(error, 'Failed to set office work start');
+  }
+  return { already_set: false };
 }

@@ -573,8 +573,8 @@ test('P4 registry aggregate: independent reads start together; no N+1, no unused
     calls.length <= small,
     `query count must not grow with the number of clients (${calls.length} > ${small})`,
   );
-  // Bounded set-based reads, plus opened-year identity (CO-232). GET snapshot write is gone.
-  assert.ok(small <= 48, `registry aggregate query budget exceeded: ${small}`);
+  // Bounded set-based reads, plus opened-year identity and office work-start (CO-232). GET snapshot write is gone.
+  assert.ok(small <= 50, `registry aggregate query budget exceeded: ${small}`);
 });
 
 test('P5 registry aggregate: zero-client / zero-grant scope still returns the five manual slots', async () => {

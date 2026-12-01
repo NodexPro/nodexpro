@@ -17,6 +17,7 @@ import { resolvePcnRegistryCell } from '../../src/domains/client-operations/clie
 import {
   buildClientOperationsWorkYearChrome,
   decideOpenClientOperationsWorkYear,
+  decideSetOfficeWorkStart,
   listCalendarYearPeriodKeys,
   listFirstWorkYearPeriodKeys,
   previousIncompletePeriodKeys,
@@ -30,6 +31,33 @@ const YEAR_2027 = listCalendarYearPeriodKeys(2027);
 
 test('1 — first work year from October creates three tabs', () => {
   assert.deepEqual(listFirstWorkYearPeriodKeys('2026-10'), ['2026-10', '2026-11', '2026-12']);
+  const start = decideSetOfficeWorkStart({
+    workStartPeriodKey: '2026-10',
+    persistedPeriodKeys: [],
+    existingWorkStartPeriodKey: null,
+  });
+  assert.equal(start.ok, true);
+  if (start.ok) {
+    assert.equal(start.already_set, false);
+    assert.deepEqual(start.period_keys, ['2026-10', '2026-11', '2026-12']);
+  }
+  const again = decideSetOfficeWorkStart({
+    workStartPeriodKey: '2026-10',
+    persistedPeriodKeys: ['2026-10', '2026-11', '2026-12'],
+    existingWorkStartPeriodKey: '2026-10',
+  });
+  assert.equal(again.ok, true);
+  if (again.ok) {
+    assert.equal(again.already_set, true);
+    assert.deepEqual(again.period_keys, ['2026-10', '2026-11', '2026-12']);
+  }
+  const immutable = decideSetOfficeWorkStart({
+    workStartPeriodKey: '2026-11',
+    persistedPeriodKeys: ['2026-10', '2026-11', '2026-12'],
+    existingWorkStartPeriodKey: '2026-10',
+  });
+  assert.equal(immutable.ok, false);
+  if (!immutable.ok) assert.equal(immutable.code, 'WORK_START_IMMUTABLE');
   const decision = decideOpenClientOperationsWorkYear({
     requestedYear: 2026,
     knownPeriodKeys: [],
@@ -40,6 +68,16 @@ test('1 — first work year from October creates three tabs', () => {
     assert.equal(decision.already_open, false);
     assert.deepEqual(decision.period_keys, ['2026-10', '2026-11', '2026-12']);
   }
+  const empty = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: [],
+    persistedPeriodKeys: [],
+    selectedPeriodKey: '2026-09',
+    defaultPeriodKey: '2026-09',
+    workStartPeriodKey: null,
+  });
+  assert.equal(empty.needs_work_start, true);
+  assert.equal(empty.plus_action, 'set_office_work_start');
+  assert.equal(empty.can_open_next_year, false);
 });
 
 test('2 — opening the next year creates exactly twelve tabs', () => {
@@ -122,6 +160,23 @@ test('6/24 — existing incomplete years are not backfilled', () => {
     assert.equal(reopen.already_open, true);
     assert.deepEqual(reopen.period_keys, []);
   }
+  const backfill = decideSetOfficeWorkStart({
+    workStartPeriodKey: '2026-01',
+    persistedPeriodKeys: known,
+    existingWorkStartPeriodKey: null,
+  });
+  assert.equal(backfill.ok, false);
+  if (!backfill.ok) assert.equal(backfill.code, 'OFFICE_ALREADY_HAS_PERIODS');
+  const chrome = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: known,
+    persistedPeriodKeys: known,
+    selectedPeriodKey: '2026-05',
+    defaultPeriodKey: '2026-11',
+    workStartPeriodKey: null,
+  });
+  assert.equal(chrome.needs_work_start, false);
+  assert.equal(chrome.plus_action, 'open_work_year');
+  assert.equal(chrome.next_openable_year, 2027);
 });
 
 test('7/8/9 — previous incomplete stays cross-year and navigates by period key', () => {
@@ -199,23 +254,29 @@ test('15-20 — work-year module does not rewrite locked reporting / Work Engine
 test('21 — GET registry no longer writes snapshots', () => {
   const registryService = read('../../src/domains/client-operations/client-operations.service.ts');
   assert.doesNotMatch(registryService, /ensurePeriodApplicabilitySnapshots/);
+  assert.doesNotMatch(registryService, /persistOfficeWorkStartPeriodKey|insertOpenedWorkYearPeriodKeys/);
   assert.match(registryService, /loadPeriodApplicabilitySnapshots/);
+  assert.match(registryService, /loadOfficeWorkStartPeriodKey/);
   assert.match(registryService, /previousIncompletePeriodKeys/);
   const getRegistry = read('../../src/domains/client-operations/client-operations.routes.ts');
   const getSlice = getRegistry.slice(
     getRegistry.indexOf("router.get('/registry'"),
     getRegistry.indexOf("router.post('/registry/commands'"),
   );
-  assert.doesNotMatch(getSlice, /ensurePeriodApplicabilitySnapshots|insertOpenedWorkYearPeriodKeys/);
+  assert.doesNotMatch(getSlice, /ensurePeriodApplicabilitySnapshots|insertOpenedWorkYearPeriodKeys|persistOfficeWorkStartPeriodKey/);
 });
 
 test('22/23 — named command is tenant-scoped, audited, and idempotent on unique identity', () => {
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
   assert.match(custom, /OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND/);
+  assert.match(custom, /SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND/);
   assert.match(custom, /decideOpenClientOperationsWorkYear/);
+  assert.match(custom, /decideSetOfficeWorkStart/);
   assert.match(custom, /insertOpenedWorkYearPeriodKeys/);
   assert.match(custom, /CLIENT_OPERATIONS_WORK_YEAR_OPENED/);
+  assert.match(custom, /CLIENT_OPERATIONS_OFFICE_WORK_START_SET/);
   assert.match(custom, /assertEdit\(ctx\)/);
+  assert.match(custom, /loadOfficeWorkStartPeriodKey\(orgId\)/);
   const persist = read('../../src/domains/client-operations/client-operations-work-year.service.ts');
   assert.match(persist, /organization_id/);
   assert.match(persist, /onConflict: 'organization_id,operational_period_key'/);
@@ -223,7 +284,10 @@ test('22/23 — named command is tenant-scoped, audited, and idempotent on uniqu
   const mig = read('../../../../supabase/migrations/232_client_operations_opened_work_years.sql');
   assert.match(mig, /unique \(organization_id, operational_period_key\)/);
   assert.match(mig, /enable row level security/);
+  assert.match(mig, /client_operations_work_start_period_key/);
+  assert.match(mig, /CLIENT_OPERATIONS_WORK_START_IMMUTABLE/);
   assert.match(mig, /DO NOT APPLY/);
+  assert.doesNotMatch(mig, /update public\.organizations[\s\S]*client_operations_work_start_period_key\s*=/);
 });
 
 test('source: FE year selector is presentation-only; + opens year command', () => {
@@ -232,18 +296,28 @@ test('source: FE year selector is presentation-only; + opens year command', () =
   const page = read('../../../web/src/pages/ClientOperationsRegistry.tsx');
   assert.match(tabs, /workYear/);
   assert.match(tabs, /open_client_operations_work_year|onOpenWorkYear/);
+  assert.match(tabs, /onSetOfficeWorkStart/);
   assert.match(tabs, /clientOperations\.periods\.openNewWorkYear/);
+  assert.match(tabs, /clientOperations\.periods\.setWorkStartTitle/);
   assert.doesNotMatch(tabs, /Array\.from\(\{\s*length:\s*12/);
+  assert.doesNotMatch(tabs, /listFirstWorkYearPeriodKeys|listCalendarYearPeriodKeys/);
   assert.match(view, /open_client_operations_work_year/);
+  assert.match(view, /set_client_operations_office_work_start/);
   assert.match(view, /trailing=\{renderPreviousPeriods\(\)\}/);
   assert.match(page, /work_year/);
   assert.doesNotMatch(page, /isVatBiMonthlyApplicable|listCalendarYearPeriodKeys/);
 });
 
-test('source: no canonical office work-start substitution from created_at', () => {
+test('source: office work-start is Core write-once, never created_at', () => {
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
-  assert.match(service, /workStartPeriodKey: null/);
-  assert.match(custom, /workStartPeriodKey: null/);
+  const persist = read('../../src/domains/client-operations/client-operations-work-year.service.ts');
+  assert.match(service, /loadOfficeWorkStartPeriodKey\(orgId\)/);
+  assert.match(service, /needs_work_start/);
+  assert.match(custom, /loadOfficeWorkStartPeriodKey\(orgId\)/);
+  assert.match(custom, /SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND/);
+  assert.match(persist, /client_operations_work_start_period_key/);
   assert.doesNotMatch(custom, /clients\.created_at.*work_start|work_start.*created_at/);
+  assert.doesNotMatch(service, /created_at.*work_start|work_start.*created_at/);
+  assert.doesNotMatch(service, /persistOfficeWorkStartPeriodKey|insertOpenedWorkYearPeriodKeys/);
 });

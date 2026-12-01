@@ -295,7 +295,7 @@ export async function listKnownOperationalPeriodKeys(organizationId: string): Pr
       typeof row === 'string' ? row : String(row?.operational_period_key ?? ''),
     );
     return buildAvailableOperationalPeriods({
-      default_period_key: resolveDefaultOperationalPeriodKey(),
+      default_period_key: '',
       known_period_keys: [...keys, ...openedKeys],
     });
   }
@@ -316,7 +316,7 @@ export async function listKnownOperationalPeriodKeys(organizationId: string): Pr
     ...((mats.data ?? []) as Array<{ operational_period_key: string }>),
   ].map((r) => r.operational_period_key);
   return buildAvailableOperationalPeriods({
-    default_period_key: resolveDefaultOperationalPeriodKey(),
+    default_period_key: '',
     known_period_keys: [...keys, ...openedKeys],
   });
 }

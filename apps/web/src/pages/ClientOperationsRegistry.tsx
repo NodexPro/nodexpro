@@ -170,6 +170,8 @@ type RegistryAggregate = {
       can_open_next_year: boolean;
       work_start_period_key: string | null;
       work_start_configured: boolean;
+      needs_work_start: boolean;
+      plus_action: 'set_office_work_start' | 'open_work_year' | null;
     };
   };
   /** Backend-owned periods with meaningful user-entered custom/manual values (copy menu). */

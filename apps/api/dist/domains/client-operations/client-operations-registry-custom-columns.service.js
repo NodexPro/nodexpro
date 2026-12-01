@@ -1,13 +1,13 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { AppError, badRequest, forbidden } from '../../shared/errors.js';
+import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { assertNotSystemColumnKey, buildCustomColumnsCapability, CLIENT_OPERATIONS_CUSTOM_COLUMNS_MAX, CLIENT_OPERATIONS_REGISTRY_COLUMNS, clampClientOperationsCustomColumnWidth, isSystemRegistryColumnKey, planClientOperationsUserSlotKeysToCreate, slugifyCustomColumnKey, } from './client-operations-registry-presentation.pure.js';
 import { resolveVatOperationalReportingPeriodKey } from './client-operations-client-quick-profile.pure.js';
 import { syncVatMaterialWorkEvent } from './client-operations-work-engine-bridge.js';
 import { setPayrollPeriodSalaryDataReceived } from './client-obligations-tasks-core.service.js';
 import { ensurePeriodApplicabilitySnapshots, listKnownOperationalPeriodKeys, loadPeriodApplicabilitySnapshots, resolveRegistryOperationalPeriodKey, setIncomeTaxDeductionsReportedForRegistry, upsertPeriodIncomeTaxAdvanceMaterialFact, upsertPeriodMaterialFact, } from './client-operations-operational-period.service.js';
-import { decideOpenClientOperationsWorkYear, OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND, resolveWorkYearLandingPeriodKey, } from './client-operations-work-year.pure.js';
-import { insertOpenedWorkYearPeriodKeys } from './client-operations-work-year.service.js';
+import { decideOpenClientOperationsWorkYear, decideSetOfficeWorkStart, OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND, resolveWorkYearLandingPeriodKey, SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND, } from './client-operations-work-year.pure.js';
+import { insertOpenedWorkYearPeriodKeys, loadOfficeWorkStartPeriodKey, persistOfficeWorkStartPeriodKey, } from './client-operations-work-year.service.js';
 import { decideMaterialMarkCommandEligibility, mapOperationalPeriodKeyToPayrollPeriodKey, resolveDefaultOperationalPeriodKey, resolveNationalInsuranceApplicability, resolveRegistryObligationSemantics, } from './client-operations-operational-period.pure.js';
 import { completeCapitalDeclarationInstance, fileClientOperationsAnnualReport, fileClientOperationsCapitalDeclaration, openCapitalDeclarationInstance, setAnnualReportOperationalTargetDate, setCapitalDeclarationOperationalTargetDate, } from './client-operations-annual-capital-operational.service.js';
 import { completeNiDeductions126CycleForRegistry, setNiDeductionsReportedStepForRegistry, } from './client-operations-ni-deductions-registry.service.js';
@@ -508,12 +508,72 @@ export async function executeClientOperationsRegistryCommand(ctx, body) {
     if (body.client_id !== undefined && body.client_id !== null && String(body.client_id).trim() !== '') {
         await assertCanAccessClientFromContext(ctx, idFrom(body.client_id, 'client_id'));
     }
-    if (command === OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND) {
-        const knownPeriodKeys = await listKnownOperationalPeriodKeys(orgId);
+    if (command === SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND) {
+        const [persistedPeriodKeys, existingWorkStartPeriodKey] = await Promise.all([
+            listKnownOperationalPeriodKeys(orgId),
+            loadOfficeWorkStartPeriodKey(orgId),
+        ]);
+        const decision = decideSetOfficeWorkStart({
+            workStartPeriodKey: body.work_start_period_key,
+            persistedPeriodKeys,
+            existingWorkStartPeriodKey,
+        });
+        if (!decision.ok) {
+            if (decision.code === 'WORK_START_IMMUTABLE') {
+                throw conflict('Office work start cannot be changed', decision.code);
+            }
+            throw badRequest(decision.code === 'OFFICE_ALREADY_HAS_PERIODS'
+                ? 'Existing offices keep persisted periods; work start is not backfilled'
+                : 'work_start_period_key is invalid', decision.code);
+        }
+        if (!decision.already_set) {
+            await persistOfficeWorkStartPeriodKey({
+                organizationId: orgId,
+                workStartPeriodKey: decision.work_start_period_key,
+            });
+        }
+        if (decision.period_keys.length) {
+            await insertOpenedWorkYearPeriodKeys({
+                organizationId: orgId,
+                workYear: decision.work_year,
+                periodKeys: decision.period_keys,
+                actorUserId: ctx.user.id,
+            });
+        }
+        if (!decision.already_set) {
+            await writeAudit({
+                organizationId: orgId,
+                actorUserId: ctx.user.id,
+                moduleCode: 'client-operations',
+                entityType: 'organization',
+                entityId: orgId,
+                action: AUDIT_ACTIONS.CLIENT_OPERATIONS_OFFICE_WORK_START_SET,
+                payload: {
+                    work_start_period_key: decision.work_start_period_key,
+                    work_year: decision.work_year,
+                    period_keys: decision.period_keys,
+                },
+            });
+        }
+        const knownAfter = [...new Set([...persistedPeriodKeys, ...decision.period_keys])].sort();
+        const landing = resolveWorkYearLandingPeriodKey({
+            workYear: decision.work_year,
+            knownPeriodKeys: knownAfter,
+            defaultPeriodKey: resolveDefaultOperationalPeriodKey(),
+        });
+        if (landing) {
+            body.operational_period_key = landing;
+        }
+    }
+    else if (command === OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND) {
+        const [knownPeriodKeys, workStartPeriodKey] = await Promise.all([
+            listKnownOperationalPeriodKeys(orgId),
+            loadOfficeWorkStartPeriodKey(orgId),
+        ]);
         const decision = decideOpenClientOperationsWorkYear({
             requestedYear: body.work_year,
             knownPeriodKeys,
-            workStartPeriodKey: null,
+            workStartPeriodKey,
         });
         if (!decision.ok) {
             throw badRequest(decision.code === 'WORK_YEAR_SKIP_NOT_ALLOWED'

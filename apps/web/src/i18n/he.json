@@ -1385,7 +1385,9 @@
       "workYear": "שנת עבודה",
       "openYear": "פתיחת שנת עבודה חדשה",
       "openYearTitle": "פתיחת שנת עבודה",
-      "openNewWorkYear": "פתיחת שנת עבודה חדשה"
+      "openNewWorkYear": "פתיחת שנת עבודה חדשה",
+      "setWorkStart": "תחילת עבודה במשרד",
+      "setWorkStartTitle": "בחירת חודש ושנת תחילת העבודה"
     },
     "todo": {
       "newTask": "משימה חדשה",

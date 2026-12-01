@@ -188,7 +188,7 @@ export async function listKnownOperationalPeriodKeys(organizationId) {
     if (!rpc.error && Array.isArray(rpc.data)) {
         const keys = rpc.data.map((row) => typeof row === 'string' ? row : String(row?.operational_period_key ?? ''));
         return buildAvailableOperationalPeriods({
-            default_period_key: resolveDefaultOperationalPeriodKey(),
+            default_period_key: '',
             known_period_keys: [...keys, ...openedKeys],
         });
     }
@@ -209,7 +209,7 @@ export async function listKnownOperationalPeriodKeys(organizationId) {
         ...(mats.data ?? []),
     ].map((r) => r.operational_period_key);
     return buildAvailableOperationalPeriods({
-        default_period_key: resolveDefaultOperationalPeriodKey(),
+        default_period_key: '',
         known_period_keys: [...keys, ...openedKeys],
     });
 }

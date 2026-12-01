@@ -27,7 +27,8 @@ import { loadClientOperationsCellPresentationsForUser } from './client-operation
 import { loadClientOperationsUserSheetLayoutForUser, loadOrganizationClientsAddedGeneration, } from './client-operations-user-sheet-layout.service.js';
 import { listKnownOperationalPeriodKeys, loadPeriodApplicabilitySnapshots, loadPeriodMaterialFacts, loadIncomeTaxDeductionsPeriodReported, loadPayrollPeriodWorkflowState, resolveRegistryOperationalPeriodKey, } from './client-operations-operational-period.service.js';
 import { buildClientOperationsWorkYearChrome, previousIncompletePeriodKeys, yearTabPeriodKeysForSelectedPeriod, } from './client-operations-work-year.pure.js';
-import { buildIncomeTaxDeductionsRegistryCell, buildMaterialCells, clientExistsInOperationalPeriod, mapOperationalPeriodKeyToPayrollPeriodKey, resolveDefaultOperationalPeriodKey, resolveIncomeTaxAdvanceMaterialForPeriod, resolveMaterialBroughtForPeriod, resolvePayrollMaterialForPeriod, resolveRegistryObligationSemantics, shouldIncludeArchivedClientInOperationalPeriodRegistry, shouldEmitOperationalPeriodRegistryRow, } from './client-operations-operational-period.pure.js';
+import { loadOfficeWorkStartPeriodKey } from './client-operations-work-year.service.js';
+import { buildAvailableOperationalPeriods, buildIncomeTaxDeductionsRegistryCell, buildMaterialCells, clientExistsInOperationalPeriod, mapOperationalPeriodKeyToPayrollPeriodKey, resolveDefaultOperationalPeriodKey, resolveIncomeTaxAdvanceMaterialForPeriod, resolveMaterialBroughtForPeriod, resolvePayrollMaterialForPeriod, resolveRegistryObligationSemantics, shouldIncludeArchivedClientInOperationalPeriodRegistry, shouldEmitOperationalPeriodRegistryRow, } from './client-operations-operational-period.pure.js';
 import { formatOperationalDateDisplayHe, resolveAnnualReportTaxYearForOperationalPeriod, } from './client-operations-annual-capital-operational.pure.js';
 import { loadAnnualDateRevisionsForClients, loadAnnualReportYearInstancesForClients, loadAnnualSubmissionFactsForClients, loadAnnualSubmissionFilesForSubmissions, loadCapitalDeclarationKpiInstances, loadCapitalDeclarationInstancesForClients, projectAnnualReportCells, projectCapitalDeclarationCells, } from './client-operations-annual-capital-operational.service.js';
 import { buildManualRowsPeriodSetupForAggregate, loadManualRowValuesBySlotColumnForRegistryAggregate, } from './client-operations-manual-rows.service.js';
@@ -77,6 +78,7 @@ function buildRegistryAllowedActions(ctx) {
     if (permissions.includes('client_operations.edit')) {
         actions.push('client_operations.edit');
         actions.push('open_client_operations_work_year');
+        actions.push('set_client_operations_office_work_start');
     }
     // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
     // existing workspace modal; it does not invent a second create command.
@@ -397,6 +399,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                         selectedPeriodKey,
                         defaultPeriodKey,
                         workStartPeriodKey: null,
+                        persistedPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
                     }),
             },
             knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
@@ -459,30 +462,50 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
             operationalPeriodKey: selectedPeriodKey,
             workspace: manualWorkspace,
         })));
+    const officeWorkStartPromise = reuseChrome
+        ? Promise.resolve(reuseChrome.period.work_year?.work_start_period_key ?? null)
+        : settled(timed('office_work_start', bootMs, loadOfficeWorkStartPeriodKey(orgId)));
     const sharedInputsPromise = reuseChrome
         ? Promise.resolve(reuseChrome)
         : settled((async () => {
-            const [[noteTypesResult, customColumns, availablePeriods, userPeriodDataCopySourcePeriods, handlerFilterOptions], userColumnsPeriodExtras, manualRowsPeriodSetup, manualRowValuesBySlotColumn,] = await Promise.all([
+            const [[noteTypesResult, customColumns, persistedPeriodKeys, userPeriodDataCopySourcePeriods, handlerFilterOptions], userColumnsPeriodExtras, manualRowsPeriodSetup, manualRowValuesBySlotColumn, workStartPeriodKey,] = await Promise.all([
                 bootPromise,
                 userColumnsExtrasPromise,
                 manualRowsPeriodSetupPromise,
                 manualRowValuesPromise,
+                officeWorkStartPromise,
             ]);
             const noteTypes = noteTypesResult.types;
-            const knownPeriodKeys = availablePeriods;
+            const workYearDraft = buildClientOperationsWorkYearChrome({
+                knownPeriodKeys: persistedPeriodKeys,
+                persistedPeriodKeys,
+                selectedPeriodKey,
+                defaultPeriodKey,
+                workStartPeriodKey,
+            });
+            const knownPeriodKeys = workYearDraft.needs_work_start
+                ? persistedPeriodKeys
+                : buildAvailableOperationalPeriods({
+                    default_period_key: defaultPeriodKey,
+                    known_period_keys: persistedPeriodKeys,
+                });
+            const work_year = buildClientOperationsWorkYearChrome({
+                knownPeriodKeys,
+                persistedPeriodKeys,
+                selectedPeriodKey,
+                defaultPeriodKey,
+                workStartPeriodKey,
+            });
             const period = {
                 selected_period_key: selectedPeriodKey,
                 default_period_key: defaultPeriodKey,
-                available_periods: yearTabPeriodKeysForSelectedPeriod({
-                    knownPeriodKeys,
-                    selectedPeriodKey,
-                }),
-                work_year: buildClientOperationsWorkYearChrome({
-                    knownPeriodKeys,
-                    selectedPeriodKey,
-                    defaultPeriodKey,
-                    workStartPeriodKey: null,
-                }),
+                available_periods: work_year.needs_work_start
+                    ? []
+                    : yearTabPeriodKeysForSelectedPeriod({
+                        knownPeriodKeys,
+                        selectedPeriodKey,
+                    }),
+                work_year,
             };
             // Static definitions are cheap; handler options already loaded once for this request.
             const filtersContract = buildClientOperationsRegistryFiltersContract({
@@ -718,10 +741,12 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
         ...CLIENT_OPERATIONS_REGISTRY_COLUMNS.map((c) => c.key).filter((key) => isClientOperationsManualStatusPaintableColumnKey(key)),
         ...visibleCustomColumns.map((c) => c.key),
     ];
-    period.available_periods = mergeSelectedPeriodIntoAvailablePeriods({
-        availablePeriods: period.available_periods,
-        selectedPeriodKey,
-    });
+    if (!period.work_year.needs_work_start) {
+        period.available_periods = mergeSelectedPeriodIntoAvailablePeriods({
+            availablePeriods: period.available_periods,
+            selectedPeriodKey,
+        });
+    }
     // Early membership + filter facets (before expensive presentation loads).
     // Registry membership != cell applicability — shouldEmitOperationalPeriodRegistryRow owns row visibility.
     const facetBuildMs = Date.now();

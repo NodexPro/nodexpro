@@ -7497,13 +7497,20 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           defaultPeriodKey={period?.default_period_key ?? null}
           workYear={period?.work_year ?? null}
           disabled={loading}
-          canOpenWorkYear={Boolean(canEdit && onRegistryCommand && period?.work_year?.can_open_next_year)}
+          canOpenWorkYear={Boolean(canEdit && onRegistryCommand && period?.work_year?.plus_action)}
           onSelectPeriod={(key) => flushDirtyBeforePeriodChange(key)}
           onOpenWorkYear={(workYear) => {
             if (!onRegistryCommand) return;
             void onRegistryCommand({
               command: 'open_client_operations_work_year',
               work_year: workYear,
+            });
+          }}
+          onSetOfficeWorkStart={(workStartPeriodKey) => {
+            if (!onRegistryCommand) return;
+            void onRegistryCommand({
+              command: 'set_client_operations_office_work_start',
+              work_start_period_key: workStartPeriodKey,
             });
           }}
           trailing={renderPreviousPeriods()}

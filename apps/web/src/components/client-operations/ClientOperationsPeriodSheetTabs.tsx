@@ -1,14 +1,18 @@
-﻿import { useMemo, useState, type ReactNode } from 'react';
+﻿import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
+  buildClientOperationsOperationalPeriodKey,
   formatClientOperationsOperationalPeriodTabLabel,
   isClientOperationsOperationalPeriodKey,
+  parseClientOperationsOperationalPeriodKey,
 } from '../../lib/client-operations-operational-period-label.pure';
 
 export type ClientOperationsWorkYearOption = {
   year: number;
   landing_period_key: string;
 };
+
+export type ClientOperationsWorkYearPlusAction = 'set_office_work_start' | 'open_work_year';
 
 export type ClientOperationsWorkYearChrome = {
   selected_year: number;
@@ -17,6 +21,8 @@ export type ClientOperationsWorkYearChrome = {
   can_open_next_year: boolean;
   work_start_period_key: string | null;
   work_start_configured: boolean;
+  needs_work_start: boolean;
+  plus_action: ClientOperationsWorkYearPlusAction | null;
 };
 
 export type ClientOperationsPeriodSheetTabsProps = {
@@ -28,14 +34,17 @@ export type ClientOperationsPeriodSheetTabsProps = {
   canOpenWorkYear?: boolean;
   onSelectPeriod: (operationalPeriodKey: string) => void;
   onOpenWorkYear?: (workYear: number) => void;
+  onSetOfficeWorkStart?: (workStartPeriodKey: string) => void;
   /** Existing period control rendered beside the month tabs. Presentation only. */
   trailing?: ReactNode;
 };
 
+const WORK_START_MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
 /**
  * Excel-style operational period sheet tabs.
  * Renders backend available_periods for the selected work year only.
- * + opens a compact work-year dialog (named command on the parent).
+ * + opens either the first-open month+year command or the next-year command.
  */
 export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodSheetTabsProps) {
   const {
@@ -47,11 +56,31 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
     canOpenWorkYear,
     onSelectPeriod,
     onOpenWorkYear,
+    onSetOfficeWorkStart,
     trailing,
   } = props;
   const { t } = useI18n();
-  const [plusOpen, setPlusOpen] = useState(false);
-  const [pendingYear, setPendingYear] = useState<number | null>(workYear?.next_openable_year ?? null);
+  const plusAction = workYear?.plus_action ?? null;
+  const needsWorkStart = plusAction === 'set_office_work_start';
+  const seed = parseClientOperationsOperationalPeriodKey(defaultPeriodKey ?? '') ??
+    (workYear?.selected_year
+      ? { year: workYear.selected_year, month: 1 }
+      : null);
+  const [plusOpen, setPlusOpen] = useState(needsWorkStart);
+  const [pendingYear, setPendingYear] = useState<number | null>(
+    needsWorkStart ? seed?.year ?? workYear?.selected_year ?? null : workYear?.next_openable_year ?? null,
+  );
+  const [pendingMonth, setPendingMonth] = useState<number>(seed?.month ?? 1);
+
+  useEffect(() => {
+    if (needsWorkStart) {
+      setPlusOpen(true);
+      setPendingYear(seed?.year ?? workYear?.selected_year ?? null);
+      setPendingMonth(seed?.month ?? 1);
+      return;
+    }
+    setPendingYear(workYear?.next_openable_year ?? null);
+  }, [needsWorkStart, seed?.year, seed?.month, workYear?.selected_year, workYear?.next_openable_year]);
 
   const tabs = useMemo(() => {
     const keys = availablePeriods.filter(isClientOperationsOperationalPeriodKey);
@@ -62,15 +91,25 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
   const openedYears = workYear?.opened_years ?? [];
   const selectedYear = workYear?.selected_year ?? null;
   const nextYear = workYear?.next_openable_year ?? null;
+  const pendingStartKey =
+    pendingYear != null ? buildClientOperationsOperationalPeriodKey(pendingMonth, pendingYear) : null;
+  const canSubmitStart =
+    Boolean(canOpenWorkYear) && needsWorkStart && Boolean(pendingStartKey) && Boolean(onSetOfficeWorkStart);
   const canSubmitYear =
     Boolean(canOpenWorkYear) &&
+    !needsWorkStart &&
     pendingYear != null &&
     nextYear != null &&
     pendingYear === nextYear &&
     Boolean(onOpenWorkYear);
 
   const openPlus = () => {
-    setPendingYear(nextYear);
+    if (needsWorkStart) {
+      setPendingYear(seed?.year ?? workYear?.selected_year ?? null);
+      setPendingMonth(seed?.month ?? 1);
+    } else {
+      setPendingYear(nextYear);
+    }
     setPlusOpen(true);
   };
 
@@ -79,6 +118,22 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
     setPlusOpen(false);
     onOpenWorkYear(pendingYear);
   };
+
+  const submitWorkStart = () => {
+    if (!canSubmitStart || !pendingStartKey || !onSetOfficeWorkStart) return;
+    setPlusOpen(false);
+    onSetOfficeWorkStart(pendingStartKey);
+  };
+
+  const dialogTitle = needsWorkStart
+    ? t('clientOperations.periods.setWorkStartTitle')
+    : t('clientOperations.periods.openNewWorkYear');
+  const plusLabel = needsWorkStart
+    ? t('clientOperations.periods.setWorkStart')
+    : t('clientOperations.periods.openYear');
+  const plusTitle = needsWorkStart
+    ? t('clientOperations.periods.setWorkStartTitle')
+    : t('clientOperations.periods.openYearTitle');
 
   return (
     <div className="nx-co-sheet__period-tabs" data-testid="client-operations-period-tabs">
@@ -139,8 +194,8 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
           type="button"
           className="nx-co-sheet__period-tab nx-co-sheet__period-tab--plus"
           disabled={disabled || !canOpenWorkYear}
-          aria-label={t('clientOperations.periods.openYear')}
-          title={t('clientOperations.periods.openYearTitle')}
+          aria-label={plusLabel}
+          title={plusTitle}
           data-testid="client-operations-open-work-year"
           onClick={openPlus}
         >
@@ -153,21 +208,57 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
         <div
           className="nx-co-sheet__period-opener"
           role="dialog"
-          aria-label={t('clientOperations.periods.openNewWorkYear')}
-          data-testid="client-operations-open-work-year-dialog"
+          aria-label={dialogTitle}
+          data-testid={
+            needsWorkStart
+              ? 'client-operations-set-work-start-dialog'
+              : 'client-operations-open-work-year-dialog'
+          }
         >
-          <div className="nx-co-sheet__period-opener-title">{t('clientOperations.periods.openNewWorkYear')}</div>
-          <label className="nx-co-sheet__period-opener-field">
-            <span>{t('clientOperations.periods.year')}</span>
-            <select
-              value={pendingYear ?? ''}
-              onChange={(e) => setPendingYear(Number(e.target.value))}
-              aria-label={t('clientOperations.periods.year')}
-              data-testid="client-operations-open-work-year-select"
-            >
-              {nextYear != null ? <option value={nextYear}>{nextYear}</option> : null}
-            </select>
-          </label>
+          <div className="nx-co-sheet__period-opener-title">{dialogTitle}</div>
+          {needsWorkStart ? (
+            <>
+              <label className="nx-co-sheet__period-opener-field">
+                <span>{t('clientOperations.periods.month')}</span>
+                <select
+                  value={pendingMonth}
+                  onChange={(e) => setPendingMonth(Number(e.target.value))}
+                  aria-label={t('clientOperations.periods.month')}
+                  data-testid="client-operations-work-start-month"
+                >
+                  {WORK_START_MONTHS.map((month) => (
+                    <option key={month} value={month}>
+                      {String(month).padStart(2, '0')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="nx-co-sheet__period-opener-field">
+                <span>{t('clientOperations.periods.year')}</span>
+                <input
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  value={pendingYear ?? ''}
+                  onChange={(e) => setPendingYear(Number(e.target.value))}
+                  aria-label={t('clientOperations.periods.year')}
+                  data-testid="client-operations-work-start-year"
+                />
+              </label>
+            </>
+          ) : (
+            <label className="nx-co-sheet__period-opener-field">
+              <span>{t('clientOperations.periods.year')}</span>
+              <select
+                value={pendingYear ?? ''}
+                onChange={(e) => setPendingYear(Number(e.target.value))}
+                aria-label={t('clientOperations.periods.year')}
+                data-testid="client-operations-open-work-year-select"
+              >
+                {nextYear != null ? <option value={nextYear}>{nextYear}</option> : null}
+              </select>
+            </label>
+          )}
           <div className="nx-co-sheet__period-opener-actions">
             <button type="button" className="nx-co-sheet__btn" onClick={() => setPlusOpen(false)}>
               {t('clientOperations.close')}
@@ -175,8 +266,8 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
             <button
               type="button"
               className="nx-co-sheet__btn is-active"
-              onClick={submitOpenYear}
-              disabled={!canSubmitYear}
+              onClick={needsWorkStart ? submitWorkStart : submitOpenYear}
+              disabled={needsWorkStart ? !canSubmitStart : !canSubmitYear}
             >
               {t('clientOperations.periods.open')}
             </button>
