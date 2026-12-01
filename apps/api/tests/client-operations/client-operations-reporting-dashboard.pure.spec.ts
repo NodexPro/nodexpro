@@ -29,6 +29,7 @@ import {
   paymentAppliesForReportingKind,
   formatReportingCalendarDueDisplay,
   isAuthoritativeLegalOverdue,
+  obligationTypesForKind,
   pickObligationForKind,
   pickVatObligationFactForFrequency,
   obligationFactIsActive,
@@ -1578,6 +1579,86 @@ test('הצהרת עוסק פטור aggregate: Dec/Jan KPI, filing tabs, historic
   assert.equal(ni.applicable, true);
   assert.equal(ni.filing_detail, null);
   assert.equal(ni.overdue, false);
+});
+
+test('הצהרת עוסק פטור and דוח שנתי stay independent: same year key does not close the other', () => {
+  assert.equal(obligationTypesForKind('vat').includes('annual_report'), false);
+  assert.equal(obligationTypesForKind('annual').includes('exempt_declaration'), false);
+  const mixed: ClientOperationsReportingFilingFact[] = [
+    {
+      obligation_id: 'ob-exempt-2025',
+      obligation_type: 'exempt_declaration',
+      period_key: '2025',
+      status: 'reported',
+      due_date: null,
+      last_reported_at: '2026-01-15',
+    },
+    {
+      obligation_id: 'ob-annual-2025',
+      obligation_type: 'annual_report',
+      period_key: '2025',
+      status: 'ready_to_report',
+      due_date: '2026-05-31',
+      last_reported_at: null,
+    },
+  ];
+  assert.equal(
+    pickVatObligationFactForFrequency(mixed, '2026-11', 'not_relevant', 'patur')?.obligation_id,
+    'ob-exempt-2025',
+  );
+  const annualFact = pickObligationForKind(mixed, 'annual', '2026-05');
+  assert.equal(annualFact?.obligation_id, 'ob-annual-2025');
+  assert.equal(annualFact?.status, 'ready_to_report');
+
+  const vatAfterExemptFiled = paturVatCell('2026-11', mixed, '2026-12-01');
+  const annualStillOpen = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'annual',
+      applicable: true,
+      operationalPeriodKey: '2026-05',
+      facts: mixed,
+      calendarDueDate: '2026-05-31',
+    }),
+    '2026-12-01',
+  );
+  assert.equal(annualStillOpen.submitted, false);
+  assert.equal(annualStillOpen.canonical_id, 'annual_report::2025');
+  assert.notEqual(vatAfterExemptFiled.canonical_id, annualStillOpen.canonical_id);
+
+  const kpi = buildReportingKpiCards([
+    {
+      client_id: 'c-patur-annual',
+      reporting: buildReportingRowPresentation(
+        [
+          buildReportingCellInputFromFacts({
+            kind: 'vat',
+            applicable: true,
+            operationalPeriodKey: '2026-12',
+            vatFrequency: 'not_relevant',
+            vatType: 'patur',
+            facts: mixed,
+            calendarDueDate: null,
+          }),
+          buildReportingCellInputFromFacts({
+            kind: 'annual',
+            applicable: true,
+            operationalPeriodKey: '2026-05',
+            facts: mixed,
+            calendarDueDate: '2026-05-31',
+          }),
+        ],
+        '2026-12-01',
+      ),
+      reporting_kpi: {
+        annual_required: true,
+        annual_submitted: false,
+        capital_required: false,
+        capital_submitted: false,
+      },
+    },
+  ]);
+  assert.equal(kpi.find((c) => c.id === 'annual')?.total_count, 1);
+  assert.equal(kpi.find((c) => c.id === 'annual')?.submitted_count, 0);
 });
 
 test('annual incomplete is not overdue without a calendar due date', () => {
