@@ -791,18 +791,8 @@ export function buildOperationalCheckboxCell(
 function resolveMaterialCompletion(input: {
   period_fact: boolean | null | undefined;
   has_period_fact: boolean;
-  legacy_profile_flag: boolean | null | undefined;
-  operational_period_key: string;
-  default_period_key: string;
-  allow_legacy_profile_on_default?: boolean;
 }): boolean {
   if (input.has_period_fact) return Boolean(input.period_fact);
-  if (
-    input.allow_legacy_profile_on_default === true &&
-    input.operational_period_key === input.default_period_key
-  ) {
-    return Boolean(input.legacy_profile_flag);
-  }
   return false;
 }
 
@@ -849,7 +839,7 @@ export function resolveIncomeTaxAdvanceMaterialForPeriod(input: {
   const configured =
     input.advance_configured ?? Boolean(input.advance_due ?? input.income_tax_advance_applicable);
   const due = Boolean(input.advance_due ?? input.income_tax_advance_applicable);
-  const completed = resolveMaterialCompletion({ ...input, allow_legacy_profile_on_default: true });
+  const completed = resolveMaterialCompletion(input);
   return buildObligationCheckboxCell({ configured, due, completed });
 }
 

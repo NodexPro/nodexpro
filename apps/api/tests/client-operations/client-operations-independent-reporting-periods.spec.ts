@@ -38,6 +38,12 @@ test('GET registry and reporting dashboard do not persist VAT obligations', () =
   assert.match(getRegistry, /listClientOperationsRegistry/);
   assert.doesNotMatch(getRegistry, /ensureClientOperationsPeriodVatObligation/);
   assert.doesNotMatch(getRegistry, /recomputeClientObligationsAndTasks/);
+  const service = readFileSync(join(srcDir, 'client-operations.service.ts'), 'utf8');
+  const listStart = service.indexOf('export async function listClientOperationsRegistry');
+  const listNext = service.indexOf('\nexport async function ', listStart + 1);
+  const listRegistry = service.slice(listStart, listNext === -1 ? undefined : listNext);
+  assert.doesNotMatch(listRegistry, /ensureClientOperationsPeriodVatObligation/);
+  assert.doesNotMatch(listRegistry, /fileClientOperationsPeriodVatObligation/);
   const dashboard = readFileSync(join(srcDir, 'client-operations-reporting-dashboard.service.ts'), 'utf8');
   assert.match(dashboard, /from\('client_obligations'\)/);
   assert.doesNotMatch(dashboard, /\.insert\(/);

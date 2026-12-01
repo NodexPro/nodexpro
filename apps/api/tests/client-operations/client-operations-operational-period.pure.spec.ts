@@ -818,26 +818,36 @@ test('MC1 — income-tax-advance material: period fact wins; N/A not encoded as 
   assert.deepEqual(na, naCell);
 });
 
-test('MC2 — income-tax-advance legacy profile flag only on default period', () => {
+test('MC2 — income-tax-advance green square is period-fact only, including default tab', () => {
   const defaultPeriod = resolveIncomeTaxAdvanceMaterialForPeriod({
     period_fact: undefined,
     has_period_fact: false,
     legacy_profile_flag: true,
-    operational_period_key: '2026-08',
-    default_period_key: '2026-08',
+    operational_period_key: '2026-11',
+    default_period_key: '2026-11',
     income_tax_advance_applicable: true,
   });
-  assert.deepEqual(defaultPeriod, trueCell);
+  assert.deepEqual(defaultPeriod, falseCell);
 
   const historical = resolveIncomeTaxAdvanceMaterialForPeriod({
     period_fact: undefined,
     has_period_fact: false,
     legacy_profile_flag: true,
     operational_period_key: '2026-07',
-    default_period_key: '2026-08',
+    default_period_key: '2026-11',
     income_tax_advance_applicable: true,
   });
   assert.deepEqual(historical, falseCell);
+
+  const marked = resolveIncomeTaxAdvanceMaterialForPeriod({
+    period_fact: true,
+    has_period_fact: true,
+    legacy_profile_flag: false,
+    operational_period_key: '2026-11',
+    default_period_key: '2026-11',
+    income_tax_advance_applicable: true,
+  });
+  assert.deepEqual(marked, trueCell);
 });
 
 test('MC3 — payroll material projects salary_data_received; N/A when not applicable', () => {
@@ -1006,8 +1016,9 @@ test('חומר completion is period-fact only (source)', () => {
   assert.match(src, /export function resolveMaterialBroughtForPeriod[\s\S]*?resolveMaterialCompletion\(input\)/);
   assert.match(
     src,
-    /export function resolveIncomeTaxAdvanceMaterialForPeriod[\s\S]*?allow_legacy_profile_on_default: true/,
+    /export function resolveIncomeTaxAdvanceMaterialForPeriod[\s\S]*?resolveMaterialCompletion\(input\)/,
   );
+  assert.doesNotMatch(src, /allow_legacy_profile_on_default/);
 });
 
 test('VAT registry identity uses סוג עסק without a parallel table truth (source)', () => {

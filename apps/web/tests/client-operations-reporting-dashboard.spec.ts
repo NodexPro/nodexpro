@@ -325,6 +325,7 @@ test('VAT filing buttons stay command-gated; tab switch refreshes aggregate with
   assert.match(pageSource, /preferCache: true/);
   assert.doesNotMatch(pageSource, /setRows\(\(prev\)[\s\S]*filing_detail/);
   assert.match(pageSource, /setReportingDashboard\(data\?\.reporting_dashboard/);
+  assert.doesNotMatch(pageSource, /ensure_client_operations_period_vat_obligation/);
 });
 
 test('עוסק פטור VAT cell paints identity XOR backend declaration square; tooltip is i18n', () => {

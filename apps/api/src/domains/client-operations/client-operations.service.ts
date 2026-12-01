@@ -1530,7 +1530,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const incomeTaxAdvanceCell = resolveIncomeTaxAdvanceMaterialForPeriod({
       period_fact: periodFact?.income_tax_advance_material_brought,
       has_period_fact: materialFacts.has(c.id),
-      legacy_profile_flag: (p?.income_data_received_flag as boolean | null) ?? null,
+      legacy_profile_flag: null,
       operational_period_key: selectedPeriodKey,
       default_period_key: defaultPeriodKey,
       advance_configured: advanceConfigured,
