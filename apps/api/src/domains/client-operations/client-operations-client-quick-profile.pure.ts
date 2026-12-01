@@ -9,6 +9,7 @@ import {
   QUICK_PROFILE_ROW_LABEL_KEY,
 } from './client-operations-ui-labels.pure.js';
 import { formatIncomeTaxAdvanceRegistryFrequencyDisplayHe } from './client-operations-registry-presentation.pure.js';
+import { isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod } from './client-operations-operational-period.pure.js';
 
 export const CLIENT_OPERATIONS_CLIENT_QUICK_PROFILE_AGGREGATE_KEY =
   'client_operations_client_quick_profile_aggregate' as const;
@@ -190,13 +191,10 @@ export function resolveVatOperationalReportingPeriodKey(input: {
 }
 
 /**
- * Income-tax deductions operational period for Country Pack YYYY-MM lookup.
- * Reuses Client Operations resolveIncomeTaxDeductionsRequirement applicability:
- * - monthly → prior month
- * - bi_monthly / semi_annual → only in CO filing months; calendar key = period end month
- * - otherwise not applicable (omit row)
- *
- * Does not invent due dates — only selects the calendar period key.
+ * Income-tax deductions Country Pack YYYY-MM lookup.
+ * Applicability is the completed operational tab (prior Jerusalem month), using
+ * `isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod` — not a second
+ * filing-month list. Does not invent due dates.
  */
 export function resolveIncomeTaxDeductionsOperationalReportingPeriodKey(input: {
   frequency: string | null | undefined;
@@ -208,42 +206,17 @@ export function resolveIncomeTaxDeductionsOperationalReportingPeriodKey(input: {
     .toLowerCase();
   const now = input.now ?? new Date();
   const timeZone = input.timeZone ?? 'Asia/Jerusalem';
-  const cur = jerusalemYearMonth(now, timeZone);
-  if (!cur) return { applicable: false, reporting_period_key: null };
+  const priorKey = resolveOperationalReportingPeriodKey(now, timeZone);
+  if (!priorKey) return { applicable: false, reporting_period_key: null };
 
   if (!frequency || frequency === 'monthly') {
-    return {
-      applicable: true,
-      reporting_period_key: resolveOperationalReportingPeriodKey(now, timeZone),
-    };
+    return { applicable: true, reporting_period_key: priorKey };
   }
 
-  if (frequency === 'bi_monthly') {
-    const reportingMonths = new Set([1, 3, 5, 7, 9, 11]);
-    if (!reportingMonths.has(cur.month)) {
-      return { applicable: false, reporting_period_key: null };
-    }
-    // Same pair end-month as CO (m2): in January → Dec previous year; else previous month.
-    const end =
-      cur.month === 1
-        ? { year: cur.year - 1, month: 12 }
-        : shiftYearMonth(cur, -1);
-    return { applicable: true, reporting_period_key: formatYearMonth(end) };
+  if (!isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(frequency, priorKey)) {
+    return { applicable: false, reporting_period_key: null };
   }
-
-  if (frequency === 'semi_annual') {
-    if (cur.month !== 1 && cur.month !== 7) {
-      return { applicable: false, reporting_period_key: null };
-    }
-    // CO pair end: July→June same year; January→December previous year.
-    const end =
-      cur.month === 7
-        ? { year: cur.year, month: 6 }
-        : { year: cur.year - 1, month: 12 };
-    return { applicable: true, reporting_period_key: formatYearMonth(end) };
-  }
-
-  return { applicable: false, reporting_period_key: null };
+  return { applicable: true, reporting_period_key: priorKey };
 }
 
 export function buildQuickProfileIdentityRow(input: {

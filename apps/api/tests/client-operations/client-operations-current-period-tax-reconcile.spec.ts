@@ -96,14 +96,14 @@ test('D — October bi_monthly → applicable (VAT cadence)', () => {
   );
 });
 
-test('E/F/G — semi_annual Jan+Jun only; December N/A', () => {
+test('E/F/G — semi_annual Jun+Dec only; January N/A', () => {
   const file = {
     income_tax_deductions_file_number: '935123456',
     income_tax_deductions_frequency: 'semi_annual' as const,
   };
   assert.equal(
     computeOperationalPeriodApplicability('2027-01', baseInputs(file)).income_tax_deductions_applicable,
-    true,
+    false,
   );
   assert.equal(
     computeOperationalPeriodApplicability('2026-06', baseInputs(file)).income_tax_deductions_applicable,
@@ -111,7 +111,7 @@ test('E/F/G — semi_annual Jan+Jun only; December N/A', () => {
   );
   assert.equal(
     computeOperationalPeriodApplicability('2026-12', baseInputs(file)).income_tax_deductions_applicable,
-    false,
+    true,
   );
 });
 

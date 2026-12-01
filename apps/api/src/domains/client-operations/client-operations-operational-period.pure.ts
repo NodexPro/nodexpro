@@ -334,11 +334,11 @@ export function incomeTaxAdvanceFilingPeriodIdentity(input: {
  * Income-tax DEDUCTIONS frequency for Client Operations registry/workspace months.
  *
  * Distinct from advances (`isIncomeTaxFrequencyApplicableForOperationalPeriod`).
- * Do not copy מקדמות/מע״מ legal due-date rules here. Existing CO operational
- * cadence for ניכויים:
- * - monthly → every operational month
- * - bi_monthly → even-month cadence (reuses VAT even-tab helper)
- * - semi_annual → January + June only (YYYY-01 / YYYY-06) — CO workspace product rule
+ * Do not copy מקדמות/מע״מ legal due-date rules here. Canonical CO reporting-period
+ * tabs — not the calendar month of filing, not created_at / card save date:
+ * - monthly → every operational tab
+ * - bi_monthly → even tabs only (02/04/06/08/10/12), same helper as מע״מ
+ * - semi_annual → tab 06 = January–June, tab 12 = July–December
  *
  * Frequency alone never activates the cell: callers must also gate on canonical
  * `income_tax_deductions_file_number` (see `resolveIncomeTaxDeductionsApplicability`).
@@ -356,7 +356,7 @@ export function isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(
     return isVatBiMonthlyApplicableForOperationalPeriod(periodKey);
   }
   if (freq === 'semi_annual') {
-    return parts.month === 1 || parts.month === 6;
+    return parts.month === 6 || parts.month === 12;
   }
   return false;
 }
@@ -390,7 +390,9 @@ export function resolveIncomeTaxDeductionsApplicability(input: {
  * Snapshot rows do not store `income_tax_deductions_file_number`. Capture-time
  * configuration evidence is `income_tax_deductions_enabled` (+ frequency).
  * Pre-9b1c4104 snapshots used `enabled && odd-month cadence` for bi_monthly;
- * this helper mirrors migration 176's corrected even-month (VAT) cadence.
+ * this helper mirrors migration 176's corrected even-month (VAT) cadence and
+ * the one-shot semi_annual months ('01','06'). Live operational tabs use
+ * June + December via `isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod`.
  *
  * NOT used by registry runtime. Historical reads remain
  * `Boolean(snapshot.income_tax_deductions_applicable)` after the one-shot repair.
@@ -401,10 +403,18 @@ export function resolveIncomeTaxDeductionsApplicableFromFrozenSnapshot(input: {
   operational_period_key: string;
 }): boolean {
   if (input.income_tax_deductions_enabled !== true) return false;
-  return isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(
-    input.income_tax_deductions_frequency,
-    input.operational_period_key,
-  );
+  const parts = parseOperationalPeriodKey(input.operational_period_key);
+  if (!parts) return false;
+  const freq = norm(input.income_tax_deductions_frequency);
+  if (!freq) return false;
+  if (freq === 'monthly') return true;
+  if (freq === 'bi_monthly') {
+    return isVatBiMonthlyApplicableForOperationalPeriod(input.operational_period_key);
+  }
+  if (freq === 'semi_annual') {
+    return parts.month === 1 || parts.month === 6;
+  }
+  return false;
 }
 
 /**

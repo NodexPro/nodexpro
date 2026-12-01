@@ -110,8 +110,8 @@ test('4 — file + bi_monthly + non-reporting month → disabled checkbox NOT da
   assert.equal(cell.applicable, false);
 });
 
-test('5/6 — file + semi_annual Jan/Jun → active', () => {
-  for (const key of ['2026-01', '2026-06'] as const) {
+test('5/6 — file + semi_annual Jun/Dec → active; January inactive', () => {
+  for (const key of ['2026-06', '2026-12'] as const) {
     const appl = computeOperationalPeriodApplicability(
       key,
       base({
@@ -121,6 +121,16 @@ test('5/6 — file + semi_annual Jan/Jun → active', () => {
     );
     assert.equal(appl.income_tax_deductions_applicable, true, key);
   }
+  assert.equal(
+    computeOperationalPeriodApplicability(
+      '2026-01',
+      base({
+        income_tax_deductions_file_number: '935',
+        income_tax_deductions_frequency: 'semi_annual',
+      }),
+    ).income_tax_deductions_applicable,
+    false,
+  );
 });
 
 test('7 — file + semi_annual February → disabled checkbox NOT dash', () => {

@@ -169,6 +169,32 @@ test('deductions monthly → prior month; bi_monthly gates non-filing months', (
   assert.equal(biOdd.reporting_period_key, '2026-02'); // pair end month (CO m2)
 });
 
+test('deductions semi_annual Country Pack lookup uses completed Jun/Dec tabs', () => {
+  const july = resolveIncomeTaxDeductionsOperationalReportingPeriodKey({
+    frequency: 'semi_annual',
+    now: new Date('2026-07-10T12:00:00+03:00'),
+  });
+  assert.deepEqual(july, { applicable: true, reporting_period_key: '2026-06' });
+
+  const january = resolveIncomeTaxDeductionsOperationalReportingPeriodKey({
+    frequency: 'semi_annual',
+    now: new Date('2027-01-10T12:00:00+02:00'),
+  });
+  assert.deepEqual(january, { applicable: true, reporting_period_key: '2026-12' });
+
+  const june = resolveIncomeTaxDeductionsOperationalReportingPeriodKey({
+    frequency: 'semi_annual',
+    now: new Date('2026-06-10T12:00:00+03:00'),
+  });
+  assert.equal(june.applicable, false);
+
+  const december = resolveIncomeTaxDeductionsOperationalReportingPeriodKey({
+    frequency: 'semi_annual',
+    now: new Date('2026-12-10T12:00:00+02:00'),
+  });
+  assert.equal(december.applicable, false);
+});
+
 test('service wires distinct VAT vs baseline periods (source contract)', async () => {
   const { readFileSync } = await import('node:fs');
   const { dirname, join } = await import('node:path');

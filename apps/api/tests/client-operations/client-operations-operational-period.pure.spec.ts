@@ -311,7 +311,7 @@ test('11 — deductions bi-monthly aligns with VAT even months; file number requ
   assert.equal(noFileEven.income_tax_deductions_applicable, false);
 });
 
-test('11b — deductions monthly every month when file present; semi-annual Jan+Jun only', () => {
+test('11b — deductions monthly every month when file present; semi-annual Jun+Dec only', () => {
   const monthlySep = computeOperationalPeriodApplicability(
     '2026-09',
     baseInputs({
@@ -359,10 +359,21 @@ test('11b — deductions monthly every month when file present; semi-annual Jan+
       income_tax_deductions_frequency: 'semi_annual',
     }),
   );
-  assert.equal(semiJan.income_tax_deductions_applicable, true);
+  assert.equal(semiJan.income_tax_deductions_applicable, false);
   assert.equal(semiJun.income_tax_deductions_applicable, true);
   assert.equal(semiFeb.income_tax_deductions_applicable, false);
   assert.equal(semiJul.income_tax_deductions_applicable, false);
+
+  const semiDec = computeOperationalPeriodApplicability(
+    '2026-12',
+    baseInputs({
+      vat_type: 'no',
+      vat_frequency: 'not_relevant',
+      income_tax_deductions_file_number: '111',
+      income_tax_deductions_frequency: 'semi_annual',
+    }),
+  );
+  assert.equal(semiDec.income_tax_deductions_applicable, true);
 });
 
 test('11c — React registry has no deductions month/frequency business logic', () => {
@@ -371,7 +382,7 @@ test('11c — React registry has no deductions month/frequency business logic', 
     'utf8',
   );
   assert.doesNotMatch(view, /bi_monthly|semi_annual|income_tax_deductions_frequency/);
-  assert.doesNotMatch(view, /month\s*%\s*2|month\s*===\s*1|month\s*===\s*6/);
+  assert.doesNotMatch(view, /month\s*%\s*2|month\s*===\s*1|month\s*===\s*6|month\s*===\s*12/);
 });
 
 test('12 — NI fail-closed without canonical facts', () => {

@@ -101,6 +101,42 @@ test('income-tax deductions apply when enabled with monthly or even-month bi-mon
   assert.equal(clientAppliesToReportingEntry(monthlyRegular, entry), false);
 });
 
+test('income-tax deductions semi_annual attach to June and December tabs only', () => {
+  const semi = { ...deductionsMonthly, income_tax_deductions_frequency: 'semi_annual' };
+  assert.equal(
+    clientAppliesToReportingEntry(semi, {
+      obligation_key: 'income_tax_deductions',
+      reporting_period_key: '2026-06',
+      filing_due_date: '2026-07-15',
+    }),
+    true,
+  );
+  assert.equal(
+    clientAppliesToReportingEntry(semi, {
+      obligation_key: 'income_tax_deductions',
+      reporting_period_key: '2026-12',
+      filing_due_date: '2027-01-15',
+    }),
+    true,
+  );
+  assert.equal(
+    clientAppliesToReportingEntry(semi, {
+      obligation_key: 'income_tax_deductions',
+      reporting_period_key: '2026-01',
+      filing_due_date: '2026-01-15',
+    }),
+    false,
+  );
+  assert.equal(
+    clientAppliesToReportingEntry(semi, {
+      obligation_key: 'income_tax_deductions',
+      reporting_period_key: '2027-01',
+      filing_due_date: '2027-01-15',
+    }),
+    false,
+  );
+});
+
 test('bi-monthly VAT clients attach to even pair-end stored periods only', () => {
   assert.equal(clientAppliesToReportingEntry(biMonthlyRegular, vatEntry), true);
   assert.equal(

@@ -25,8 +25,10 @@ import {
 } from './client-operations-ui-labels.pure.js';
 import {
   incomeTaxAdvanceFilingPeriodIdentity,
+  isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod,
   isVatPaturApplicableForOperationalPeriod,
   osekPaturDeclarationTaxYear,
+  parseOperationalPeriodKey,
 } from './client-operations-operational-period.pure.js';
 import {
   isFilingSubmittedStatus,
@@ -578,74 +580,62 @@ function joinIncomeTaxDeductionsPeriodKey(a: string, b: string): string {
   return a <= b ? `${a}_${b}` : `${b}_${a}`;
 }
 
-/** Asia/Jerusalem; payroll_period_key for monthly = previous month; composite keys for bi-monthly / semi-annual. */
+/**
+ * Leftover / command period identity for ניכויים.
+ * Applicability is the completed operational tab (previous Jerusalem month) via
+ * `isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod`. Legal due dates
+ * are filled from Country Pack by callers — the 15th here is display fallback only.
+ */
 function resolveIncomeTaxDeductionsRequirement(now: Date, frequency: IncomeTaxDeductionsFrequency): IncomeTaxDeductionsRequirement {
-  const ymdStr = businessYmd(now);
-  const y = Number(ymdStr.slice(0, 4));
-  const m = Number(ymdStr.slice(5, 7));
   const curMonthKey = businessMonthKey(now);
   const prevKey = businessPreviousMonthKey(now);
+  const dueFallback = `${curMonthKey}-15`;
 
   if (frequency === 'monthly') {
-    const due = `${curMonthKey}-15`;
     return {
       is_required: true,
-      due_date: due,
+      due_date: dueFallback,
       period_key: prevKey,
       period_label: periodKeyToDisplayHe(prevKey),
     };
   }
 
+  if (!isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(frequency, prevKey)) {
+    return { is_required: false, due_date: '', period_key: '', period_label: '' };
+  }
+
+  const parts = parseOperationalPeriodKey(prevKey);
+  if (!parts) {
+    return { is_required: false, due_date: '', period_key: '', period_label: '' };
+  }
+
   if (frequency === 'bi_monthly') {
-    const reportingMonths = new Set([1, 3, 5, 7, 9, 11]);
-    if (!reportingMonths.has(m)) {
-      return { is_required: false, due_date: '', period_key: '', period_label: '' };
-    }
-    let y1: number;
-    let m1: number;
-    let y2: number;
-    let m2: number;
-    if (m === 1) {
-      y1 = y - 1;
-      m1 = 11;
-      y2 = y - 1;
-      m2 = 12;
-    } else {
-      m2 = m - 1;
-      m1 = m - 2;
-      y1 = y;
-      y2 = y;
-      if (m1 < 1) {
-        m1 += 12;
-        y1 -= 1;
-      }
-    }
+    const m2 = parts.month;
+    const y2 = parts.year;
+    const m1 = m2 === 1 ? 12 : m2 - 1;
+    const y1 = m2 === 1 ? y2 - 1 : y2;
     const pk1 = `${y1}-${String(m1).padStart(2, '0')}`;
     const pk2 = `${y2}-${String(m2).padStart(2, '0')}`;
     const period_key = joinIncomeTaxDeductionsPeriodKey(pk1, pk2);
-    const due = `${y}-${String(m).padStart(2, '0')}-15`;
     const period_label = `${periodKeyToDisplayHe(pk1)}–${periodKeyToDisplayHe(pk2)}`;
-    return { is_required: true, due_date: due, period_key, period_label };
+    return { is_required: true, due_date: dueFallback, period_key, period_label };
   }
 
-  if (m !== 1 && m !== 7) {
-    return { is_required: false, due_date: '', period_key: '', period_label: '' };
-  }
-  if (m === 7) {
-    const pk1 = `${y}-01`;
-    const pk2 = `${y}-06`;
+  if (parts.month === 6) {
+    const pk1 = `${parts.year}-01`;
+    const pk2 = `${parts.year}-06`;
     const period_key = joinIncomeTaxDeductionsPeriodKey(pk1, pk2);
-    const due = `${y}-07-15`;
     const period_label = `${periodKeyToDisplayHe(pk1)}–${periodKeyToDisplayHe(pk2)}`;
-    return { is_required: true, due_date: due, period_key, period_label };
+    return { is_required: true, due_date: dueFallback, period_key, period_label };
   }
-  const py = y - 1;
-  const pk1 = `${py}-07`;
-  const pk2 = `${py}-12`;
-  const period_key = joinIncomeTaxDeductionsPeriodKey(pk1, pk2);
-  const due = `${y}-01-15`;
-  const period_label = `${periodKeyToDisplayHe(pk1)}–${periodKeyToDisplayHe(pk2)}`;
-  return { is_required: true, due_date: due, period_key, period_label };
+  if (parts.month === 12) {
+    const pk1 = `${parts.year}-07`;
+    const pk2 = `${parts.year}-12`;
+    const period_key = joinIncomeTaxDeductionsPeriodKey(pk1, pk2);
+    const period_label = `${periodKeyToDisplayHe(pk1)}–${periodKeyToDisplayHe(pk2)}`;
+    return { is_required: true, due_date: dueFallback, period_key, period_label };
+  }
+  return { is_required: false, due_date: '', period_key: '', period_label: '' };
 }
 
 function defaultIncomeTaxDeductionsPeriodRow(): IncomeTaxDeductionsPeriodRow {
