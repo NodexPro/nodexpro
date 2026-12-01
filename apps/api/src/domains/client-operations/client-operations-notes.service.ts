@@ -33,14 +33,21 @@ function assertOrg(ctx: RequestContext): string {
   return orgId;
 }
 
+const NOTE_TYPES_TTL_MS = 60_000;
+let noteTypesCache: { value: { types: OperationalNoteTypeDto[] }; expiresAt: number } | null = null;
+
 export async function listOperationalNoteTypes(): Promise<{ types: OperationalNoteTypeDto[] }> {
+  const now = Date.now();
+  if (noteTypesCache && noteTypesCache.expiresAt > now) return noteTypesCache.value;
   const { data, error } = await supabaseAdmin
     .from('client_operational_note_types')
     .select('code, label_he, sort_order, allows_reminder')
     .order('sort_order', { ascending: true });
   if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
   const types = (data ?? []) as OperationalNoteTypeDto[];
-  return { types };
+  const value = { types };
+  noteTypesCache = { value, expiresAt: now + NOTE_TYPES_TTL_MS };
+  return value;
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {

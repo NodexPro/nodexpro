@@ -57,6 +57,7 @@ import {
   clampClientOperationsCustomColumnWidth,
   formatAssignedFileEmployeesDisplay,
   formatIncomeTaxAdvanceRegistryFrequencyDisplayHe,
+  planClientOperationsUserSlotKeysToCreate,
   resolvePcnRegistryCell,
   type ClientOperationsRegistryColumn,
   type PcnRegistryCell,
@@ -148,14 +149,16 @@ import {
   type ClientOperationsManualWorkspaceKey,
 } from './client-operations-manual-rows.pure.js';
 import {
+  applyClientOperationsRegistryBusinessFilters,
   buildClientOperationsRegistryFiltersContract,
   buildClientOperationsRegistryRowFilterFacets,
   isAnyClientOperationsBusinessFilterActive,
   normalizeClientOperationsRegistryBusinessFilterQuery,
-  rowMatchesClientOperationsBusinessFilters,
+  overlayClientOperationsRegistryFilterActive,
   type ClientOperationsRegistryFiltersContract,
   type ClientOperationsRegistryRowFilterFacets,
 } from './client-operations-registry-filters.pure.js';
+import { businessYmd } from '../../shared/business-time.js';
 import { logAggregatePayloadBreakdown } from '../../shared/aggregate-payload-metrics.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import {
@@ -302,6 +305,8 @@ export type ClientOperationsRegistryResponse = {
     max: number;
     current: number;
     can_create: boolean;
+    /** True when all 10 user_slot_* columns already exist — skip ensure command. */
+    user_slots_ready?: boolean;
   };
   /** Period setup dialog truth — null when not needed or viewer. */
   user_column_period_setup?: {
@@ -712,6 +717,7 @@ export async function listClientOperationsRegistry(
     ctx.membership?.permissions?.includes('client_operations.edit') === true;
   const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
   const anyBusinessFilter = isAnyClientOperationsBusinessFilterActive(filterActive);
+  const legalAsOfDay = businessYmd(new Date());
 
   // PRE-SEARCH materialization: expensive; keyed by every dimension that changes base rows (never q/sort).
   // GET /registry and Work Engine clients-tab pass materializationCache: true.
@@ -744,8 +750,8 @@ export async function listClientOperationsRegistry(
     manualWorkspaceKey: manualWorkspaceCacheKey(manualWorkspace),
     selectedPeriodKey,
     defaultPeriodKey,
+    legalAsOfDay,
     canEditRegistry,
-    filters: filterActive,
   });
   if (options?.materializationCache === true && incrementalClientIds.length) {
     const incrementalResolved = await runExclusiveByKey(cacheKey, async () => {
@@ -780,7 +786,7 @@ export async function listClientOperationsRegistry(
     materializationSource = 'bypass';
   }
 
-  // Request-scoped search / sort on canonical pre-search rows — the EXISTING matching function.
+  // Request-scoped search / sort / business filters on canonical pre-search rows.
   const searchMs = Date.now();
   const q = (query.q ?? '').trim() || null;
   const sort_by = query.sort_by?.trim() || 'priority';
@@ -788,20 +794,23 @@ export async function listClientOperationsRegistry(
   const filter_reporting_kpi = isClientOperationsReportingFilterId(query.filter_reporting_kpi)
     ? query.filter_reporting_kpi
     : null;
-  // Business filters already applied via early facet matching; search/sort/KPI still apply.
+  const filteredCanonicalRows = applyClientOperationsRegistryBusinessFilters(
+    materialization.built_rows,
+    filterActive,
+  );
   const rows = ensureMutatedClientsInRegistryRows(
-    applyRegistryQueryToRows(materialization.built_rows, {
+    applyRegistryQueryToRows(filteredCanonicalRows, {
       q,
       sort_by,
       sort_dir,
       filter_reporting_kpi,
       operational_period_key: selectedPeriodKey,
     }),
-    materialization.built_rows,
+    filteredCanonicalRows,
     incrementalClientIds,
   );
   const reporting_dashboard = buildReportingDashboard({
-    rows: materialization.built_rows,
+    rows: filteredCanonicalRows,
     previous_periods: materialization.reporting_previous_periods,
     sort_by,
     kpi_filter: filter_reporting_kpi,
@@ -837,7 +846,7 @@ export async function listClientOperationsRegistry(
     manual_rows_period_setup: materialization.manual_rows_period_setup,
     columns_needing_legacy_baseline: materialization.columns_needing_legacy_baseline,
     manual_status_paint_modes: manualStatusPaintModesForAggregate(),
-    filters: materialization.filters,
+    filters: overlayClientOperationsRegistryFilterActive(materialization.filters, filterActive),
     workspace: workspaceAggregateContract(workspace),
     query: registryQueryEcho(
       {
@@ -1055,9 +1064,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     timed(
       'manual_row_values',
       bootMs,
-      anyBusinessFilter
-        ? Promise.resolve(null)
-        : loadManualRowValuesBySlotColumnForRegistryAggregate({
+      loadManualRowValuesBySlotColumnForRegistryAggregate({
             organizationId: orgId,
             operationalPeriodKey: selectedPeriodKey,
             workspace: manualWorkspace,
@@ -1099,6 +1106,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       const customColumnsCapability = buildCustomColumnsCapability({
         current: customColumns.length,
         canEdit: canEditRegistry,
+        userSlotsReady:
+          planClientOperationsUserSlotKeysToCreate(customColumns.map((c) => c.key)).length === 0,
       });
       const toolbarCapabilities = buildClientOperationsToolbarCapabilities({
         can_create_custom_column: customColumnsCapability.can_create,
@@ -1593,9 +1602,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_configured: incomeTaxDeductionsConfigured,
       income_tax_deductions_frequency: itdFrequencyForFacet,
     });
-    if (anyBusinessFilter && !rowMatchesClientOperationsBusinessFilters(filter_facets, filterActive)) {
-      continue;
-    }
     facetSeeds.push({
       client: c,
       filter_facets,

@@ -23,8 +23,8 @@ import {
   invalidateClientOperationsRegistryMaterializationCache,
 } from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
 import {
+  applyClientOperationsRegistryBusinessFilters,
   normalizeClientOperationsRegistryBusinessFilterQuery,
-  rowMatchesClientOperationsBusinessFilters,
   type ClientOperationsRegistryRowFilterFacets,
 } from '../../src/domains/client-operations/client-operations-registry-filters.pure.js';
 import {
@@ -61,8 +61,8 @@ const baseKeyInput = (overrides: Partial<Parameters<typeof buildClientOperations
   accessScopeKey: 'OFFICE',
   selectedPeriodKey: '2026-09',
   defaultPeriodKey: '2026-09',
+  legalAsOfDay: '2026-09-21',
   canEditRegistry: true,
-  filters: noFilters(),
   ...overrides,
 });
 
@@ -87,7 +87,7 @@ test('key: q / sort are not inputs — same base ⇒ same key regardless of sear
   assert.match(cacheSource, /MUST NOT include `q`, `sort_by`, `sort_dir`/);
 });
 
-test('key: org / period / default period / capability / each business filter change the key', () => {
+test('key: org / period / default period / legal day / capability change the key; filters do not', () => {
   const base = buildClientOperationsRegistryMaterializationCacheKey(baseKeyInput());
   const variants = [
     baseKeyInput({ organizationId: 'org-B' }),
@@ -95,16 +95,15 @@ test('key: org / period / default period / capability / each business filter cha
     baseKeyInput({ selectedPeriodKey: '2026-08' }),
     baseKeyInput({ defaultPeriodKey: '2026-10' }),
     baseKeyInput({ canEditRegistry: false }),
-    baseKeyInput({ filters: { ...noFilters(), operational_reporting: 'not_reported' } }),
-    baseKeyInput({ filters: { ...noFilters(), material: 'received' } }),
-    baseKeyInput({ filters: { ...noFilters(), payroll: 'has_payroll' } }),
-    baseKeyInput({ filters: { ...noFilters(), reporting_type: 'vat' } }),
-    baseKeyInput({ filters: { ...noFilters(), business_type: 'company' } }),
-    baseKeyInput({ filters: { ...noFilters(), handler: 'user-1' } }),
+    baseKeyInput({ legalAsOfDay: '2026-09-22' }),
   ];
   const keys = variants.map((v) => buildClientOperationsRegistryMaterializationCacheKey(v));
   for (const k of keys) assert.notEqual(k, base);
   assert.equal(new Set(keys).size, keys.length, 'each dimension yields a distinct key');
+  assert.equal(
+    buildClientOperationsRegistryMaterializationCacheKey(baseKeyInput()),
+    buildClientOperationsRegistryMaterializationCacheKey(baseKeyInput()),
+  );
 });
 
 test('key: Staff ASSIGNED scope never equals OFFICE for same org/period/filters', () => {
@@ -208,14 +207,14 @@ test('same period + same filters: first q builds, 2nd/3rd different q reuse with
   assert.equal(builds, 2);
 });
 
-test('TTL is ~10s (5–15s window) and the cache is bounded', () => {
-  assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_TTL_MS >= 5_000);
-  assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_TTL_MS <= 15_000);
+test('TTL is ~60s (30–120s window) and the cache is bounded', () => {
+  assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_TTL_MS >= 30_000);
+  assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_TTL_MS <= 120_000);
   assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_MAX_ENTRIES > 0);
   assert.ok(CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_MAX_ENTRIES <= 1_000);
 });
 
-test('different period / filters / org / capability NEVER reuse a materialization', async () => {
+test('different period / legal day / org / capability NEVER reuse a materialization', async () => {
   const cache = new BoundedTtlCache<Materialization>({ ttlMs: 10_000, maxEntries: 50 });
   let builds = 0;
   const build = async (): Promise<Materialization> => ({ built_rows: makeRows(), version: ++builds });
@@ -225,10 +224,7 @@ test('different period / filters / org / capability NEVER reuse a materializatio
   assert.equal((await run(baseKeyInput())).source, 'built');
   assert.equal((await run(baseKeyInput())).source, 'hit');
   assert.equal((await run(baseKeyInput({ selectedPeriodKey: '2026-08' }))).source, 'built');
-  assert.equal(
-    (await run(baseKeyInput({ filters: { ...noFilters(), business_type: 'company' } }))).source,
-    'built',
-  );
+  assert.equal((await run(baseKeyInput({ legalAsOfDay: '2026-09-22' }))).source, 'built');
   assert.equal((await run(baseKeyInput({ organizationId: 'org-B' }))).source, 'built');
   assert.equal((await run(baseKeyInput({ canEditRegistry: false }))).source, 'built');
   assert.equal((await run(baseKeyInput({ defaultPeriodKey: '2026-10' }))).source, 'built');
@@ -338,7 +334,7 @@ test('search semantics preserved: full/partial name, Hebrew, tax id, PCN, notes,
   assert.deepEqual(ids('30/11/2026'), ['c3']); // operational date display
   assert.deepEqual(ids('11/2026'), ['c3']);
   assert.deepEqual(ids('no-such-client'), []); // no matches
-  assert.deepEqual(ids('   '), ['c1', 'c2', 'c3']); // blank q ⇒ all rows (trimmed)
+  assert.deepEqual([...ids('   ')].sort(), ['c1', 'c2', 'c3']); // blank q ⇒ all rows (trimmed)
 });
 
 test('search semantics preserved: custom column cells are searchable on cached rows', () => {
@@ -376,7 +372,7 @@ test('search semantics preserved: manual rows — pre-search values map + search
   );
 });
 
-test('q + business filters = AND (filters pre-materialization, q post-materialization)', () => {
+test('q + business filters = AND (both post-materialization on the same canonical rows)', () => {
   const facets = (business_type: ClientOperationsRegistryRowFilterFacets['business_type']) =>
     ({
       operational_reporting: 'not_reported',
@@ -393,9 +389,8 @@ test('q + business filters = AND (filters pre-materialization, q post-materializ
     { row: makeRows()[2]!, facets: facets('company') },
   ];
   const active = { ...noFilters(), business_type: 'company' };
-  const preSearchRows = seeds
-    .filter((s) => rowMatchesClientOperationsBusinessFilters(s.facets, active))
-    .map((s) => s.row);
+  const canonical = seeds.map((s) => ({ ...s.row, filter_facets: s.facets }));
+  const preSearchRows = applyClientOperationsRegistryBusinessFilters(canonical, active);
   assert.deepEqual(preSearchRows.map((r) => r.client_id), ['c1', 'c3']);
   assert.deepEqual(applyRegistryQueryToRows(preSearchRows, { q: 'beta' }).map((r) => r.client_id), ['c3']);
   assert.deepEqual(applyRegistryQueryToRows(preSearchRows, { q: 'ישראל' }), []);
@@ -429,7 +424,8 @@ test('service: tenant + RBAC + period + filters resolved BEFORE cache lookup; q 
   const rbac = idx(/client_operations\.edit/);
   const filters = idx(/normalizeClientOperationsRegistryBusinessFilterQuery\(query\)/);
   const cacheLookup = idx(/clientOperationsRegistryMaterializationCache\.getOrBuild\(/);
-  const search = idx(/applyRegistryQueryToRows\(materialization\.built_rows,/);
+  const businessFilter = idx(/applyClientOperationsRegistryBusinessFilters\(/);
+  const search = idx(/applyRegistryQueryToRows\(filteredCanonicalRows,/);
   const manual = idx(/materializeClientOperationsManualRows\(\{[\s\S]*?searchQ: q/);
   assert.ok(
     org < cacheLookup &&
@@ -438,7 +434,8 @@ test('service: tenant + RBAC + period + filters resolved BEFORE cache lookup; q 
       rbac < cacheLookup &&
       filters < cacheLookup,
   );
-  assert.ok(cacheLookup < search && cacheLookup < manual);
+  assert.ok(cacheLookup < businessFilter && businessFilter < search && cacheLookup < manual);
+  assert.match(list, /overlayClientOperationsRegistryFilterActive\(/);
   // Same aggregate contract (query echo + allowed_actions per request, never cached).
   assert.match(list, /query:\s*registryQueryEcho\(/);
   assert.match(list, /selectedPeriodKey/);
@@ -449,7 +446,7 @@ test('service: tenant + RBAC + period + filters resolved BEFORE cache lookup; q 
 test('service: cache key derives from every pre-search dimension; opt-in flag defaults to bypass', () => {
   assert.match(
     serviceSource,
-    /buildClientOperationsRegistryMaterializationCacheKey\(\{\s*organizationId: orgId,\s*accessScopeKey: materializationAccess\.access_scope_key,\s*manualWorkspaceKey: manualWorkspaceCacheKey\(manualWorkspace\),\s*selectedPeriodKey,\s*defaultPeriodKey,\s*canEditRegistry,\s*filters: filterActive,\s*\}\)/,
+    /buildClientOperationsRegistryMaterializationCacheKey\(\{\s*organizationId: orgId,\s*accessScopeKey: materializationAccess\.access_scope_key,\s*manualWorkspaceKey: manualWorkspaceCacheKey\(manualWorkspace\),\s*selectedPeriodKey,\s*defaultPeriodKey,\s*legalAsOfDay,\s*canEditRegistry,\s*\}\)/,
   );
   assert.match(serviceSource, /if \(options\?\.materializationCache === true\)/);
   assert.match(serviceSource, /materializationSource = 'bypass'/);
@@ -475,7 +472,9 @@ test('route: GET /registry opts into the materialization cache; write requests i
   );
   assert.match(get, /\{ materializationCache: true \}/);
   assert.match(routesSource, /if \(req\.method === 'GET' \|\| req\.method === 'HEAD' \|\| req\.method === 'OPTIONS'\) return next\(\)/);
-  assert.match(routesSource, /invalidateClientOperationsRegistryMaterializationCache\(orgId\);\s*res\.on\('finish'/);
+  assert.match(routesSource, /CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS/);
+  assert.match(routesSource, /clientOperationsKeepMaterializationCache/);
+  assert.match(routesSource, /invalidateClientOperationsRegistryMaterializationCache\(orgId\)/);
   // Auth / org / module / permission middleware precede the route (never cached).
   assert.match(routesSource, /clientOperationsModuleRouter\.use\(authMiddleware, requireOrg, requireModuleActive\(MODULE_CODE\), router\)/);
   assert.match(routesSource, /router\.get\('\/registry', \.\.\.withView/);

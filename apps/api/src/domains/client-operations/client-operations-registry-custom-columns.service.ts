@@ -206,6 +206,23 @@ const PERSONAL_SHEET_LAYOUT_COMMANDS = new Set([
   CLIENT_OPERATIONS_SETUP_WARNING_DISMISSED_COMMAND,
 ]);
 
+/** Commands that may reuse the pre-search materialization (no shared-row mutation). */
+export const CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS = new Set<string>([
+  'ensure_client_operations_user_column_slots',
+  CLIENT_OPERATIONS_CELL_PRESENTATION_COMMAND,
+  ...PERSONAL_SHEET_LAYOUT_COMMANDS,
+]);
+
+const reusedMaterializationResponses = new WeakSet<object>();
+
+export function markClientOperationsRegistryCommandReusedMaterialization(response: object): void {
+  reusedMaterializationResponses.add(response);
+}
+
+export function clientOperationsRegistryCommandReusedMaterialization(response: object): boolean {
+  return reusedMaterializationResponses.has(response);
+}
+
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
 }
@@ -1723,7 +1740,9 @@ export async function executeClientOperationsRegistryCommand(
   }
   // No-op ensure: GET already populated the materialization — do not drop it and rebuild.
   if (reuseMaterializationCache) {
-    return listClientOperationsRegistry(ctx, responseQuery, { materializationCache: true });
+    const reused = await listClientOperationsRegistry(ctx, responseQuery, { materializationCache: true });
+    markClientOperationsRegistryCommandReusedMaterialization(reused);
+    return reused;
   }
   // Single-client writes rematerialize that client and splice into the peeked full aggregate.
   // Structural writes still invalidate the org and rebuild a full aggregate.

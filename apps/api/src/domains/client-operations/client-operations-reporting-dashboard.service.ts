@@ -48,6 +48,10 @@ import {
   type SelfEmployedNiMonthSettingInput,
 } from './client-operations-reporting-dashboard.pure.js';
 import type { PeriodApplicabilitySnapshotRow } from './client-operations-operational-period.service.js';
+import {
+  buildClientObligationsRegistryOrFilter,
+  expandOperationalPeriodKeysForObligationLoad,
+} from './client-operations-registry-load.pure.js';
 
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
@@ -93,6 +97,7 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
   if (!input.clientIds.length) return empty;
 
   const periodKeys = [...new Set([input.selectedPeriodKey, ...input.previousPeriodKeys])];
+  const obligationMonthKeys = expandOperationalPeriodKeysForObligationLoad(periodKeys);
   const calendarLookups: Array<{ obligation_key: string; reporting_period_key: string }> = [];
   for (const periodKey of periodKeys) {
     for (const obligationKey of REPORTING_OBLIGATION_KEYS) {
@@ -107,13 +112,15 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
       lookups: calendarLookups,
     }),
   );
+  const obligationOr = buildClientObligationsRegistryOrFilter(obligationMonthKeys);
   const [factsResult, , previousSnapshotsResult, itdResult, niResult, paymentFactsByClient, calendarResolved] =
     await Promise.all([
     supabaseAdmin
       .from('client_obligations')
       .select('id, client_id, obligation_type, period_key, status, due_date, last_reported_at, is_active')
       .eq('organization_id', input.organizationId)
-      .in('client_id', input.clientIds),
+      .in('client_id', input.clientIds)
+      .or(obligationOr),
     rulesetPromise,
     input.previousPeriodKeys.length
       ? supabaseAdmin

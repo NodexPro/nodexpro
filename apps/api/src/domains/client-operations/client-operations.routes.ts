@@ -13,6 +13,8 @@ import { getClientOperationsClientQuickProfile } from './client-operations-clien
 import { invalidateClientOperationsRegistryMaterializationCache } from './client-operations-registry-materialization-cache.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import {
+  CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS,
+  clientOperationsRegistryCommandReusedMaterialization,
   executeClientOperationsRegistryCommand,
   type ClientOperationsRegistryCommandBody,
 } from './client-operations-registry-custom-columns.service.js';
@@ -146,8 +148,16 @@ router.param('clientId', (req, res, next) => {
 router.use((req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
   const orgId = (req.context as RequestContext | undefined)?.organizationId ?? null;
-  invalidateClientOperationsRegistryMaterializationCache(orgId);
+  const command =
+    req.body && typeof req.body === 'object' && typeof (req.body as { command?: unknown }).command === 'string'
+      ? String((req.body as { command: string }).command)
+      : '';
+  const reuseCandidate = CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS.has(command);
+  if (!reuseCandidate) {
+    invalidateClientOperationsRegistryMaterializationCache(orgId);
+  }
   res.on('finish', () => {
+    if (res.locals.clientOperationsKeepMaterializationCache === true) return;
     invalidateClientOperationsRegistryMaterializationCache(orgId);
   });
   return next();
@@ -219,6 +229,9 @@ router.post('/registry/commands', ...withRegistryCommand, async (req, res, next)
   try {
     const ctx = req.context as RequestContext;
     const out = await executeClientOperationsRegistryCommand(ctx, body);
+    if (clientOperationsRegistryCommandReusedMaterialization(out)) {
+      res.locals.clientOperationsKeepMaterializationCache = true;
+    }
     logClientOperationsTiming({
       event: 'registry_named_command',
       command,

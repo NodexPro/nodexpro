@@ -575,6 +575,23 @@ export function buildClientOperationsRegistryFiltersContract(input: {
   };
 }
 
+/** Request-scoped active selection on a cached filter chrome contract. */
+export function overlayClientOperationsRegistryFilterActive(
+  contract: ClientOperationsRegistryFiltersContract,
+  active: ClientOperationsRegistryFiltersActive,
+): ClientOperationsRegistryFiltersContract {
+  const anyActive = isAnyClientOperationsBusinessFilterActive(active);
+  return {
+    ...contract,
+    active,
+    any_business_filter_active: anyActive,
+    clear_action: {
+      ...contract.clear_action,
+      available: anyActive,
+    },
+  };
+}
+
 /** Map filter definition id → query param key. */
 export const CLIENT_OPERATIONS_FILTER_QUERY_PARAM_BY_ID: Record<
   ClientOperationsRegistryFilterId,

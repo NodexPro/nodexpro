@@ -344,11 +344,20 @@ export function assertNotSystemColumnKey(key: string): void {
   }
 }
 
-export function buildCustomColumnsCapability({ current, canEdit }: { current: number; canEdit: boolean }) {
+export function buildCustomColumnsCapability({
+  current,
+  canEdit,
+  userSlotsReady,
+}: {
+  current: number;
+  canEdit: boolean;
+  userSlotsReady?: boolean;
+}) {
   return {
     max: CLIENT_OPERATIONS_CUSTOM_COLUMNS_MAX,
     current: Math.max(0, current),
     can_create: canEdit && current < CLIENT_OPERATIONS_CUSTOM_COLUMNS_MAX,
+    user_slots_ready: userSlotsReady === true,
   };
 }
 

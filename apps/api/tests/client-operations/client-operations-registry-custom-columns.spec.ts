@@ -25,9 +25,25 @@ const commandServiceSource = readFileSync(
 
 test('custom column capability enforces the max and edit permission', () => {
   assert.equal(CLIENT_OPERATIONS_CUSTOM_COLUMNS_MAX, 10);
-  assert.deepEqual(buildCustomColumnsCapability({ current: 9, canEdit: true }), { max: 10, current: 9, can_create: true });
-  assert.deepEqual(buildCustomColumnsCapability({ current: 10, canEdit: true }), { max: 10, current: 10, can_create: false });
-  assert.deepEqual(buildCustomColumnsCapability({ current: 0, canEdit: false }), { max: 10, current: 0, can_create: false });
+  assert.deepEqual(buildCustomColumnsCapability({ current: 9, canEdit: true }), {
+    max: 10,
+    current: 9,
+    can_create: true,
+    user_slots_ready: false,
+  });
+  assert.deepEqual(buildCustomColumnsCapability({ current: 10, canEdit: true }), {
+    max: 10,
+    current: 10,
+    can_create: false,
+    user_slots_ready: false,
+  });
+  assert.deepEqual(buildCustomColumnsCapability({ current: 0, canEdit: false }), {
+    max: 10,
+    current: 0,
+    can_create: false,
+    user_slots_ready: false,
+  });
+  assert.equal(buildCustomColumnsCapability({ current: 10, canEdit: true, userSlotsReady: true }).user_slots_ready, true);
 });
 
 test('ensure user slots plan fills only remaining capacity', async () => {

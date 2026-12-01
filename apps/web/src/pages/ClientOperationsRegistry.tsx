@@ -112,7 +112,12 @@ type RegistryAggregate = {
   columns?: ClientOperationsRegistryColumn[];
   note_types?: ClientOperationsNoteTypeRow[];
   toolbar_capabilities?: ClientOperationsToolbarCapability[];
-  custom_columns_capability?: { max: number; current: number; can_create: boolean };
+  custom_columns_capability?: {
+    max: number;
+    current: number;
+    can_create: boolean;
+    user_slots_ready?: boolean;
+  };
   user_column_period_setup?: {
     needed: boolean;
     operational_period_key: string;
@@ -227,10 +232,16 @@ export function ClientOperationsRegistry() {
   const [toolbarCapabilities, setToolbarCapabilities] = useState<ClientOperationsToolbarCapability[]>(
     [],
   );
-  const [customColumnsCapability, setCustomColumnsCapability] = useState({
+  const [customColumnsCapability, setCustomColumnsCapability] = useState<{
+    max: number;
+    current: number;
+    can_create: boolean;
+    user_slots_ready?: boolean;
+  }>({
     max: 0,
     current: 0,
     can_create: false,
+    user_slots_ready: false,
   });
   const [userColumnPeriodSetup, setUserColumnPeriodSetup] = useState<RegistryAggregate['user_column_period_setup']>(null);
   const [manualRowsPeriodSetup, setManualRowsPeriodSetup] = useState<
@@ -451,7 +462,12 @@ export function ClientOperationsRegistry() {
     setNoteTypes(Array.isArray(data?.note_types) ? data.note_types : []);
     setColumns(Array.isArray(data?.columns) ? data.columns : []);
     setToolbarCapabilities(Array.isArray(data?.toolbar_capabilities) ? data.toolbar_capabilities : []);
-    if (data?.custom_columns_capability) setCustomColumnsCapability(data.custom_columns_capability);
+    if (data?.custom_columns_capability) {
+      setCustomColumnsCapability(data.custom_columns_capability);
+      if (data.custom_columns_capability.user_slots_ready === true) {
+        userSlotsEnsureRef.current = 'done';
+      }
+    }
     setUserColumnPeriodSetup(data?.user_column_period_setup ?? null);
     setManualRowsPeriodSetup(data?.manual_rows_period_setup ?? null);
     setColumnsNeedingLegacyBaseline(
@@ -565,6 +581,8 @@ export function ClientOperationsRegistry() {
       if (!shouldPrefetchAdjacentPeriods(baseQuery)) return;
       if (commandInFlightRef.current > 0) return;
       if (userSlotsEnsureRef.current === 'pending') return;
+      if (periodSetupEmptyRef.current === 'pending') return;
+      if (manualRowsSetupRef.current === 'pending') return;
       const cacheQuery = toCacheQuery(baseQuery);
       const keys = selectPeriodPrefetchKeys({ selectedPeriodKey, availablePeriods, max: 1 });
       for (const key of keys) {
@@ -722,6 +740,9 @@ export function ClientOperationsRegistry() {
           const available = data.period?.available_periods ?? [];
           window.setTimeout(() => {
             if (commandInFlightRef.current > 0) return;
+            if (userSlotsEnsureRef.current === 'pending') return;
+            if (periodSetupEmptyRef.current === 'pending') return;
+            if (manualRowsSetupRef.current === 'pending') return;
             if (seq !== loadSeqRef.current) return;
             prefetchPeriods(
             {
@@ -741,7 +762,7 @@ export function ClientOperationsRegistry() {
             selected,
             available,
           );
-          }, 2500);
+          }, userSlotsEnsureRef.current === 'done' ? 400 : 2500);
         })
         .catch((e) => {
           if (
@@ -954,8 +975,18 @@ export function ClientOperationsRegistry() {
 
   useEffect(() => {
     if (loading) return;
-    if (!canEdit) return;
-    if (!customColumnsCapability.can_create) return;
+    if (!canEdit) {
+      userSlotsEnsureRef.current = 'done';
+      return;
+    }
+    if (customColumnsCapability.user_slots_ready === true) {
+      userSlotsEnsureRef.current = 'done';
+      return;
+    }
+    if (!customColumnsCapability.can_create) {
+      userSlotsEnsureRef.current = 'done';
+      return;
+    }
     if (userSlotsEnsureRef.current !== 'idle') return;
     userSlotsEnsureRef.current = 'pending';
     void onRegistryCommand({ command: 'ensure_client_operations_user_column_slots' })
@@ -963,7 +994,7 @@ export function ClientOperationsRegistry() {
       .finally(() => {
         userSlotsEnsureRef.current = 'done';
       });
-  }, [loading, canEdit, customColumnsCapability.can_create, onRegistryCommand]);
+  }, [loading, canEdit, customColumnsCapability.can_create, customColumnsCapability.user_slots_ready, onRegistryCommand]);
 
   useEffect(() => {
     if (loading) return;
