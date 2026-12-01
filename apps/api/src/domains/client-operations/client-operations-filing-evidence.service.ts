@@ -16,12 +16,14 @@ import {
 } from './client-operations-filing-evidence.pure.js';
 import {
   isIncomeTaxFrequencyApplicableForOperationalPeriod,
+  osekPaturDeclarationTaxYear,
   resolveIncomeTaxDeductionsFileNumberPresent,
 } from './client-operations-operational-period.pure.js';
 import {
   formatReportingPeriodDisplayLabel,
   vatObligationPeriodKeysForOperationalPeriod,
 } from './client-operations-reporting-dashboard.pure.js';
+import { canonicalVatFromBusinessType } from './vat-divuach.js';
 import type { FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
 
 function assertOrg(ctx: RequestContext): string {
@@ -37,20 +39,42 @@ export async function assertSelectedTabMatchesObligation(input: {
   obligationPeriodKey: string;
   operationalPeriodKey: string;
 }): Promise<void> {
-  const { data: tax } = await supabaseAdmin
-    .from('client_tax_settings')
-    .select('vat_frequency, income_tax_advance_frequency')
-    .eq('organization_id', input.organizationId)
-    .eq('client_id', input.clientId)
-    .maybeSingle();
+  const [{ data: tax }, { data: profile }] = await Promise.all([
+    supabaseAdmin
+      .from('client_tax_settings')
+      .select('vat_type, vat_frequency, income_tax_advance_frequency')
+      .eq('organization_id', input.organizationId)
+      .eq('client_id', input.clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_operational_profiles')
+      .select('business_type')
+      .eq('organization_id', input.organizationId)
+      .eq('client_id', input.clientId)
+      .maybeSingle(),
+  ]);
   const settings = (tax ?? null) as {
+    vat_type?: string | null;
     vat_frequency?: string | null;
     income_tax_advance_frequency?: string | null;
   } | null;
+  const canonicalVat = canonicalVatFromBusinessType({
+    business_type: (profile as { business_type?: string | null } | null)?.business_type,
+    vat_type: settings?.vat_type ?? null,
+    vat_frequency: settings?.vat_frequency ?? null,
+  });
+  if (input.obligationType === 'exempt_declaration' || input.obligationType === 'osek_patur_declaration') {
+    const taxYear = osekPaturDeclarationTaxYear(input.operationalPeriodKey);
+    if (taxYear == null || input.obligationPeriodKey !== String(taxYear)) {
+      throw badRequest('obligation does not match the selected reporting period');
+    }
+    return;
+  }
   if (input.obligationType === 'vat_report') {
     const allowed = vatObligationPeriodKeysForOperationalPeriod(
-      settings?.vat_frequency ?? null,
+      canonicalVat.vat_frequency,
       input.operationalPeriodKey,
+      canonicalVat.vat_type,
     );
     if (!allowed.includes(input.obligationPeriodKey)) {
       throw badRequest('obligation does not match the selected reporting period');

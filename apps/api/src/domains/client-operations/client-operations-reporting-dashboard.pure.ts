@@ -17,6 +17,7 @@ import {
   resolveVatObligationKeyFromClientTaxSettings,
 } from '../country-pack/reporting-calendar.pure.js';
 import { type TaxObligationPaymentClassification } from '../accounting-base/accounting-base-tax-obligation-payment.pure.js';
+import { osekPaturDeclarationTaxYear } from './client-operations-operational-period.pure.js';
 
 /** Product warning window (calendar days). Does not change statutory due dates. */
 export const CLIENT_OPERATIONS_REPORTING_WARNING_DAYS = 4;
@@ -700,7 +701,7 @@ export function buildReportingCellPresentation(
   });
   let tone: ClientOperationsReportingCellTone = informational
     ? applicable
-      ? 'unknown'
+      ? 'neutral_open'
       : 'not_applicable'
     : filingTone;
   if (!informational && applicable && input.submitted && paymentApplies) {
@@ -1550,21 +1551,25 @@ export function vatBimonthlyObligationMatchesOperationalPeriod(
 export function vatObligationPeriodKeysForOperationalPeriod(
   vatFrequency: string | null | undefined,
   operationalPeriodKey: string,
+  vatType?: string | null,
 ): string[] {
   const parsed = parseReportingPeriodKey(operationalPeriodKey);
   if (!parsed) return [];
+  if (String(vatType ?? '').trim().toLowerCase() === 'patur') {
+    const taxYear = osekPaturDeclarationTaxYear(operationalPeriodKey);
+    if (taxYear == null) return [];
+    return [String(taxYear), `${taxYear}-12`, `${taxYear + 1}-01`];
+  }
   const freq = normalizeVatFrequency(vatFrequency);
   if (freq === 'monthly') return [operationalPeriodKey];
   const evenMonth = parsed.month % 2 === 0;
   if (freq === 'bi_monthly' && !evenMonth) return [];
-  if (freq === 'bi_monthly' || (!freq && evenMonth)) {
+  if (freq === 'bi_monthly') {
     const start = String(parsed.month - 1).padStart(2, '0');
     const end = String(parsed.month).padStart(2, '0');
     const pair = `${parsed.year}-${start}-${end}`;
     const pairStart = `${parsed.year}-${start}`;
-    return freq === 'bi_monthly'
-      ? [pair, operationalPeriodKey, pairStart]
-      : [operationalPeriodKey, pair, pairStart];
+    return [pair, operationalPeriodKey, pairStart];
   }
   return [operationalPeriodKey];
 }
@@ -1572,6 +1577,7 @@ export function vatObligationPeriodKeysForOperationalPeriod(
 export function vatReportingCanonicalAliases(input: {
   canonicalId: string;
   vatFrequency?: string | null;
+  vatType?: string | null;
   operationalPeriodKey: string;
   obligationPeriodKey?: string | null;
 }): string[] {
@@ -1582,8 +1588,17 @@ export function vatReportingCanonicalAliases(input: {
   };
   add(input.canonicalId);
   if (input.obligationPeriodKey) add(`vat_report::${input.obligationPeriodKey}`);
-  for (const key of vatObligationPeriodKeysForOperationalPeriod(input.vatFrequency, input.operationalPeriodKey)) {
+  const patur = String(input.vatType ?? '').trim().toLowerCase() === 'patur';
+  for (const key of vatObligationPeriodKeysForOperationalPeriod(
+    input.vatFrequency,
+    input.operationalPeriodKey,
+    input.vatType,
+  )) {
     add(`vat_report::${key}`);
+    if (patur) {
+      add(`exempt_declaration::${key}`);
+      add(`osek_patur_declaration::${key}`);
+    }
   }
   return [...ids];
 }
@@ -1675,12 +1690,17 @@ export function pickVatObligationFactForFrequency<
   facts: readonly T[],
   operationalPeriodKey: string,
   vatFrequency?: string | null,
+  vatType?: string | null,
 ): T | null {
-  const keys = vatObligationPeriodKeysForOperationalPeriod(vatFrequency, operationalPeriodKey);
+  const keys = vatObligationPeriodKeysForOperationalPeriod(vatFrequency, operationalPeriodKey, vatType);
   if (!keys.length) return null;
   const rank = new Map(keys.map((key, index) => [key, index]));
   const matches = facts.filter(
-    (f) => f.obligation_type === 'vat_report' && rank.has(f.period_key),
+    (f) =>
+      (f.obligation_type === 'vat_report' ||
+        f.obligation_type === 'exempt_declaration' ||
+        f.obligation_type === 'osek_patur_declaration') &&
+      rank.has(f.period_key),
   );
   if (!matches.length) return null;
   return [...matches].sort((a, b) => {
@@ -1696,7 +1716,12 @@ export function pickVatObligationFactForFrequency<
 export function vatFilingPeriodIdentityForOperationalPeriod(input: {
   vat_frequency: string | null | undefined;
   operational_period_key: string;
+  vat_type?: string | null | undefined;
 }): { period_key: string } | null {
+  if (String(input.vat_type ?? '').trim().toLowerCase() === 'patur') {
+    const taxYear = osekPaturDeclarationTaxYear(input.operational_period_key);
+    return taxYear == null ? null : { period_key: String(taxYear) };
+  }
   const freq = normalizeVatFrequency(input.vat_frequency);
   const parsed = parseReportingPeriodKey(input.operational_period_key);
   if (!parsed || !freq) return null;
@@ -1712,13 +1737,19 @@ export function canonicalVatObligationId(input: {
   obligationPeriodKey: string | null;
   operationalPeriodKey: string;
   vatFrequency: string | null | undefined;
+  vatType?: string | null | undefined;
 }): string {
+  if (String(input.vatType ?? '').trim().toLowerCase() === 'patur') {
+    const taxYear = osekPaturDeclarationTaxYear(input.operationalPeriodKey);
+    if (taxYear != null) return `exempt_declaration::${taxYear}`;
+  }
   if (input.obligationPeriodKey && BIMONTHLY_VAT_PERIOD_RE.test(input.obligationPeriodKey)) {
     return `vat_report::${input.obligationPeriodKey}`;
   }
   const identity = vatFilingPeriodIdentityForOperationalPeriod({
     vat_frequency: input.vatFrequency,
     operational_period_key: input.operationalPeriodKey,
+    vat_type: input.vatType,
   });
   if (identity) return `vat_report::${identity.period_key}`;
   return `vat_report::${input.operationalPeriodKey}`;
@@ -1782,11 +1813,12 @@ export function pickObligationForKind(
   kind: ClientOperationsReportingObligationKind,
   operationalPeriodKey: string,
   vatFrequency?: string | null,
+  vatType?: string | null,
 ): ClientOperationsReportingFilingFact | null {
   const types = obligationTypesForKind(kind);
   const matches = facts.filter((f) => types.includes(f.obligation_type));
   if (kind === 'vat') {
-    return pickVatObligationFactForFrequency(matches, operationalPeriodKey, vatFrequency);
+    return pickVatObligationFactForFrequency(matches, operationalPeriodKey, vatFrequency, vatType);
   }
   if (kind === 'annual') {
     return (
@@ -1800,7 +1832,7 @@ export function pickObligationForKind(
 export function obligationTypesForKind(kind: ClientOperationsReportingObligationKind): string[] {
   switch (kind) {
     case 'vat':
-      return ['vat_report'];
+      return ['vat_report', 'exempt_declaration', 'osek_patur_declaration'];
     case 'income_tax_advance':
       return ['income_tax_advance'];
     case 'payroll':
@@ -1823,12 +1855,19 @@ export function buildReportingCellInputFromFacts(input: {
   notApplicableOverride?: boolean;
   operationalPeriodKey: string;
   vatFrequency?: string | null;
+  vatType?: string | null;
   facts: readonly ClientOperationsReportingFilingFact[];
   calendarDueDate: string | null;
   paymentClassification?: TaxObligationPaymentClassification | null;
   paymentDueDate?: string | null;
 }): ClientOperationsReportingCellInput {
-  const fact = pickObligationForKind(input.facts, input.kind, input.operationalPeriodKey, input.vatFrequency);
+  const fact = pickObligationForKind(
+    input.facts,
+    input.kind,
+    input.operationalPeriodKey,
+    input.vatFrequency,
+    input.vatType,
+  );
   const notApplicable =
     input.notApplicableOverride === true || isFilingNotApplicableStatus(fact?.status);
   const applicable = input.applicable && !notApplicable;
@@ -1847,6 +1886,7 @@ export function buildReportingCellInputFromFacts(input: {
           obligationPeriodKey: fact?.period_key ?? null,
           operationalPeriodKey: input.operationalPeriodKey,
           vatFrequency: input.vatFrequency,
+          vatType: input.vatType,
         })
       : input.kind === 'annual'
         ? `annual_report::${(fact?.period_key || dueDate?.slice(0, 4) || input.operationalPeriodKey.slice(0, 4))}`
@@ -1881,7 +1921,9 @@ export function buildReportingCellInputFromFacts(input: {
     operational_period_key: input.operationalPeriodKey,
     payment_classification: input.paymentClassification ?? null,
     payment_due_date: input.paymentDueDate ?? null,
-    payment_applies: paymentAppliesForReportingKind(input.kind),
+    payment_applies:
+      paymentAppliesForReportingKind(input.kind) &&
+      String(input.vatType ?? '').trim().toLowerCase() !== 'patur',
   };
 }
 

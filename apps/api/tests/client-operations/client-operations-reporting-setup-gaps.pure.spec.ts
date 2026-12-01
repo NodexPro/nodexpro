@@ -79,6 +79,19 @@ test('patur VAT does not require frequency or due type', () => {
   assert.deepEqual(gaps.missing, []);
 });
 
+test('סוג עסק עוסק פטור fills VAT identity without tax_settings write', () => {
+  const imported = clientReportingSetupGaps({
+    business_type: 'עוסק פטור',
+    vat_type: null,
+    vat_frequency: null,
+    vat_due_type: null,
+    income_tax_advance_enabled: false,
+    income_tax_advance_profile_status: 'לא',
+    national_insurance_type: 'not_applicable',
+  });
+  assert.deepEqual(imported.missing, []);
+});
+
 test('unset income-tax advances and NI are required; explicit no is not; fees are never a gap', () => {
   const choose = clientReportingSetupGaps({
     business_type: 'osek_murshe',

@@ -13,6 +13,7 @@ import {
   loadTaxObligationPaymentFactsForClients,
 } from '../accounting-base/accounting-base-tax-obligation-payment.service.js';
 import { evidenceForCanonical, type FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
+import { canonicalVatFromBusinessType } from './vat-divuach.js';
 import {
   paymentClassificationIsOutstanding,
   type AccountingTaxObligationPaymentFact,
@@ -251,6 +252,7 @@ function paymentFactForCanonical(
 }
 
 type RegistryReportingRow = {
+  business_type?: string | null;
   period_applicability?: {
     vat_applicable: boolean;
     payroll_applicable: boolean;
@@ -296,13 +298,18 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
   reporting_kpi: ReportingKpiClientFacts;
   national_insurance_operations: ClientOperationsSelfEmployedNiOperations;
 } {
-  const vatLookup = resolveVatCalendarLookupPeriodKey({
+  const canonicalVat = canonicalVatFromBusinessType({
+    business_type: input.row.business_type,
+    vat_type: input.tax?.vat_type ?? null,
     vat_frequency: input.tax?.vat_frequency ?? null,
+  });
+  const vatLookup = resolveVatCalendarLookupPeriodKey({
+    vat_frequency: canonicalVat.vat_frequency,
     operational_period_key: input.selectedPeriodKey,
   });
   const vatCalendarKey = resolveVatCalendarObligationKey({
-    vat_type: input.tax?.vat_type ?? null,
-    vat_due_type: input.tax?.vat_due_type ?? null,
+    vat_type: canonicalVat.vat_type,
+    vat_due_type: canonicalVat.vat_type === 'patur' ? 'not_relevant' : input.tax?.vat_due_type ?? null,
   });
   const vatDue = lookupCalendarDueDate(input.calendarDueByKey, vatCalendarKey, vatLookup);
   const advancesDue = lookupCalendarDueDate(
@@ -334,7 +341,8 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
   const vatCanonicalIds = (canonicalId: string) =>
     vatReportingCanonicalAliases({
       canonicalId,
-      vatFrequency: input.tax?.vat_frequency ?? null,
+      vatFrequency: canonicalVat.vat_frequency,
+      vatType: canonicalVat.vat_type,
       operationalPeriodKey: input.selectedPeriodKey,
     });
   const withPayment = (
@@ -357,7 +365,8 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
         kind: 'vat',
         applicable: Boolean(input.row.period_applicability?.vat_applicable),
         operationalPeriodKey: input.selectedPeriodKey,
-        vatFrequency: input.tax?.vat_frequency ?? null,
+        vatFrequency: canonicalVat.vat_frequency,
+        vatType: canonicalVat.vat_type,
         facts: input.facts,
         calendarDueDate: vatDue,
       }),
@@ -476,7 +485,12 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       operational_period_key: periodKey,
       calendarDueByKey: input.load.calendarDueByKey,
     });
-    const vatFact = pickVatObligationFactForFrequency(clientFacts, periodKey, vatFreq);
+    const vatFact = pickVatObligationFactForFrequency(
+      clientFacts,
+      periodKey,
+      vatFreq,
+      tax?.vat_type ?? null,
+    );
     checks.push({
       applicable: Boolean(snap.vat_applicable),
       submitted: isFilingSubmittedStatus(vatFact?.status),

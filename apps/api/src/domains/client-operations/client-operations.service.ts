@@ -1490,6 +1490,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const obligation = resolveRegistryObligationSemantics({
       periodKey: selectedPeriodKey,
       openPeriodKey: defaultPeriodKey,
+      business_type: (p?.business_type as string | null) ?? null,
       live: {
         vat_type: tax?.vat_type ?? null,
         vat_frequency: tax?.vat_frequency ?? null,
@@ -1516,14 +1517,15 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const niConfigured = obligation.national_insurance.configured;
     const niDeductionsConfigured = obligation.national_insurance_deductions.configured;
     const periodFact = materialFacts.get(c.id);
+    const periodicVat = obligation.vat.vat_type !== 'patur';
     const materialBroughtCell = resolveMaterialBroughtForPeriod({
       period_fact: periodFact?.material_brought,
       has_period_fact: materialFacts.has(c.id),
       legacy_profile_flag: (p?.material_brought_flag as boolean | null) ?? null,
       operational_period_key: selectedPeriodKey,
       default_period_key: defaultPeriodKey,
-      vat_configured: vatConfigured,
-      vat_due: vatDue,
+      vat_configured: periodicVat && vatConfigured,
+      vat_due: periodicVat && vatDue,
     });
     const incomeTaxAdvanceCell = resolveIncomeTaxAdvanceMaterialForPeriod({
       period_fact: periodFact?.income_tax_advance_material_brought,

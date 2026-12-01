@@ -103,6 +103,32 @@ export function mapVatTypeToProfileDisplayHe(vatType: string | null | undefined)
 
 const OSEK_PATUR_BUSINESS_TYPE_HE = 'עוסק פטור';
 
+export function isOsekPaturBusinessType(businessType: string | null | undefined): boolean {
+  const raw = String(businessType ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  if (!raw) return false;
+  return raw === OSEK_PATUR_BUSINESS_TYPE_HE || raw.toLowerCase() === 'osek_patur';
+}
+
+/**
+ * סוג עסק is the canonical VAT source for עוסק פטור.
+ * Does not invent rates for עוסק מורשה / חברה / שותפות / תאגיד / אחר.
+ */
+export function canonicalVatFromBusinessType(input: {
+  business_type: string | null | undefined;
+  vat_type: string | null | undefined;
+  vat_frequency: string | null | undefined;
+}): { vat_type: string | null; vat_frequency: string | null } {
+  if (isOsekPaturBusinessType(input.business_type)) {
+    return { vat_type: 'patur', vat_frequency: 'not_relevant' };
+  }
+  return {
+    vat_type: input.vat_type ?? null,
+    vat_frequency: input.vat_frequency ?? null,
+  };
+}
+
 /**
  * עמודת «מע״מ» ברשימה: תדירות מע״מ (חודשי / דו-חודשי / לא רלוונטי);
  * לסוג עסק עוסק פטור — תמיד «פטור».
@@ -112,7 +138,7 @@ export function computeVatRegistryColumnDisplayHe(
   vatType: string | null | undefined,
   vatFrequency: string | null | undefined
 ): string | null {
-  if ((businessType ?? '').trim() === OSEK_PATUR_BUSINESS_TYPE_HE) return 'פטור';
+  if (isOsekPaturBusinessType(businessType)) return 'פטור';
 
   if (vatFrequency === 'monthly') return 'חודשי';
   if (vatFrequency === 'bi_monthly') return 'דו-חודשי';

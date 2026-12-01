@@ -15,6 +15,7 @@ import {
   isVatBiMonthlyApplicableForOperationalPeriod,
   isVatMonthlyApplicableForOperationalPeriod,
   isVatPaturApplicableForOperationalPeriod,
+  osekPaturDeclarationTaxYear,
   mapOperationalPeriodKeyToPayrollPeriodKey,
   resolveIncomeTaxAdvanceMaterialForPeriod,
   resolveMaterialBroughtForPeriod,
@@ -79,9 +80,13 @@ test('2 — VAT bi-monthly: September N/A, October applicable', () => {
   );
 });
 
-test('3 — VAT patur: November N/A, December applicable', () => {
+test('3 — VAT patur: November N/A, December and January share one tax year', () => {
   assert.equal(isVatPaturApplicableForOperationalPeriod('2026-11'), false);
   assert.equal(isVatPaturApplicableForOperationalPeriod('2026-12'), true);
+  assert.equal(isVatPaturApplicableForOperationalPeriod('2027-01'), true);
+  assert.equal(osekPaturDeclarationTaxYear('2026-12'), 2026);
+  assert.equal(osekPaturDeclarationTaxYear('2027-01'), 2026);
+  assert.equal(osekPaturDeclarationTaxYear('2026-11'), null);
   assert.equal(
     resolveVatApplicabilityForOperationalPeriod({
       vat_type: 'patur',
@@ -95,6 +100,14 @@ test('3 — VAT patur: November N/A, December applicable', () => {
       vat_type: 'patur',
       vat_frequency: 'not_relevant',
       operational_period_key: '2026-12',
+    }),
+    true,
+  );
+  assert.equal(
+    resolveVatApplicabilityForOperationalPeriod({
+      vat_type: 'patur',
+      vat_frequency: 'not_relevant',
+      operational_period_key: '2027-01',
     }),
     true,
   );

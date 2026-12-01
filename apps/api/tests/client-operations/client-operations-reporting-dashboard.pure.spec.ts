@@ -1033,6 +1033,101 @@ test('unknown legal deadline never becomes overdue; payroll NI deductions stay o
   assert.equal(buildReportingRowPresentation([payroll], OCT_TODAY).cells.payroll?.tone, 'unknown');
 });
 
+test('הצהרת עוסק פטור: Dec and Jan share one annual identity; November is not due; unknown never overdue', () => {
+  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-12', 'patur'), [
+    '2026',
+    '2026-12',
+    '2027-01',
+  ]);
+  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2027-01', 'patur'), [
+    '2026',
+    '2026-12',
+    '2027-01',
+  ]);
+  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-11', 'patur'), []);
+  assert.equal(
+    canonicalVatObligationId({
+      obligationPeriodKey: null,
+      operationalPeriodKey: '2026-12',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+    }),
+    'exempt_declaration::2026',
+  );
+  assert.equal(
+    canonicalVatObligationId({
+      obligationPeriodKey: null,
+      operationalPeriodKey: '2027-01',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+    }),
+    'exempt_declaration::2026',
+  );
+  const filed = {
+    obligation_id: 'ob-exempt-2026',
+    obligation_type: 'exempt_declaration',
+    period_key: '2026',
+    status: 'reported',
+    due_date: null,
+    last_reported_at: '2026-12-20',
+  };
+  const december = buildReportingCellInputFromFacts({
+    kind: 'vat',
+    applicable: true,
+    operationalPeriodKey: '2026-12',
+    vatFrequency: 'not_relevant',
+    vatType: 'patur',
+    facts: [filed],
+    calendarDueDate: null,
+  });
+  const january = buildReportingCellInputFromFacts({
+    kind: 'vat',
+    applicable: true,
+    operationalPeriodKey: '2027-01',
+    vatFrequency: 'not_relevant',
+    vatType: 'patur',
+    facts: [filed],
+    calendarDueDate: null,
+  });
+  assert.equal(december.canonical_id, 'exempt_declaration::2026');
+  assert.equal(january.canonical_id, 'exempt_declaration::2026');
+  assert.equal(december.submitted, true);
+  assert.equal(january.submitted, true);
+  assert.equal(december.payment_applies, false);
+  assert.equal(january.payment_applies, false);
+  const openDec = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-12',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [],
+      calendarDueDate: null,
+    }),
+    '2026-12-20',
+  );
+  assert.equal(openDec.overdue, false);
+  assert.equal(openDec.filing_detail?.openable, true);
+  assert.equal(openDec.filing_detail?.can_report, true);
+  assert.equal(openDec.filing_detail?.can_report_and_pay, false);
+  const november = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: false,
+      operationalPeriodKey: '2026-11',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [],
+      calendarDueDate: null,
+    }),
+    '2026-12-01',
+  );
+  assert.equal(november.filing_detail?.openable, false);
+  assert.equal(november.overdue, false);
+  assert.deepEqual(vatObligationPeriodKeysForOperationalPeriod(null, '2026-10'), ['2026-10']);
+});
+
 test('annual incomplete is not overdue without a calendar due date', () => {
   const built = buildPreviousIncompletePeriods({
     selected_period_key: '2026-10',

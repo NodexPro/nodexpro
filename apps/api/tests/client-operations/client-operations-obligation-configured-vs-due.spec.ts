@@ -277,14 +277,14 @@ test('NI deductions — file configured → squares; not configured → dash', (
 test('FE — material/NI render configured then due; no frequency math', () => {
   assert.match(registryView, /stream\.cell\?\.configured \?\? stream\.cell\?\.applicable/);
   assert.match(registryView, /niCell\?\.configured \?\? niCell\?\.applicable/);
-  assert.match(registryView, /מוגדר — אין דיווח בחודש זה/);
+  assert.match(registryView, /configuredNoReportThisMonth/);
   assert.doesNotMatch(registryView, /bi_monthly|semi_annual|vat_frequency\s*===|month\s*%\s*2/);
   assert.doesNotMatch(registryView, /isVatBiMonthly|resolveVatApplicability/);
 });
 
 test('service wires configured+due into material/NI cells (source)', () => {
-  assert.match(serviceSrc, /vat_configured:\s*vatConfigured/);
-  assert.match(serviceSrc, /vat_due:\s*vatDue/);
+  assert.match(serviceSrc, /vat_configured:\s*periodicVat && vatConfigured/);
+  assert.match(serviceSrc, /vat_due:\s*periodicVat && vatDue/);
   assert.match(serviceSrc, /advance_configured:\s*advanceConfigured/);
   assert.match(serviceSrc, /advance_due:\s*advanceDue/);
   assert.match(serviceSrc, /payroll_configured:\s*payrollConfigured/);
@@ -476,4 +476,35 @@ test('brand-new F — pinned historical month stays when live tax later changes'
     },
   });
   assert.equal(square(open.vat), 'dash');
+});
+
+test('עוסק פטור identity from סוג עסק: Nov dash-due, Dec/Jan enabled without tax_settings', () => {
+  const live = blankTax();
+  const november = resolveRegistryObligationSemantics({
+    periodKey: '2026-11',
+    openPeriodKey: '2026-11',
+    live,
+    snapshot: null,
+    business_type: 'עוסק פטור',
+  });
+  assert.equal(november.vat.configured, true);
+  assert.equal(november.vat.vat_type, 'patur');
+  assert.equal(square(november.vat), 'disabled');
+  const december = resolveRegistryObligationSemantics({
+    periodKey: '2026-12',
+    openPeriodKey: '2026-11',
+    live,
+    snapshot: null,
+    business_type: 'עוסק פטור',
+  });
+  assert.equal(square(december.vat), 'enabled');
+  const january = resolveRegistryObligationSemantics({
+    periodKey: '2027-01',
+    openPeriodKey: '2026-11',
+    live,
+    snapshot: null,
+    business_type: 'עוסק פטור',
+  });
+  assert.equal(square(january.vat), 'enabled');
+  assert.equal(december.vat.vat_type, january.vat.vat_type);
 });

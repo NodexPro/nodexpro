@@ -5807,6 +5807,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const filingDetail = reportingCell?.filing_detail;
     if (filingDetail) {
       if (!filingDetail.openable || filingDetail.chrome === 'not_applicable') {
+        const identityText = displayForColumn(r, col, t).trim();
+        if (identityText && identityText !== '—') {
+          return <span className="nx-co-sheet__frequency-label">{identityText}</span>;
+        }
         return (
           <span className="nx-co-sheet__plain-dash" aria-label={`${col.label} —`}>
             —
@@ -6138,6 +6142,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                         ? 'is-annual-capital-filed'
                         : '',
                       column.key === 'national_insurance' &&
+                      row.national_insurance_operations?.openable &&
                       row.national_insurance_operations?.ni_indicator_alert
                         ? 'is-ni-office-reminder'
                         : '',

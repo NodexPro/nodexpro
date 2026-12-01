@@ -21,7 +21,11 @@ import {
   type OsekPaturDeclarationUi,
 } from './osek-patur-declaration.js';
 import { formatNationalInsuranceRegistryDisplayHe } from './national-insurance-registry.js';
-import { computeVatRegistryColumnDisplayHe, vatDivuachFieldsFromAuthoritativeDue } from './vat-divuach.js';
+import {
+  computeVatRegistryColumnDisplayHe,
+  isOsekPaturBusinessType,
+  vatDivuachFieldsFromAuthoritativeDue,
+} from './vat-divuach.js';
 import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
 import { resolveDefaultOperationalPeriodKey } from './client-operations-operational-period.pure.js';
 import {
@@ -325,7 +329,7 @@ async function syncNationalInsuranceStatusToProfile(
 
 /** If client is עוסק פטור, מע״מ is patur and תדירות מע״מ is לא רלוונטי (server-enforced). */
 function applyOsekPaturVatRule(r: ClientTaxSettingsRow, businessType: string | null): ClientTaxSettingsRow {
-  if (businessType !== OSEK_PATUR_BUSINESS_TYPE) return r;
+  if (!isOsekPaturBusinessType(businessType)) return r;
   return { ...r, vat_type: 'patur', vat_frequency: 'not_relevant', vat_due_type: 'not_relevant' };
 }
 
@@ -337,7 +341,7 @@ export async function syncVatPaturForOsekPaturBusinessType(
   clientId: string,
   businessType: string
 ): Promise<void> {
-  if (businessType !== OSEK_PATUR_BUSINESS_TYPE) return;
+  if (!isOsekPaturBusinessType(businessType)) return;
 
   const orgId = assertOrg(ctx);
   const userId = ctx.user.id;
@@ -591,7 +595,7 @@ function buildTaxUi(
   businessType: string | null,
   profileDeductionsStatus: string | null
 ): ClientTaxUiHints {
-  const isOsekPatur = businessType === OSEK_PATUR_BUSINESS_TYPE;
+  const isOsekPatur = isOsekPaturBusinessType(businessType);
   const incomeTaxDeductionsIsNo = deriveIncomeTaxDeductionsUiSelection(effective, profileDeductionsStatus) === 'no';
   return {
     ...computeUi(effective),
@@ -1046,7 +1050,7 @@ export async function updateClientTaxSettings(
   if (body.notes !== undefined) pick('notes', body.notes?.trim() ?? null);
 
   const { business_type: businessType } = await getClientOperationalProfileSlice(orgId, clientId);
-  if (businessType === OSEK_PATUR_BUSINESS_TYPE) {
+  if (isOsekPaturBusinessType(businessType)) {
     next.vat_type = 'patur';
     next.vat_frequency = 'not_relevant';
     next.vat_due_type = 'not_relevant';

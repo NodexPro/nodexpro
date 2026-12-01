@@ -7,6 +7,8 @@
  * Calendar — not a client-setup gap. Fee agreements are commercial, not a legal gap.
  */
 
+import { isOsekPaturBusinessType } from './vat-divuach.js';
+
 export const REPORTING_SETUP_WARNING_SOURCE = 'TEMPORARY_COUNTRY_PACK_PENDING' as const;
 
 export type ReportingSetupGapKey =
@@ -131,9 +133,9 @@ export function clientReportingSetupGaps(input: {
     blocked.push('reporting_obligation_scope');
   }
 
-  const vatType = norm(input.vat_type);
+  const vatType = isOsekPaturBusinessType(input.business_type) ? 'patur' : norm(input.vat_type);
   const frequency = vatFrequencyToken(input.vat_frequency);
-  if (blank(input.vat_type) || (!APPLICABLE_VAT_TYPES.has(vatType) && vatType !== 'patur' && !EXPLICIT_NON_VAT_TYPES.has(vatType))) {
+  if (blank(vatType) || (!APPLICABLE_VAT_TYPES.has(vatType) && vatType !== 'patur' && !EXPLICIT_NON_VAT_TYPES.has(vatType))) {
     missing.push('vat_applicability');
     blocked.push('vat_reporting_obligation');
   } else if (APPLICABLE_VAT_TYPES.has(vatType)) {

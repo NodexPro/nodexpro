@@ -558,7 +558,12 @@ function vatFilingCreateAllowed(body: Record<string, unknown>, command: string):
   }
   const kind = String(body.kind ?? '').trim();
   const canonicalId = String(body.canonical_id ?? '').trim();
-  return kind === 'vat' || canonicalId.startsWith('vat_report::');
+  return (
+    kind === 'vat' ||
+    canonicalId.startsWith('vat_report::') ||
+    canonicalId.startsWith('exempt_declaration::') ||
+    canonicalId.startsWith('osek_patur_declaration::')
+  );
 }
 
 function incomeTaxAdvanceFilingCreateAllowed(body: Record<string, unknown>, command: string): boolean {
@@ -588,6 +593,8 @@ function reportingKindFromObligationType(
 ): ClientOperationsReportingObligationKind | null {
   switch (obligationType) {
     case 'vat_report':
+    case 'exempt_declaration':
+    case 'osek_patur_declaration':
       return 'vat';
     case 'income_tax_advance':
       return 'income_tax_advance';
@@ -630,7 +637,7 @@ async function loadMaterialCommandObligation(input: {
   const [{ data: profile, error: profileError }, { data: tax, error: taxError }] = await Promise.all([
     supabaseAdmin
       .from('client_operational_profiles')
-      .select('payroll_flag')
+      .select('payroll_flag, business_type')
       .eq('organization_id', input.orgId)
       .eq('client_id', input.clientId)
       .maybeSingle(),
@@ -679,6 +686,7 @@ async function loadMaterialCommandObligation(input: {
     openPeriodKey: resolveDefaultOperationalPeriodKey(),
     live,
     snapshot: snapshots.get(input.clientId) ?? null,
+    business_type: profile?.business_type ?? null,
   });
 }
 
@@ -1240,7 +1248,7 @@ export async function executeClientOperationsRegistryCommand(
       await assertSelectedTabMatchesObligation({
         organizationId: orgId,
         clientId,
-        obligationType: 'vat_report',
+        obligationType: filed.obligation_type,
         obligationPeriodKey: filed.period_key,
         operationalPeriodKey,
       });
@@ -1250,9 +1258,9 @@ export async function executeClientOperationsRegistryCommand(
           orgId,
           clientId,
           obligationId: filed.obligation_id,
-          obligationType: 'vat_report',
+          obligationType: filed.obligation_type,
           periodKey: filed.period_key,
-          canonicalId: `vat_report::${filed.period_key}`,
+          canonicalId: `${filed.obligation_type}::${filed.period_key}`,
         });
       }
     } else if (
@@ -1371,7 +1379,7 @@ export async function executeClientOperationsRegistryCommand(
       await assertSelectedTabMatchesObligation({
         organizationId: orgId,
         clientId,
-        obligationType: 'vat_report',
+        obligationType: filed.obligation_type,
         obligationPeriodKey: filed.period_key,
         operationalPeriodKey,
       });
@@ -1381,9 +1389,9 @@ export async function executeClientOperationsRegistryCommand(
           orgId,
           clientId,
           obligationId: filed.obligation_id,
-          obligationType: 'vat_report',
+          obligationType: filed.obligation_type,
           periodKey: filed.period_key,
-          canonicalId: canonicalId.startsWith('vat_report::') ? canonicalId : `vat_report::${filed.period_key}`,
+          canonicalId: `${filed.obligation_type}::${filed.period_key}`,
         });
       }
       if (filed.paid) {

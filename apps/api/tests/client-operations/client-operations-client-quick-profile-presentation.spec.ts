@@ -39,6 +39,11 @@ test('VAT חודשי / דו-חודשי / פטור presentation from canonical re
   assert.equal(computeVatRegistryColumnDisplayHe(null, 'yes', 'monthly'), 'חודשי');
   assert.equal(computeVatRegistryColumnDisplayHe(null, 'yes', 'bi_monthly'), 'דו-חודשי');
   assert.equal(computeVatRegistryColumnDisplayHe('עוסק פטור', 'patur', 'not_relevant'), 'פטור');
+  assert.equal(computeVatRegistryColumnDisplayHe('עוסק פטור', null, null), 'פטור');
+  assert.equal(computeVatRegistryColumnDisplayHe('osek_patur', 'yes', 'monthly'), 'פטור');
+  assert.equal(computeVatRegistryColumnDisplayHe('עוסק מורשה', 'yes', 'monthly'), 'חודשי');
+  assert.equal(computeVatRegistryColumnDisplayHe('חברה', 'yes', 'bi_monthly'), 'דו-חודשי');
+  assert.equal(computeVatRegistryColumnDisplayHe('שותפות', 'no', 'not_relevant'), 'לא רלוונטי');
 });
 
 test('PCN remains backend vat_due_type selection — not frequency', () => {

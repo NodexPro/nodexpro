@@ -10,6 +10,7 @@
  */
 
 import { businessMonthKey, businessPreviousMonthKey } from '../../shared/business-time.js';
+import { canonicalVatFromBusinessType } from './vat-divuach.js';
 
 export const OPERATIONAL_PERIOD_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -225,11 +226,21 @@ export function isVatBiMonthlyApplicableForOperationalPeriod(periodKey: string):
   return parts.month % 2 === 0;
 }
 
-/** VAT פטור → December only. */
-export function isVatPaturApplicableForOperationalPeriod(periodKey: string): boolean {
+/**
+ * הצהרת עוסק פטור: December of tax year Y and January of Y+1 share one annual declaration.
+ * Not a periodic VAT report. Legal due dates stay in Country Pack (unknown → never overdue).
+ */
+export function osekPaturDeclarationTaxYear(periodKey: string): number | null {
   const parts = parseOperationalPeriodKey(periodKey);
-  if (!parts) return false;
-  return parts.month === 12;
+  if (!parts) return null;
+  if (parts.month === 12) return parts.year;
+  if (parts.month === 1) return parts.year - 1;
+  return null;
+}
+
+/** VAT פטור → December and the following January (one annual declaration). */
+export function isVatPaturApplicableForOperationalPeriod(periodKey: string): boolean {
+  return osekPaturDeclarationTaxYear(periodKey) != null;
 }
 
 export function resolveVatApplicabilityForOperationalPeriod(input: {
@@ -489,14 +500,20 @@ export function resolveRegistryObligationSemantics(input: {
   openPeriodKey: string;
   live: OperationalPeriodSnapshotInputs;
   snapshot?: ObligationSnapshotConfiguration | null;
+  business_type?: string | null;
 }): RegistryObligationSemantics {
   const historical = input.periodKey < input.openPeriodKey && input.snapshot != null;
   const snap = input.snapshot ?? null;
 
   const vatPinned =
     historical && (snap?.vat_type != null || snap?.vat_frequency != null);
-  const vatType = vatPinned ? (snap?.vat_type ?? null) : input.live.vat_type;
-  const vatFrequency = vatPinned ? (snap?.vat_frequency ?? null) : input.live.vat_frequency;
+  const liveVat = canonicalVatFromBusinessType({
+    business_type: input.business_type,
+    vat_type: input.live.vat_type,
+    vat_frequency: input.live.vat_frequency,
+  });
+  const vatType = vatPinned ? (snap?.vat_type ?? null) : liveVat.vat_type;
+  const vatFrequency = vatPinned ? (snap?.vat_frequency ?? null) : liveVat.vat_frequency;
   const vatConfigured = resolveVatObligationConfigured({
     vat_type: vatType,
     vat_frequency: vatFrequency,

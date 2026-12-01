@@ -89,6 +89,8 @@ test('frozen cells paint the same row tone; N/A dash and hover stay unboxed', ()
   assert.doesNotMatch(hoverBlock, /rgba\(19,\s*191,\s*208/);
   assert.match(hoverBlock, /:focus-visible/);
   assert.match(viewSource, /display_dash \? \([\s\S]*?nx-co-sheet__plain-dash/);
+  assert.match(viewSource, /identityText && identityText !== '—'/);
+  assert.match(viewSource, /must NOT overwrite configured labels/);
   assert.doesNotMatch(viewSource, /className="nx-co-sheet__reporting-dash"/);
   const dashRule = cssSource.slice(
     cssSource.indexOf('.nx-co-sheet__plain-dash,'),
@@ -239,6 +241,7 @@ test('self-employed NI modal is a compact two-column command surface', () => {
   assert.match(viewSource, /confirm_month_handled:\s*resolve/);
   assert.match(viewSource, /data-handling-method=\{ops\.handling_method \?\? 'unresolved'\}/);
   assert.match(viewSource, /ops\.ni_indicator_alert/);
+  assert.match(viewSource, /national_insurance_operations\?\.openable &&/);
   assert.match(viewSource, /data-january-confirmation/);
   assert.doesNotMatch(viewSource, /SELF_EMPLOYED_NI_OFFICE_REMINDER_DAY/);
   assert.doesNotMatch(viewSource, /standingOrderActive/);
