@@ -203,7 +203,7 @@ test('source: RPC period keys with fallback; obligation or-filter; no GET-write 
     getRegistry.indexOf("router.post('/registry/commands'"),
   );
   assert.doesNotMatch(getSlice, /ensurePeriodApplicabilitySnapshots/);
-  const mig = read('../../../../supabase/migrations/229_client_operations_registry_known_period_keys.sql');
+  const mig = read('../../../../supabase/migrations/232_client_operations_opened_work_years.sql');
   assert.match(mig, /list_client_operations_known_period_keys/);
   assert.match(mig, /grant execute[\s\S]*to service_role/);
   assert.match(mig, /idx_client_obligations_org_period/);

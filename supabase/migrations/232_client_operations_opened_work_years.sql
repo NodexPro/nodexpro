@@ -133,3 +133,8 @@ comment on function public.list_client_operations_known_period_keys(uuid) is
 revoke all on function public.list_client_operations_known_period_keys(uuid) from public;
 revoke all on function public.list_client_operations_known_period_keys(uuid) from anon, authenticated;
 grant execute on function public.list_client_operations_known_period_keys(uuid) to service_role;
+
+-- Org×period obligation lookup. Kept here so Performance does not occupy 229–231
+-- (reserved by the unreleased Security catalog). Idempotent.
+create index if not exists idx_client_obligations_org_period
+  on public.client_obligations (organization_id, period_key);
