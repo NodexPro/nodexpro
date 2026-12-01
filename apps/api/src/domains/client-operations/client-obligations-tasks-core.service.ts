@@ -3240,6 +3240,9 @@ export async function ensureClientOperationsPeriodVatObligation(
         updated: false,
       };
     }
+    if (!isVatPaturApplicableForOperationalPeriod(input.operationalPeriodKey)) {
+      return { ...empty, period_key: periodKey };
+    }
     const { data: insertedExempt, error: insertExemptError } = await supabaseAdmin
       .from('client_obligations')
       .insert({

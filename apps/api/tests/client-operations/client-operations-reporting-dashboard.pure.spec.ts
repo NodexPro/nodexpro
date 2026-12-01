@@ -1135,6 +1135,16 @@ test('הצהרת עוסק פטור: Dec and Jan share one annual identity; Novem
 
 test('הצהרת עוסק פטור: tab square, persist unfiled, historical inactive, overdue only from calendar', () => {
   const tooltip = 'clientOperations.registry.reporting.cell.exemptDeclaration';
+  const octNoFact = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-10',
+    submitted: false,
+    has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(octNoFact.square, 'none');
+  assert.equal(octNoFact.applicable, false);
+  assert.equal(octNoFact.kpi_counts, false);
+
   const novNoFact = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2026-11',
     submitted: false,
@@ -1162,6 +1172,7 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
   });
   assert.equal(decOpen.tax_year, 2026);
   assert.equal(decOpen.square, 'active');
+  assert.equal(decOpen.kpi_counts, true);
 
   const janSame = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2027-01',
@@ -1172,10 +1183,18 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
   assert.equal(janSame.tax_year, 2026);
   assert.equal(janSame.square, 'active');
 
-  const febUnfiled = resolveExemptDeclarationTabPresentation({
+  const febUnfiledWithoutFact = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2027-02',
     submitted: false,
     has_obligation_fact: false,
+    last_reported_at: null,
+  });
+  assert.equal(febUnfiledWithoutFact.square, 'none');
+
+  const febUnfiled = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-02',
+    submitted: false,
+    has_obligation_fact: true,
     last_reported_at: null,
   });
   assert.equal(febUnfiled.tax_year, 2026);
@@ -1198,6 +1217,15 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
   });
   assert.equal(janAfterDecFiling.square, 'none');
   assert.equal(janAfterDecFiling.applicable, false);
+
+  const decAfterJanFiling = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-12',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2027-01-15',
+  });
+  assert.equal(decAfterJanFiling.square, 'historical_inactive');
+  assert.equal(decAfterJanFiling.kpi_counts, false);
 
   const febAfterJanFiling = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2027-02',
@@ -1257,6 +1285,14 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
   );
   assert.equal(priorOnHistoricalTab?.period_key, '2026');
 
+  const unfiled2026: ClientOperationsReportingFilingFact = {
+    obligation_id: 'ob-exempt-2026-open',
+    obligation_type: 'exempt_declaration',
+    period_key: '2026',
+    status: 'ready_to_report',
+    due_date: '2027-01-31',
+    last_reported_at: null,
+  };
   const overdue = buildReportingCellPresentation(
     buildReportingCellInputFromFacts({
       kind: 'vat',
@@ -1264,7 +1300,7 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
       operationalPeriodKey: '2027-02',
       vatFrequency: 'not_relevant',
       vatType: 'patur',
-      facts: [],
+      facts: [unfiled2026],
       calendarDueDate: '2027-01-31',
     }),
     '2027-02-15',
@@ -1320,7 +1356,7 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
         operationalPeriodKey: '2027-02',
         vatFrequency: 'not_relevant',
         vatType: 'patur',
-        facts: [],
+        facts: [unfiled2026],
         calendarDueDate: '2027-01-31',
       }),
     ],
@@ -1334,7 +1370,7 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
         operationalPeriodKey: '2027-02',
         vatFrequency: 'not_relevant',
         vatType: 'patur',
-        facts: [],
+        facts: [unfiled2026],
         calendarDueDate: null,
       }),
     ],
@@ -1347,6 +1383,201 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
       { client_id: 'b', client_name: 'Alpha', reporting: openRow },
     ) < 0,
   );
+});
+
+function paturVatCell(
+  periodKey: string,
+  facts: ClientOperationsReportingFilingFact[],
+  today: string,
+  calendarDueDate: string | null = null,
+) {
+  return buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: periodKey,
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts,
+      calendarDueDate,
+    }),
+    today,
+  );
+}
+
+test('הצהרת עוסק פטור aggregate: Oct/Nov identity only; leftover monthly VAT is not the declaration', () => {
+  const none: ClientOperationsReportingFilingFact[] = [];
+  for (const period of ['2026-08', '2026-09', '2026-10', '2026-11'] as const) {
+    const cell = paturVatCell(period, none, '2026-12-01');
+    assert.equal(cell.applicable, false, period);
+    assert.equal(cell.filing_detail?.declaration_mark, null, period);
+    assert.equal(cell.kpi_counts, false, period);
+    assert.equal(cell.overdue, false, period);
+  }
+
+  const leftoverJanuaryVat: ClientOperationsReportingFilingFact[] = [
+    {
+      obligation_id: 'ob-vat-jan',
+      obligation_type: 'vat_report',
+      period_key: '2026-01',
+      status: 'ready_to_report',
+      due_date: '2026-02-15',
+      last_reported_at: null,
+    },
+  ];
+  const novWithMonthlyLeftover = paturVatCell('2026-11', leftoverJanuaryVat, '2026-12-01');
+  assert.equal(novWithMonthlyLeftover.filing_detail?.declaration_mark, null);
+  assert.equal(pickVatObligationFactForFrequency(leftoverJanuaryVat, '2026-11', 'not_relevant', 'patur'), null);
+
+  const realPrior: ClientOperationsReportingFilingFact[] = [
+    {
+      obligation_id: 'ob-2025',
+      obligation_type: 'exempt_declaration',
+      period_key: '2025',
+      status: 'ready_to_report',
+      due_date: null,
+      last_reported_at: null,
+    },
+  ];
+  const novCarry = paturVatCell('2026-11', realPrior, '2026-12-01');
+  assert.equal(novCarry.filing_detail?.declaration_mark?.visible, true);
+  assert.equal(novCarry.filing_detail?.declaration_mark?.chrome, 'empty');
+  assert.equal(novCarry.filing_detail?.declaration_mark?.show_identity, false);
+  assert.equal(novCarry.kpi_counts, true);
+});
+
+test('הצהרת עוסק פטור aggregate: Dec/Jan KPI, filing tabs, historical, NI unchanged', () => {
+  const tooltip = 'clientOperations.registry.reporting.cell.exemptDeclaration';
+  const decOpen = paturVatCell('2026-12', [], '2026-12-15');
+  assert.equal(decOpen.applicable, true);
+  assert.equal(decOpen.kpi_counts, true);
+  assert.equal(decOpen.submitted, false);
+  assert.equal(decOpen.overdue, false);
+  assert.equal(decOpen.filing_detail?.declaration_mark?.chrome, 'empty');
+  assert.equal(decOpen.filing_detail?.declaration_mark?.tooltip_key, tooltip);
+
+  const janOpen = paturVatCell('2027-01', [], '2027-01-10');
+  assert.equal(janOpen.kpi_counts, true);
+  assert.equal(janOpen.canonical_id, 'exempt_declaration::2026');
+
+  const filedDecFact: ClientOperationsReportingFilingFact[] = [
+    {
+      obligation_id: 'ob-2026',
+      obligation_type: 'exempt_declaration',
+      period_key: '2026',
+      status: 'reported',
+      due_date: '2027-01-31',
+      last_reported_at: '2026-12-20',
+    },
+  ];
+  const decFiled = paturVatCell('2026-12', filedDecFact, '2027-01-10', '2027-01-31');
+  assert.equal(decFiled.submitted, true);
+  assert.equal(decFiled.kpi_counts, true);
+  assert.equal(decFiled.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(decFiled.filing_detail?.openable, false);
+  const janAfterDec = paturVatCell('2027-01', filedDecFact, '2027-01-10', '2027-01-31');
+  assert.equal(janAfterDec.applicable, false);
+  assert.equal(janAfterDec.kpi_counts, false);
+  assert.equal(janAfterDec.filing_detail?.declaration_mark, null);
+
+  const filedJanFact: ClientOperationsReportingFilingFact[] = [
+    {
+      obligation_id: 'ob-2026-jan',
+      obligation_type: 'exempt_declaration',
+      period_key: '2026',
+      status: 'reported',
+      due_date: '2027-01-31',
+      last_reported_at: '2027-01-15',
+    },
+  ];
+  const janFiled = paturVatCell('2027-01', filedJanFact, '2027-02-01', '2027-01-31');
+  assert.equal(janFiled.filing_detail?.declaration_mark?.chrome, 'filed');
+  const decHistorical = paturVatCell('2026-12', filedJanFact, '2027-02-01', '2027-01-31');
+  assert.equal(decHistorical.filing_detail?.declaration_mark?.chrome, 'empty');
+  assert.equal(decHistorical.filing_detail?.openable, false);
+  assert.equal(decHistorical.kpi_counts, false);
+  assert.equal(decHistorical.overdue, false);
+  const febAfterJan = paturVatCell('2027-02', filedJanFact, '2027-02-01');
+  assert.equal(febAfterJan.filing_detail?.declaration_mark, null);
+
+  const kpiDec = buildReportingKpiCards([
+    { client_id: 'c1', reporting: buildReportingRowPresentation([
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        operationalPeriodKey: '2026-12',
+        vatFrequency: 'not_relevant',
+        vatType: 'patur',
+        facts: [],
+        calendarDueDate: null,
+      }),
+    ], '2026-12-15') },
+  ]);
+  const vatDec = kpiDec.find((c) => c.id === 'vat');
+  assert.equal(vatDec?.total_count, 1);
+  assert.equal(vatDec?.submitted_count, 0);
+
+  const kpiOct = buildReportingKpiCards([
+    { client_id: 'c1', reporting: buildReportingRowPresentation([
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        operationalPeriodKey: '2026-10',
+        vatFrequency: 'not_relevant',
+        vatType: 'patur',
+        facts: [],
+        calendarDueDate: null,
+      }),
+    ], '2026-12-01') },
+  ]);
+  assert.equal(kpiOct.find((c) => c.id === 'vat')?.total_count, 0);
+
+  const monthlyOct = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-10',
+      vatFrequency: 'monthly',
+      vatType: 'yes',
+      facts: [
+        {
+          obligation_id: 'ob-monthly',
+          obligation_type: 'vat_report',
+          period_key: '2026-10',
+          status: 'ready_to_report',
+          due_date: '2026-11-15',
+          last_reported_at: null,
+        },
+      ],
+      calendarDueDate: '2026-11-15',
+    }),
+    '2026-10-20',
+  );
+  assert.equal(monthlyOct.applicable, true);
+  assert.equal(monthlyOct.filing_detail?.declaration_mark, null);
+
+  const ni = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'national_insurance',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      facts: [
+        {
+          obligation_id: 'ob-ni',
+          obligation_type: 'national_insurance_self_employed_payment',
+          period_key: '2026-11',
+          status: 'ready_to_report',
+          due_date: null,
+          last_reported_at: null,
+        },
+      ],
+      calendarDueDate: null,
+    }),
+    '2026-12-01',
+  );
+  assert.equal(ni.applicable, true);
+  assert.equal(ni.filing_detail, null);
+  assert.equal(ni.overdue, false);
 });
 
 test('annual incomplete is not overdue without a calendar due date', () => {

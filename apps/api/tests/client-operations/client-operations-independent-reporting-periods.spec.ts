@@ -105,6 +105,7 @@ test('ensure_client_operations_period_vat_obligation is a named command with exp
   const core = readFileSync(join(srcDir, 'client-obligations-tasks-core.service.ts'), 'utf8');
   const ensure = sliceExportAsync(core, 'ensureClientOperationsPeriodVatObligation');
   assert.match(ensure, /operational_period_key: input\.operationalPeriodKey/);
+  assert.match(ensure, /isVatPaturApplicableForOperationalPeriod\(input\.operationalPeriodKey\)/);
   assert.match(ensure, /vatFilingPeriodIdentityForOperationalPeriod/);
   assert.match(ensure, /resolveOfficialFilingDueDateIso/);
   assert.match(ensure, /PERIOD_VAT_ENSURE_NULL_DUE_ALLOWED/);

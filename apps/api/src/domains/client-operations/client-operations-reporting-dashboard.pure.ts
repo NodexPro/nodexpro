@@ -19,7 +19,9 @@ import {
 import { type TaxObligationPaymentClassification } from '../accounting-base/accounting-base-tax-obligation-payment.pure.js';
 import {
   exemptDeclarationInventWithoutFact,
+  isVatPaturApplicableForOperationalPeriod,
   osekPaturDeclarationTaxYear,
+  parseOperationalPeriodKey,
 } from './client-operations-operational-period.pure.js';
 
 /** Product warning window (calendar days). Does not change statutory due dates. */
@@ -352,6 +354,8 @@ export type ClientOperationsDeclarationMark = {
   chrome: 'empty' | 'filed';
   interactive: boolean;
   tooltip_key: string;
+  /** Square replaces the פטור identity; never render both. */
+  show_identity: boolean;
 };
 
 export type ClientOperationsFilingDetail = {
@@ -478,7 +482,8 @@ export type ClientOperationsReportingCellInput = {
   material_warning?: boolean;
   evidence?: readonly FilingEvidenceRow[];
   vat_type?: string | null;
-  declaration_square?: 'none' | 'active' | 'filed_inactive';
+  declaration_square?: 'none' | 'active' | 'filed_inactive' | 'historical_inactive';
+  kpi_counts?: boolean;
 };
 
 export type ClientOperationsReportingCellPresentation = {
@@ -489,6 +494,8 @@ export type ClientOperationsReportingCellPresentation = {
   tone_label_key: string;
   tooltip_key: string;
   applicable: boolean;
+  /** VAT KPI uses this; historical preserved squares do not count. */
+  kpi_counts: boolean;
   submitted: boolean;
   overdue: boolean;
   due_date: string | null;
@@ -693,6 +700,7 @@ export function buildReportingCellPresentation(
   today: string,
 ): ClientOperationsReportingCellPresentation {
   const informational = reportingKindIsInformational(input.kind);
+  const historicalSquare = input.declaration_square === 'historical_inactive';
   const paymentApplies = informational
     ? false
     : input.payment_applies != null
@@ -702,10 +710,11 @@ export function buildReportingCellPresentation(
     applicable: input.applicable,
     submitted: informational ? false : input.submitted,
     not_applicable_terminal: input.not_applicable_terminal,
-    due_date: informational ? null : input.due_date,
+    due_date: informational || historicalSquare ? null : input.due_date,
     today,
   });
   const applicable = input.applicable && !input.not_applicable_terminal;
+  const kpiCounts = input.kpi_counts != null ? input.kpi_counts : applicable;
   const paymentState = resolveReportingPaymentState({
     applicable,
     submitted: input.submitted,
@@ -787,8 +796,9 @@ export function buildReportingCellPresentation(
     tone_label_key: REPORTING_CELL_TONE_LABEL_KEYS[tone],
     tooltip_key: tooltipKey,
     applicable,
+    kpi_counts: kpiCounts && !informational,
     submitted: input.submitted,
-    overdue: !informational && tone === 'overdue',
+    overdue: !informational && !historicalSquare && tone === 'overdue',
     due_date: informational ? null : input.due_date,
     days_until_due: days,
     obligation_id: informational ? null : input.obligation_id,
@@ -971,7 +981,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
         let rowSubmitted = true;
         for (const kind of kinds) {
           const cell = cells[REPORTING_KIND_COLUMN_KEY[kind]];
-          if (!cell?.applicable) continue;
+          if (!(cell?.kpi_counts ?? cell?.applicable)) continue;
           matched = true;
           if (!cell.submitted) {
             rowSubmitted = false;
@@ -1026,7 +1036,10 @@ export function rowMatchesReportingKpiFilter(
       : isClientOperationsReportingKpiId(kpiId)
         ? REPORTING_KPI_KINDS[kpiId]
         : [];
-  return kinds.some((kind) => cells[REPORTING_KIND_COLUMN_KEY[kind]]?.applicable === true);
+  return kinds.some((kind) => {
+    const cell = cells[REPORTING_KIND_COLUMN_KEY[kind]];
+    return (cell?.kpi_counts ?? cell?.applicable) === true;
+  });
 }
 
 export type PaymentsOutstandingPeriodFact = {
@@ -1177,7 +1190,7 @@ function buildFilingDetail(input: {
   materialWarning?: boolean;
   evidence?: readonly FilingEvidenceRow[];
   vatType?: string | null;
-  declarationSquare?: 'none' | 'active' | 'filed_inactive';
+  declarationSquare?: 'none' | 'active' | 'filed_inactive' | 'historical_inactive';
 }): ClientOperationsFilingDetail | null {
   if (input.kind !== 'vat' && input.kind !== 'income_tax_advance') return null;
   const paid = !input.paymentApplies || filingPaymentSettled(input.paymentState);
@@ -1193,7 +1206,7 @@ function buildFilingDetail(input: {
   const canReport = selectedPeriodCanReport({
     kind: input.kind,
     applicable: input.applicable,
-    submitted: input.submitted,
+    submitted: input.submitted || input.declarationSquare === 'historical_inactive',
     obligation_id: input.obligationId ?? null,
     status: input.obligationStatus ?? null,
     canConfirmFiling: input.canConfirmFiling,
@@ -1217,6 +1230,7 @@ function buildFilingDetail(input: {
           chrome: square === 'filed_inactive' ? 'filed' : 'empty',
           interactive: square === 'active' && canReport,
           tooltip_key: CO_UI.reporting.cell.exemptDeclaration,
+          show_identity: false,
         }
       : null;
   return {
@@ -1583,8 +1597,9 @@ export function vatBimonthlyObligationMatchesOperationalPeriod(
 export type ExemptDeclarationTabPresentation = {
   tax_year: number | null;
   applicable: boolean;
-  square: 'none' | 'active' | 'filed_inactive';
+  square: 'none' | 'active' | 'filed_inactive' | 'historical_inactive';
   tooltip_key: string | null;
+  kpi_counts: boolean;
 };
 
 export function reportedInOperationalPeriod(
@@ -1595,9 +1610,17 @@ export function reportedInOperationalPeriod(
   return Boolean(reportedPeriod) && reportedPeriod === operationalPeriodKey;
 }
 
+function operationalPeriodRank(periodKey: string): number | null {
+  const parts = parseOperationalPeriodKey(periodKey) ?? parseReportingPeriodKey(periodKey);
+  if (!parts) return null;
+  return parts.year * 12 + parts.month;
+}
+
 /**
  * Selected-tab presentation for הצהרת עוסק פטור.
- * Identity פטור is always a registry VAT label; this only decides the filing square.
+ * The square replaces identity פטור; backend never asks the UI to show both.
+ * New obligation originates on December Y / January Y+1 only.
+ * Other months show a square only when a real unfiled obligation fact exists.
  */
 export function resolveExemptDeclarationTabPresentation(input: {
   operational_period_key: string;
@@ -1607,19 +1630,32 @@ export function resolveExemptDeclarationTabPresentation(input: {
 }): ExemptDeclarationTabPresentation {
   const taxYear = osekPaturDeclarationTaxYear(input.operational_period_key);
   if (taxYear == null) {
-    return { tax_year: null, applicable: false, square: 'none', tooltip_key: null };
+    return { tax_year: null, applicable: false, square: 'none', tooltip_key: null, kpi_counts: false };
   }
   const tooltip_key = CO_UI.reporting.cell.exemptDeclaration;
+  const originates = isVatPaturApplicableForOperationalPeriod(input.operational_period_key);
+  const inWindow = originates || input.has_obligation_fact || exemptDeclarationInventWithoutFact(input.operational_period_key);
+  if (!inWindow) {
+    return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null, kpi_counts: false };
+  }
   if (input.submitted) {
     if (reportedInOperationalPeriod(input.last_reported_at, input.operational_period_key)) {
-      return { tax_year: taxYear, applicable: true, square: 'filed_inactive', tooltip_key };
+      return { tax_year: taxYear, applicable: true, square: 'filed_inactive', tooltip_key, kpi_counts: true };
     }
-    return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null };
+    const tabRank = operationalPeriodRank(input.operational_period_key);
+    const filedRank = operationalPeriodRank(String(input.last_reported_at ?? '').slice(0, 7));
+    if (tabRank != null && filedRank != null && tabRank > filedRank) {
+      return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null, kpi_counts: false };
+    }
+    return {
+      tax_year: taxYear,
+      applicable: true,
+      square: 'historical_inactive',
+      tooltip_key,
+      kpi_counts: false,
+    };
   }
-  if (input.has_obligation_fact || exemptDeclarationInventWithoutFact(input.operational_period_key)) {
-    return { tax_year: taxYear, applicable: true, square: 'active', tooltip_key };
-  }
-  return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null };
+  return { tax_year: taxYear, applicable: true, square: 'active', tooltip_key, kpi_counts: true };
 }
 
 export function vatObligationPeriodKeysForOperationalPeriod(
@@ -1769,13 +1805,26 @@ export function pickVatObligationFactForFrequency<
   const keys = vatObligationPeriodKeysForOperationalPeriod(vatFrequency, operationalPeriodKey, vatType);
   if (!keys.length) return null;
   const rank = new Map(keys.map((key, index) => [key, index]));
-  const matches = facts.filter(
-    (f) =>
+  const patur = String(vatType ?? '').trim().toLowerCase() === 'patur';
+  const taxYear = patur ? osekPaturDeclarationTaxYear(operationalPeriodKey) : null;
+  const matches = facts.filter((f) => {
+    if (patur) {
+      if (taxYear == null) return false;
+      const yearKey = String(taxYear);
+      const aliases = f.period_key === yearKey || f.period_key === `${taxYear}-12` || f.period_key === `${taxYear + 1}-01`;
+      if (f.obligation_type === 'exempt_declaration' || f.obligation_type === 'osek_patur_declaration') {
+        return aliases;
+      }
+      // Year-identity leftover only. Monthly vat_report YYYY-MM is not the annual declaration.
+      return f.obligation_type === 'vat_report' && f.period_key === yearKey;
+    }
+    return (
       (f.obligation_type === 'vat_report' ||
         f.obligation_type === 'exempt_declaration' ||
         f.obligation_type === 'osek_patur_declaration') &&
-      rank.has(f.period_key),
-  );
+      rank.has(f.period_key)
+    );
+  });
   if (!matches.length) return null;
   return [...matches].sort((a, b) => {
     const submittedDelta =
@@ -1958,12 +2007,15 @@ export function buildReportingCellInputFromFacts(input: {
       })
     : null;
   const applicable = (exemptTab ? exemptTab.applicable : input.applicable) && !notApplicable;
-  const submitted = submittedRaw;
-  const dueDate = reportingKindIsInformational(input.kind)
-    ? null
-    : input.calendarDueDate
-      ? String(input.calendarDueDate).slice(0, 10)
-      : null;
+  const submitted = exemptTab
+    ? Boolean(applicable && exemptTab.square === 'filed_inactive')
+    : Boolean(applicable && submittedRaw);
+  const dueDate =
+    reportingKindIsInformational(input.kind) || exemptTab?.square === 'historical_inactive'
+      ? null
+      : input.calendarDueDate
+        ? String(input.calendarDueDate).slice(0, 10)
+        : null;
   const canonicalId =
     input.kind === 'vat'
       ? canonicalVatObligationId({
@@ -1978,9 +2030,10 @@ export function buildReportingCellInputFromFacts(input: {
   return {
     kind: input.kind,
     applicable,
-    submitted: applicable && submitted,
+    submitted,
     vat_type: input.vatType ?? null,
     declaration_square: exemptTab?.square,
+    kpi_counts: exemptTab ? exemptTab.kpi_counts && applicable : applicable,
     not_applicable_terminal: notApplicable,
     due_date: applicable ? dueDate : null,
     canonical_id: canonicalId,
@@ -1988,6 +2041,7 @@ export function buildReportingCellInputFromFacts(input: {
     obligation_status: fact?.status ?? null,
     can_mark_submitted: Boolean(
       applicable &&
+        (!exemptTab || (exemptTab.square === 'active' && !submittedRaw)) &&
         fact?.obligation_id &&
         obligationFactIsActive(fact.is_active) &&
         !submitted &&

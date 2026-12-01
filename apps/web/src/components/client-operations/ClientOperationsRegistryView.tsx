@@ -5811,14 +5811,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (filingDetail) {
       const declarationMark = filingDetail.declaration_mark;
       if (declarationMark?.visible) {
-        const identityText = displayForColumn(r, col, t).trim();
         const markTooltip = t(declarationMark.tooltip_key);
         const filedMark = declarationMark.chrome === 'filed';
         return (
           <span className="nx-co-sheet__vat-patur" data-testid="client-operations-exempt-declaration">
-            {identityText && identityText !== '—' ? (
-              <span className="nx-co-sheet__frequency-label">{identityText}</span>
-            ) : null}
             <label className={`nx-co-sheet__vat-patur-square${declarationMark.interactive ? '' : ' is-inactive'}`}>
               <input
                 type="checkbox"

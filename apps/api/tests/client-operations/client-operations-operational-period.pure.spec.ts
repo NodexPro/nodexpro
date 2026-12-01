@@ -114,11 +114,12 @@ test('3 — VAT patur: November N/A, December and January share one tax year', (
     }),
     true,
   );
+  assert.equal(exemptDeclarationInventWithoutFact('2026-10'), false);
   assert.equal(exemptDeclarationInventWithoutFact('2026-11'), false);
   assert.equal(exemptDeclarationInventWithoutFact('2026-12'), true);
   assert.equal(exemptDeclarationInventWithoutFact('2027-01'), true);
-  assert.equal(exemptDeclarationInventWithoutFact('2027-02'), true);
-  assert.equal(exemptDeclarationInventWithoutFact('2027-10'), true);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-02'), false);
+  assert.equal(exemptDeclarationInventWithoutFact('2027-10'), false);
   assert.equal(exemptDeclarationInventWithoutFact('2027-11'), false);
 });
 

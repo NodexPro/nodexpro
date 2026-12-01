@@ -240,7 +240,7 @@ export function osekPaturDeclarationTaxYear(periodKey: string): number | null {
 
 /**
  * Periodic VAT snapshot due for עוסק פטור: only December and the following January.
- * Later months keep an unfiled declaration via reporting presentation, not vat_applicable.
+ * Later months keep an unfiled declaration only when a stored obligation fact exists.
  */
 export function isVatPaturApplicableForOperationalPeriod(periodKey: string): boolean {
   const parts = parseOperationalPeriodKey(periodKey);
@@ -248,15 +248,13 @@ export function isVatPaturApplicableForOperationalPeriod(periodKey: string): boo
   return parts.month === 12 || parts.month === 1;
 }
 
-/** New obligation is inventable without a stored row from December through the following October. */
+/**
+ * Invent the annual square without a stored row only on the origin window:
+ * December Y and January Y+1. October/November must not invent last year's declaration.
+ * Unfiled persistence after January requires a real obligation fact.
+ */
 export function exemptDeclarationInventWithoutFact(periodKey: string): boolean {
-  const parts = parseOperationalPeriodKey(periodKey);
-  if (!parts) return false;
-  if (parts.month === 12 || parts.month === 1) return true;
-  // February–October of Y+1: the December-Y square remains until filed (create-on-report view).
-  // November without a stored row stays identity-only so the auto-opened previous-month tab
-  // does not invent last year's declaration for every עוסק פטור.
-  return parts.month >= 2 && parts.month <= 10;
+  return isVatPaturApplicableForOperationalPeriod(periodKey);
 }
 
 export function resolveVatApplicabilityForOperationalPeriod(input: {

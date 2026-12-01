@@ -327,10 +327,14 @@ test('VAT filing buttons stay command-gated; tab switch refreshes aggregate with
   assert.match(pageSource, /setReportingDashboard\(data\?\.reporting_dashboard/);
 });
 
-test('עוסק פטור VAT cell paints identity + backend declaration square; tooltip is i18n', () => {
+test('עוסק פטור VAT cell paints identity XOR backend declaration square; tooltip is i18n', () => {
   assert.match(viewSource, /declarationMark\?\.visible/);
   assert.match(viewSource, /data-testid="client-operations-exempt-declaration"/);
   assert.match(viewSource, /t\(declarationMark\.tooltip_key\)/);
+  assert.doesNotMatch(
+    viewSource,
+    /declarationMark\?\.visible[\s\S]{0,400}identityText && identityText !== '—' \?/,
+  );
   assert.doesNotMatch(viewSource, /הצהרת עסק פטור/);
   assert.equal(
     (he.clientOperations.registry.reporting as { cell: { exemptDeclaration: string } }).cell.exemptDeclaration,
