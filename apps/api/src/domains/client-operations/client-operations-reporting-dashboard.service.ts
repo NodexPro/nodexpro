@@ -253,6 +253,8 @@ function paymentFactForCanonical(
 
 type RegistryReportingRow = {
   business_type?: string | null;
+  vat_status?: string | null;
+  income_tax_advance_status?: string | null;
   period_applicability?: {
     vat_applicable: boolean;
     payroll_applicable: boolean;
@@ -267,6 +269,7 @@ type RegistryReportingRow = {
   };
   income_tax_deductions_cell?: {
     applicable?: boolean;
+    configured?: boolean;
     completed?: boolean | null;
   };
   reporting?: ClientOperationsReportingRowPresentation;
@@ -406,6 +409,7 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
       buildReportingCellInputFromFacts({
         kind: 'income_tax_deductions',
         applicable: itdApplicable,
+        configured: Boolean(itdCell?.configured) || itdApplicable,
         submittedOverride: itdCell?.completed ?? false,
         operationalPeriodKey: input.selectedPeriodKey,
         facts: input.facts,
