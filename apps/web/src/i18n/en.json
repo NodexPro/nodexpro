@@ -1381,7 +1381,11 @@
       "chooseMonth": "Choose operational month",
       "month": "Month",
       "year": "Year",
-      "open": "Open"
+      "open": "Open",
+      "workYear": "Work year",
+      "openYear": "Open a new work year",
+      "openYearTitle": "Open work year",
+      "openNewWorkYear": "Open a new work year"
     },
     "todo": {
       "newTask": "New task",

@@ -280,9 +280,17 @@ const periodsSvc = await import('../../src/domains/client-operations/client-oper
 const registrySvc = await import('../../src/domains/client-operations/client-operations.service.js');
 const { supabaseAdmin } = await import('../../src/db/client.js');
 const realFrom = supabaseAdmin.from.bind(supabaseAdmin);
+const realRpc = (
+  supabaseAdmin as unknown as { rpc?: (...args: unknown[]) => unknown }
+).rpc?.bind(supabaseAdmin);
 (supabaseAdmin as unknown as { from: (t: string) => FakeQuery }).from = fakeFrom;
+(supabaseAdmin as unknown as { rpc: (name: string) => Promise<{ data: null; error: { message: string } }> }).rpc =
+  async () => ({ data: null, error: { message: 'rpc unavailable in test fake' } });
 test.after(() => {
   (supabaseAdmin as unknown as { from: unknown }).from = realFrom;
+  if (realRpc) {
+    (supabaseAdmin as unknown as { rpc: unknown }).rpc = realRpc;
+  }
 });
 
 const search = (ctx: ReturnType<typeof ownerCtx>, q: Record<string, unknown>) =>
@@ -561,9 +569,12 @@ test('P4 registry aggregate: independent reads start together; no N+1, no unused
     { operational_period_key: '2026-05' },
     { materializationCache: false },
   );
-  assert.equal(calls.length, small, 'query count must not grow with the number of clients');
-  // 40 on co-ni-three-method-handling plus one set-based monthly NI settings read.
-  assert.ok(small <= 41, `registry aggregate query budget exceeded: ${small}`);
+  assert.ok(
+    calls.length <= small,
+    `query count must not grow with the number of clients (${calls.length} > ${small})`,
+  );
+  // Bounded set-based reads, plus opened-year identity (CO-232). GET snapshot write is gone.
+  assert.ok(small <= 48, `registry aggregate query budget exceeded: ${small}`);
 });
 
 test('P5 registry aggregate: zero-client / zero-grant scope still returns the five manual slots', async () => {
@@ -618,12 +629,15 @@ test('P6 registry aggregate: employee and Owner-viewing-employee see the same au
 test('P7 period switching re-reads only the period-bound state; the aggregate stays a single GET', () => {
   const src = repo('apps/api/src/domains/client-operations/client-operations.service.ts');
   // Independent boot reads are started together (not awaited one after another).
-  assert.match(src, /const bootPromise = settled\(/);
-  assert.match(src, /const userColumnsExtrasPromise = settled\(/);
-  assert.match(src, /const manualRowsPeriodSetupPromise = settled\(/);
-  assert.match(src, /const manualRowValuesPromise = settled\(/);
+  assert.match(src, /const bootPromise = reuseChrome/);
+  assert.match(src, /const userColumnsExtrasPromise = reuseChrome/);
+  assert.match(src, /const manualRowsPeriodSetupPromise = reuseChrome/);
+  assert.match(src, /const manualRowValuesPromise = reuseChrome/);
   const clientsRead = src.indexOf("timed('active_clients'");
-  assert.ok(clientsRead > src.indexOf('const sharedInputsPromise = settled('), 'shared reads are started BEFORE the clients chain');
+  assert.ok(
+    clientsRead > src.indexOf('const sharedInputsPromise = reuseChrome'),
+    'shared reads are started BEFORE the clients chain',
+  );
   // The registry period cache + pre-search materialization cache remain the only caches (no new stale cache).
   assert.match(src, /clientOperationsRegistryMaterializationCache\.getOrBuild/);
   // Authorization (workspace + ACL) is resolved before any cache lookup or read.

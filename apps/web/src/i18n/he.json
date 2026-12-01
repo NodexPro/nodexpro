@@ -1381,7 +1381,11 @@
       "chooseMonth": "בחירת חודש תפעול",
       "month": "חודש",
       "year": "שנה",
-      "open": "פתח"
+      "open": "פתח",
+      "workYear": "שנת עבודה",
+      "openYear": "פתיחת שנת עבודה חדשה",
+      "openYearTitle": "פתיחת שנת עבודה",
+      "openNewWorkYear": "פתיחת שנת עבודה חדשה"
     },
     "todo": {
       "newTask": "משימה חדשה",

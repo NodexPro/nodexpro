@@ -19,12 +19,19 @@ import { syncVatMaterialWorkEvent } from './client-operations-work-engine-bridge
 import { setPayrollPeriodSalaryDataReceived } from './client-obligations-tasks-core.service.js';
 import {
   ensurePeriodApplicabilitySnapshots,
+  listKnownOperationalPeriodKeys,
   loadPeriodApplicabilitySnapshots,
   resolveRegistryOperationalPeriodKey,
   setIncomeTaxDeductionsReportedForRegistry,
   upsertPeriodIncomeTaxAdvanceMaterialFact,
   upsertPeriodMaterialFact,
 } from './client-operations-operational-period.service.js';
+import {
+  decideOpenClientOperationsWorkYear,
+  OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND,
+  resolveWorkYearLandingPeriodKey,
+} from './client-operations-work-year.pure.js';
+import { insertOpenedWorkYearPeriodKeys } from './client-operations-work-year.service.js';
 import {
   decideMaterialMarkCommandEligibility,
   mapOperationalPeriodKeyToPayrollPeriodKey,
@@ -177,6 +184,7 @@ export type ClientOperationsRegistryCommandBody = {
   cells?: unknown;
   column_keys?: unknown;
   dismissed?: unknown;
+  work_year?: unknown;
 };
 
 function assertOrg(ctx: RequestContext): string {
@@ -734,7 +742,57 @@ export async function executeClientOperationsRegistryCommand(
     await assertCanAccessClientFromContext(ctx, idFrom(body.client_id, 'client_id'));
   }
 
-  if (command === 'create_client_operations_custom_column') {
+  if (command === OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND) {
+    const knownPeriodKeys = await listKnownOperationalPeriodKeys(orgId);
+    const decision = decideOpenClientOperationsWorkYear({
+      requestedYear: body.work_year,
+      knownPeriodKeys,
+      workStartPeriodKey: null,
+    });
+    if (!decision.ok) {
+      throw badRequest(
+        decision.code === 'WORK_YEAR_SKIP_NOT_ALLOWED'
+          ? 'Work years cannot be skipped'
+          : decision.code === 'WORK_START_NOT_CONFIGURED'
+            ? 'Office work start is not configured'
+            : decision.code === 'WORK_YEAR_BEFORE_START'
+              ? 'Work year is before office work start'
+              : 'work_year is invalid',
+        decision.code,
+      );
+    }
+    if (!decision.already_open && decision.period_keys.length) {
+      await insertOpenedWorkYearPeriodKeys({
+        organizationId: orgId,
+        workYear: decision.work_year,
+        periodKeys: decision.period_keys,
+        actorUserId: ctx.user.id,
+      });
+      await writeAudit({
+        organizationId: orgId,
+        actorUserId: ctx.user.id,
+        moduleCode: 'client-operations',
+        entityType: 'client_operations_work_year',
+        entityId: String(decision.work_year),
+        action: AUDIT_ACTIONS.CLIENT_OPERATIONS_WORK_YEAR_OPENED,
+        payload: {
+          work_year: decision.work_year,
+          period_keys: decision.period_keys,
+        },
+      });
+    }
+    const knownAfter = decision.already_open
+      ? knownPeriodKeys
+      : [...new Set([...knownPeriodKeys, ...decision.period_keys])].sort();
+    const landing = resolveWorkYearLandingPeriodKey({
+      workYear: decision.work_year,
+      knownPeriodKeys: knownAfter,
+      defaultPeriodKey: resolveDefaultOperationalPeriodKey(),
+    });
+    if (landing) {
+      body.operational_period_key = landing;
+    }
+  } else if (command === 'create_client_operations_custom_column') {
     // Legacy create path: still max-10 + unique keys. Excel UX prefers ensure slots;
     // re-check count immediately before insert to reduce double-submit duplicates.
     const columns = await loadActiveClientOperationsRegistryCustomColumns(orgId);

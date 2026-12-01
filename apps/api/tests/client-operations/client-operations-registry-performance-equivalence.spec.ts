@@ -196,7 +196,7 @@ test('source: RPC period keys with fallback; obligation or-filter; no GET-write 
   const dashboard = read('../../src/domains/client-operations/client-operations-reporting-dashboard.service.ts');
   assert.match(dashboard, /\.or\(obligationOr\)/);
   const registryService = read('../../src/domains/client-operations/client-operations.service.ts');
-  assert.match(registryService, /ensurePeriodApplicabilitySnapshots/);
+  assert.doesNotMatch(registryService, /ensurePeriodApplicabilitySnapshots/);
   const getRegistry = read('../../src/domains/client-operations/client-operations.routes.ts');
   const getSlice = getRegistry.slice(
     getRegistry.indexOf("router.get('/registry'"),

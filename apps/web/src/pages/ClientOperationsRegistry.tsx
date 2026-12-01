@@ -159,7 +159,19 @@ type RegistryAggregate = {
   user_cell_formatting?: Record<string, ClientOperationsStoredCellPresentation>;
   user_hidden_column_keys?: string[];
   user_system_column_widths?: Record<string, number>;
-  period?: { selected_period_key: string; default_period_key: string; available_periods: string[] };
+  period?: {
+    selected_period_key: string;
+    default_period_key: string;
+    available_periods: string[];
+    work_year?: {
+      selected_year: number;
+      opened_years: Array<{ year: number; landing_period_key: string }>;
+      next_openable_year: number | null;
+      can_open_next_year: boolean;
+      work_start_period_key: string | null;
+      work_start_configured: boolean;
+    };
+  };
   /** Backend-owned periods with meaningful user-entered custom/manual values (copy menu). */
   user_period_data_copy_source_periods?: string[];
   allowed_actions?: string[];
@@ -294,6 +306,7 @@ export function ClientOperationsRegistry() {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    work_year?: NonNullable<RegistryAggregate['period']>['work_year'];
   } | null>(null);
   const [userPeriodDataCopySourcePeriods, setUserPeriodDataCopySourcePeriods] = useState<string[]>([]);
   const loadSeqRef = useRef(0);
@@ -521,6 +534,7 @@ export function ClientOperationsRegistry() {
         available_periods: Array.isArray(data.period.available_periods)
           ? data.period.available_periods
           : [],
+        work_year: data.period.work_year,
       });
       viewedPeriodKeyRef.current = data.period.selected_period_key;
     }
@@ -662,6 +676,15 @@ export function ClientOperationsRegistry() {
             return {
               selected_period_key: periodKey,
               default_period_key: periodKey,
+              available_periods: [periodKey],
+            };
+          }
+          const selectedYear = periodKey.slice(0, 4);
+          const tabYear = current.available_periods.find((key) => key.length >= 4)?.slice(0, 4);
+          if (tabYear && selectedYear !== tabYear) {
+            return {
+              ...current,
+              selected_period_key: periodKey,
               available_periods: [periodKey],
             };
           }

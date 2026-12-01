@@ -84,15 +84,19 @@ import {
   loadOrganizationClientsAddedGeneration,
 } from './client-operations-user-sheet-layout.service.js';
 import {
-  ensurePeriodApplicabilitySnapshots,
   listKnownOperationalPeriodKeys,
   loadPeriodApplicabilitySnapshots,
   loadPeriodMaterialFacts,
   loadIncomeTaxDeductionsPeriodReported,
   loadPayrollPeriodWorkflowState,
   resolveRegistryOperationalPeriodKey,
-  type ClientPeriodSourceRow,
 } from './client-operations-operational-period.service.js';
+import {
+  buildClientOperationsWorkYearChrome,
+  previousIncompletePeriodKeys,
+  yearTabPeriodKeysForSelectedPeriod,
+  type ClientOperationsWorkYearChrome,
+} from './client-operations-work-year.pure.js';
 import {
   buildIncomeTaxDeductionsRegistryCell,
   buildMaterialCells,
@@ -284,6 +288,7 @@ export type ClientOperationsRegistryResponse = {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    work_year: ClientOperationsWorkYearChrome;
   };
   /**
    * Periods with meaningful user-entered custom-column / manual-row values.
@@ -515,6 +520,7 @@ function buildRegistryAllowedActions(ctx: RequestContext): string[] {
   }
   if (permissions.includes('client_operations.edit')) {
     actions.push('client_operations.edit');
+    actions.push('open_client_operations_work_year');
   }
   // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
   // existing workspace modal; it does not invent a second create command.
@@ -576,6 +582,8 @@ function buildRegistryColumnsForAggregate(input: {
  */
 export type ClientOperationsRegistryPreSearchMaterialization = {
   period: ClientOperationsRegistryResponse['period'];
+  /** All opened/known operational keys across years — previous-incomplete, not year tabs. */
+  known_period_keys: string[];
   /** Org-scoped periods with meaningful user-entered custom/manual values (copy menu). */
   user_period_data_copy_source_periods: string[];
   /** Rows after tenant scoping, period membership and business-filter facets; before search/sort. */
@@ -986,7 +994,16 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           selected_period_key: selectedPeriodKey,
           default_period_key: defaultPeriodKey,
           available_periods: reuseSharedFrom.period.available_periods,
+          work_year:
+            reuseSharedFrom.period.work_year ??
+            buildClientOperationsWorkYearChrome({
+              knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
+              selectedPeriodKey,
+              defaultPeriodKey,
+              workStartPeriodKey: null,
+            }),
         },
+        knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
         userPeriodDataCopySourcePeriods: reuseSharedFrom.user_period_data_copy_source_periods,
         filtersContract: reuseSharedFrom.filters,
         handlerDisplayByUserId: reuseSharedFrom.handler_display_by_user_id ?? new Map<string, string | null>(),
@@ -1088,10 +1105,20 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         manualRowValuesPromise,
       ]);
       const noteTypes = noteTypesResult.types;
+      const knownPeriodKeys = availablePeriods;
       const period = {
         selected_period_key: selectedPeriodKey,
         default_period_key: defaultPeriodKey,
-        available_periods: availablePeriods,
+        available_periods: yearTabPeriodKeysForSelectedPeriod({
+          knownPeriodKeys,
+          selectedPeriodKey,
+        }),
+        work_year: buildClientOperationsWorkYearChrome({
+          knownPeriodKeys,
+          selectedPeriodKey,
+          defaultPeriodKey,
+          workStartPeriodKey: null,
+        }),
       };
       // Static definitions are cheap; handler options already loaded once for this request.
       const filtersContract = buildClientOperationsRegistryFiltersContract({
@@ -1125,6 +1152,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       return {
         noteTypes,
         period,
+        knownPeriodKeys,
         userPeriodDataCopySourcePeriods,
         filtersContract,
         handlerDisplayByUserId,
@@ -1152,6 +1180,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     clientsNeedingSetup: ClientOperationsClientNeedingSetup[] = [],
   ): ClientOperationsRegistryPreSearchMaterialization => ({
     period: shared.period,
+    known_period_keys: shared.knownPeriodKeys,
     user_period_data_copy_source_periods: shared.userPeriodDataCopySourcePeriods,
     built_rows: builtRows,
     columns: shared.columns,
@@ -1390,39 +1419,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
 
   const niMonthSettingsByClient = await niMonthSettingsPromise;
 
-  const periodSources: ClientPeriodSourceRow[] = safeClients
-    // Never invent historical applicability for archived clients — membership only via frozen snapshot/material.
-    .filter((client) => !client.is_archived)
-    .map((client) => {
-    const profile = profilesByClientId.get(client.id);
-    const tax = taxByClient.get(client.id);
-    return {
-      client_id: client.id,
-      client_created_at: client.created_at,
-      inputs: {
-        vat_type: tax?.vat_type ?? null,
-        vat_frequency: tax?.vat_frequency ?? null,
-        payroll_flag: (profile?.payroll_flag as boolean | null) ?? null,
-        income_tax_advance_enabled: tax?.income_tax_advance_enabled ?? null,
-        income_tax_advance_frequency: tax?.income_tax_advance_frequency ?? null,
-        income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
-        income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
-        income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
-        national_insurance_type: tax?.national_insurance_type ?? null,
-        national_insurance_monthly_amount: tax?.national_insurance_monthly_amount ?? null,
-        national_insurance_deductions_file_number:
-          tax?.national_insurance_deductions_file_number ?? null,
-      },
-    };
-  });
-  const snapshotEnsureMs = Date.now();
-  const snapshots = await ensurePeriodApplicabilitySnapshots({
-    organizationId: orgId,
-    operationalPeriodKey: selectedPeriodKey,
-    sources: periodSources,
-    existing: existingSnapshots,
-  });
-  markStage('period_snapshot_ensure', snapshotEnsureMs);
+  // GET is read-only: existing snapshots only. Never invent historical applicability for archived clients — membership only via frozen snapshot/material.
+  const snapshots = existingSnapshots;
 
   // Join the boot / custom-column chain that ran concurrently with clients → phase 1 → snapshots.
   const sharedInputs = await sharedInputsPromise;
@@ -1625,7 +1623,10 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const niDeductionsConfiguredClientIds = facetSeeds
     .filter((s) => s.niDeductionsConfigured)
     .map((s) => s.client.id);
-  const previousPeriodKeys = (period.available_periods ?? []).filter((k) => k < selectedPeriodKey);
+  const previousPeriodKeys = previousIncompletePeriodKeys({
+    knownPeriodKeys: sharedInputs.knownPeriodKeys,
+    selectedPeriodKey,
+  });
 
   // VAT due display depends only on tax settings + period — overlap it with phase 2.
   const vatDueMs = Date.now();

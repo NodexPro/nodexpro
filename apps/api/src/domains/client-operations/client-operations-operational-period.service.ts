@@ -15,6 +15,7 @@ import {
   resolveDefaultOperationalPeriodKey,
   type OperationalPeriodSnapshotInputs,
 } from './client-operations-operational-period.pure.js';
+import { listOpenedWorkYearPeriodKeys } from './client-operations-work-year.service.js';
 
 export type PeriodApplicabilitySnapshotRow = {
   organization_id: string;
@@ -282,16 +283,20 @@ export async function loadPeriodMembershipClientIds(input: {
 }
 
 export async function listKnownOperationalPeriodKeys(organizationId: string): Promise<string[]> {
-  const rpc = await supabaseAdmin.rpc('list_client_operations_known_period_keys', {
+  const rpcPromise = supabaseAdmin.rpc('list_client_operations_known_period_keys', {
     p_organization_id: organizationId,
   });
+  const [rpc, openedKeys] = await Promise.all([
+    rpcPromise,
+    listOpenedWorkYearPeriodKeys(organizationId),
+  ]);
   if (!rpc.error && Array.isArray(rpc.data)) {
     const keys = (rpc.data as Array<{ operational_period_key?: string } | string>).map((row) =>
       typeof row === 'string' ? row : String(row?.operational_period_key ?? ''),
     );
     return buildAvailableOperationalPeriods({
       default_period_key: resolveDefaultOperationalPeriodKey(),
-      known_period_keys: keys,
+      known_period_keys: [...keys, ...openedKeys],
     });
   }
   const [snap, mats] = await Promise.all([
@@ -312,7 +317,7 @@ export async function listKnownOperationalPeriodKeys(organizationId: string): Pr
   ].map((r) => r.operational_period_key);
   return buildAvailableOperationalPeriods({
     default_period_key: resolveDefaultOperationalPeriodKey(),
-    known_period_keys: keys,
+    known_period_keys: [...keys, ...openedKeys],
   });
 }
 

@@ -213,6 +213,7 @@ export const AUDIT_ACTIONS = {
     'client_operations.period_vat_obligation.filing_compensated',
   CLIENT_OPERATIONS_PERIOD_ITA_OBLIGATION_FILED:
     'client_operations.period_ita_obligation.filed',
+  CLIENT_OPERATIONS_WORK_YEAR_OPENED: 'client_operations.work_year.opened',
   CLIENT_OPERATIONS_NI_STANDING_ORDER_SET: 'client_operations.ni_standing_order.set',
   CLIENT_OPERATIONS_NI_HANDLING_METHOD_SET: 'client_operations.ni_handling_method.set',
   CLIENT_OPERATIONS_NI_MANUAL_RESOLUTION_SET: 'client_operations.ni_manual_resolution.set',

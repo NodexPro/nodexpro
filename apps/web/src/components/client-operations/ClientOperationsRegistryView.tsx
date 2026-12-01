@@ -205,7 +205,10 @@ import '../../styles/nx-client-operations-todo.css';
 import '../../styles/nx-glass-surface.css';
 import '../../styles/nx-clients.css';
 import '../../styles/nx-client-create-deep-ocean-glass.css';
-import { ClientOperationsPeriodSheetTabs } from './ClientOperationsPeriodSheetTabs';
+import {
+  ClientOperationsPeriodSheetTabs,
+  type ClientOperationsWorkYearChrome,
+} from './ClientOperationsPeriodSheetTabs';
 import { ClientOperationsTodoBoardModal } from './ClientOperationsTodoBoardModal';
 
 export type ClientOperationsMaterialCell = {
@@ -1032,6 +1035,7 @@ export type ClientOperationsRegistryViewProps = {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    work_year?: ClientOperationsWorkYearChrome;
   } | null;
   /** Backend-owned periods with meaningful user-entered custom/manual values (copy menu). */
   userPeriodDataCopySourcePeriods?: string[];
@@ -7491,8 +7495,17 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           availablePeriods={period?.available_periods ?? []}
           selectedPeriodKey={period?.selected_period_key ?? query?.operational_period_key ?? null}
           defaultPeriodKey={period?.default_period_key ?? null}
+          workYear={period?.work_year ?? null}
           disabled={loading}
+          canOpenWorkYear={Boolean(canEdit && onRegistryCommand && period?.work_year?.can_open_next_year)}
           onSelectPeriod={(key) => flushDirtyBeforePeriodChange(key)}
+          onOpenWorkYear={(workYear) => {
+            if (!onRegistryCommand) return;
+            void onRegistryCommand({
+              command: 'open_client_operations_work_year',
+              work_year: workYear,
+            });
+          }}
           trailing={renderPreviousPeriods()}
         />
         {periodCopyFeedback ? (

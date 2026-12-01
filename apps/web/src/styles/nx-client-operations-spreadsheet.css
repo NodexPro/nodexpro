@@ -2047,6 +2047,41 @@ button.nx-co-sheet__ni-clip:disabled {
   box-shadow: none;
 }
 
+.nx-co-sheet__work-year {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  min-width: 0;
+}
+
+.nx-co-sheet__work-year-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #c8d9ed;
+  white-space: nowrap;
+}
+
+.nx-co-sheet__work-year-select {
+  height: 26px;
+  min-width: 72px;
+  border: 1px solid rgba(66, 165, 255, 0.38);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #123756;
+  color: #d7f3ff;
+}
+
+.nx-co-sheet__period-opener-title {
+  flex: 1 1 100%;
+  font-size: 13px;
+  font-weight: 700;
+  color: #d7f3ff;
+}
+
 .nx-co-sheet__period-tabs-extra {
   position: relative;
   flex: 0 0 auto;
