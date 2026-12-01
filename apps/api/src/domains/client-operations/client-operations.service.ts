@@ -57,8 +57,9 @@ import {
   clampClientOperationsCustomColumnWidth,
   formatAssignedFileEmployeesDisplay,
   formatIncomeTaxAdvanceRegistryFrequencyDisplayHe,
-  formatPcnRegistryDisplay,
+  resolvePcnRegistryCell,
   type ClientOperationsRegistryColumn,
+  type PcnRegistryCell,
   type ClientOperationsToolbarCapability,
   type RegistryQueryInput,
 } from './client-operations-registry-presentation.pure.js';
@@ -229,6 +230,8 @@ export type ClientOperationsRegistryRow = {
   income_tax_deductions_cell?: IncomeTaxDeductionsRegistryCell;
   /** Canonical vat_due_type === 'pcn' → "PCN"; otherwise empty string (not dash). */
   pcn_display?: string;
+  /** Configured PCN follows periodic מע״מ applicability; unconfigured stays empty. */
+  pcn_cell?: PcnRegistryCell;
   vat_status: string | null;
   income_tax_advance_status: string | null;
   national_insurance_status: string | null;
@@ -1944,7 +1947,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       due: seed.incomeTaxDeductionsDue,
       completed: incomeTaxDeductionsReportedByClient.get(c.id) ?? false,
     });
-    const pcn_display = formatPcnRegistryDisplay(tax?.vat_due_type ?? null);
+    const pcn_cell = resolvePcnRegistryCell({
+      vat_due_type: tax?.vat_due_type ?? null,
+      vat_applicable: vatApplicable,
+    });
+    const pcn_display = pcn_cell.display;
     const vat_status = vatFromTax ?? (p?.vat_status as string | null) ?? null;
     const income_tax_advance_status = formatIncomeTaxAdvanceRegistryFrequencyDisplayHe({
       enabled: seed.obligation.income_tax_advance.enabled,
@@ -2011,6 +2018,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       national_insurance_deductions_cell,
       income_tax_deductions_cell,
       pcn_display,
+      pcn_cell,
       vat_status,
       income_tax_advance_status,
       national_insurance_status,

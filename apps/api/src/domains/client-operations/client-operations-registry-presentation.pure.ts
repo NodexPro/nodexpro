@@ -476,6 +476,28 @@ export function formatPcnRegistryDisplay(vatDueType: string | null | undefined):
   return String(vatDueType ?? '').trim().toLowerCase() === 'pcn' ? 'PCN' : '';
 }
 
+/**
+ * PCN registry cell — configured from vat_due_type, active only when periodic מע״מ
+ * is due on this operational tab. No separate PCN cadence or legal due invention.
+ */
+export type PcnRegistryCell = {
+  configured: boolean;
+  applicable: boolean;
+  display: string;
+};
+
+export function resolvePcnRegistryCell(input: {
+  vat_due_type: string | null | undefined;
+  vat_applicable: boolean;
+}): PcnRegistryCell {
+  const configured = String(input.vat_due_type ?? '').trim().toLowerCase() === 'pcn';
+  return {
+    configured,
+    applicable: configured && input.vat_applicable === true,
+    display: configured ? 'PCN' : '',
+  };
+}
+
 export function buildRegistryRowCells(input: {
   client_name: string | null;
   tax_id: string | null;

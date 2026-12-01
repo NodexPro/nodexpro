@@ -577,6 +577,7 @@ export type ClientOperationsRegistryRow = {
   national_insurance_deductions_cell?: ClientOperationsNiDeductionsCell;
   income_tax_deductions_cell?: ClientOperationsIncomeTaxDeductionsCell;
   pcn_display?: string;
+  pcn_cell?: { configured: boolean; applicable: boolean; display: string };
   vat_status: string | null;
   income_tax_advance_status: string | null;
   national_insurance_status: string | null;
@@ -770,6 +771,10 @@ function obligationApplicable(
     if (reportingCell.configured === false) return false;
     return reportingCell.applicable;
   }
+  if (columnKey === 'pcn') {
+    if (row.pcn_cell?.configured !== true) return null;
+    return row.pcn_cell.applicable;
+  }
   switch (columnKey) {
     case 'vat':
     case 'vat_due':
@@ -815,7 +820,7 @@ function displayForColumn(
   // PCN: empty string means not PCN (must not coerce to em-dash).
   if (col.key === 'pcn') {
     if (value != null) return String(value);
-    return r.pcn_display ?? '';
+    return r.pcn_cell?.display ?? r.pcn_display ?? '';
   }
   // User Excel columns must stay blank when empty — system columns keep dash semantics.
   if (col.cell_kind === 'custom') return displayCustomColumnValue(r, col);

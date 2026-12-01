@@ -9,12 +9,14 @@ import { fileURLToPath } from 'node:url';
 import {
   buildIncomeTaxDeductionsRegistryCell,
   computeOperationalPeriodApplicability,
+  isVatBiMonthlyApplicableForOperationalPeriod,
   resolvePayrollApplicabilityFromDeductionsFiles,
   type OperationalPeriodSnapshotInputs,
 } from '../../src/domains/client-operations/client-operations-operational-period.pure.js';
 import {
   CLIENT_OPERATIONS_REGISTRY_COLUMNS,
   formatPcnRegistryDisplay,
+  resolvePcnRegistryCell,
 } from '../../src/domains/client-operations/client-operations-registry-presentation.pure.js';
 import { formatQuickProfilePayrollDisplayHe } from '../../src/domains/client-operations/client-operations-client-quick-profile.pure.js';
 
@@ -274,10 +276,48 @@ test('20 — PCN column immediately precedes מע״מ', () => {
 test('21 — no frontend PCN derivation from frequency', () => {
   assert.doesNotMatch(registryView, /vat_due_type\s*===\s*['"]pcn['"]/);
   assert.match(registryView, /col\.key === 'pcn'/);
+  assert.match(registryView, /pcn_cell/);
+  assert.doesNotMatch(registryView, /isVatBiMonthlyApplicableForOperationalPeriod/);
 });
 
 test('22 — no PCN completion command', () => {
   assert.doesNotMatch(registryCmd, /set_pcn|pcn_reported|complete_pcn/);
+});
+
+test('23 — configured PCN is active only when periodic מע״מ is due', () => {
+  const tabs = ['2026-10', '2026-11', '2026-12', '2027-01'] as const;
+  for (const period of tabs) {
+    const vatDue = isVatBiMonthlyApplicableForOperationalPeriod(period);
+    const cell = resolvePcnRegistryCell({ vat_due_type: 'pcn', vat_applicable: vatDue });
+    assert.equal(cell.configured, true, period);
+    assert.equal(cell.display, 'PCN', period);
+    assert.equal(cell.applicable, vatDue, period);
+  }
+  const monthly = resolvePcnRegistryCell({ vat_due_type: 'pcn', vat_applicable: true });
+  assert.equal(monthly.applicable, true);
+  const dash = resolvePcnRegistryCell({ vat_due_type: 'regular', vat_applicable: true });
+  assert.equal(dash.configured, false);
+  assert.equal(dash.applicable, false);
+  assert.equal(dash.display, '');
+});
+
+test('24 — PCN helper does not invent a second cadence or due date', () => {
+  const src = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-presentation.pure.ts'),
+    'utf8',
+  );
+  const fn = src.slice(
+    src.indexOf('export function resolvePcnRegistryCell'),
+    src.indexOf('export function buildRegistryRowCells'),
+  );
+  assert.match(fn, /vat_applicable/);
+  assert.doesNotMatch(fn, /month\s*%\s*2|filing_due_date|Country Pack/);
+  const service = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
+    'utf8',
+  );
+  assert.match(service, /resolvePcnRegistryCell/);
+  assert.match(service, /vat_applicable: vatApplicable/);
 });
 
 test('FE renders disabled ITD checkbox when configured+not due', () => {
