@@ -364,6 +364,7 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
       buildReportingCellInputFromFacts({
         kind: 'vat',
         applicable: Boolean(input.row.period_applicability?.vat_applicable),
+        configured: Boolean(input.row.vat_status) || Boolean(input.row.period_applicability?.vat_applicable),
         operationalPeriodKey: input.selectedPeriodKey,
         vatFrequency: canonicalVat.vat_frequency,
         vatType: canonicalVat.vat_type,
@@ -375,6 +376,8 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
       buildReportingCellInputFromFacts({
         kind: 'income_tax_advance',
         applicable: Boolean(input.row.period_applicability?.income_tax_advance_applicable),
+        configured: Boolean(input.row.income_tax_advance_status) ||
+          Boolean(input.row.period_applicability?.income_tax_advance_applicable),
         operationalPeriodKey: input.selectedPeriodKey,
         facts: input.facts,
         calendarDueDate: advancesDue,

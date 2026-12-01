@@ -129,21 +129,21 @@ test('income-tax advance identity is YYYY-MM and does not reuse VAT pair keys', 
     }),
     { period_key: PAST },
   );
-  assert.deepEqual(
+  assert.equal(
     incomeTaxAdvanceFilingPeriodIdentity({
       enabled: true,
       frequency: 'bi_monthly',
       operational_period_key: '2026-09',
     }),
-    { period_key: '2026-09' },
+    null,
   );
-  assert.equal(
+  assert.deepEqual(
     incomeTaxAdvanceFilingPeriodIdentity({
       enabled: true,
       frequency: 'bi_monthly',
       operational_period_key: FUTURE_EVEN,
     }),
-    null,
+    { period_key: FUTURE_EVEN },
   );
   assert.equal(
     incomeTaxAdvanceFilingPeriodIdentity({
@@ -171,9 +171,9 @@ test('income-tax advance identity is YYYY-MM and does not reuse VAT pair keys', 
   );
 });
 
-test('ITA bi_monthly uses odd months; ITD bi_monthly uses VAT even months', () => {
-  assert.equal(isIncomeTaxFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-09'), true);
-  assert.equal(isIncomeTaxFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-08'), false);
+test('ITA bi_monthly uses even tabs like VAT; ITD keeps its own even-tab cadence', () => {
+  assert.equal(isIncomeTaxFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-09'), false);
+  assert.equal(isIncomeTaxFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-08'), true);
   assert.equal(isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-08'), true);
   assert.equal(isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod('bi_monthly', '2026-09'), false);
 });

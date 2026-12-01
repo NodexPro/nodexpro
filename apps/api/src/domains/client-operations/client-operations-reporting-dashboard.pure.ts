@@ -465,6 +465,8 @@ export type ClientOperationsSelfEmployedNiOperations = {
 export type ClientOperationsReportingCellInput = {
   kind: ClientOperationsReportingObligationKind;
   applicable: boolean;
+  /** Configured for this client even when this tab is not a filing month. */
+  configured?: boolean;
   submitted: boolean;
   not_applicable_terminal: boolean;
   due_date: string | null;
@@ -494,6 +496,8 @@ export type ClientOperationsReportingCellPresentation = {
   tone_label_key: string;
   tooltip_key: string;
   applicable: boolean;
+  /** Frequency/type is set on the client; false → dash, not a grey inactive month. */
+  configured: boolean;
   /** VAT KPI uses this; historical preserved squares do not count. */
   kpi_counts: boolean;
   submitted: boolean;
@@ -796,6 +800,7 @@ export function buildReportingCellPresentation(
     tone_label_key: REPORTING_CELL_TONE_LABEL_KEYS[tone],
     tooltip_key: tooltipKey,
     applicable,
+    configured: Boolean(input.configured ?? input.applicable),
     kpi_counts: kpiCounts && !informational,
     submitted: input.submitted,
     overdue: !informational && !historicalSquare && tone === 'overdue',
@@ -806,7 +811,7 @@ export function buildReportingCellPresentation(
     can_mark_not_submitted: informational ? false : input.can_mark_not_submitted,
     last_reported_at: input.last_reported_at,
     submitted_indicator: tone === 'submitted',
-    display_dash: tone === 'not_applicable',
+    display_dash: !(input.configured ?? input.applicable),
     overlay_visible: overlayVisible,
     display_icon: displayIcon,
     filing_state: !applicable ? 'not_applicable' : input.submitted ? 'filed' : 'unfiled',
@@ -1974,6 +1979,7 @@ export function obligationTypesForKind(kind: ClientOperationsReportingObligation
 export function buildReportingCellInputFromFacts(input: {
   kind: ClientOperationsReportingObligationKind;
   applicable: boolean;
+  configured?: boolean;
   submittedOverride?: boolean | null;
   notApplicableOverride?: boolean;
   operationalPeriodKey: string;
@@ -2030,6 +2036,7 @@ export function buildReportingCellInputFromFacts(input: {
   return {
     kind: input.kind,
     applicable,
+    configured: Boolean(input.configured ?? input.applicable),
     submitted,
     vat_type: input.vatType ?? null,
     declaration_square: exemptTab?.square,

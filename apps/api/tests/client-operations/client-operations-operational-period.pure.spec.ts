@@ -432,7 +432,7 @@ test('15 — command returns same-period aggregate (source contract)', () => {
   assert.match(custom, /refreshClientOperationsRegistryAfterMutation/);
 });
 
-test('16 — advances bi-monthly uses odd operational months (same CO filing vocabulary)', () => {
+test('16 — advances bi-monthly uses even operational tabs (same cadence as VAT)', () => {
   const biOdd = computeOperationalPeriodApplicability(
     '2026-09',
     baseInputs({
@@ -451,8 +451,8 @@ test('16 — advances bi-monthly uses odd operational months (same CO filing voc
       income_tax_advance_frequency: 'bi_monthly',
     }),
   );
-  assert.equal(biOdd.income_tax_advance_applicable, true);
-  assert.equal(biEven.income_tax_advance_applicable, false);
+  assert.equal(biOdd.income_tax_advance_applicable, false);
+  assert.equal(biEven.income_tax_advance_applicable, true);
 });
 
 test('17 — archived client never enters the active registry (current, default, previous, frozen)', () => {

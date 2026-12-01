@@ -281,27 +281,16 @@ export function resolveVatApplicabilityForOperationalPeriod(input: {
 }
 
 /**
- * Income-tax advances/deductions frequency applicability for an operational month.
+ * Income-tax ADVANCES frequency for an operational tab (מע״מ and מקדמות share cadence).
  *
- * Canonical CO filing-month sets (NOT Country Pack pair-start identity):
- * - monthly → every month
- * - bi_monthly → odd months (01/03/05/07/09/11)
- * - semi_annual → 01 and 07
+ * Canonical CO reporting-period tabs — NOT Country Pack pair-start identity,
+ * NOT the calendar month of filing, NOT created_at / updated_at / save tab:
+ * - monthly → every operational tab
+ * - bi_monthly → even tabs only (02/04/06/08/10/12), same helper as מע״מ
+ * - semi_annual → January and July (unchanged)
  *
- * Evidence (do not silently flip to even months):
- * - `resolveIncomeTaxDeductionsOperationalReportingPeriodKey` in
- *   client-operations-client-quick-profile.pure.ts uses reportingMonths
- *   {1,3,5,7,9,11}; in those months the reported pair ends on the prior
- *   even month (e.g. March work → Feb pair-end).
- * - `resolveIncomeTaxDeductionsRequirement` in
- *   client-obligations-tasks-core.service.ts uses the same odd filing months.
- * - tests/client-operations/client-operations-client-quick-profile-reporting-period.spec.ts
- *   asserts April (even) not applicable, March (odd) applicable for bi_monthly.
- *
- * Advances have no separate month-parity gate in obligation generation (enabled
- * ⇒ monthly obligation row). Operational registry reuses this same CO income-tax
- * frequency filing-month vocabulary for advances bi_monthly rather than inventing
- * VAT-style even operational months.
+ * `isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod` is a separate
+ * chain for ניכויים and must not be rewritten from this helper.
  */
 export function isIncomeTaxFrequencyApplicableForOperationalPeriod(
   frequency: string | null | undefined,
@@ -312,7 +301,7 @@ export function isIncomeTaxFrequencyApplicableForOperationalPeriod(
   const freq = norm(frequency);
   if (!freq || freq === 'monthly') return true;
   if (freq === 'bi_monthly') {
-    return parts.month % 2 === 1;
+    return isVatBiMonthlyApplicableForOperationalPeriod(periodKey);
   }
   if (freq === 'semi_annual') {
     return parts.month === 1 || parts.month === 7;
@@ -344,9 +333,11 @@ export function incomeTaxAdvanceFilingPeriodIdentity(input: {
 /**
  * Income-tax DEDUCTIONS frequency for Client Operations registry/workspace months.
  *
- * Distinct from advances (`isIncomeTaxFrequencyApplicableForOperationalPeriod`):
+ * Distinct from advances (`isIncomeTaxFrequencyApplicableForOperationalPeriod`).
+ * Do not copy מקדמות/מע״מ legal due-date rules here. Existing CO operational
+ * cadence for ניכויים:
  * - monthly → every operational month
- * - bi_monthly → SAME even-month cadence as דו-חודשי מע״מ (reuses VAT helper)
+ * - bi_monthly → even-month cadence (reuses VAT even-tab helper)
  * - semi_annual → January + June only (YYYY-01 / YYYY-06) — CO workspace product rule
  *
  * Frequency alone never activates the cell: callers must also gate on canonical

@@ -344,7 +344,7 @@ test('brand-new A — monthly obligations enabled in every month 08–12.26', ()
   }
 });
 
-test('brand-new B — both bimonthly anchors: even VAT/ITD, odd advances', () => {
+test('brand-new B — VAT, advances, and ITD bimonthly all use even tabs', () => {
   const live = blankTax({
     vat_type: 'yes',
     vat_frequency: 'bi_monthly',
@@ -365,7 +365,7 @@ test('brand-new B — both bimonthly anchors: even VAT/ITD, odd advances', () =>
     const reporting = even.has(period);
     assert.equal(square(cells.vat), reporting ? 'enabled' : 'disabled', `vat ${period}`);
     assert.equal(square(cells.income_tax_deductions), reporting ? 'enabled' : 'disabled', `itd ${period}`);
-    assert.equal(square(cells.income_tax_advance), reporting ? 'disabled' : 'enabled', `advance ${period}`);
+    assert.equal(square(cells.income_tax_advance), reporting ? 'enabled' : 'disabled', `advance ${period}`);
     assert.equal(cells.vat.configured, true);
     assert.equal(cells.income_tax_advance.configured, true);
   }

@@ -357,6 +357,7 @@ export type ClientOperationsReportingCellPresentation = {
   tone_label_key: string;
   tooltip_key: string;
   applicable: boolean;
+  configured?: boolean;
   submitted: boolean;
   overdue: boolean;
   due_date: string | null;
@@ -764,11 +765,15 @@ function obligationApplicable(
 ): boolean | null {
   const a = row.period_applicability;
   if (!a) return null;
+  const reportingCell = row.reporting?.cells?.[columnKey];
+  if (reportingCell && (columnKey === 'vat' || columnKey === 'income_tax_advance')) {
+    if (reportingCell.configured === false) return false;
+    return reportingCell.applicable;
+  }
   switch (columnKey) {
     case 'vat':
     case 'vat_due':
       if (row.reporting?.cells?.vat?.applicable === true) return true;
-      if (row.vat_status) return null;
       return a.vat_applicable;
     case 'payroll':
       return a.payroll_applicable;

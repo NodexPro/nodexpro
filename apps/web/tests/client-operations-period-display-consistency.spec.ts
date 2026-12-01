@@ -85,3 +85,10 @@ test('FE does not blank configured labels via obligationApplicable', () => {
     /if \(applicable === false\)[\s\S]{0,200}nx-co-sheet__na[\s\S]{0,80}—/,
   );
 });
+
+test('FE greys inactive VAT/ITA from backend applicable, not month parity or vat_status skip', () => {
+  assert.match(viewSource, /reportingCell\.configured === false/);
+  assert.match(viewSource, /return reportingCell\.applicable/);
+  assert.doesNotMatch(viewSource, /if \(row\.vat_status\) return null/);
+  assert.doesNotMatch(viewSource, /month\s*%\s*2/);
+});
