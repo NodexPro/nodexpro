@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
+import { parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { buildNotesCellDisplayHe, listOperationalNoteTypes, loadNotesAggregatesByClient } from './client-operations-notes.service.js';
@@ -170,6 +171,7 @@ import {
   type ClientOperationsRegistryRowFilterFacets,
 } from './client-operations-registry-filters.pure.js';
 import { logAggregatePayloadBreakdown } from '../../shared/aggregate-payload-metrics.js';
+import { recordRequestStageTimings } from '../../shared/request-timing.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import {
   enterAuthorizedClient,
@@ -442,6 +444,7 @@ export type ClientOperationsCaseResponse = {
     tax_id: string | null;
     status: string | null;
     started_at: string | null;
+    business_opened_on: string | null;
     ended_at: string | null;
     email: string | null;
     phone: string | null;
@@ -599,7 +602,7 @@ function buildRegistryColumnsForAggregate(input: {
  *
  * No `q` / sort applied here — `listClientOperationsRegistry` runs the EXISTING
  * `applyRegistryQueryToRows` + `materializeClientOperationsManualRows(searchQ)` on top of it
- * per request. This is what the short-TTL materialization cache stores (never a source of truth).
+ * per request. Live materialization only — no frontend/backend aggregate cache.
  */
 export type ClientOperationsRegistryPreSearchMaterialization = {
   period: ClientOperationsRegistryResponse['period'];
@@ -710,15 +713,16 @@ function registryQueryEcho(
 
 async function loadGrantedFileAssigneesByClient(
   organizationId: string,
-  clientIds: readonly string[],
+  clientIds: readonly string[] | null,
 ): Promise<Map<string, string[]>> {
   const map = new Map<string, string[]>();
-  if (!clientIds.length) return map;
-  const { data, error } = await supabaseAdmin
+  if (clientIds && !clientIds.length) return map;
+  let query = supabaseAdmin
     .from('organization_member_client_grants')
     .select('client_id, user_id')
-    .eq('organization_id', organizationId)
-    .in('client_id', [...clientIds]);
+    .eq('organization_id', organizationId);
+  if (clientIds) query = query.in('client_id', [...clientIds]);
+  const { data, error } = await query;
   if (error) throw new Error(error.message ?? 'Failed to load client file assignments');
   for (const row of data ?? []) {
     const clientId = String((row as { client_id?: string }).client_id ?? '').trim();
@@ -832,8 +836,7 @@ export async function listClientOperationsRegistry(
         });
   const searchAndSortMs = Date.now() - searchMs;
 
-  // Personal formatting is request-scoped (user + period). Never store it in the
-  // shared pre-search materialization cache — that cache is not user-keyed.
+  // Personal formatting is request-scoped (user + period) and never shared across users.
   const [user_cell_formatting, userSheetLayout, clientsAddedGeneration] = await personalFormattingPromise;
 
   const response: ClientOperationsRegistryResponse = {
@@ -891,16 +894,25 @@ export async function listClientOperationsRegistry(
       userSheetLayout.setup_warning_dismissed_clients_added_token,
     ),
   };
+  const stage_timings = {
+    ...materialization.stage_timings,
+    search_sort_manual_rows: searchAndSortMs,
+  };
+  recordRequestStageTimings(stage_timings);
+  logClientOperationsTiming({
+    event: 'client_operations_registry_aggregate',
+    duration_ms: Date.now() - aggregateStartMs,
+    stage_timings,
+    organization_id: orgId,
+    http_status: 200,
+  });
   logAggregatePayloadBreakdown(
     'client_operations_registry_aggregate',
     response as unknown as Record<string, unknown>,
     {
       organization_id: orgId,
       duration_ms: Date.now() - aggregateStartMs,
-      stage_timings: {
-        ...materialization.stage_timings,
-        search_sort_manual_rows: searchAndSortMs,
-      },
+      stage_timings,
     },
   );
   return response;
@@ -920,7 +932,7 @@ export async function refreshClientOperationsRegistryAfterMutation(
 /**
  * Expensive PRE-SEARCH aggregate build (tenant-scoped, period-resolved, business-filtered rows).
  * Pure read of business truth; never applies `q` / sort. Called directly by commands / other read
- * models, and through the short-TTL materialization cache by GET /registry.
+ * models, and by GET /registry (live, no materialization cache).
  */
 async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   orgId: string;
@@ -1304,51 +1316,59 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
   const annualReportTaxYear = resolveAnnualReportTaxYearForOperationalPeriod(selectedPeriodKey);
   const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
+  const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
   const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
-  const phase1EarlyPromise = phase1EarlyIds
-    ? Promise.all([
-        supabaseAdmin
-          .from('client_operational_profiles')
-          .select(PROFILE_SELECT)
-          .eq('organization_id', orgId)
-          .in('client_id', phase1EarlyIds),
-        supabaseAdmin
-          .from('client_tax_settings')
-          .select(
-            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling'
-          )
-          .eq('organization_id', orgId)
-          .in('client_id', phase1EarlyIds),
-        loadPeriodApplicabilitySnapshots({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds: phase1EarlyIds,
-        }),
-        loadPeriodMaterialFacts({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds: phase1EarlyIds,
-        }),
-        loadPayrollPeriodWorkflowState({
-          organizationId: orgId,
-          payrollPeriodKey,
-          clientIds: phase1EarlyIds,
-        }),
-        loadManualCellStatusesForPeriod({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds: phase1EarlyIds,
-        }),
-        loadGrantedFileAssigneesByClient(orgId, phase1EarlyIds),
-      ])
-    : null;
-  const niMonthSettingsEarlyPromise = phase1EarlyIds
-    ? loadSelfEmployedNiMonthSettings({
+  const startPhase1FacetInputs = (clientIds: string[] | null) => {
+    let profilesQuery = supabaseAdmin
+      .from('client_operational_profiles')
+      .select(PROFILE_SELECT)
+      .eq('organization_id', orgId);
+    let taxQuery = supabaseAdmin
+      .from('client_tax_settings')
+      .select(
+        'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling',
+      )
+      .eq('organization_id', orgId);
+    if (clientIds) {
+      profilesQuery = profilesQuery.in('client_id', clientIds);
+      taxQuery = taxQuery.in('client_id', clientIds);
+    }
+    return Promise.all([
+      profilesQuery,
+      taxQuery,
+      loadPeriodApplicabilitySnapshots({
         organizationId: orgId,
-        clientIds: phase1EarlyIds,
-        throughPeriodKey: selectedPeriodKey,
-      })
-    : null;
+        operationalPeriodKey: selectedPeriodKey,
+        clientIds,
+      }),
+      loadPeriodMaterialFacts({
+        organizationId: orgId,
+        operationalPeriodKey: selectedPeriodKey,
+        clientIds,
+      }),
+      loadPayrollPeriodWorkflowState({
+        organizationId: orgId,
+        payrollPeriodKey,
+        clientIds,
+      }),
+      loadManualCellStatusesForPeriod({
+        organizationId: orgId,
+        operationalPeriodKey: selectedPeriodKey,
+        clientIds,
+      }),
+      loadGrantedFileAssigneesByClient(orgId, clientIds),
+    ]);
+  };
+  const phase1EarlyPromise =
+    officeWidePhase1 || phase1EarlyIds ? startPhase1FacetInputs(phase1EarlyIds) : null;
+  const niMonthSettingsEarlyPromise =
+    officeWidePhase1 || phase1EarlyIds
+      ? loadSelfEmployedNiMonthSettings({
+          organizationId: orgId,
+          clientIds: phase1EarlyIds,
+          throughPeriodKey: selectedPeriodKey,
+        })
+      : null;
   const activeClientsResult = await timed('active_clients', setupMs, activeClientsQuery);
   const { data: activeClients } = activeClientsResult;
 
@@ -1404,41 +1424,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     grantedAssigneesByClient,
   ] = phase1EarlyPromise
     ? await phase1EarlyPromise
-    : await Promise.all([
-        supabaseAdmin
-          .from('client_operational_profiles')
-          .select(PROFILE_SELECT)
-          .eq('organization_id', orgId)
-          .in('client_id', clientIds),
-        supabaseAdmin
-          .from('client_tax_settings')
-          .select(
-            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling'
-          )
-          .eq('organization_id', orgId)
-          .in('client_id', clientIds),
-        loadPeriodApplicabilitySnapshots({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds,
-        }),
-        loadPeriodMaterialFacts({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds,
-        }),
-        loadPayrollPeriodWorkflowState({
-          organizationId: orgId,
-          payrollPeriodKey,
-          clientIds,
-        }),
-        loadManualCellStatusesForPeriod({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds,
-        }),
-        loadGrantedFileAssigneesByClient(orgId, clientIds),
-      ]);
+    : await startPhase1FacetInputs(clientIds);
   markStage('phase1_facet_inputs', phase1Ms);
   const profilesByClientId = new Map<string, Record<string, unknown>>();
   for (const p of (profiles ?? []) as unknown as Array<{ client_id: string }>) {
@@ -2272,7 +2258,7 @@ export async function getClientOperationsCase(
     Promise.all([
       supabaseAdmin
         .from('clients')
-        .select('id, display_name, tax_id, status, email, phone, address, city, notes, created_at, ended_at')
+        .select('id, display_name, tax_id, status, email, phone, address, city, notes, treatment_started_on, business_opened_on, ended_at')
         .eq('organization_id', orgId)
         .eq('id', clientId)
         .single(),
@@ -2372,7 +2358,8 @@ export async function getClientOperationsCase(
       client_name: client.display_name,
       tax_id: client.tax_id,
       status: client.status ?? null,
-      started_at: client.created_at ?? null,
+      started_at: (client as { treatment_started_on?: string | null }).treatment_started_on ?? null,
+      business_opened_on: (client as { business_opened_on?: string | null }).business_opened_on ?? null,
       ended_at: client.ended_at ?? null,
       email: client.email ?? null,
       phone: client.phone ?? null,
@@ -2473,6 +2460,8 @@ type UpdateClientOperationsClientProfileRequest = {
   address?: string | null;
   assigned_handler_user_id?: string | null;
   ended_at?: string | null; // expects YYYY-MM-DD or null
+  treatment_started_on?: string | null; // YYYY-MM-DD; never created_at
+  business_opened_on?: string | null; // YYYY-MM-DD; null until confirmed
 };
 
 const ALLOWED_BUSINESS_TYPES = new Set(['עוסק פטור', 'עוסק מורשה', 'שותפות', 'חברה', 'תאגיד', 'אחר']);
@@ -2527,6 +2516,14 @@ function parseEndedAtDate(dateValue: unknown): string | null {
   return iso;
 }
 
+function resolveOptionalIsoDateOnly(value: unknown, existing: string | null | undefined, field: string): string | null {
+  if (value === undefined) return existing ?? null;
+  if (value === null || (typeof value === 'string' && !value.trim())) return null;
+  const parsed = parseIsoDateOnly(value);
+  if (!parsed) throw badRequest(`Invalid ${field}`);
+  return parsed;
+}
+
 /**
  * Save only the "פרטי לקוח" first-tab fields (clients + client_operational_profiles + primary client contact).
  * Backend owns all validations and uniqueness rules.
@@ -2557,7 +2554,7 @@ export async function updateClientOperationsClientProfile(
   const [{ data: existingClient }, { data: existingProfile }] = await Promise.all([
     supabaseAdmin
       .from('clients')
-      .select('id, display_name, tax_id, status, email, phone, address, city, created_at, ended_at')
+      .select('id, display_name, tax_id, status, email, phone, address, city, ended_at, treatment_started_on, business_opened_on')
       .eq('organization_id', orgId)
       .eq('id', clientId)
       .maybeSingle(),
@@ -2592,6 +2589,11 @@ export async function updateClientOperationsClientProfile(
   }
 
   const endedAt = body.ended_at !== undefined ? parseEndedAtDate(body.ended_at) : (existingClient.ended_at ?? null);
+  const treatmentStartedOn = resolveOptionalIsoDateOnly(
+    body.treatment_started_on,
+    (existingClient as { treatment_started_on?: string | null }).treatment_started_on ?? null,
+    'treatment_started_on',
+  );
 
   // Privilege escalation guard: Staff/Viewer cannot change responsible handler via update_profile.
   const previousHandler = (existingProfile?.assigned_handler_user_id as string | null) ?? null;
@@ -2638,6 +2640,7 @@ export async function updateClientOperationsClientProfile(
       address: parsedAddress.street,
       city: parsedAddress.city,
       ended_at: endedAt,
+      treatment_started_on: treatmentStartedOn,
     })
     .eq('organization_id', orgId)
     .eq('id', clientId)
@@ -2716,6 +2719,10 @@ export async function updateClientOperationsClientProfile(
   if ((existingClient.email ?? null) !== newEmail) changes.email = { before: existingClient.email, after: newEmail };
   if ((existingClient.phone ?? null) !== newPhone) changes.phone = { before: existingClient.phone, after: newPhone };
   if ((existingClient.ended_at ?? null) !== endedAt) changes.ended_at = { before: existingClient.ended_at, after: endedAt };
+  const prevTreatment = (existingClient as { treatment_started_on?: string | null }).treatment_started_on ?? null;
+  if ((prevTreatment ?? null) !== treatmentStartedOn) {
+    changes.treatment_started_on = { before: prevTreatment, after: treatmentStartedOn };
+  }
   if ((existingClient.address ?? null) !== parsedAddress.street || (existingClient.city ?? null) !== parsedAddress.city) {
     changes.address = { before: { street: existingClient.address, city: existingClient.city }, after: parsedAddress };
   }

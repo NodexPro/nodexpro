@@ -39,6 +39,7 @@ test('GET case is read-only — no recompute, no document writes', () => {
   assert.match(documents, /if \(options\?\.readOnly\)/);
   assert.doesNotMatch(fn, /ensureDocumentProfile/);
   assert.doesNotMatch(fn, /ensureClientDocumentFolders/);
+  assert.doesNotMatch(fn, /seedStandardClientDocumentFolders/);
 });
 
 test('night pass and obligation commands still recompute', () => {

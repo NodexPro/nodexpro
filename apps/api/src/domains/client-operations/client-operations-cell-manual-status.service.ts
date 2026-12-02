@@ -33,17 +33,18 @@ function assertQueryError(error: { message?: string } | null, description: strin
 export async function loadManualCellStatusesForPeriod(input: {
   organizationId: string;
   operationalPeriodKey: string;
-  clientIds: string[];
+  clientIds: string[] | null;
 }): Promise<Map<string, ClientOperationsManualCellStatus>> {
   const out = new Map<string, ClientOperationsManualCellStatus>();
-  if (!input.clientIds.length) return out;
+  if (input.clientIds && !input.clientIds.length) return out;
   const periodKey = periodKeyFrom(input.operationalPeriodKey);
-  const { data, error } = await supabaseAdmin
+  let query = supabaseAdmin
     .from('client_operations_cell_manual_statuses')
     .select('client_id, column_key, status')
     .eq('organization_id', input.organizationId)
-    .eq('operational_period_key', periodKey)
-    .in('client_id', input.clientIds);
+    .eq('operational_period_key', periodKey);
+  if (input.clientIds) query = query.in('client_id', input.clientIds);
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load cell manual statuses');
   for (const row of (data ?? []) as Array<{
     client_id: string;

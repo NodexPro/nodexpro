@@ -59,6 +59,25 @@ test('historical UI is backend sheet_kind, grey tabs, named-command autosave, no
   assert.match(grid, /onPaste/);
   assert.match(grid, /retryMutations/);
   assert.match(grid, /const localRows = cloneRows\(rowsRef\.current\)/);
+  assert.match(grid, /DISPLAY_MIN_ROWS/);
+  assert.match(grid, /nx-co-sheet__filler-row/);
+  assert.match(grid, /<colgroup>/);
+  assert.match(grid, /event\.key === 'ArrowLeft'/);
+  assert.match(grid, /event\.key === 'ArrowRight'/);
+  assert.doesNotMatch(grid, /event\.key === 'ArrowRight' && event\.ctrlKey/);
+  assert.match(grid, /beforeunload/);
+  assert.match(grid, /historicalRamDrafts/);
+  assert.doesNotMatch(grid, /localStorage|sessionStorage|indexedDB/i);
+});
+
+test('historical grid is display-only filler until a cell is typed', () => {
+  const grid = readFileSync(
+    join(dir, '../src/components/client-operations/ClientOperationsHistoricalSheetGrid.tsx'),
+    'utf8',
+  );
+  assert.match(grid, /materializeFillerRow/);
+  assert.match(grid, /data-filler-index/);
+  assert.doesNotMatch(grid, /colSpan=\{Math\.max\(1, columns\.length\)\}/);
 });
 
 test('טיפול חיצוני is localized for he, en, and ru', () => {

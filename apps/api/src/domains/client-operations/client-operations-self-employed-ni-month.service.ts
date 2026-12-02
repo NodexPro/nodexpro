@@ -28,17 +28,18 @@ export type SelfEmployedNiMonthSettingRow = SelfEmployedNiMonthSettingInput & {
 
 export async function loadSelfEmployedNiMonthSettings(input: {
   organizationId: string;
-  clientIds: readonly string[];
+  clientIds: readonly string[] | null;
   throughPeriodKey: string;
 }): Promise<Map<string, SelfEmployedNiMonthSettingRow[]>> {
   const byClient = new Map<string, SelfEmployedNiMonthSettingRow[]>();
-  if (!input.clientIds.length) return byClient;
-  const { data, error } = await supabaseAdmin
+  if (input.clientIds && !input.clientIds.length) return byClient;
+  let query = supabaseAdmin
     .from(SELF_EMPLOYED_NI_MONTH_SETTINGS_TABLE)
     .select('client_id, period_key, handling_method')
     .eq('organization_id', input.organizationId)
-    .in('client_id', [...input.clientIds])
     .lte('period_key', input.throughPeriodKey);
+  if (input.clientIds) query = query.in('client_id', [...input.clientIds]);
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load self-employed national insurance month settings');
   for (const row of (data ?? []) as Array<{
     client_id: string;

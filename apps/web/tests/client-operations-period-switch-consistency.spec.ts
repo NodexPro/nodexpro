@@ -193,6 +193,46 @@ test('12 — no adjacent-period prefetch', () => {
   assert.match(page, /viewedPeriodKeyRef\.current/);
 });
 
+test('13 — period switch uses backend sheet_kind immediately and does not wait for historical flush', () => {
+  const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
+  const view = readFileSync(
+    join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
+    'utf8',
+  );
+  assert.match(page, /available_period_sheets\?\.find/);
+  assert.match(page, /chromeSheetKind === 'working'/);
+  assert.match(page, /quiet:\s*true/);
+  assert.match(page, /backgroundSaveCount/);
+  assert.match(view, /if \(historicalFlush\) void historicalFlush/);
+  assert.doesNotMatch(view, /\.finally\(\(\) => onPeriodChange/);
+  assert.match(view, /backgroundSavePending/);
+  assert.doesNotMatch(view, /ClientOperationsPeriodSheetTabs[\s\S]*disabled=\{loading\}/);
+  assert.doesNotMatch(view, /ClientOperationsHistoricalSheetGrid[\s\S]*disabled=\{loading \|\| periodContentPending\}/);
+});
+
+test('14 — selected non-current period uses gold frame; current working keeps teal glow', () => {
+  const css = readFileSync(join(dir, '../src/styles/nx-client-operations-spreadsheet.css'), 'utf8');
+  assert.match(css, /#E9D58A/);
+  assert.match(
+    css,
+    /\.nx-co-sheet__period-tab\.is-active:not\(\.is-current-working-period\) \{[\s\S]*outline:\s*1px solid #E9D58A/,
+  );
+  assert.match(
+    css,
+    /\.nx-co-sheet__period-tab\.is-current-working-period \{[\s\S]*0 0 16px rgba\(19, 191, 208, 0\.38\)/,
+  );
+  const loadingCanvas = css.match(
+    /\.nx-co-sheet__workspace\.is-loading \.nx-co-sheet__canvas \{[^}]+\}/,
+  );
+  const pendingCanvas = css.match(
+    /\.nx-co-sheet__workspace\.is-period-pending \.nx-co-sheet__canvas \{[^}]+\}/,
+  );
+  assert.ok(loadingCanvas);
+  assert.ok(pendingCanvas);
+  assert.doesNotMatch(loadingCanvas[0], /pointer-events:\s*none/);
+  assert.doesNotMatch(pendingCanvas[0], /pointer-events:\s*none/);
+});
+
 test('P0 — off-period cell save does not paint or cache another period as truth', () => {
   const view = readFileSync(
     join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),

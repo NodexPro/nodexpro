@@ -197,23 +197,39 @@ async function ensureDocumentProfile(orgId: string, clientId: string): Promise<{
   return { read_model_version: Number((ins as { read_model_version: number }).read_model_version ?? 1) };
 }
 
-/** Idempotent: insert only system folders that are still missing. */
+/** Profile + canonical system folders. Idempotent; tenant-scoped; never called from GET. */
+export async function seedStandardClientDocumentFolders(orgId: string, clientId: string): Promise<void> {
+  await ensureDocumentProfile(orgId, clientId);
+  await ensureClientDocumentFolders(orgId, clientId);
+}
+
+/** Idempotent: insert only system folders that are still missing. Never renames or reorders existing rows. */
 export async function ensureClientDocumentFolders(orgId: string, clientId: string): Promise<void> {
+  const canonicalKeys = CLIENT_DOCUMENT_DEFAULT_FOLDERS.map((folder) => folder.system_key);
   const { data: existing, error: existingError } = await supabaseAdmin
     .from('client_document_folders')
-    .select('system_key')
+    .select('id, system_key, archived_at')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
-    .not('system_key', 'is', null);
+    .in('system_key', canonicalKeys);
   if (existingError) throw new AppError(500, existingError.message ?? 'folder lookup failed', 'SUPABASE_ERROR');
-  const present = new Set(
-    ((existing ?? []) as Array<{ system_key: string | null }>)
-      .map((row) => row.system_key)
-      .filter((key): key is string => Boolean(key)),
-  );
+  const rows = (existing ?? []) as Array<{ id: string; system_key: string | null; archived_at: string | null }>;
+  const present = new Set(rows.map((row) => row.system_key).filter((key): key is string => Boolean(key)));
+  const archivedIds = rows.filter((row) => row.archived_at && row.system_key).map((row) => row.id);
+  if (archivedIds.length) {
+    const { error: unarchiveError } = await supabaseAdmin
+      .from('client_document_folders')
+      .update({ archived_at: null })
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .in('id', archivedIds);
+    if (unarchiveError) {
+      throw new AppError(500, unarchiveError.message ?? 'canonical folder unarchive failed', 'SUPABASE_ERROR');
+    }
+  }
   const missing = CLIENT_DOCUMENT_DEFAULT_FOLDERS.filter((folder) => !present.has(folder.system_key));
   if (missing.length === 0) return;
-  const rows = missing.map((folder) => ({
+  const insertRows = missing.map((folder) => ({
     organization_id: orgId,
     client_id: clientId,
     system_key: folder.system_key,
@@ -221,7 +237,7 @@ export async function ensureClientDocumentFolders(orgId: string, clientId: strin
     sort_order: folder.sort_order,
     archived_at: null as string | null,
   }));
-  const { error } = await supabaseAdmin.from('client_document_folders').upsert(rows, {
+  const { error } = await supabaseAdmin.from('client_document_folders').upsert(insertRows, {
     onConflict: 'organization_id,client_id,system_key',
     ignoreDuplicates: true,
   });

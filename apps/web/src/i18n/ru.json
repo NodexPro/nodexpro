@@ -88,6 +88,19 @@
     "organizationCreatedSessionFailed": "Организация создана, но рабочая среда не синхронизирована. Обновите страницу или откройте панель."
   },
   "clientOperations": {
+    "fields": {
+      "startedAt": "Дата начала обслуживания",
+      "businessOpenedOn": "Дата открытия бизнеса",
+      "endedAt": "Дата окончания обслуживания"
+    },
+    "businessProfile": {
+      "fields": {
+        "openDate": "Открытие бизнеса"
+      },
+      "errors": {
+        "invalidOpenDate": "Некорректная дата открытия бизнеса"
+      }
+    },
     "incomeTaxDeductionsExternalHandling": "Внешнее обслуживание",
     "taxes": {
       "frequency": {
@@ -100,6 +113,8 @@
     "removeFill": "Без заливки",
     "fillWhite": "Белый",
     "routeLoadError": "Не удалось открыть операции клиентов. Попробуйте снова.",
+    "saving": "Сохранение…",
+    "saved": "Сохранено",
     "annual": {
       "attachFile": "Прикрепить файл",
       "removeFile": "Удалить файл",

@@ -15,7 +15,19 @@ export type CreateClientDraft = {
   street: string;
   postal_code: string;
   business_type?: string;
+  treatment_started_on?: string;
+  business_opened_on?: string;
 };
+
+/** YYYY-MM-DD in Asia/Jerusalem — create-form default, not created_at. */
+export function officeTodayYmd(now = new Date(), timeZone = 'Asia/Jerusalem'): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
 
 export type CreateClientField = 'tax_id' | 'display_name' | 'contact' | 'client_type' | 'email';
 
@@ -120,6 +132,8 @@ export function draftFromClientListRow(row: ClientListEditorRow): CreateClientDr
     street: emptyToBlank(row.street),
     postal_code: emptyToBlank(row.postal_code),
     business_type: emptyToBlank(row.business_type),
+    treatment_started_on: officeTodayYmd(),
+    business_opened_on: officeTodayYmd(),
   };
 }
 
@@ -136,13 +150,24 @@ export function buildCreateClientCommandPayload(draft: CreateClientDraft) {
     city: draft.city.trim() || null,
     street: draft.street.trim() || null,
     postal_code: draft.postal_code.trim() || null,
+    treatment_started_on: (draft.treatment_started_on ?? '').trim() || officeTodayYmd(),
+    business_opened_on: (draft.business_opened_on ?? '').trim() || officeTodayYmd(),
   };
 }
 
 /** Named-command payload for POST .../commands/update_client. Unspecified Core fields are omitted. */
 export function buildUpdateClientCommandPayload(draft: CreateClientDraft, listQuery: ClientsListQuery) {
   return {
-    ...buildCreateClientCommandPayload(draft),
+    tax_id: draft.tax_id.trim(),
+    display_name: draft.display_name.trim(),
+    client_type: draft.client_type,
+    phone: draft.phone.trim() || null,
+    email: draft.email.trim() || null,
+    website: draft.website.trim() || null,
+    country_code: draft.country_code.trim().slice(0, 2) || null,
+    city: draft.city.trim() || null,
+    street: draft.street.trim() || null,
+    postal_code: draft.postal_code.trim() || null,
     business_type: (draft.business_type ?? '').trim() || null,
     clients_list_query: listQuery,
   };

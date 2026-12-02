@@ -15,6 +15,7 @@ type ClientOperationsCaseResponse = {
     tax_id: string | null;
     status: string | null;
     started_at: string | null;
+    business_opened_on: string | null;
     ended_at: string | null;
     email: string | null;
     phone: string | null;

@@ -39,3 +39,21 @@ export function businessDayOfMonth(d: Date): number {
     }).format(d)
   );
 }
+
+const ISO_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Calendar date YYYY-MM-DD. Rejects non-dates; never a timestamptz / created_at. */
+export function parseIsoDateOnly(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (!s) return null;
+  const m = ISO_DATE_ONLY.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const month = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, month - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== d) return null;
+  return s;
+}

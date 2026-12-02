@@ -40,9 +40,16 @@ test('Accounting Settings tab still renders existing business-profile fields fro
   assert.match(profileSrc, /formatDisplayValue\(f, f\.value/);
 });
 
-test('nested business-profile editor hides peak months and open/close dates but still posts stored values', () => {
+test('nested business-profile editor hides peak months and close date; open date stays editable', () => {
   assert.match(profileSrc, /BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS/);
   assert.match(profileSrc, /!BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS\.has\(f\.key\)/);
+  assert.match(profileSrc, /'peak_months'/);
+  assert.match(profileSrc, /'business_close_date'/);
+  assert.doesNotMatch(
+    profileSrc.slice(profileSrc.indexOf('BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS'), profileSrc.indexOf('BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS') + 280),
+    /'business_open_date'/,
+  );
+  assert.match(profileSrc, /type="date"/);
   assert.match(profileSrc, /peak_months: Array\.isArray\(draft\.peak_months\)/);
   assert.match(profileSrc, /business_open_date: \(draft\.business_open_date/);
   assert.match(profileSrc, /business_close_date: \(draft\.business_close_date/);
@@ -55,7 +62,8 @@ test('Business Profile card hides peak months via visible and formats dates like
   assert.match(profileSrc, /if \(f\.type === 'date'\) return formatDateForLang/);
   const harness = readFileSync(join(dir, 'client-workspace-accounting-tab-harness.tsx'), 'utf8');
   assert.match(harness, /key: 'peak_months'[\s\S]*visible: false/);
-  assert.match(harness, /key: 'business_open_date'[\s\S]*editable: false/);
+  assert.match(harness, /key: 'business_open_date'[\s\S]*editable: true/);
+  assert.match(harness, /key: 'business_open_date'[\s\S]*group_key: 'business_scope'/);
   assert.doesNotMatch(
     harness,
     /key: 'peak_months'[\s\S]*visible: true[\s\S]*key: 'business_open_date'/,

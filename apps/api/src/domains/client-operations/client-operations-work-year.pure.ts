@@ -326,17 +326,26 @@ export function resolveWorkYearLandingPeriodKey(input: {
   workYear: number;
   knownPeriodKeys: readonly string[];
   defaultPeriodKey: string;
+  workStartPeriodKey?: string | null;
 }): string | null {
   const yearKeys = filterOperationalPeriodKeysForWorkYear(input.knownPeriodKeys, input.workYear);
   if (!yearKeys.length) return null;
+  const workingKeys = yearKeys.filter(
+    (key) =>
+      resolveClientOperationsPeriodSheetKind({
+        periodKey: key,
+        workStartPeriodKey: input.workStartPeriodKey ?? null,
+      }) === 'working',
+  );
+  const preferred = workingKeys.length ? workingKeys : yearKeys;
   if (
     isOperationalPeriodKey(input.defaultPeriodKey) &&
     workYearFromOperationalPeriodKey(input.defaultPeriodKey) === input.workYear &&
-    yearKeys.includes(input.defaultPeriodKey)
+    preferred.includes(input.defaultPeriodKey)
   ) {
     return input.defaultPeriodKey;
   }
-  return yearKeys[0] ?? null;
+  return preferred[0] ?? null;
 }
 
 export function resolveNeedsOfficeWorkStart(input: {
@@ -515,6 +524,7 @@ export function buildClientOperationsWorkYearChrome(input: {
           workYear: year,
           knownPeriodKeys: known,
           defaultPeriodKey: input.defaultPeriodKey,
+          workStartPeriodKey: workStart,
         }) ?? `${year}-01`,
     })),
     next_openable_year:

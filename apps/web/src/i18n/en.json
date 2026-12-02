@@ -1262,6 +1262,7 @@
       "address": "Address",
       "handler": "File handler",
       "startedAt": "Service start date",
+      "businessOpenedOn": "Business opening date",
       "endedAt": "Service end date",
       "pleaseSelect": "Please select"
     },
@@ -1370,6 +1371,7 @@
         "fixMarkedFields": "Please correct the marked fields",
         "peakMonthsSeasonal": "Selecting peak months makes the business seasonal (server logic).",
         "closeBeforeOpen": "The close date cannot be before the open date.",
+        "invalidOpenDate": "Invalid business opening date",
         "staleForm": "The information changed since you opened the form. Reload and try again."
       }
     },

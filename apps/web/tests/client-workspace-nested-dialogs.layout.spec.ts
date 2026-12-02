@@ -179,7 +179,7 @@ type ProfileDump = {
   };
 };
 
-test('Business Profile nested editor hides open/close/peak fields and uses a top-left X', async (t) => {
+test('Business Profile nested editor shows open date, hides close/peak, and uses a top-left X', async (t) => {
   if (!existsSync(CHROME)) {
     t.skip('Google Chrome is required for coordinate measurements');
     return;
@@ -190,7 +190,7 @@ test('Business Profile nested editor hides open/close/peak fields and uses a top
     const ed = dump.profileEditor;
     assert.ok(ed?.modal, `${label} profile editor`);
     assert.ok(ed.close, `${label} profile editor close`);
-    assert.equal(ed.hiddenOpenDate, true, `${label} still shows פתיחת עסק`);
+    assert.equal(ed.hiddenOpenDate, false, `${label} must show editable פתיחת עסק`);
     assert.equal(ed.hiddenCloseDate, true, `${label} still shows סגירת עסק`);
     assert.equal(ed.hiddenPeakMonths, true, `${label} still shows חודשי עומס`);
     assert.ok((ed.header?.h ?? 0) >= 52 && (ed.header?.h ?? 0) <= 64, `${label} header height ${ed.header?.h}`);

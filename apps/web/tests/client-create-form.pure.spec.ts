@@ -14,6 +14,7 @@ import {
   firstInvalidCreateClientFocusField,
   hasCreateClientContactMethod,
   mapCreateClientCommandError,
+  officeTodayYmd,
   validateCreateClientDraft,
   type CreateClientDraft,
 } from '../src/pages/client-create-form.pure.ts';
@@ -61,6 +62,7 @@ test('missing both phone and email is invalid and must not POST', () => {
 test('phone-only draft is valid and payload keeps email null', () => {
   const filled = draft({ phone: ' 050-0000000 ' });
   assert.equal(validateCreateClientDraft(filled).ok, true);
+  const today = officeTodayYmd();
   assert.deepEqual(buildCreateClientCommandPayload(filled), {
     tax_id: '515000000',
     display_name: 'Acme',
@@ -72,6 +74,8 @@ test('phone-only draft is valid and payload keeps email null', () => {
     city: null,
     street: null,
     postal_code: null,
+    treatment_started_on: today,
+    business_opened_on: today,
   });
 });
 
@@ -126,6 +130,8 @@ test('Excel-imported list row prefills editor fields and leaves blanks empty', (
   assert.equal(update.phone, '0501234567');
   assert.equal(update.website, null);
   assert.equal(update.clients_list_query.view, 'all');
+  assert.equal('treatment_started_on' in update, false);
+  assert.equal('business_opened_on' in update, false);
 });
 
 test('backend 400 contact-method response maps to localized contact validation', () => {
@@ -253,6 +259,9 @@ test('Create Client visual variants are modal-scoped and selector-rollbackable',
   assert.match(productionCss, /\.nx-clients-modal \{/);
   assert.match(clientsSrc, /validateCreateClientDraft/);
   assert.match(clientsSrc, /buildCreateClientCommandPayload/);
+  assert.match(clientsSrc, /officeTodayYmd/);
+  assert.match(clientsSrc, /createBusinessOpenedOn/);
+  assert.match(clientsSrc, /type="date"/);
   assert.match(clientsSrc, /AccountRequiredMark/);
   assert.match(oceanCss, /#00[Dd]9[Ff][Ff]/);
 });

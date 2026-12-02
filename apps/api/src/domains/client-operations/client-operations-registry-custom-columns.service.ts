@@ -855,6 +855,7 @@ export async function executeClientOperationsRegistryCommand(
       workYear: decision.work_year,
       knownPeriodKeys: knownAfter,
       defaultPeriodKey: resolveDefaultOperationalPeriodKey(),
+      workStartPeriodKey: decision.work_start_period_key,
     });
     if (landing) {
       body.operational_period_key = landing;
@@ -907,6 +908,7 @@ export async function executeClientOperationsRegistryCommand(
       workYear: decision.work_year,
       knownPeriodKeys: knownAfter,
       defaultPeriodKey: resolveDefaultOperationalPeriodKey(),
+      workStartPeriodKey,
     });
     if (landing) {
       body.operational_period_key = landing;

@@ -1,8 +1,8 @@
 /**
  * Accounting Settings business-profile projection helpers.
- * Canonical open/close dates live on the Client Details aggregate
- * (`clients.created_at` / `clients.ended_at`) — this module only projects
- * them for display. It does not persist a second source of truth.
+ * Canonical open date is Core `clients.business_opened_on` (תאריך פתיחת עסק).
+ * Never project NodexPro `created_at` as a confirmed business opening.
+ * Close date still projects from `clients.ended_at` (treatment end) for display.
  */
 
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,11 +34,11 @@ export function toCanonicalIsoDateOnly(iso: string | null | undefined): string |
 }
 
 export function projectBusinessProfileCanonicalDates(input: {
-  clientCreatedAt: string | null | undefined;
+  businessOpenedOn: string | null | undefined;
   clientEndedAt: string | null | undefined;
 }): { business_open_date: string | null; business_close_date: string | null } {
   return {
-    business_open_date: toCanonicalIsoDateOnly(input.clientCreatedAt),
+    business_open_date: toCanonicalIsoDateOnly(input.businessOpenedOn),
     business_close_date: toCanonicalIsoDateOnly(input.clientEndedAt),
   };
 }

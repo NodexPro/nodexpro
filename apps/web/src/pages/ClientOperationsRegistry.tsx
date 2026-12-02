@@ -328,6 +328,8 @@ export function ClientOperationsRegistry() {
   const [historicalSheet, setHistoricalSheet] = useState<ClientOperationsHistoricalSheetAggregate | null>(
     null,
   );
+  const periodRef = useRef(period);
+  periodRef.current = period;
   const [userPeriodDataCopySourcePeriods, setUserPeriodDataCopySourcePeriods] = useState<string[]>([]);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -335,6 +337,7 @@ export function ClientOperationsRegistry() {
   /** Aggregate period currently painted into rows/manualRows (null = transition). */
   const [renderedAggregatePeriodKey, setRenderedAggregatePeriodKey] = useState<string | null>(null);
   const commandInFlightRef = useRef(0);
+  const [backgroundSaveCount, setBackgroundSaveCount] = useState(0);
   /** Last backend-authoritative available_periods (not FE-optimistic). */
   const backendAvailablePeriodsRef = useRef<string[]>([]);
   const cacheOrganizationIdRef = useRef<string | null>(null);
@@ -563,6 +566,9 @@ export function ClientOperationsRegistry() {
           workspace_scope: nextQuery.workspace_scope ?? null,
           workspace_subject_user_id: nextQuery.workspace_subject_user_id ?? null,
         });
+        const chromeSheetKind = periodRef.current?.available_period_sheets?.find(
+          (sheet) => sheet.operational_period_key === periodKey,
+        )?.sheet_kind;
         setPeriod((current) => {
           if (!current) {
             return {
@@ -578,6 +584,7 @@ export function ClientOperationsRegistry() {
               ...current,
               selected_period_key: periodKey,
               available_periods: [periodKey],
+              ...(chromeSheetKind ? { selected_sheet_kind: chromeSheetKind } : {}),
             };
           }
           const available = current.available_periods.includes(periodKey)
@@ -587,8 +594,15 @@ export function ClientOperationsRegistry() {
             ...current,
             selected_period_key: periodKey,
             available_periods: available,
+            ...(chromeSheetKind ? { selected_sheet_kind: chromeSheetKind } : {}),
           };
         });
+        if (chromeSheetKind === 'working') setHistoricalSheet(null);
+        if (chromeSheetKind === 'historical') {
+          setHistoricalSheet((sheet) =>
+            sheet?.operational_period_key === periodKey ? sheet : null,
+          );
+        }
         clearPeriodBoundPresentation();
       } else {
         setQuery({
@@ -756,7 +770,7 @@ export function ClientOperationsRegistry() {
           workspace_scope: decoded.workspace_scope,
           workspace_subject_user_id: decoded.workspace_subject_user_id,
         },
-        { quiet: false },
+        { quiet: true },
       );
     },
     [clearPeriodBoundPresentation, loadRegistry, query],
@@ -769,7 +783,7 @@ export function ClientOperationsRegistry() {
           ...query,
           operational_period_key: operationalPeriodKey,
         },
-        { quiet: false },
+        { quiet: true },
       );
     },
     [loadRegistry, query],
@@ -785,6 +799,7 @@ export function ClientOperationsRegistry() {
   const onRegistryCommand = useCallback(
     (body: Record<string, unknown>, options?: { applyAggregate?: boolean; requireApplied?: boolean }) => {
       commandInFlightRef.current += 1;
+      setBackgroundSaveCount((count) => count + 1);
       const requestedPeriod = resolveRegistryCommandRequestedPeriod({
         bodyPeriodKey: body.operational_period_key,
         viewedPeriodKey: viewedPeriodKeyRef.current,
@@ -819,10 +834,21 @@ export function ClientOperationsRegistry() {
         })
         .finally(() => {
           commandInFlightRef.current = Math.max(0, commandInFlightRef.current - 1);
+          setBackgroundSaveCount((count) => Math.max(0, count - 1));
         });
     },
     [applyAggregate, query],
   );
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (commandInFlightRef.current <= 0) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   const persistSetupWarningDismissed = useCallback(
     (dismissed: boolean) => {
@@ -964,6 +990,7 @@ export function ClientOperationsRegistry() {
       noteTypes={noteTypes}
       loading={loading}
       searchPending={queryRefreshPending}
+      backgroundSavePending={backgroundSaveCount > 0}
       periodContentPending={periodContentPending}
       renderedAggregatePeriodKey={renderedAggregatePeriodKey}
       error={moduleCatalogHint ? '' : error}

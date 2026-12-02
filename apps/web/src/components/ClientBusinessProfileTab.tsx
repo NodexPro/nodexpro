@@ -70,15 +70,18 @@ function asDateInputValue(v: string | null | undefined): string {
 
 const BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS = new Set<BusinessProfileSectionFieldKey>([
   'peak_months',
-  'business_open_date',
   'business_close_date',
 ]);
 
 function formatDateForLang(iso: string | null | undefined, lang: string): string {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  const d = dateOnly
+    ? new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])))
+    : new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(lang);
+  const loc = lang === 'he' ? 'he-IL' : lang === 'ru' ? 'ru-RU' : 'en-GB';
+  return d.toLocaleDateString(loc, dateOnly ? { timeZone: 'UTC' } : undefined);
 }
 
 function optionLabel(t: (key: string) => string, o: BusinessProfileOption | undefined, fallback: string): string {
@@ -139,7 +142,9 @@ export function ClientBusinessProfileTab({
   const canEdit = section.permissions.can_edit_business_profile;
 
   const fieldOrder = useMemo(() => {
-    return section.fields.filter((f) => f.visible && !BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS.has(f.key));
+    return section.fields
+      .filter((f) => f.visible && !BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS.has(f.key))
+      .sort((a, b) => a.group_order - b.group_order || a.row_order - b.row_order || a.label.localeCompare(b.label));
   }, [section.fields]);
 
   const profileGroups = useMemo(() => {

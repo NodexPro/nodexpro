@@ -12,6 +12,8 @@ export type ClientProfileDraft = {
   email: string;
   address_text: string;
   assigned_handler_user_id: string | null;
+  treatment_started_on: string;
+  business_opened_on: string;
   ended_at: string;
 };
 
@@ -24,6 +26,8 @@ export type ClientProfileCaseSlice = {
     email?: string | null;
     address?: string | null;
     city?: string | null;
+    started_at?: string | null;
+    business_opened_on?: string | null;
     ended_at?: string | null;
   };
   profile: {
@@ -39,6 +43,8 @@ export type ClientProfileCaseSlice = {
 
 export function isoToDateInputValue(iso: string | null | undefined): string {
   if (!iso) return '';
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  if (dateOnly) return dateOnly[1];
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const yyyy = d.getUTCFullYear();
@@ -103,6 +109,8 @@ export function draftFromClientOperationsCase(workspace: ClientProfileCaseSlice)
     email: workspace.primary_contact?.email || workspace.client.email || '',
     address_text: displayAddress,
     assigned_handler_user_id: workspace.profile.assigned_handler_user_id ?? null,
+    treatment_started_on: isoToDateInputValue(workspace.client.started_at),
+    business_opened_on: '',
     ended_at: isoToDateInputValue(workspace.client.ended_at),
   };
 }
@@ -118,6 +126,8 @@ export function clientProfileDraftsEqual(a: ClientProfileDraft, b: ClientProfile
     a.email === b.email &&
     a.address_text === b.address_text &&
     a.assigned_handler_user_id === b.assigned_handler_user_id &&
+    a.treatment_started_on === b.treatment_started_on &&
+    a.business_opened_on === b.business_opened_on &&
     a.ended_at === b.ended_at
   );
 }
@@ -156,6 +166,7 @@ export function buildClientProfileUpdatePayload(draft: ClientProfileDraft) {
     email: draft.email,
     address: draft.address_text,
     assigned_handler_user_id: draft.assigned_handler_user_id,
+    treatment_started_on: draft.treatment_started_on ? draft.treatment_started_on : null,
     ended_at: draft.ended_at ? draft.ended_at : null,
   };
 }

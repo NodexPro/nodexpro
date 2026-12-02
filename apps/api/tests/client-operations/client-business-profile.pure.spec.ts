@@ -21,27 +21,40 @@ test('canonical ISO date-only keeps YYYY-MM-DD and empty stays empty', () => {
   assert.equal(toCanonicalIsoDateOnly('not-a-date'), null);
 });
 
-test('business profile dates project from Client Details created_at / ended_at', () => {
+test('business profile open date projects from Core business_opened_on, never created_at', () => {
   assert.deepEqual(
     projectBusinessProfileCanonicalDates({
-      clientCreatedAt: '2019-03-01T08:15:00.000Z',
+      businessOpenedOn: '2019-03-01',
       clientEndedAt: '2026-01-31',
     }),
     { business_open_date: '2019-03-01', business_close_date: '2026-01-31' },
   );
   assert.deepEqual(
-    projectBusinessProfileCanonicalDates({ clientCreatedAt: null, clientEndedAt: null }),
+    projectBusinessProfileCanonicalDates({ businessOpenedOn: null, clientEndedAt: null }),
     { business_open_date: null, business_close_date: null },
+  );
+  assert.notEqual(
+    projectBusinessProfileCanonicalDates({
+      businessOpenedOn: null,
+      clientEndedAt: '2026-01-31',
+    }).business_open_date,
+    '2026-01-31',
   );
 });
 
-test('Accounting Settings section projects canonical dates and hides peak months without clearing storage', () => {
+test('Accounting Settings section edits Core business_opened_on and hides peak months without clearing storage', () => {
   assert.match(serviceSrc, /projectBusinessProfileCanonicalDates/);
-  assert.match(serviceSrc, /select\('created_at, ended_at'\)/);
-  assert.match(serviceSrc, /editable: false,\s*\n\s*visible: true,/);
+  assert.match(serviceSrc, /select\('business_opened_on, ended_at'\)/);
+  assert.doesNotMatch(serviceSrc, /select\('created_at, ended_at'\)/);
+  assert.match(serviceSrc, /editable: canEdit,\s*\n\s*visible: true,/);
   assert.match(serviceSrc, /const visiblePeakMonths = false/);
   assert.match(serviceSrc, /value: peakMonths/);
-  assert.match(serviceSrc, /business_open_date = existingRec\?\.business_open_date \?\? null/);
+  assert.match(serviceSrc, /business_open_date = parseDateOnlyOptional\(body\.business_open_date\)/);
   assert.match(serviceSrc, /peak_months = uniqueSortedMonths\(Array\.isArray\(preservedPeakRaw\)/);
-  assert.doesNotMatch(serviceSrc, /business_open_date = parseDateOnlyOptional\(body\.business_open_date\)/);
+  assert.match(serviceSrc, /persistCoreBusinessOpenedOn/);
+  assert.match(serviceSrc, /business_opened_on: businessOpenedOn/);
+  assert.match(serviceSrc, /key: 'business_open_date'[\s\S]{0,500}group_key: 'business_scope'/);
+  assert.doesNotMatch(serviceSrc, /created_at:/);
+  assert.doesNotMatch(serviceSrc, /r\.business_open_date as string/);
+  assert.doesNotMatch(serviceSrc, /peak_months: is_seasonal_business \? peak_months : null,\s*\n\s*business_open_date/);
 });

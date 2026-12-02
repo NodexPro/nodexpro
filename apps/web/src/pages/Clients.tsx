@@ -31,6 +31,7 @@ import {
   endExclusiveSubmit,
   firstInvalidCreateClientFocusField,
   mapCreateClientCommandError,
+  officeTodayYmd,
   validateCreateClientDraft,
   type CreateClientField,
 } from './client-create-form.pure';
@@ -232,6 +233,8 @@ export function Clients() {
   const [createCity, setCreateCity] = useState('');
   const [createStreet, setCreateStreet] = useState('');
   const [createPostalCode, setCreatePostalCode] = useState('');
+  const [createTreatmentStartedOn, setCreateTreatmentStartedOn] = useState(officeTodayYmd);
+  const [createBusinessOpenedOn, setCreateBusinessOpenedOn] = useState(officeTodayYmd);
   const [createBusinessType, setCreateBusinessType] = useState('');
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [businessTypeOptions, setBusinessTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
@@ -450,6 +453,8 @@ export function Clients() {
     setCreateCity('');
     setCreateStreet('');
     setCreatePostalCode('');
+    setCreateTreatmentStartedOn(officeTodayYmd());
+    setCreateBusinessOpenedOn(officeTodayYmd());
     setCreateBusinessType('');
     setEditingClientId(null);
     setCreateError('');
@@ -504,6 +509,8 @@ export function Clients() {
       street: createStreet,
       postal_code: createPostalCode,
       business_type: createBusinessType,
+      treatment_started_on: createTreatmentStartedOn,
+      business_opened_on: createBusinessOpenedOn,
     };
     const validation = validateCreateClientDraft(draft);
     if (!validation.ok) {
@@ -1397,6 +1404,30 @@ export function Clients() {
                 </select>
                 )}
               </label>
+              {!editingClientId ? (
+                <>
+                  <label>
+                    {t('clientOperations.fields.startedAt')}
+                    <input
+                      type="date"
+                      value={createTreatmentStartedOn}
+                      onChange={(e) => setCreateTreatmentStartedOn(e.target.value)}
+                      className="nx-glass-input nx-ltr"
+                      aria-label={t('clientOperations.fields.startedAt')}
+                    />
+                  </label>
+                  <label>
+                    {t('clientOperations.fields.businessOpenedOn')}
+                    <input
+                      type="date"
+                      value={createBusinessOpenedOn}
+                      onChange={(e) => setCreateBusinessOpenedOn(e.target.value)}
+                      className="nx-glass-input nx-ltr"
+                      aria-label={t('clientOperations.fields.businessOpenedOn')}
+                    />
+                  </label>
+                </>
+              ) : null}
               <label>
                 {t('clients.contact.website')}
                 <input type="url" value={createWebsite} onChange={(e) => setCreateWebsite(e.target.value)} placeholder="https://" className="nx-glass-input nx-ltr" />

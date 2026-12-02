@@ -36,6 +36,7 @@ import {
   endExclusiveSubmit,
   firstInvalidCreateClientFocusField,
   mapCreateClientCommandError,
+  officeTodayYmd,
   validateCreateClientDraft,
   type CreateClientField,
 } from '../../pages/client-create-form.pure';
@@ -895,6 +896,8 @@ export type ClientOperationsRegistryViewProps = {
   periodContentPending?: boolean;
   /** Quiet search/filter aggregate refresh in flight (page-owned) → compact pending state in the search field. */
   searchPending?: boolean;
+  /** Named command in flight — compact indicator only; navigation stays enabled. */
+  backgroundSavePending?: boolean;
   /** Aggregate period currently painted (null during transition). */
   renderedAggregatePeriodKey?: string | null;
   error: string;
@@ -1064,6 +1067,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     loading,
     periodContentPending = false,
     searchPending = false,
+    backgroundSavePending = false,
     renderedAggregatePeriodKey = null,
     error,
     canEdit,
@@ -1140,6 +1144,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [createCity, setCreateCity] = useState('');
   const [createStreet, setCreateStreet] = useState('');
   const [createPostalCode, setCreatePostalCode] = useState('');
+  const [createTreatmentStartedOn, setCreateTreatmentStartedOn] = useState(officeTodayYmd);
+  const [createBusinessOpenedOn, setCreateBusinessOpenedOn] = useState(officeTodayYmd);
   const createInFlightRef = useRef(false);
   const createTaxIdRef = useRef<HTMLInputElement>(null);
   const createNameRef = useRef<HTMLInputElement>(null);
@@ -1783,6 +1789,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setCreateCity('');
     setCreateStreet('');
     setCreatePostalCode('');
+    setCreateTreatmentStartedOn(officeTodayYmd());
+    setCreateBusinessOpenedOn(officeTodayYmd());
   };
 
   const focusCreateField = (field: CreateClientField | null) => {
@@ -1814,6 +1822,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       city: createCity,
       street: createStreet,
       postal_code: createPostalCode,
+      treatment_started_on: createTreatmentStartedOn,
+      business_opened_on: createBusinessOpenedOn,
     };
     const validation = validateCreateClientDraft(draft);
     if (!validation.ok) {
@@ -3138,12 +3148,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       setFormatRanges([]);
     }
     const historicalFlush = historicalFlushRef.current;
-    if (historicalFlush) {
-      void historicalFlush()
-        .catch(() => undefined)
-        .finally(() => onPeriodChange?.(nextPeriodKey));
-      return;
-    }
+    if (historicalFlush) void historicalFlush().catch(() => undefined);
     onPeriodChange?.(nextPeriodKey);
   };
 
@@ -7203,6 +7208,26 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                   </select>
                 </label>
                 <label>
+                  {t('clientOperations.fields.startedAt')}
+                  <input
+                    type="date"
+                    value={createTreatmentStartedOn}
+                    onChange={(ev) => setCreateTreatmentStartedOn(ev.target.value)}
+                    className="nx-glass-input nx-ltr"
+                    aria-label={t('clientOperations.fields.startedAt')}
+                  />
+                </label>
+                <label>
+                  {t('clientOperations.fields.businessOpenedOn')}
+                  <input
+                    type="date"
+                    value={createBusinessOpenedOn}
+                    onChange={(ev) => setCreateBusinessOpenedOn(ev.target.value)}
+                    className="nx-glass-input nx-ltr"
+                    aria-label={t('clientOperations.fields.businessOpenedOn')}
+                  />
+                </label>
+                <label>
                   {t('clients.contact.website')}
                   <input type="url" value={createWebsite} onChange={(ev) => setCreateWebsite(ev.target.value)} placeholder="https://" className="nx-glass-input nx-ltr" />
                 </label>
@@ -7446,7 +7471,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           id="client-operations-workspace-select"
           className="nx-co-app-header__workspace-select"
           value={workspaceSelectValue}
-          disabled={loading || !onWorkspaceChange}
+          disabled={!onWorkspaceChange}
           onChange={(event) => onWorkspaceChange?.(event.target.value)}
           aria-label={t('clientOperations.workspace')}
         >
@@ -7514,8 +7539,18 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             {commandError}
           </div>
         ) : null}
+        {backgroundSavePending || searchPending ? (
+          <p
+            className="nx-co-sheet__save-indicator"
+            role="status"
+            aria-live="polite"
+            data-testid="client-operations-save-indicator"
+          >
+            {t('clientOperations.saving')}
+          </p>
+        ) : null}
         <div
-          className={`nx-co-sheet__workspace${loading || periodContentPending ? ' is-loading' : ''}${
+          className={`nx-co-sheet__workspace${loading ? ' is-loading' : ''}${
             periodContentPending ? ' is-period-pending' : ''
           }`}
         >
@@ -7525,11 +7560,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               {t('clientOperations.periods.workStartContradiction')}
             </p>
           ) : null}
-          {isHistoricalSheet && historicalSheet ? (
+          {isHistoricalSheet ? (
+            historicalSheet ? (
             <ClientOperationsHistoricalSheetGrid
               sheet={historicalSheet}
               canEdit={canEdit && historicalSheet.can_edit}
-              disabled={loading || periodContentPending}
               onRegisterFlush={(flush) => {
                 historicalFlushRef.current = flush;
               }}
@@ -7553,6 +7588,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 return data?.historical_sheet ?? null;
               }}
             />
+            ) : (
+              <div className="nx-co-sheet__canvas" data-testid="client-operations-historical-pending" />
+            )
           ) : (
             <>{renderSpreadsheetTable()}</>
           )}
@@ -7563,7 +7601,6 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           selectedPeriodKey={period?.selected_period_key ?? query?.operational_period_key ?? null}
           defaultPeriodKey={period?.default_period_key ?? null}
           workYear={period?.work_year ?? null}
-          disabled={loading}
           canOpenWorkYear={Boolean(
             canEdit &&
               onRegistryCommand &&

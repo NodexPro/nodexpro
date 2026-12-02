@@ -1966,12 +1966,18 @@ button.nx-co-sheet__ni-clip:disabled {
 
 .nx-co-sheet__workspace.is-loading .nx-co-sheet__canvas {
   opacity: 0.55;
-  pointer-events: none;
 }
 
 .nx-co-sheet__workspace.is-period-pending .nx-co-sheet__canvas {
   opacity: 1;
-  pointer-events: none;
+}
+
+.nx-co-sheet__save-indicator {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #9aa3ad;
 }
 
 .nx-co-sheet__period-pending {
@@ -2165,16 +2171,10 @@ button.nx-co-sheet__ni-clip:disabled {
     0 0 14px rgba(19, 191, 208, 0.32);
 }
 
-/* Selected period that is NOT the current working period — quieter teal glow. */
+/* Selected period that is NOT the current working period — thin gold frame, no size change. */
 .nx-co-sheet__period-tab.is-active:not(.is-current-working-period) {
-  background:
-    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.22), transparent 48%),
-    linear-gradient(180deg, rgba(54, 169, 198, 0.42) 0%, rgba(19, 191, 208, 0.32) 100%);
-  border: 1px solid rgba(19, 191, 208, 0.7);
-  color: #ffffff;
-  box-shadow:
-    0 0 14px rgba(19, 191, 208, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  outline: 1px solid #E9D58A;
+  outline-offset: -1px;
   cursor: default;
 }
 
@@ -2225,7 +2225,26 @@ button.nx-co-sheet__ni-clip:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 240px;
+  min-height: 0;
+  flex: 1 1 0%;
+  height: 100%;
+}
+
+.nx-co-sheet__historical .nx-co-sheet__canvas {
+  flex: 1 1 0%;
+}
+
+.nx-co-sheet__historical .nx-co-sheet__table tbody tr.nx-co-sheet__filler-row td {
+  pointer-events: auto;
+  user-select: auto;
+}
+
+.nx-co-sheet__historical .nx-co-sheet__historical-input {
+  border: 0;
+  box-shadow: none;
+  height: 100%;
+  min-height: 29px;
+  padding: 0 8px;
 }
 
 .nx-co-sheet__historical-toolbar {

@@ -21,7 +21,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { NextFunction, Request, Response } from 'express';
 
-type TimingStore = { startedAt: number; calls: number; sumMs: number; maxMs: number; applied?: boolean };
+type TimingStore = {
+  startedAt: number;
+  calls: number;
+  sumMs: number;
+  maxMs: number;
+  applied?: boolean;
+  stages?: Record<string, number>;
+};
 
 export function mergeServerTiming(existing: string | undefined, measured: string): string {
   const prior = typeof existing === 'string' ? existing.trim() : '';
@@ -76,13 +83,32 @@ export function getRequestTimingSnapshot(): {
   };
 }
 
+export function recordRequestStageTimings(stages: Record<string, number> | null | undefined): void {
+  const store = storage.getStore();
+  if (!store || !stages) return;
+  store.stages = { ...(store.stages ?? {}), ...stages };
+}
+
+function formatStageTimingMetrics(stages: Record<string, number> | undefined): string {
+  if (!stages) return '';
+  return Object.entries(stages)
+    .filter(([, ms]) => Number.isFinite(ms) && ms >= 0)
+    .map(([name, ms]) => {
+      const metric = name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+      return `${metric};dur=${ms.toFixed(0)}`;
+    })
+    .join(', ');
+}
+
 export function formatServerTiming(store: TimingStore, at: number = now()): string {
   const total = Math.max(0, at - store.startedAt);
   const avg = store.calls > 0 ? store.sumMs / store.calls : 0;
   const db =
     `db;dur=${store.sumMs.toFixed(0)};desc="${store.calls} data calls, avg ${avg.toFixed(0)}ms, ` +
     `max ${store.maxMs.toFixed(0)}ms (sum of overlapping calls)"`;
-  return `total;dur=${total.toFixed(0)};desc="API time in the process", ${db}`;
+  const stages = formatStageTimingMetrics(store.stages);
+  const base = `total;dur=${total.toFixed(0)};desc="API time in the process", ${db}`;
+  return stages ? `${base}, ${stages}` : base;
 }
 
 export function requestTimingMiddleware(_req: Request, res: Response, next: NextFunction): void {

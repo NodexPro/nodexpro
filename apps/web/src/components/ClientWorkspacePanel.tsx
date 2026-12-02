@@ -146,6 +146,7 @@ export type ClientOperationsCaseResponse = {
     tax_id: string | null;
     status: string | null;
     started_at: string | null;
+    business_opened_on: string | null;
     ended_at: string | null;
     email: string | null;
     phone: string | null;
@@ -334,6 +335,7 @@ export function buildPlaceholderClientCaseFromRegistryRow(row: RegistryRowForPla
       tax_id: row.tax_id,
       status: 'active',
       started_at: null,
+      business_opened_on: null,
       ended_at: null,
       email: row.email ?? null,
       phone: row.phone ?? null,
@@ -378,9 +380,13 @@ const CLIENT_STATUS_OPTIONS: Array<{ value: string; labelKey: string }> = [
 
 function formatDateHe(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  const d = dateOnly
+    ? new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])))
+    : new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(locale === 'he' ? 'he-IL' : 'en-GB');
+  const loc = locale === 'he' ? 'he-IL' : locale === 'ru' ? 'ru-RU' : 'en-GB';
+  return d.toLocaleDateString(loc, dateOnly ? { timeZone: 'UTC' } : undefined);
 }
 
 export function ClientWorkspacePanel({
@@ -592,15 +598,15 @@ export function ClientWorkspacePanel({
     });
   };
 
-  const requestWorkspaceClose = async () => {
-    const ok = await flushProfileAutosave();
-    if (ok) onClose?.();
+  const requestWorkspaceClose = () => {
+    void flushProfileAutosave();
+    onClose?.();
   };
 
-  const requestTabChange = async (key: WorkspaceTabKey) => {
+  const requestTabChange = (key: WorkspaceTabKey) => {
     if (key === activeTab) return;
-    const ok = await flushProfileAutosave();
-    if (ok) setActiveTab(key);
+    void flushProfileAutosave();
+    setActiveTab(key);
   };
 
   const tabs = useMemo(
@@ -944,10 +950,32 @@ export function ClientWorkspacePanel({
 
         <div className="client-field">
           <div className="client-field-label">{t('clientOperations.fields.startedAt')}</div>
-          <div className="client-field-box">
-            <ClientFieldDecorIcon kind="calendar" />
-            {formatDateHe(localWorkspace.client.started_at, lang)}
-          </div>
+          {isClientTab ? (
+            <div className="client-field-box">
+              <ClientFieldDecorIcon kind="calendar" />
+              <input
+                type="date"
+                value={draft.treatment_started_on}
+                onChange={(e) => applyDraftPatch((s) => ({ ...s, treatment_started_on: e.target.value }))}
+                readOnly={clientFieldsLocked}
+                aria-label={t('clientOperations.fields.startedAt')}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  boxShadow: 'none',
+                  padding: 0,
+                  width: '100%',
+                  outline: 'none',
+                  font: 'inherit',
+                }}
+              />
+            </div>
+          ) : (
+            <div className="client-field-box">
+              <ClientFieldDecorIcon kind="calendar" />
+              {formatDateHe(localWorkspace.client.started_at, lang)}
+            </div>
+          )}
         </div>
 
         <div className="client-field">

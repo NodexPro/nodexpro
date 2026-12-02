@@ -116,7 +116,6 @@ const BUSINESS_PROFILE_DB_COMPARE_KEYS = [
   'primary_customer_type',
   'is_seasonal_business',
   'peak_months',
-  'business_open_date',
   'business_close_date',
   'has_business_vehicles',
 ] as const;
@@ -157,6 +156,21 @@ async function ensureClientInOrg(orgId: string, clientId: string): Promise<void>
   if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
+}
+
+async function persistCoreBusinessOpenedOn(
+  orgId: string,
+  clientId: string,
+  businessOpenedOn: string | null,
+): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from('clients')
+    .update({ business_opened_on: businessOpenedOn, updated_at: new Date().toISOString() })
+    .eq('organization_id', orgId)
+    .eq('id', clientId);
+  if (error) {
+    throw new AppError(500, error.message ?? 'clients business_opened_on update failed', 'SUPABASE_ERROR');
+  }
 }
 
 function parseDateOnlyOptional(v: unknown): string | null {
@@ -201,14 +215,14 @@ export async function getClientBusinessProfileSection(
     supabaseAdmin
       .from('client_accounting_settings')
       .select(
-        'business_domain, business_activity_description, business_address, private_address, business_operation_mode, primary_customer_type, is_seasonal_business, peak_months, business_open_date, business_close_date, has_business_vehicles, version'
+        'business_domain, business_activity_description, business_address, private_address, business_operation_mode, primary_customer_type, is_seasonal_business, peak_months, business_close_date, has_business_vehicles, version'
       )
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
       .maybeSingle(),
     supabaseAdmin
       .from('clients')
-      .select('created_at, ended_at')
+      .select('business_opened_on, ended_at')
       .eq('organization_id', orgId)
       .eq('id', clientId)
       .maybeSingle(),
@@ -221,14 +235,14 @@ export async function getClientBusinessProfileSection(
   const peakMonthsRaw = (r.peak_months as number[] | null) ?? [];
   const peakMonths = uniqueSortedMonths(Array.isArray(peakMonthsRaw) ? peakMonthsRaw : []);
   const canonicalDates = projectBusinessProfileCanonicalDates({
-    clientCreatedAt: (clientRow as { created_at?: string | null } | null)?.created_at ?? null,
+    businessOpenedOn: (clientRow as { business_opened_on?: string | null } | null)?.business_opened_on ?? null,
     clientEndedAt: (clientRow as { ended_at?: string | null } | null)?.ended_at ?? null,
   });
 
   const version = typeof r.version === 'number' ? r.version : 0;
 
   // UI: hide "עסק עונתי" and "חודשי עומס" (stored values are preserved on save).
-  // Opening / closing dates are projected from Client Details — display-only.
+  // פתיחת עסק is editable Core identity (clients.business_opened_on), never created_at.
   const seasonalToggleVisible = false;
   const visiblePeakMonths = false;
 
@@ -259,6 +273,20 @@ export async function getClientBusinessProfileSection(
         row_order: 1,
       },
       {
+        key: 'business_open_date',
+        label: 'פתיחת עסק',
+        type: 'date',
+        value: canonicalDates.business_open_date,
+        required: false,
+        editable: canEdit,
+        visible: true,
+        group_key: 'business_scope',
+        group_label: BUSINESS_PROFILE_GROUPS.business_scope.label,
+        group_label_key: BUSINESS_PROFILE_GROUPS.business_scope.label_key,
+        group_order: BUSINESS_PROFILE_GROUPS.business_scope.order,
+        row_order: 2,
+      },
+      {
         key: 'business_activity_description',
         label: 'תיאור קצר של הפעילות',
         type: 'textarea',
@@ -270,7 +298,7 @@ export async function getClientBusinessProfileSection(
         group_key: 'business_scope',
         group_label: BUSINESS_PROFILE_GROUPS.business_scope.label,
         group_order: BUSINESS_PROFILE_GROUPS.business_scope.order,
-        row_order: 2,
+        row_order: 3,
       },
       {
         key: 'business_address',
@@ -312,7 +340,7 @@ export async function getClientBusinessProfileSection(
         group_key: 'business_scope',
         group_label: BUSINESS_PROFILE_GROUPS.business_scope.label,
         group_order: BUSINESS_PROFILE_GROUPS.business_scope.order,
-        row_order: 3,
+        row_order: 4,
       },
       {
         key: 'primary_customer_type',
@@ -326,7 +354,7 @@ export async function getClientBusinessProfileSection(
         group_key: 'business_scope',
         group_label: BUSINESS_PROFILE_GROUPS.business_scope.label,
         group_order: BUSINESS_PROFILE_GROUPS.business_scope.order,
-        row_order: 4,
+        row_order: 5,
       },
       {
         key: 'is_seasonal_business',
@@ -365,19 +393,6 @@ export async function getClientBusinessProfileSection(
         row_order: 1,
       },
       {
-        key: 'business_open_date',
-        label: 'פתיחת עסק',
-        type: 'date',
-        value: canonicalDates.business_open_date,
-        required: false,
-        editable: false,
-        visible: true,
-        group_key: 'general_info',
-        group_label: BUSINESS_PROFILE_GROUPS.general_info.label,
-        group_order: BUSINESS_PROFILE_GROUPS.general_info.order,
-        row_order: 2,
-      },
-      {
         key: 'business_close_date',
         label: 'סגירת עסק',
         type: 'date',
@@ -395,7 +410,7 @@ export async function getClientBusinessProfileSection(
         group_key: 'general_info',
         group_label: BUSINESS_PROFILE_GROUPS.general_info.label,
         group_order: BUSINESS_PROFILE_GROUPS.general_info.order,
-        row_order: 3,
+        row_order: 2,
       },
     ],
   };
@@ -434,8 +449,7 @@ export async function saveClientBusinessProfileSection(
   let private_address: string | null = null;
   let business_operation_mode: BusinessOperationMode | null = null;
   let primary_customer_type: PrimaryCustomerType | null = null;
-  // peak_months / open / close are no longer edited here. Preserve stored DB values
-  // so hiding the fields cannot clear them, and Client Details remains the date source.
+  // peak_months / close stay preserved (not edited here). Open date is Core identity.
   let peak_months: number[] = [];
   let is_seasonal_business = false;
   let business_open_date: string | null = null;
@@ -516,16 +530,25 @@ export async function saveClientBusinessProfileSection(
     };
   }
 
-  const { data: existing, error: readErr } = await supabaseAdmin
-    .from('client_accounting_settings')
-    .select(
-      'id, version, has_business_vehicles, peak_months, is_seasonal_business, business_open_date, business_close_date'
-    )
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .maybeSingle();
+  const [{ data: existing, error: readErr }, { data: coreClient, error: coreReadErr }] = await Promise.all([
+    supabaseAdmin
+      .from('client_accounting_settings')
+      .select(
+        'id, version, has_business_vehicles, peak_months, is_seasonal_business, business_close_date'
+      )
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('clients')
+      .select('business_opened_on')
+      .eq('organization_id', orgId)
+      .eq('id', clientId)
+      .maybeSingle(),
+  ]);
 
   if (readErr) throw new AppError(500, readErr.message ?? 'client_accounting_settings read failed', 'SUPABASE_ERROR');
+  if (coreReadErr) throw new AppError(500, coreReadErr.message ?? 'clients business_opened_on read failed', 'SUPABASE_ERROR');
 
   const existingRec = (existing ?? null) as {
     id?: string;
@@ -533,9 +556,10 @@ export async function saveClientBusinessProfileSection(
     has_business_vehicles?: boolean | null;
     peak_months?: number[] | null;
     is_seasonal_business?: boolean | null;
-    business_open_date?: string | null;
     business_close_date?: string | null;
   } | null;
+  const prevCoreOpenedOn =
+    (coreClient as { business_opened_on?: string | null } | null)?.business_opened_on ?? null;
 
   let has_business_vehicles: boolean;
   if (body.has_business_vehicles !== undefined) {
@@ -549,7 +573,24 @@ export async function saveClientBusinessProfileSection(
   const preservedPeakRaw = existingRec?.peak_months;
   peak_months = uniqueSortedMonths(Array.isArray(preservedPeakRaw) ? preservedPeakRaw : []);
   is_seasonal_business = Boolean(existingRec?.is_seasonal_business ?? peak_months.length > 0);
-  business_open_date = existingRec?.business_open_date ?? null;
+  try {
+    business_open_date = parseDateOnlyOptional(body.business_open_date);
+  } catch {
+    const section = await getClientBusinessProfileSection(ctx, clientId);
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message_he: 'תאריך פתיחת עסק לא חוקי',
+      message_key: 'clientOperations.businessProfile.errors.invalidOpenDate',
+      field_errors: [
+        {
+          key: 'business_open_date',
+          message_he: 'תאריך פתיחת עסק לא חוקי',
+          message_key: 'clientOperations.businessProfile.errors.invalidOpenDate',
+        },
+      ],
+    };
+  }
   business_close_date = existingRec?.business_close_date ?? null;
 
   const actorUserId = ctx.user.id;
@@ -576,7 +617,6 @@ export async function saveClientBusinessProfileSection(
       primary_customer_type,
       is_seasonal_business,
       peak_months: is_seasonal_business ? peak_months : null,
-      business_open_date,
       business_close_date,
       has_business_vehicles,
       version: 1,
@@ -584,6 +624,7 @@ export async function saveClientBusinessProfileSection(
       updated_by: actorUserId,
     });
     if (insErr) throw new AppError(500, insErr.message ?? 'client_accounting_settings insert failed', 'SUPABASE_ERROR');
+    await persistCoreBusinessOpenedOn(orgId, clientId, business_open_date);
 
     await writeAudit({
       organizationId: orgId,
@@ -637,7 +678,6 @@ export async function saveClientBusinessProfileSection(
     primary_customer_type,
     is_seasonal_business,
     peak_months: is_seasonal_business ? peak_months : [],
-    business_open_date,
     business_close_date,
     has_business_vehicles,
   };
@@ -648,7 +688,7 @@ export async function saveClientBusinessProfileSection(
   const { data: oldRow } = await supabaseAdmin
     .from('client_accounting_settings')
     .select(
-      'business_domain, business_activity_description, business_address, private_address, business_operation_mode, primary_customer_type, is_seasonal_business, peak_months, business_open_date, business_close_date, has_business_vehicles'
+      'business_domain, business_activity_description, business_address, private_address, business_operation_mode, primary_customer_type, is_seasonal_business, peak_months, business_close_date, has_business_vehicles'
     )
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
@@ -663,6 +703,9 @@ export async function saveClientBusinessProfileSection(
 
     if (JSON.stringify(normOld) !== JSON.stringify(normNew)) changedFields.push(fieldKey);
   }
+  if ((prevCoreOpenedOn ?? null) !== (business_open_date ?? null)) {
+    changedFields.push('business_open_date');
+  }
 
   const { error: updErr } = await supabaseAdmin
     .from('client_accounting_settings')
@@ -675,7 +718,6 @@ export async function saveClientBusinessProfileSection(
       primary_customer_type,
       is_seasonal_business,
       peak_months: is_seasonal_business ? peak_months : null,
-      business_open_date,
       business_close_date,
       has_business_vehicles,
       version: existingVersion + 1,
@@ -686,6 +728,7 @@ export async function saveClientBusinessProfileSection(
     .eq('version', existingVersion);
 
   if (updErr) throw new AppError(500, updErr.message ?? 'client_accounting_settings update failed', 'SUPABASE_ERROR');
+  await persistCoreBusinessOpenedOn(orgId, clientId, business_open_date);
 
   await writeAudit({
     organizationId: orgId,

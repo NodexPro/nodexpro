@@ -17,6 +17,8 @@ import {
   type ClientsListLocale,
 } from './clients-list-presentation.pure.js';
 import { mapImportedBusinessType } from './client-import-mapping.pure.js';
+import { seedStandardClientDocumentFolders } from '../client-operations/client-documents-tab.service.js';
+import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 const ALLOWED_CLIENT_TYPES = new Set([
@@ -410,6 +412,15 @@ function normalizeContactValue(v: unknown): string | null {
   return null;
 }
 
+function resolveCreateClientDate(value: unknown, fallbackYmd: string, field: string): string {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+    return fallbackYmd;
+  }
+  const parsed = parseIsoDateOnly(value);
+  if (!parsed) throw badRequest(`Invalid ${field}`);
+  return parsed;
+}
+
 export async function createClient(
   ctx: RequestContext,
   orgId: string,
@@ -426,6 +437,8 @@ export async function createClient(
     city?: string | null;
     street?: string | null;
     postal_code?: string | null;
+    treatment_started_on?: string | null;
+    business_opened_on?: string | null;
   }
 ) {
   assertOrg(ctx, orgId);
@@ -456,6 +469,10 @@ export async function createClient(
     .maybeSingle();
   if (existing) throw conflict('A client with this tax ID (HP) already exists in this organization');
 
+  const todayYmd = businessYmd(new Date());
+  const treatmentStartedOn = resolveCreateClientDate(body.treatment_started_on, todayYmd, 'treatment_started_on');
+  const businessOpenedOn = resolveCreateClientDate(body.business_opened_on, todayYmd, 'business_opened_on');
+
   const insertPayload = {
     organization_id: orgId,
     tax_id: taxId,
@@ -473,6 +490,8 @@ export async function createClient(
     status: 'active',
     lifecycle_state: 'lead',
     created_by: ctx.user.id,
+    treatment_started_on: treatmentStartedOn,
+    business_opened_on: businessOpenedOn,
   };
 
   const { data: client, error } = await supabaseAdmin
@@ -505,6 +524,12 @@ export async function createClient(
     action: AUDIT_ACTIONS.CLIENT_CREATED,
     payload: { display_name: created.display_name, tax_id_masked: '***' },
   });
+
+  try {
+    await seedStandardClientDocumentFolders(orgId, canonicalId);
+  } catch (err) {
+    console.error('[clients] standard document folder seed failed', canonicalId, err);
+  }
 
   return created;
 }

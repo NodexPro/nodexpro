@@ -10,6 +10,8 @@ import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { addTimelineEvent, TIMELINE_SOURCE, TIMELINE_EVENTS } from './timeline.service.js';
 import { buildClientSearchText, upsertClientSearchIndex } from './search-index.service.js';
+import { seedStandardClientDocumentFolders } from '../client-operations/client-documents-tab.service.js';
+import { businessYmd } from '../../shared/business-time.js';
 import { assertOfficeAdministration } from '../../shared/office-administration.js';
 import {
   applyColumnMap,
@@ -654,6 +656,8 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
           status: 'active',
           lifecycle_state: 'lead',
           created_by: ctx.user.id,
+          treatment_started_on: businessYmd(new Date()),
+          business_opened_on: businessYmd(new Date()),
         })
         .select()
         .single();
@@ -682,6 +686,11 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
       try {
         await upsertImportedBusinessType(orgId, createdId, incoming.canonicalType);
         await upsertClientSearchIndex(orgId, createdId, buildClientSearchText(client));
+        try {
+          await seedStandardClientDocumentFolders(orgId, createdId);
+        } catch {
+          // Client row already persisted; folders can be healed by the idempotent backfill.
+        }
         await addTimelineEvent({
           organizationId: orgId,
           entityType: ENTITY_TYPE_CLIENT,

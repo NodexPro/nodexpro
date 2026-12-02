@@ -22,6 +22,7 @@ import {
   listCalendarYearPeriodKeys,
   listFirstWorkYearPeriodKeys,
   previousIncompletePeriodKeys,
+  resolveWorkYearLandingPeriodKey,
   yearTabPeriodKeysForSelectedPeriod,
 } from '../../src/domains/client-operations/client-operations-work-year.pure.js';
 
@@ -206,6 +207,36 @@ test('5 — year switch shows only that year tabs; landing stays in-year', () =>
   assert.equal(chrome.opened_years.find((y) => y.year === 2027)?.landing_period_key, '2027-01');
 });
 
+test('5b — landing prefers first working month when default is now historical', () => {
+  const year2026 = listCalendarYearPeriodKeys(2026);
+  assert.equal(
+    resolveWorkYearLandingPeriodKey({
+      workYear: 2026,
+      knownPeriodKeys: year2026,
+      defaultPeriodKey: '2026-09',
+      workStartPeriodKey: '2026-10',
+    }),
+    '2026-10',
+  );
+  const chrome = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: year2026,
+    persistedPeriodKeys: year2026,
+    selectedPeriodKey: '2026-09',
+    defaultPeriodKey: '2026-09',
+    workStartPeriodKey: '2026-10',
+  });
+  assert.equal(chrome.opened_years.find((y) => y.year === 2026)?.landing_period_key, '2026-10');
+  assert.equal(
+    resolveWorkYearLandingPeriodKey({
+      workYear: 2026,
+      knownPeriodKeys: year2026,
+      defaultPeriodKey: '2026-11',
+      workStartPeriodKey: '2026-10',
+    }),
+    '2026-11',
+  );
+});
+
 test('6/24 — ambiguous first year waits for Owner/Admin confirmation', () => {
   const known = ['2026-02', '2026-05'];
   assert.deepEqual(
@@ -362,6 +393,8 @@ test('21 — GET registry no longer writes snapshots', () => {
   assert.doesNotMatch(registryService, /ensurePeriodApplicabilitySnapshots/);
   assert.doesNotMatch(registryService, /persistOfficeWorkStartPeriodKey|insertOpenedWorkYearPeriodKeys/);
   assert.match(registryService, /loadPeriodApplicabilitySnapshots/);
+  assert.match(registryService, /officeWidePhase1/);
+  assert.match(registryService, /startPhase1FacetInputs/);
   assert.match(registryService, /loadOfficeWorkStartPeriodKey/);
   assert.match(registryService, /previousIncompletePeriodKeys/);
   assert.match(registryService, /can_confirm_legacy_work_start: roleHasOfficeClientAccess/);

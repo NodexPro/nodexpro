@@ -38,6 +38,8 @@ function sample(over: Partial<ClientProfileDraft> = {}): ClientProfileDraft {
     email: '',
     address_text: 'רחוב 1 · תל אביב',
     assigned_handler_user_id: 'u1',
+    treatment_started_on: '',
+    business_opened_on: '',
     ended_at: '',
     ...over,
   };
@@ -52,12 +54,14 @@ test('debounce is 700–900 ms and the named update_profile command is reused', 
   assert.doesNotMatch(panelSrc, /method:\s*'PATCH'/);
   assert.doesNotMatch(panelSrc, />\s*שמירה\s*</);
   assert.doesNotMatch(panelSrc, />\s*ביטול\s*</);
-  assert.match(panelSrc, /clientProfileSaveStateLabelHe/);
+  assert.match(panelSrc, /clientOperations\.saving/);
+  assert.match(panelSrc, /clientOperations\.saved/);
   assert.match(panelSrc, /clientOperations\.retry/);
   assert.match(panelSrc, /beforeunload/);
   assert.match(panelSrc, /clientProfileNeedsLeaveGuard/);
   assert.match(panelSrc, /previous\.flush\(\)/);
-  assert.match(registrySrc, /onClientProfileSaved=\{reloadRegistry\}/);
+  assert.match(registrySrc, /onClientProfileSaved=\{\(registry\) => \{/);
+  assert.match(registrySrc, /reloadRegistry\(\)/);
   assert.doesNotMatch(registrySrc, /onSaveSuccess=\{\(\) => \{\s*setModalOpen\(false\)/);
 });
 
@@ -140,11 +144,33 @@ test('unchanged draft is not saved; newer local edits are not replaced by a stal
   assert.equal(shouldIgnoreStaleProfileResponse('c1', 'c1'), false);
 });
 
+test('treatment start is an update_profile calendar; business opening is not on Client Details', () => {
+  assert.match(panelSrc, /value=\{draft\.treatment_started_on\}/);
+  assert.doesNotMatch(panelSrc, /value=\{draft\.business_opened_on\}/);
+  assert.match(panelSrc, /type="date"/);
+  const payload = buildClientProfileUpdatePayload(sample({ treatment_started_on: '2020-03-01', business_opened_on: '2018-06-15' }));
+  assert.equal(payload.treatment_started_on, '2020-03-01');
+  assert.equal('business_opened_on' in payload, false);
+  assert.equal('created_at' in payload, false);
+  const he = JSON.parse(readFileSync(join(dir, '../src/i18n/he.json'), 'utf8')) as {
+    clientOperations: { fields: Record<string, string> };
+  };
+  assert.equal(he.clientOperations.fields.startedAt, 'תאריך תחילת טיפול');
+  const profileSrc = readFileSync(join(dir, '../src/components/ClientBusinessProfileTab.tsx'), 'utf8');
+  assert.match(profileSrc, /type="date"/);
+  assert.doesNotMatch(
+    profileSrc.slice(profileSrc.indexOf('BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS'), profileSrc.indexOf('BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS') + 280),
+    /'business_open_date'/,
+  );
+});
+
 test('payload matches the existing update_profile body and round-trips from the case aggregate', () => {
   const draft = sample({ ended_at: '2026-04-01' });
   const payload = buildClientProfileUpdatePayload(draft);
   assert.equal(payload.address, draft.address_text);
   assert.equal(payload.ended_at, '2026-04-01');
+  assert.equal(payload.treatment_started_on, null);
+  assert.equal('business_opened_on' in payload, false);
   const fromCase = draftFromClientOperationsCase({
     client: {
       client_name: 'חברה',
@@ -154,12 +180,21 @@ test('payload matches the existing update_profile body and round-trips from the 
       email: null,
       address: 'רחוב 1',
       city: 'תל אביב',
+      started_at: '2026-01-15',
+      business_opened_on: null,
       ended_at: '2026-04-01T00:00:00.000Z',
     },
     profile: { business_type: 'עוסק מורשה', assigned_handler_user_id: 'u1' },
     primary_contact: { full_name: 'ישראל', phone: '0500000000', email: null },
   });
-  assert.ok(clientProfileDraftsEqual(fromCase, { ...draft, ended_at: '2026-04-01' }));
+  assert.ok(
+    clientProfileDraftsEqual(fromCase, {
+      ...draft,
+      treatment_started_on: '2026-01-15',
+      business_opened_on: '',
+      ended_at: '2026-04-01',
+    }),
+  );
 });
 
 test('empty primary contact phone/email fall through to canonical clients fields', () => {

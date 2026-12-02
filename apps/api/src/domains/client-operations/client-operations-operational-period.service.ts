@@ -67,11 +67,11 @@ export function resolveRegistryOperationalPeriodKey(
 export async function loadPeriodApplicabilitySnapshots(input: {
   organizationId: string;
   operationalPeriodKey: string;
-  clientIds: string[];
+  clientIds: string[] | null;
 }): Promise<Map<string, PeriodApplicabilitySnapshotRow>> {
   const out = new Map<string, PeriodApplicabilitySnapshotRow>();
-  if (!input.clientIds.length) return out;
-  const { data, error } = await supabaseAdmin
+  if (input.clientIds && !input.clientIds.length) return out;
+  let query = supabaseAdmin
     .from('client_operations_period_applicability_snapshots')
     .select(
       [
@@ -100,8 +100,9 @@ export async function loadPeriodApplicabilitySnapshots(input: {
       ].join(', '),
     )
     .eq('organization_id', input.organizationId)
-    .eq('operational_period_key', input.operationalPeriodKey)
-    .in('client_id', input.clientIds);
+    .eq('operational_period_key', input.operationalPeriodKey);
+  if (input.clientIds) query = query.in('client_id', input.clientIds);
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load period applicability snapshots');
   for (const row of (data ?? []) as unknown as PeriodApplicabilitySnapshotRow[]) {
     out.set(row.client_id, row);
@@ -117,16 +118,17 @@ export type PeriodMaterialFactRow = {
 export async function loadPeriodMaterialFacts(input: {
   organizationId: string;
   operationalPeriodKey: string;
-  clientIds: string[];
+  clientIds: string[] | null;
 }): Promise<Map<string, PeriodMaterialFactRow>> {
   const out = new Map<string, PeriodMaterialFactRow>();
-  if (!input.clientIds.length) return out;
-  const { data, error } = await supabaseAdmin
+  if (input.clientIds && !input.clientIds.length) return out;
+  let query = supabaseAdmin
     .from('client_operations_period_material_facts')
     .select('client_id, material_brought, income_tax_advance_material_brought')
     .eq('organization_id', input.organizationId)
-    .eq('operational_period_key', input.operationalPeriodKey)
-    .in('client_id', input.clientIds);
+    .eq('operational_period_key', input.operationalPeriodKey);
+  if (input.clientIds) query = query.in('client_id', input.clientIds);
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load period material facts');
   for (const row of (data ?? []) as Array<{
     client_id: string;
@@ -166,16 +168,17 @@ export type PayrollPeriodWorkflowState = {
 export async function loadPayrollPeriodWorkflowState(input: {
   organizationId: string;
   payrollPeriodKey: string;
-  clientIds: string[];
+  clientIds: string[] | null;
 }): Promise<Map<string, PayrollPeriodWorkflowState>> {
   const out = new Map<string, PayrollPeriodWorkflowState>();
-  if (!input.clientIds.length) return out;
-  const { data, error } = await supabaseAdmin
+  if (input.clientIds && !input.clientIds.length) return out;
+  let query = supabaseAdmin
     .from('client_payroll_period_state')
     .select('client_id, salary_data_received, sent_to_employer, no_salaries_this_month, not_relevant')
     .eq('organization_id', input.organizationId)
-    .eq('payroll_period_key', input.payrollPeriodKey)
-    .in('client_id', input.clientIds);
+    .eq('payroll_period_key', input.payrollPeriodKey);
+  if (input.clientIds) query = query.in('client_id', input.clientIds);
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load payroll period workflow state');
   for (const row of (data ?? []) as Array<{
     client_id: string;
