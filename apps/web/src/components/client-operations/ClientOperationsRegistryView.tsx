@@ -207,8 +207,12 @@ import '../../styles/nx-clients.css';
 import '../../styles/nx-client-create-deep-ocean-glass.css';
 import {
   ClientOperationsPeriodSheetTabs,
+  type ClientOperationsPeriodSheetChrome,
+  type ClientOperationsPeriodSheetKind,
   type ClientOperationsWorkYearChrome,
 } from './ClientOperationsPeriodSheetTabs';
+import { ClientOperationsHistoricalSheetGrid } from './ClientOperationsHistoricalSheetGrid';
+import type { ClientOperationsHistoricalSheetAggregate } from '../../lib/client-operations-historical-sheet.pure';
 import { ClientOperationsTodoBoardModal } from './ClientOperationsTodoBoardModal';
 
 export type ClientOperationsMaterialCell = {
@@ -1035,8 +1039,15 @@ export type ClientOperationsRegistryViewProps = {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    available_period_sheets?: ClientOperationsPeriodSheetChrome[];
+    selected_sheet_kind?: ClientOperationsPeriodSheetKind;
+    work_start_data_protection?: {
+      contradiction_period_keys: string[];
+      message_key: string;
+    } | null;
     work_year?: ClientOperationsWorkYearChrome;
   } | null;
+  historicalSheet?: ClientOperationsHistoricalSheetAggregate | null;
   /** Backend-owned periods with meaningful user-entered custom/manual values (copy menu). */
   userPeriodDataCopySourcePeriods?: string[];
   onPeriodChange?: (operationalPeriodKey: string) => void;
@@ -1082,9 +1093,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     userHiddenColumnKeys,
     userSystemColumnWidths,
     period,
+    historicalSheet = null,
     userPeriodDataCopySourcePeriods = [],
     onPeriodChange,
   } = props;
+  const isHistoricalSheet = period?.selected_sheet_kind === 'historical';
+  const historicalFlushRef = useRef<(() => Promise<void>) | null>(null);
 
   const setRows = onRowsChange;
   const isSpreadsheet = variant === 'spreadsheet';
@@ -3122,6 +3136,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (shouldClearActiveCellOnPeriodChange()) {
       setFocusedCell(null);
       setFormatRanges([]);
+    }
+    const historicalFlush = historicalFlushRef.current;
+    if (historicalFlush) {
+      void historicalFlush()
+        .catch(() => undefined)
+        .finally(() => onPeriodChange?.(nextPeriodKey));
+      return;
     }
     onPeriodChange?.(nextPeriodKey);
   };
@@ -7266,7 +7287,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             setModalInitialTab(undefined);
           }}
           onClientProfileSaved={reloadRegistry}
-          onTaxSettingsSaved={reloadRegistry}
+          onTaxSettingsSaved={(registry) => {
+            if (registry) onApplyAggregate?.(registry);
+          }}
+          registryQuery={query ?? null}
         />
       )}
 
@@ -7468,10 +7492,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }`}
         >
         {/* Inner sheet title removed — module title renders once in the route header. */}
-        {headerSearchSlot && !fullscreenOpen ? null : renderReportingKpis()}
-        {renderRegistrySort()}
-        {renderSpreadsheetToolbar()}
-        {renderFilterBar()}
+        {isHistoricalSheet ? null : headerSearchSlot && !fullscreenOpen ? null : renderReportingKpis()}
+        {isHistoricalSheet ? null : renderRegistrySort()}
+        {isHistoricalSheet ? null : renderSpreadsheetToolbar()}
+        {isHistoricalSheet ? null : renderFilterBar()}
         {error ? <div className="nx-co-sheet__error">{error}</div> : null}
         {commandError ? (
           <div
@@ -7489,10 +7513,46 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }`}
         >
           {loading ? <p className="nx-co-sheet__loading nx-co-sheet__loading--inline">{t('clientOperations.loadingPeriod')}</p> : null}
-          {renderSpreadsheetTable()}
+          {period?.work_start_data_protection?.contradiction_period_keys?.length ? (
+            <p className="nx-co-sheet__historical-banner" role="status">
+              {t('clientOperations.periods.workStartContradiction')}
+            </p>
+          ) : null}
+          {isHistoricalSheet && historicalSheet ? (
+            <ClientOperationsHistoricalSheetGrid
+              sheet={historicalSheet}
+              canEdit={canEdit && historicalSheet.can_edit}
+              disabled={loading || periodContentPending}
+              onRegisterFlush={(flush) => {
+                historicalFlushRef.current = flush;
+              }}
+              onSave={async (input) => {
+                if (!onRegistryCommand) return null;
+                const data = (await onRegistryCommand({
+                  command: 'save_client_operations_historical_sheet',
+                  operational_period_key: historicalSheet.operational_period_key,
+                  expected_sheet_revision: input.expected_sheet_revision,
+                  mutations: input.mutations,
+                })) as { historical_sheet?: ClientOperationsHistoricalSheetAggregate | null };
+                return data?.historical_sheet ?? null;
+              }}
+              onUndo={async (expectedSheetRevision) => {
+                if (!onRegistryCommand) return null;
+                const data = (await onRegistryCommand({
+                  command: 'undo_client_operations_historical_sheet',
+                  operational_period_key: historicalSheet.operational_period_key,
+                  expected_sheet_revision: expectedSheetRevision,
+                })) as { historical_sheet?: ClientOperationsHistoricalSheetAggregate | null };
+                return data?.historical_sheet ?? null;
+              }}
+            />
+          ) : (
+            <>{renderSpreadsheetTable()}</>
+          )}
         </div>
         <ClientOperationsPeriodSheetTabs
           availablePeriods={period?.available_periods ?? []}
+          availablePeriodSheets={period?.available_period_sheets ?? []}
           selectedPeriodKey={period?.selected_period_key ?? query?.operational_period_key ?? null}
           defaultPeriodKey={period?.default_period_key ?? null}
           workYear={period?.work_year ?? null}
@@ -7513,7 +7573,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               work_start_period_key: workStartPeriodKey,
             });
           }}
-          trailing={renderPreviousPeriods()}
+          trailing={isHistoricalSheet ? null : renderPreviousPeriods()}
         />
         {periodCopyFeedback ? (
           <div className="nx-co-sheet__copy-feedback" role="status" aria-live="polite">

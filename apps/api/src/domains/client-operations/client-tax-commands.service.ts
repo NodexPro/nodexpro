@@ -4,10 +4,17 @@
  */
 import type { RequestContext } from '../../shared/context.js';
 import { badRequest } from '../../shared/errors.js';
-import { getClientOperationsCase, type ClientOperationsCaseReadOptions } from './client-operations.service.js';
+import {
+  getClientOperationsCase,
+  refreshClientOperationsRegistryAfterMutation,
+  type ClientOperationsCaseReadOptions,
+} from './client-operations.service.js';
 import { parseFeesPriceChartView } from './client-fees-tab.service.js';
 import { updateClientTaxSettings, type UpdateClientTaxSettingsBody } from './client-tax-settings.service.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
+import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
+import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
+import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
 
 export type TaxTabCommandType =
   | 'update_tax_vat_registration'
@@ -43,6 +50,12 @@ const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettin
   update_tax_notes: ['notes'],
 };
 
+const taxCommandKeepRegistryCache = new WeakSet<object>();
+
+export function taxTabCommandKeptRegistryMaterializationCache(response: object): boolean {
+  return taxCommandKeepRegistryCache.has(response);
+}
+
 function sliceCommandPayload(
   type: TaxTabCommandType,
   payload: Record<string, unknown> | null | undefined
@@ -58,6 +71,32 @@ function sliceCommandPayload(
   return out as UpdateClientTaxSettingsBody;
 }
 
+function parseRegistryQuery(raw: unknown): RegistryQueryInput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const q = raw as Record<string, unknown>;
+  const str = (k: string): string | null => {
+    const v = q[k];
+    if (typeof v !== 'string') return v == null ? null : null;
+    const t = v.trim();
+    return t ? t : null;
+  };
+  return {
+    q: str('q'),
+    sort_by: str('sort_by'),
+    sort_dir: q.sort_dir === 'asc' || q.sort_dir === 'desc' ? q.sort_dir : null,
+    operational_period_key: str('operational_period_key'),
+    filter_operational_reporting: str('filter_operational_reporting'),
+    filter_material: str('filter_material'),
+    filter_payroll: str('filter_payroll'),
+    filter_reporting_type: str('filter_reporting_type'),
+    filter_business_type: str('filter_business_type'),
+    filter_handler: str('filter_handler'),
+    workspace_scope: str('workspace_scope'),
+    workspace_subject_user_id: str('workspace_subject_user_id'),
+    filter_reporting_kpi: str('filter_reporting_kpi'),
+  };
+}
+
 export async function executeTaxTabCommand(
   ctx: RequestContext,
   clientId: string,
@@ -65,8 +104,11 @@ export async function executeTaxTabCommand(
     type?: string;
     payload?: Record<string, unknown>;
     fees_price_chart_view?: unknown;
+    registry_query?: unknown;
   }
-): Promise<Awaited<ReturnType<typeof getClientOperationsCase>>> {
+): Promise<Awaited<ReturnType<typeof getClientOperationsCase>> & {
+  client_operations_registry?: Awaited<ReturnType<typeof refreshClientOperationsRegistryAfterMutation>>;
+}> {
   const t = String(body.type ?? '').trim();
   const allowed = new Set<string>(Object.keys(ALLOW));
   if (!t || !allowed.has(t)) {
@@ -74,9 +116,48 @@ export async function executeTaxTabCommand(
   }
   const type = t as TaxTabCommandType;
   const partial = sliceCommandPayload(type, body.payload);
-  await updateClientTaxSettings(ctx, clientId, partial);
-  await recomputeClientObligationsAndTasks(ctx, clientId, new Date());
+  const timer = clientOperationsStageTimer();
+  const updated = await updateClientTaxSettings(ctx, clientId, partial, { skipReadback: true });
+  timer.mark('update_tax_settings');
+  const orgId = ctx.organizationId;
+  const afterWrite: Array<Promise<unknown>> = [];
+  if (updated.needs_period_reconcile && orgId) {
+    afterWrite.push(
+      reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
+        organizationId: orgId,
+        clientId,
+      }),
+    );
+  }
+  // Notes and payment-method writes do not change obligation identity — skip recompute.
+  if (updated.obligation_identity_changed) {
+    afterWrite.push(recomputeClientObligationsAndTasks(ctx, clientId, new Date()));
+  }
+  if (afterWrite.length) await Promise.all(afterWrite);
+  timer.mark('recompute_obligations');
   const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
   const opts: ClientOperationsCaseReadOptions = { feesPriceChartView: feesPv };
-  return getClientOperationsCase(ctx, clientId, opts);
+  const registryQuery = parseRegistryQuery(body.registry_query);
+  const spliceRegistry = Boolean(registryQuery && updated.obligation_identity_changed);
+  const [caseOut, registry] = await Promise.all([
+    getClientOperationsCase(ctx, clientId, opts),
+    spliceRegistry && registryQuery
+      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
+      : Promise.resolve(undefined),
+  ]);
+  timer.mark('refreshed_aggregates');
+  const out = registry ? { ...caseOut, client_operations_registry: registry } : caseOut;
+  // Notes/payment: registry rows unchanged — keep the org materialization.
+  // Identity + splice: write-through cache. Identity without query: drop cache (finish hook).
+  if (!updated.obligation_identity_changed || registry) {
+    taxCommandKeepRegistryCache.add(out);
+  }
+  logClientOperationsTiming({
+    event: 'tax_tab_command',
+    command: type,
+    duration_ms: timer.elapsedMs(),
+    stage_timings: timer.timings(),
+    organization_id: ctx.organizationId ?? null,
+  });
+  return out;
 }

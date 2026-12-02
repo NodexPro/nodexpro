@@ -393,6 +393,7 @@ export function ClientWorkspacePanel({
   hydrationError,
   profileFlushRef,
   initialTab,
+  registryQuery,
 }: {
   workspace: ClientOperationsCaseResponse;
   showClose?: boolean;
@@ -402,8 +403,10 @@ export function ClientWorkspacePanel({
   initialTab?: string;
   /** After a confirmed update_profile command — refresh registry without closing the workspace. */
   onClientProfileSaved?: () => void;
-  /** After מיסים save (tax command → full case) — e.g. refresh registry list. */
-  onTaxSettingsSaved?: () => void;
+  /** After מיסים save — apply the registry aggregate returned by the tax command (no extra GET). */
+  onTaxSettingsSaved?: (registry?: unknown) => void;
+  /** Current registry query forwarded on tax commands so the backend can splice one client. */
+  registryQuery?: Record<string, unknown> | null;
   /** True while the full case aggregate is still loading — client tab uses registry snapshot; other tabs wait. */
   caseHydrating?: boolean;
   /** Shown under the tab bar (e.g. failed case fetch while placeholder is visible). */
@@ -1076,9 +1079,11 @@ export function ClientWorkspacePanel({
             taxTab={localWorkspace.tax_tab}
             feesPriceChartView={localWorkspace.fees_tab?.price_history.chart.chart_view_mode}
             onTaxSettingsUpdated={(next) => {
+              const registry = (next as { client_operations_registry?: unknown }).client_operations_registry;
               setLocalWorkspace(next);
-              onTaxSettingsSaved?.();
+              if (registry) onTaxSettingsSaved?.(registry);
             }}
+            registryQuery={registryQuery}
           />
         ) : activeTab === 'fees' && localWorkspace.fees_tab ? (
           <ClientFeesTab
@@ -1250,6 +1255,7 @@ export function ClientWorkspaceModal({
   onClose,
   onClientProfileSaved,
   onTaxSettingsSaved,
+  registryQuery,
 }: {
   open: boolean;
   workspace: ClientOperationsCaseResponse | null;
@@ -1258,8 +1264,9 @@ export function ClientWorkspaceModal({
   initialTab?: string;
   onClose: () => void;
   onClientProfileSaved?: () => void;
-  /** After מיסים save — e.g. refresh registry without closing modal. */
-  onTaxSettingsSaved?: () => void;
+  /** After מיסים save — apply the registry aggregate returned by the tax command (no extra GET). */
+  onTaxSettingsSaved?: (registry?: unknown) => void;
+  registryQuery?: Record<string, unknown> | null;
 }) {
   const { t } = useI18n();
   const profileFlushRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -1294,6 +1301,7 @@ export function ClientWorkspaceModal({
             onClose={onClose}
             onClientProfileSaved={onClientProfileSaved}
             onTaxSettingsSaved={onTaxSettingsSaved}
+            registryQuery={registryQuery}
             caseHydrating={loading}
             hydrationError={!loading ? error : ''}
             profileFlushRef={profileFlushRef}

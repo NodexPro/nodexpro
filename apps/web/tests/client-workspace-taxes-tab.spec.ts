@@ -36,7 +36,16 @@ test('Taxes tab still renders aggregate summary rows and existing section keys',
 test('Taxes tab writes remain named tax commands and full-case refresh', () => {
   assert.match(taxesSrc, /moduleClientOperationsTaxCommands/);
   assert.match(taxesSrc, /onTaxSettingsUpdated/);
+  assert.match(taxesSrc, /registry_query/);
   assert.doesNotMatch(taxesSrc, /heVatType|heVatFrequency|heTriState/);
+});
+
+test('Taxes save applies the command registry aggregate without a quiet GET', () => {
+  assert.match(panelSrc, /client_operations_registry/);
+  assert.match(panelSrc, /if \(registry\) onTaxSettingsSaved\?\.\(registry\)/);
+  const view = readFileSync(join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'), 'utf8');
+  assert.doesNotMatch(view, /onTaxSettingsSaved=\{reloadRegistry\}/);
+  assert.match(view, /onApplyAggregate\?\.\(registry\)/);
 });
 
 test('Taxes premium skin is scoped to the workspace modal Taxes interior', () => {

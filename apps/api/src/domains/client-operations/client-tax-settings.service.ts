@@ -201,6 +201,21 @@ function deriveIncomeTaxDeductionsUiSelection(
   return 'choose';
 }
 
+function resolveIncomeTaxAdvanceStatusToProfile(
+  next: ClientTaxSettingsRow,
+  selectionInBody: 'choose' | 'yes' | 'no' | undefined
+): string | null | undefined {
+  if (next.income_tax_advance_enabled) {
+    if (next.income_tax_advance_percent != null && next.income_tax_advance_frequency) {
+      return 'כן';
+    }
+    return undefined;
+  }
+  if (selectionInBody === 'no') return 'לא';
+  if (selectionInBody === 'choose') return null;
+  return undefined;
+}
+
 /** מסנכרן client_operational_profiles.income_tax_advance_status לרשימה הראשית (מקדמות / לא / בחר). */
 async function syncIncomeTaxAdvanceStatusToProfile(
   orgId: string,
@@ -208,15 +223,7 @@ async function syncIncomeTaxAdvanceStatusToProfile(
   next: ClientTaxSettingsRow,
   selectionInBody: 'choose' | 'yes' | 'no' | undefined
 ): Promise<void> {
-  let status: string | null | undefined = undefined;
-  if (next.income_tax_advance_enabled) {
-    if (next.income_tax_advance_percent != null && next.income_tax_advance_frequency) {
-      status = 'כן';
-    }
-  } else {
-    if (selectionInBody === 'no') status = 'לא';
-    else if (selectionInBody === 'choose') status = null;
-  }
+  const status = resolveIncomeTaxAdvanceStatusToProfile(next, selectionInBody);
   if (status === undefined) return;
 
   await supabaseAdmin
@@ -229,6 +236,24 @@ async function syncIncomeTaxAdvanceStatusToProfile(
     .eq('client_id', clientId);
 }
 
+function resolveIncomeTaxDeductionsStatusToProfile(
+  next: ClientTaxSettingsRow,
+  selectionInBody: 'choose' | 'yes' | 'no' | undefined
+): string | null | undefined {
+  if (next.income_tax_deductions_enabled) {
+    if (
+      (next.income_tax_deductions_file_number ?? '').trim() &&
+      next.income_tax_deductions_frequency
+    ) {
+      return 'כן';
+    }
+    return undefined;
+  }
+  if (selectionInBody === 'no') return 'לא';
+  if (selectionInBody === 'choose') return null;
+  return undefined;
+}
+
 /** מסנכרן client_operational_profiles.income_tax_deductions_status לרשימה הראשית. */
 async function syncIncomeTaxDeductionsStatusToProfile(
   orgId: string,
@@ -236,18 +261,7 @@ async function syncIncomeTaxDeductionsStatusToProfile(
   next: ClientTaxSettingsRow,
   selectionInBody: 'choose' | 'yes' | 'no' | undefined
 ): Promise<void> {
-  let status: string | null | undefined = undefined;
-  if (next.income_tax_deductions_enabled) {
-    if (
-      (next.income_tax_deductions_file_number ?? '').trim() &&
-      next.income_tax_deductions_frequency
-    ) {
-      status = 'כן';
-    }
-  } else {
-    if (selectionInBody === 'no') status = 'לא';
-    else if (selectionInBody === 'choose') status = null;
-  }
+  const status = resolveIncomeTaxDeductionsStatusToProfile(next, selectionInBody);
   if (status === undefined) return;
 
   await supabaseAdmin
@@ -258,6 +272,25 @@ async function syncIncomeTaxDeductionsStatusToProfile(
     })
     .eq('organization_id', orgId)
     .eq('client_id', clientId);
+}
+
+function resolveNationalInsuranceDeductionsStatusToProfile(
+  next: ClientTaxSettingsRow,
+  selectionInBody: 'choose' | 'yes' | 'no' | undefined
+): string | null | undefined {
+  if (next.income_tax_deductions_enabled) {
+    if (
+      (next.income_tax_deductions_file_number ?? '').trim() &&
+      next.income_tax_deductions_frequency
+    ) {
+      const niFile = computeNiDeductionsAuto(true, next.income_tax_deductions_file_number);
+      if (niFile) return 'כן';
+    }
+    return undefined;
+  }
+  if (selectionInBody === 'no') return 'לא רלוונטי';
+  if (selectionInBody === 'choose') return null;
+  return undefined;
 }
 
 /** מסנכרן national_insurance_deductions_status לרשימה (כן / לא רלוונטי כשמס הכנסה ניכויים = לא). */
@@ -650,15 +683,31 @@ async function insertEventLog(params: {
   oldValue: string | null;
   newValue: string | null;
 }): Promise<void> {
-  await supabaseAdmin.from('client_tax_settings_event_log').insert({
-    organization_id: params.organizationId,
-    client_id: params.clientId,
-    user_id: params.userId,
-    action_type: 'update_tax_settings',
-    field_changed: params.field,
-    old_value: params.oldValue,
-    new_value: params.newValue,
-  });
+  await insertEventLogs([params]);
+}
+
+async function insertEventLogs(
+  rows: Array<{
+    organizationId: string;
+    clientId: string;
+    userId: string;
+    field: string;
+    oldValue: string | null;
+    newValue: string | null;
+  }>
+): Promise<void> {
+  if (!rows.length) return;
+  await supabaseAdmin.from('client_tax_settings_event_log').insert(
+    rows.map((params) => ({
+      organization_id: params.organizationId,
+      client_id: params.clientId,
+      user_id: params.userId,
+      action_type: 'update_tax_settings',
+      field_changed: params.field,
+      old_value: params.oldValue,
+      new_value: params.newValue,
+    }))
+  );
 }
 
 /** Sensitive copy — logs fact only, never PAN/expiry text */
@@ -887,23 +936,75 @@ const ALLOW = {
   pay: new Set(['credit', 'bank_order', 'voucher', 'other']),
 };
 
+/** Canonical tax-identity fields that change obligations / period applicability / registry VAT columns. */
+export function taxSettingsObligationIdentityKey(row: Pick<
+  ClientTaxSettingsRow,
+  | 'vat_type'
+  | 'vat_frequency'
+  | 'vat_due_type'
+  | 'income_tax_advance_enabled'
+  | 'income_tax_advance_percent'
+  | 'income_tax_advance_frequency'
+  | 'income_tax_deductions_enabled'
+  | 'income_tax_deductions_file_number'
+  | 'income_tax_deductions_frequency'
+  | 'national_insurance_type'
+  | 'national_insurance_monthly_amount'
+  | 'national_insurance_deductions_file_number'
+>): string {
+  return [
+    row.vat_type,
+    row.vat_frequency,
+    row.vat_due_type,
+    row.income_tax_advance_enabled,
+    row.income_tax_advance_percent,
+    row.income_tax_advance_frequency,
+    row.income_tax_deductions_enabled,
+    row.income_tax_deductions_file_number,
+    row.income_tax_deductions_frequency,
+    row.national_insurance_type,
+    row.national_insurance_monthly_amount,
+    row.national_insurance_deductions_file_number,
+  ]
+    .map((v) => (v == null ? '' : String(v)))
+    .join('|');
+}
+
+export type UpdateClientTaxSettingsOptions = {
+  /** Command path rebuilds tax_tab via getClientOperationsCase — skip the discarded extra GET. */
+  skipReadback?: boolean;
+};
+
+export type UpdateClientTaxSettingsResult = ClientTaxSettingsResponse & {
+  obligation_identity_changed: boolean;
+  needs_period_reconcile: boolean;
+};
+
 export async function updateClientTaxSettings(
   ctx: RequestContext,
   clientId: string,
-  body: UpdateClientTaxSettingsBody
-): Promise<ClientTaxSettingsResponse> {
+  body: UpdateClientTaxSettingsBody,
+  options?: UpdateClientTaxSettingsOptions
+): Promise<UpdateClientTaxSettingsResult> {
   const orgId = assertOrg(ctx);
   const userId = ctx.user.id;
 
-  const { data: client } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
+  const [{ data: client }, prev, profileSlice] = await Promise.all([
+    supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle(),
+    supabaseAdmin
+      .from('client_tax_settings')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+    getClientOperationalProfileSlice(orgId, clientId),
+  ]);
   if (!client) throw forbidden('Client not found');
-
-  const prev = await supabaseAdmin
-    .from('client_tax_settings')
-    .select('*')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .maybeSingle();
+  const {
+    business_type: businessType,
+    income_tax_advance_status: profileAdvanceStatus,
+    income_tax_deductions_status: profileDeductionsStatus,
+  } = profileSlice;
 
   const base: ClientTaxSettingsRow = prev.data
     ? (prev.data as ClientTaxSettingsRow)
@@ -1049,7 +1150,6 @@ export async function updateClientTaxSettings(
   }
   if (body.notes !== undefined) pick('notes', body.notes?.trim() ?? null);
 
-  const { business_type: businessType } = await getClientOperationalProfileSlice(orgId, clientId);
   if (isOsekPaturBusinessType(businessType)) {
     next.vat_type = 'patur';
     next.vat_frequency = 'not_relevant';
@@ -1200,19 +1300,51 @@ export async function updateClientTaxSettings(
   }
 
   const savedRow = saved as ClientTaxSettingsRow;
+  const obligation_identity_changed =
+    taxSettingsObligationIdentityKey(base) !== taxSettingsObligationIdentityKey(savedRow);
 
-  await syncIncomeTaxAdvanceStatusToProfile(orgId, clientId, savedRow, body.income_tax_advance_ui_selection);
-  await syncIncomeTaxDeductionsStatusToProfile(orgId, clientId, savedRow, body.income_tax_deductions_ui_selection);
-  await syncNationalInsuranceDeductionsStatusToProfile(
-    orgId,
-    clientId,
-    savedRow,
-    body.income_tax_deductions_ui_selection
-  );
-  await syncVatStatusToProfile(orgId, clientId, savedRow, businessType);
-  await syncNationalInsuranceStatusToProfile(orgId, clientId, savedRow);
+  if (obligation_identity_changed) {
+    const advanceStatus = resolveIncomeTaxAdvanceStatusToProfile(
+      savedRow,
+      body.income_tax_advance_ui_selection
+    );
+    const deductionsStatus = resolveIncomeTaxDeductionsStatusToProfile(
+      savedRow,
+      body.income_tax_deductions_ui_selection
+    );
+    const niDeductionsStatus = resolveNationalInsuranceDeductionsStatusToProfile(
+      savedRow,
+      body.income_tax_deductions_ui_selection
+    );
+    const profilePatch: Record<string, unknown> = {
+      vat_status: computeVatRegistryColumnDisplayHe(businessType, savedRow.vat_type, savedRow.vat_frequency),
+      national_insurance_status: formatNationalInsuranceRegistryDisplayHe(
+        savedRow.national_insurance_type,
+        savedRow.national_insurance_monthly_amount
+      ),
+      updated_at: new Date().toISOString(),
+    };
+    if (advanceStatus !== undefined) profilePatch.income_tax_advance_status = advanceStatus;
+    if (deductionsStatus !== undefined) profilePatch.income_tax_deductions_status = deductionsStatus;
+    if (niDeductionsStatus !== undefined) {
+      profilePatch.national_insurance_deductions_status = niDeductionsStatus;
+    }
+    await supabaseAdmin
+      .from('client_operational_profiles')
+      .update(profilePatch)
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+  }
 
-  // Field-level event log (diff vs previous row if existed)
+  // Field-level event log (diff vs previous row if existed) — one insert, not N sequential RTTs.
+  const eventRows: Array<{
+    organizationId: string;
+    clientId: string;
+    userId: string;
+    field: string;
+    oldValue: string | null;
+    newValue: string | null;
+  }> = [];
   if (prev.data) {
     const oldR = prev.data as ClientTaxSettingsRow;
     const fields: (keyof ClientTaxSettingsRow)[] = [
@@ -1240,7 +1372,7 @@ export async function updateClientTaxSettings(
       const os = o == null ? '' : String(o);
       const ns = n == null ? '' : String(n);
       if (os !== ns) {
-        await insertEventLog({
+        eventRows.push({
           organizationId: orgId,
           clientId,
           userId,
@@ -1251,7 +1383,7 @@ export async function updateClientTaxSettings(
       }
     }
     if (oldR.vat_payment_details_encrypted !== savedRow.vat_payment_details_encrypted) {
-      await insertEventLog({
+      eventRows.push({
         organizationId: orgId,
         clientId,
         userId,
@@ -1261,7 +1393,7 @@ export async function updateClientTaxSettings(
       });
     }
     if (oldR.income_tax_payment_details_encrypted !== savedRow.income_tax_payment_details_encrypted) {
-      await insertEventLog({
+      eventRows.push({
         organizationId: orgId,
         clientId,
         userId,
@@ -1271,7 +1403,7 @@ export async function updateClientTaxSettings(
       });
     }
   } else {
-    await insertEventLog({
+    eventRows.push({
       organizationId: orgId,
       clientId,
       userId,
@@ -1280,24 +1412,41 @@ export async function updateClientTaxSettings(
       newValue: 'client_tax_settings',
     });
   }
-
-  await writeAudit({
-    organizationId: orgId,
-    actorUserId: userId,
-    moduleCode: 'client-operations',
-    entityType: 'client_tax_settings',
-    entityId: clientId,
-    action: AUDIT_ACTIONS.CLIENT_TAX_SETTINGS_UPDATED,
-    payload: { client_id: clientId },
-  });
-
-  // Current/open CO period must immediately reflect new canonical tax settings.
+  const needs_period_reconcile = obligation_identity_changed || !prev.data;
+  const postWrite: Array<Promise<unknown>> = [
+    insertEventLogs(eventRows),
+    writeAudit({
+      organizationId: orgId,
+      actorUserId: userId,
+      moduleCode: 'client-operations',
+      entityType: 'client_tax_settings',
+      entityId: clientId,
+      action: AUDIT_ACTIONS.CLIENT_TAX_SETTINGS_UPDATED,
+      payload: { client_id: clientId },
+    }),
+  ];
   // Historical period snapshots remain frozen (delete+reinsert only default_period_key).
-  await reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
-    organizationId: orgId,
-    clientId,
-  });
+  // Command path overlaps reconcile with obligation recompute. Direct callers still reconcile here.
+  if (needs_period_reconcile && !options?.skipReadback) {
+    postWrite.push(
+      reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
+        organizationId: orgId,
+        clientId,
+      }),
+    );
+  }
+  await Promise.all(postWrite);
 
-  return getClientTaxSettings(ctx, clientId);
+  if (options?.skipReadback) {
+    return {
+      settings: rowToPublic(savedRow, profileAdvanceStatus, profileDeductionsStatus, null),
+      ui: buildTaxUi(savedRow, businessType, profileDeductionsStatus),
+      obligation_identity_changed,
+      needs_period_reconcile,
+    };
+  }
+
+  const readback = await getClientTaxSettings(ctx, clientId);
+  return { ...readback, obligation_identity_changed, needs_period_reconcile };
 }
 

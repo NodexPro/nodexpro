@@ -105,8 +105,16 @@ test('backend reconcile uses ONE rpc persistence call; no independent delete/ins
 });
 
 test('tax-settings save still awaits reconcile and does not swallow errors', () => {
-  assert.match(taxSettings, /await reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
+  const taxCommands = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-tax-commands.service.ts'),
+    'utf8',
+  );
+  assert.match(taxSettings, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
+  assert.match(taxSettings, /await Promise\.all\(postWrite\)/);
+  assert.match(taxCommands, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
+  assert.match(taxCommands, /await Promise\.all\(afterWrite\)/);
   assert.doesNotMatch(taxSettings, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient\([^)]*\)\.catch/);
+  assert.doesNotMatch(taxCommands, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient\([^)]*\)\.catch/);
 });
 
 test('unique grain remains organization_id+client_id+operational_period_key', () => {

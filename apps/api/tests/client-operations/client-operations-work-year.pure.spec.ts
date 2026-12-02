@@ -29,8 +29,9 @@ const read = (rel: string) => readFileSync(join(dir, rel), 'utf8');
 
 const YEAR_2027 = listCalendarYearPeriodKeys(2027);
 
-test('1 — first work year from October creates three tabs', () => {
-  assert.deepEqual(listFirstWorkYearPeriodKeys('2026-10'), ['2026-10', '2026-11', '2026-12']);
+test('1 — first work year from October creates twelve tabs (9 historical + 3 working)', () => {
+  const year2026 = listCalendarYearPeriodKeys(2026);
+  assert.deepEqual(listFirstWorkYearPeriodKeys('2026-10'), year2026);
   const start = decideSetOfficeWorkStart({
     workStartPeriodKey: '2026-10',
     persistedPeriodKeys: [],
@@ -39,7 +40,7 @@ test('1 — first work year from October creates three tabs', () => {
   assert.equal(start.ok, true);
   if (start.ok) {
     assert.equal(start.already_set, false);
-    assert.deepEqual(start.period_keys, ['2026-10', '2026-11', '2026-12']);
+    assert.deepEqual(start.period_keys, year2026);
   }
   const again = decideSetOfficeWorkStart({
     workStartPeriodKey: '2026-10',
@@ -49,7 +50,7 @@ test('1 — first work year from October creates three tabs', () => {
   assert.equal(again.ok, true);
   if (again.ok) {
     assert.equal(again.already_set, true);
-    assert.deepEqual(again.period_keys, ['2026-10', '2026-11', '2026-12']);
+    assert.deepEqual(again.period_keys, year2026);
   }
   const immutable = decideSetOfficeWorkStart({
     workStartPeriodKey: '2026-11',
@@ -66,7 +67,7 @@ test('1 — first work year from October creates three tabs', () => {
   assert.equal(decision.ok, true);
   if (decision.ok) {
     assert.equal(decision.already_open, false);
-    assert.deepEqual(decision.period_keys, ['2026-10', '2026-11', '2026-12']);
+    assert.deepEqual(decision.period_keys, listCalendarYearPeriodKeys(2026));
   }
   const empty = buildClientOperationsWorkYearChrome({
     knownPeriodKeys: [],
@@ -104,6 +105,62 @@ test('3 — reopening an existing year is idempotent', () => {
     assert.equal(decision.already_open, true);
     assert.deepEqual(decision.period_keys, []);
   }
+  const withStart = decideOpenClientOperationsWorkYear({
+    requestedYear: 2026,
+    knownPeriodKeys: ['2026-10', '2026-11', '2026-12'],
+    workStartPeriodKey: '2026-10',
+  });
+  assert.equal(withStart.ok, true);
+  if (withStart.ok) {
+    assert.equal(withStart.already_open, true);
+    assert.deepEqual(
+      withStart.period_keys,
+      listCalendarYearPeriodKeys(2026).filter((key) => key < '2026-10'),
+    );
+  }
+  const complete = decideOpenClientOperationsWorkYear({
+    requestedYear: 2026,
+    knownPeriodKeys: listCalendarYearPeriodKeys(2026),
+    workStartPeriodKey: '2026-10',
+  });
+  assert.equal(complete.ok, true);
+  if (complete.ok) {
+    assert.equal(complete.already_open, true);
+    assert.deepEqual(complete.period_keys, []);
+  }
+});
+
+test('pre-annual 01.27 subsequent year is completed to twelve tab identities', () => {
+  const known = ['2026-10', '2026-11', '2026-12', '2027-01'];
+  const tabs = yearTabPeriodKeysForSelectedPeriod({
+    knownPeriodKeys: known,
+    selectedPeriodKey: '2027-01',
+  });
+  assert.deepEqual(tabs, ['2027-01']);
+  const decision = decideOpenClientOperationsWorkYear({
+    requestedYear: 2027,
+    knownPeriodKeys: known,
+    workStartPeriodKey: '2026-10',
+  });
+  assert.equal(decision.ok, true);
+  if (decision.ok) {
+    assert.equal(decision.already_open, true);
+    assert.deepEqual(decision.period_keys, YEAR_2027.filter((key) => key !== '2027-01'));
+    assert.equal(decision.period_keys.length, 11);
+    assert.equal(decision.period_keys.includes('2027-01'), false);
+  }
+  const chrome = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: known,
+    persistedPeriodKeys: known,
+    selectedPeriodKey: '2027-01',
+    defaultPeriodKey: '2026-11',
+    workStartPeriodKey: '2026-10',
+  });
+  assert.equal(chrome.plus_action, 'complete_work_year');
+  assert.equal(chrome.complete_work_year, 2027);
+  assert.equal(chrome.needs_identity_completion, true);
+  assert.equal(chrome.can_open_next_year, false);
+  assert.equal(chrome.next_openable_year, null);
 });
 
 test('4 — skipped months and skipped years are rejected for new opens', () => {
@@ -167,6 +224,15 @@ test('6/24 — existing incomplete years are not backfilled', () => {
   });
   assert.equal(backfill.ok, false);
   if (!backfill.ok) assert.equal(backfill.code, 'OFFICE_ALREADY_HAS_PERIODS');
+  const laterYear = decideOpenClientOperationsWorkYear({
+    requestedYear: 2026,
+    knownPeriodKeys: [...known, '2027-01'],
+  });
+  assert.equal(laterYear.ok, true);
+  if (laterYear.ok) {
+    assert.equal(laterYear.already_open, true);
+    assert.deepEqual(laterYear.period_keys, []);
+  }
   const chrome = buildClientOperationsWorkYearChrome({
     knownPeriodKeys: known,
     persistedPeriodKeys: known,
@@ -270,6 +336,7 @@ test('22/23 — named command is tenant-scoped, audited, and idempotent on uniqu
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
   assert.match(custom, /OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND/);
   assert.match(custom, /SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND/);
+  assert.match(custom, /COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND/);
   assert.match(custom, /decideOpenClientOperationsWorkYear/);
   assert.match(custom, /decideSetOfficeWorkStart/);
   assert.match(custom, /insertOpenedWorkYearPeriodKeys/);
@@ -299,11 +366,12 @@ test('source: FE year selector is presentation-only; + opens year command', () =
   assert.match(tabs, /onSetOfficeWorkStart/);
   assert.match(tabs, /clientOperations\.periods\.openNewWorkYear/);
   assert.match(tabs, /clientOperations\.periods\.setWorkStartTitle/);
+  assert.match(tabs, /clientOperations\.periods\.completeYearTitle/);
   assert.doesNotMatch(tabs, /Array\.from\(\{\s*length:\s*12/);
   assert.doesNotMatch(tabs, /listFirstWorkYearPeriodKeys|listCalendarYearPeriodKeys/);
   assert.match(view, /open_client_operations_work_year/);
   assert.match(view, /set_client_operations_office_work_start/);
-  assert.match(view, /trailing=\{renderPreviousPeriods\(\)\}/);
+  assert.match(view, /trailing=\{isHistoricalSheet \? null : renderPreviousPeriods\(\)\}/);
   assert.match(page, /work_year/);
   assert.doesNotMatch(page, /isVatBiMonthlyApplicable|listCalendarYearPeriodKeys/);
 });

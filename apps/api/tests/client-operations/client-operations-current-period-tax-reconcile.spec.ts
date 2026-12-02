@@ -149,6 +149,12 @@ test('J — tax-settings save reconciles via atomic RPC only (source contract)',
     'utf8',
   );
   assert.match(taxSettings, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
+  const taxCommands = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-tax-commands.service.ts'),
+    'utf8',
+  );
+  assert.match(taxCommands, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
+  assert.match(taxCommands, /needs_period_reconcile/);
   assert.match(periodSvc, /replace_client_operations_period_applicability_snapshot/);
   assert.match(periodSvc, /resolveDefaultOperationalPeriodKey/);
   assert.match(periodSvc, /p_expected_tax_settings_updated_at/);

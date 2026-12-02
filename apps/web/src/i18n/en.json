@@ -1387,7 +1387,22 @@
       "openYearTitle": "Open work year",
       "openNewWorkYear": "Open a new work year",
       "setWorkStart": "Set office work start",
-      "setWorkStartTitle": "Choose the month and year work starts"
+      "setWorkStartTitle": "Choose the month and year work starts",
+      "completeYear": "Complete work year tabs",
+      "completeYearTitle": "Open remaining months of this work year",
+      "workStartContradiction": "Some months before the office work start already contain working data, so they stay as working tabs."
+    },
+    "historical": {
+      "modeHint": "Historical Excel sheet — manual table content only. Not tax reporting and not client records.",
+      "tabTitle": "Historical Excel sheet",
+      "addRow": "Add row",
+      "deleteRow": "Delete row",
+      "undo": "Undo",
+      "empty": "Empty sheet. Add a row or paste from Excel.",
+      "saving": "Saving…",
+      "saved": "Saved",
+      "saveError": "Could not save. Try again.",
+      "saveConflict": "Updated by another employee. Showing the latest saved sheet."
     },
     "todo": {
       "newTask": "New task",

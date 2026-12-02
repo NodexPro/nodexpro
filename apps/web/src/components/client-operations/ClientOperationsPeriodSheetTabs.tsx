@@ -12,7 +12,10 @@ export type ClientOperationsWorkYearOption = {
   landing_period_key: string;
 };
 
-export type ClientOperationsWorkYearPlusAction = 'set_office_work_start' | 'open_work_year';
+export type ClientOperationsWorkYearPlusAction =
+  | 'set_office_work_start'
+  | 'complete_work_year'
+  | 'open_work_year';
 
 export type ClientOperationsWorkYearChrome = {
   selected_year: number;
@@ -22,11 +25,21 @@ export type ClientOperationsWorkYearChrome = {
   work_start_period_key: string | null;
   work_start_configured: boolean;
   needs_work_start: boolean;
+  complete_work_year: number | null;
   plus_action: ClientOperationsWorkYearPlusAction | null;
+  needs_identity_completion?: boolean;
+};
+
+export type ClientOperationsPeriodSheetKind = 'working' | 'historical';
+
+export type ClientOperationsPeriodSheetChrome = {
+  operational_period_key: string;
+  sheet_kind: ClientOperationsPeriodSheetKind;
 };
 
 export type ClientOperationsPeriodSheetTabsProps = {
   availablePeriods: string[];
+  availablePeriodSheets?: ClientOperationsPeriodSheetChrome[];
   selectedPeriodKey: string | null;
   defaultPeriodKey: string | null;
   workYear?: ClientOperationsWorkYearChrome | null;
@@ -49,6 +62,7 @@ const WORK_START_MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodSheetTabsProps) {
   const {
     availablePeriods,
+    availablePeriodSheets = [],
     selectedPeriodKey,
     defaultPeriodKey,
     workYear,
@@ -62,13 +76,15 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
   const { t } = useI18n();
   const plusAction = workYear?.plus_action ?? null;
   const needsWorkStart = plusAction === 'set_office_work_start';
+  const completesWorkYear = plusAction === 'complete_work_year';
+  const commandYear = workYear?.complete_work_year ?? workYear?.next_openable_year ?? null;
   const seed = parseClientOperationsOperationalPeriodKey(defaultPeriodKey ?? '') ??
     (workYear?.selected_year
       ? { year: workYear.selected_year, month: 1 }
       : null);
   const [plusOpen, setPlusOpen] = useState(needsWorkStart);
   const [pendingYear, setPendingYear] = useState<number | null>(
-    needsWorkStart ? seed?.year ?? workYear?.selected_year ?? null : workYear?.next_openable_year ?? null,
+    needsWorkStart ? seed?.year ?? workYear?.selected_year ?? null : commandYear,
   );
   const [pendingMonth, setPendingMonth] = useState<number>(seed?.month ?? 1);
 
@@ -79,8 +95,8 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
       setPendingMonth(seed?.month ?? 1);
       return;
     }
-    setPendingYear(workYear?.next_openable_year ?? null);
-  }, [needsWorkStart, seed?.year, seed?.month, workYear?.selected_year, workYear?.next_openable_year]);
+    setPendingYear(commandYear);
+  }, [needsWorkStart, seed?.year, seed?.month, workYear?.selected_year, commandYear]);
 
   const tabs = useMemo(() => {
     const keys = availablePeriods.filter(isClientOperationsOperationalPeriodKey);
@@ -90,7 +106,6 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
 
   const openedYears = workYear?.opened_years ?? [];
   const selectedYear = workYear?.selected_year ?? null;
-  const nextYear = workYear?.next_openable_year ?? null;
   const pendingStartKey =
     pendingYear != null ? buildClientOperationsOperationalPeriodKey(pendingMonth, pendingYear) : null;
   const canSubmitStart =
@@ -99,8 +114,8 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
     Boolean(canOpenWorkYear) &&
     !needsWorkStart &&
     pendingYear != null &&
-    nextYear != null &&
-    pendingYear === nextYear &&
+    commandYear != null &&
+    pendingYear === commandYear &&
     Boolean(onOpenWorkYear);
 
   const openPlus = () => {
@@ -108,7 +123,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
       setPendingYear(seed?.year ?? workYear?.selected_year ?? null);
       setPendingMonth(seed?.month ?? 1);
     } else {
-      setPendingYear(nextYear);
+      setPendingYear(commandYear);
     }
     setPlusOpen(true);
   };
@@ -127,13 +142,19 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
 
   const dialogTitle = needsWorkStart
     ? t('clientOperations.periods.setWorkStartTitle')
-    : t('clientOperations.periods.openNewWorkYear');
+    : completesWorkYear
+      ? t('clientOperations.periods.completeYearTitle')
+      : t('clientOperations.periods.openNewWorkYear');
   const plusLabel = needsWorkStart
     ? t('clientOperations.periods.setWorkStart')
-    : t('clientOperations.periods.openYear');
+    : completesWorkYear
+      ? t('clientOperations.periods.completeYear')
+      : t('clientOperations.periods.openYear');
   const plusTitle = needsWorkStart
     ? t('clientOperations.periods.setWorkStartTitle')
-    : t('clientOperations.periods.openYearTitle');
+    : completesWorkYear
+      ? t('clientOperations.periods.completeYearTitle')
+      : t('clientOperations.periods.openYearTitle');
 
   return (
     <div className="nx-co-sheet__period-tabs" data-testid="client-operations-period-tabs">
@@ -166,10 +187,15 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
           const active = key === selectedPeriodKey;
           // Backend default_period_key = current working period (no FE calendar math).
           const isCurrentWorkingPeriod = Boolean(defaultPeriodKey) && key === defaultPeriodKey;
+          const sheetKind =
+            availablePeriodSheets.find((sheet) => sheet.operational_period_key === key)?.sheet_kind ??
+            'working';
+          const isHistorical = sheetKind === 'historical';
           const tabClass = [
             'nx-co-sheet__period-tab',
             active ? 'is-active' : '',
             isCurrentWorkingPeriod ? 'is-current-working-period' : '',
+            isHistorical ? 'is-historical' : '',
           ]
             .filter(Boolean)
             .join(' ');
@@ -181,10 +207,11 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
               aria-selected={active}
               data-selected={active ? 'true' : 'false'}
               data-current-working-period={isCurrentWorkingPeriod ? 'true' : 'false'}
+              data-sheet-kind={sheetKind}
               className={tabClass}
               disabled={disabled || active}
               onClick={() => onSelectPeriod(key)}
-              title={key}
+              title={isHistorical ? t('clientOperations.historical.tabTitle') : key}
             >
               {formatClientOperationsOperationalPeriodTabLabel(key)}
             </button>
@@ -255,7 +282,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
                 aria-label={t('clientOperations.periods.year')}
                 data-testid="client-operations-open-work-year-select"
               >
-                {nextYear != null ? <option value={nextYear}>{nextYear}</option> : null}
+                {commandYear != null ? <option value={commandYear}>{commandYear}</option> : null}
               </select>
             </label>
           )}

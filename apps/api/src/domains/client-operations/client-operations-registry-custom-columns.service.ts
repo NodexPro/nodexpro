@@ -27,8 +27,10 @@ import {
   upsertPeriodMaterialFact,
 } from './client-operations-operational-period.service.js';
 import {
+  COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND,
   decideOpenClientOperationsWorkYear,
   decideSetOfficeWorkStart,
+  listIncompleteOpenedWorkYearIdentityGroups,
   OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND,
   resolveWorkYearLandingPeriodKey,
   SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND,
@@ -38,6 +40,15 @@ import {
   loadOfficeWorkStartPeriodKey,
   persistOfficeWorkStartPeriodKey,
 } from './client-operations-work-year.service.js';
+import {
+  SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND,
+  UNDO_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND,
+} from './client-operations-historical-sheet.pure.js';
+import {
+  listProtectedWorkingPeriodKeys,
+  saveClientOperationsHistoricalSheet,
+  undoClientOperationsHistoricalSheet,
+} from './client-operations-historical-sheet.service.js';
 import {
   decideMaterialMarkCommandEligibility,
   mapOperationalPeriodKeyToPayrollPeriodKey,
@@ -192,6 +203,8 @@ export type ClientOperationsRegistryCommandBody = {
   dismissed?: unknown;
   work_year?: unknown;
   work_start_period_key?: unknown;
+  expected_sheet_revision?: unknown;
+  mutations?: unknown;
 };
 
 function assertOrg(ctx: RequestContext): string {
@@ -225,6 +238,8 @@ const PERSONAL_SHEET_LAYOUT_COMMANDS = new Set([
 export const CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS = new Set<string>([
   'ensure_client_operations_user_column_slots',
   CLIENT_OPERATIONS_CELL_PRESENTATION_COMMAND,
+  SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND,
+  UNDO_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND,
   ...PERSONAL_SHEET_LAYOUT_COMMANDS,
 ]);
 
@@ -830,7 +845,7 @@ export async function executeClientOperationsRegistryCommand(
         decision.code,
       );
     }
-    if (!decision.already_open && decision.period_keys.length) {
+    if (decision.period_keys.length) {
       await insertOpenedWorkYearPeriodKeys({
         organizationId: orgId,
         workYear: decision.work_year,
@@ -846,13 +861,12 @@ export async function executeClientOperationsRegistryCommand(
         action: AUDIT_ACTIONS.CLIENT_OPERATIONS_WORK_YEAR_OPENED,
         payload: {
           work_year: decision.work_year,
+          already_open: decision.already_open,
           period_keys: decision.period_keys,
         },
       });
     }
-    const knownAfter = decision.already_open
-      ? knownPeriodKeys
-      : [...new Set([...knownPeriodKeys, ...decision.period_keys])].sort();
+    const knownAfter = [...new Set([...knownPeriodKeys, ...decision.period_keys])].sort();
     const landing = resolveWorkYearLandingPeriodKey({
       workYear: decision.work_year,
       knownPeriodKeys: knownAfter,
@@ -861,6 +875,72 @@ export async function executeClientOperationsRegistryCommand(
     if (landing) {
       body.operational_period_key = landing;
     }
+  } else if (command === COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND) {
+    const [knownPeriodKeys, workStartPeriodKey] = await Promise.all([
+      listKnownOperationalPeriodKeys(orgId),
+      loadOfficeWorkStartPeriodKey(orgId),
+    ]);
+    const groups = listIncompleteOpenedWorkYearIdentityGroups({
+      knownPeriodKeys,
+      workStartPeriodKey,
+    });
+    for (const group of groups) {
+      await insertOpenedWorkYearPeriodKeys({
+        organizationId: orgId,
+        workYear: group.work_year,
+        periodKeys: group.period_keys,
+        actorUserId: ctx.user.id,
+      });
+    }
+    if (groups.length) {
+      await writeAudit({
+        organizationId: orgId,
+        actorUserId: ctx.user.id,
+        moduleCode: 'client-operations',
+        entityType: 'client_operations_work_year',
+        entityId: groups.map((group) => String(group.work_year)).join(','),
+        action: AUDIT_ACTIONS.CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMPLETED,
+        payload: {
+          groups: groups.map((group) => ({
+            work_year: group.work_year,
+            period_keys: group.period_keys,
+          })),
+        },
+      });
+    }
+  } else if (
+    command === SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND ||
+    command === UNDO_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND
+  ) {
+    const operationalPeriodKey = operationalPeriodKeyFrom(
+      body.operational_period_key ??
+        (body.query as { operational_period_key?: unknown } | undefined)?.operational_period_key,
+    );
+    const [workStartPeriodKey, protectedWorkingPeriodKeys] = await Promise.all([
+      loadOfficeWorkStartPeriodKey(orgId),
+      listProtectedWorkingPeriodKeys(orgId),
+    ]);
+    if (command === SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND) {
+      await saveClientOperationsHistoricalSheet({
+        ctx,
+        organizationId: orgId,
+        operationalPeriodKey,
+        expectedSheetRevision: body.expected_sheet_revision,
+        mutations: body.mutations,
+        workStartPeriodKey,
+        protectedWorkingPeriodKeys,
+      });
+    } else {
+      await undoClientOperationsHistoricalSheet({
+        ctx,
+        organizationId: orgId,
+        operationalPeriodKey,
+        expectedSheetRevision: body.expected_sheet_revision,
+        workStartPeriodKey,
+        protectedWorkingPeriodKeys,
+      });
+    }
+    body.operational_period_key = operationalPeriodKey;
   } else if (command === 'create_client_operations_custom_column') {
     // Legacy create path: still max-10 + unique keys. Excel UX prefers ensure slots;
     // re-check count immediately before insert to reduce double-submit duplicates.
@@ -1864,6 +1944,16 @@ export async function executeClientOperationsRegistryCommand(
         body.operational_period_key ??
         responseQuery.operational_period_key,
     );
+  }
+  if (
+    command === SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND ||
+    command === UNDO_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND
+  ) {
+    const refreshed = await listClientOperationsRegistry(ctx, responseQuery, {
+      replaceMaterializationCache: true,
+    });
+    markClientOperationsRegistryCommandReusedMaterialization(refreshed);
+    return refreshed;
   }
   // No-op ensure: GET already populated the materialization — do not drop it and rebuild.
   if (reuseMaterializationCache) {

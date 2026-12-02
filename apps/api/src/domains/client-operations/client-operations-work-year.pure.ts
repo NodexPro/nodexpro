@@ -11,15 +11,24 @@ import {
   isOperationalPeriodKey,
   parseOperationalPeriodKey,
 } from './client-operations-operational-period.pure.js';
+import {
+  COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND,
+  resolveClientOperationsPeriodSheetKind,
+  type ClientOperationsPeriodSheetKind,
+} from './client-operations-historical-sheet.pure.js';
 
 export const OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND = 'open_client_operations_work_year';
 export const SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND =
   'set_client_operations_office_work_start';
+export { COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND };
 
 export const WORK_YEAR_MIN = 2000;
 export const WORK_YEAR_MAX = 2100;
 
-export type ClientOperationsWorkYearPlusAction = 'set_office_work_start' | 'open_work_year';
+export type ClientOperationsWorkYearPlusAction =
+  | 'set_office_work_start'
+  | 'complete_work_year'
+  | 'open_work_year';
 
 export type ClientOperationsWorkYearOption = {
   year: number;
@@ -34,7 +43,10 @@ export type ClientOperationsWorkYearChrome = {
   work_start_period_key: string | null;
   work_start_configured: boolean;
   needs_work_start: boolean;
+  complete_work_year: number | null;
   plus_action: ClientOperationsWorkYearPlusAction | null;
+  /** True when an already-opened year is missing calendar-month identities. */
+  needs_identity_completion: boolean;
 };
 
 export type OpenWorkYearDecision =
@@ -88,11 +100,10 @@ export function listCalendarYearPeriodKeys(workYear: number): string[] {
 }
 
 /**
- * First work year months from the canonical office work-start period.
- * October 2026 → 2026-10, 2026-11, 2026-12. Does not invent January–September.
- * Does not clip a bimonthly identity: 10.26 remains October / Sep–Oct.
+ * Working months of the first office year (from work-start through December).
+ * October 2026 → 2026-10, 2026-11, 2026-12. Months before work-start are historical.
  */
-export function listFirstWorkYearPeriodKeys(workStartPeriodKey: string): string[] {
+export function listFirstWorkYearWorkingPeriodKeys(workStartPeriodKey: string): string[] {
   const start = parseOperationalPeriodKey(workStartPeriodKey);
   if (!start) return [];
   const keys: string[] = [];
@@ -100,6 +111,17 @@ export function listFirstWorkYearPeriodKeys(workStartPeriodKey: string): string[
     keys.push(formatOperationalPeriodKey({ year: start.year, month }));
   }
   return keys;
+}
+
+/**
+ * All 12 calendar months of the first office year. Months before work-start are
+ * historical Excel identities; months from work-start through December are working.
+ * October 2026 → 2026-01 … 2026-12.
+ */
+export function listFirstWorkYearPeriodKeys(workStartPeriodKey: string): string[] {
+  const start = parseOperationalPeriodKey(workStartPeriodKey);
+  if (!start) return [];
+  return listCalendarYearPeriodKeys(start.year);
 }
 
 export function listWorkYearPeriodKeysToOpen(input: {
@@ -133,6 +155,75 @@ export function listOpenedWorkYears(keys: readonly string[]): number[] {
     if (year != null) years.add(year);
   }
   return [...years].sort((a, b) => a - b);
+}
+
+/**
+ * Tab identities still missing for an already-opened year.
+ * Subsequent years always complete to 12 working months (01.27 → Feb–Dec).
+ * The first persisted year is completed to 12 only when work-start is configured
+ * (Jan–startMonth-1 become historical identities). Without work-start, 02+05 stays 02+05.
+ */
+export function listMissingSubsequentWorkYearPeriodKeys(input: {
+  workYear: number;
+  knownPeriodKeys: readonly string[];
+  workStartPeriodKey?: string | null;
+}): string[] {
+  const year = parseWorkYear(input.workYear);
+  if (year == null) return [];
+  const existing = filterOperationalPeriodKeysForWorkYear(input.knownPeriodKeys, year);
+  if (!existing.length) return [];
+  const openedYears = listOpenedWorkYears(input.knownPeriodKeys);
+  const earliest = openedYears[0];
+  const startYear = input.workStartPeriodKey
+    ? workYearFromOperationalPeriodKey(input.workStartPeriodKey)
+    : null;
+  if (earliest === year) {
+    if (startYear === year && input.workStartPeriodKey) {
+      return listFirstWorkYearPeriodKeys(input.workStartPeriodKey).filter(
+        (key) => !existing.includes(key),
+      );
+    }
+    return [];
+  }
+  return listCalendarYearPeriodKeys(year).filter((key) => !existing.includes(key));
+}
+
+export function listIncompleteOpenedWorkYearIdentityGroups(input: {
+  knownPeriodKeys: readonly string[];
+  workStartPeriodKey?: string | null;
+}): Array<{ work_year: number; period_keys: string[] }> {
+  return listOpenedWorkYears(input.knownPeriodKeys)
+    .map((work_year) => ({
+      work_year,
+      period_keys: listMissingSubsequentWorkYearPeriodKeys({
+        workYear: work_year,
+        knownPeriodKeys: input.knownPeriodKeys,
+        workStartPeriodKey: input.workStartPeriodKey ?? null,
+      }),
+    }))
+    .filter((group) => group.period_keys.length > 0);
+}
+
+export function resolveIncompleteSubsequentWorkYear(input: {
+  knownPeriodKeys: readonly string[];
+  workStartPeriodKey?: string | null;
+  selectedPeriodKey?: string;
+}): number | null {
+  const openedYears = listOpenedWorkYears(input.knownPeriodKeys);
+  const incomplete = openedYears.filter(
+    (year) =>
+      listMissingSubsequentWorkYearPeriodKeys({
+        workYear: year,
+        knownPeriodKeys: input.knownPeriodKeys,
+        workStartPeriodKey: input.workStartPeriodKey ?? null,
+      }).length > 0,
+  );
+  if (!incomplete.length) return null;
+  const selectedYear = input.selectedPeriodKey
+    ? workYearFromOperationalPeriodKey(input.selectedPeriodKey)
+    : null;
+  if (selectedYear != null && incomplete.includes(selectedYear)) return selectedYear;
+  return incomplete[0] ?? null;
 }
 
 export function resolveWorkYearLandingPeriodKey(input: {
@@ -230,11 +321,20 @@ export function buildClientOperationsWorkYearChrome(input: {
     workStartPeriodKey: workStart,
     persistedPeriodKeys: persisted,
   });
+  const completeWorkYear = needsWorkStart
+    ? null
+    : resolveIncompleteSubsequentWorkYear({
+        knownPeriodKeys: known,
+        workStartPeriodKey: workStart,
+        selectedPeriodKey: input.selectedPeriodKey,
+      });
   const plusAction: ClientOperationsWorkYearPlusAction | null = needsWorkStart
     ? 'set_office_work_start'
-    : nextOpenable != null
-      ? 'open_work_year'
-      : null;
+    : completeWorkYear != null
+      ? 'complete_work_year'
+      : nextOpenable != null
+        ? 'open_work_year'
+        : null;
   return {
     selected_year: selectedYear,
     opened_years: openedYears.map((year) => ({
@@ -246,23 +346,43 @@ export function buildClientOperationsWorkYearChrome(input: {
           defaultPeriodKey: input.defaultPeriodKey,
         }) ?? `${year}-01`,
     })),
-    next_openable_year: needsWorkStart ? null : nextOpenable,
-    can_open_next_year: !needsWorkStart && nextOpenable != null,
+    next_openable_year: needsWorkStart || completeWorkYear != null ? null : nextOpenable,
+    can_open_next_year: !needsWorkStart && completeWorkYear == null && nextOpenable != null,
     work_start_period_key: workStart,
     work_start_configured: workStart != null,
     needs_work_start: needsWorkStart,
+    complete_work_year: completeWorkYear,
     plus_action: plusAction,
+    needs_identity_completion: completeWorkYear != null,
   };
 }
 
 export function previousIncompletePeriodKeys(input: {
   knownPeriodKeys: readonly string[];
   selectedPeriodKey: string;
+  workStartPeriodKey?: string | null;
+  protectedWorkingPeriodKeys?: readonly string[];
 }): string[] {
   return input.knownPeriodKeys
     .filter(isOperationalPeriodKey)
     .filter((key) => key < input.selectedPeriodKey)
+    .filter(
+      (key) =>
+        resolveClientOperationsPeriodSheetKind({
+          periodKey: key,
+          workStartPeriodKey: input.workStartPeriodKey ?? null,
+          protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+        }) === 'working',
+    )
     .sort();
+}
+
+export function resolveSelectedPeriodSheetKind(input: {
+  periodKey: string;
+  workStartPeriodKey: string | null | undefined;
+  protectedWorkingPeriodKeys?: readonly string[];
+}): ClientOperationsPeriodSheetKind {
+  return resolveClientOperationsPeriodSheetKind(input);
 }
 
 export function decideOpenClientOperationsWorkYear(input: {
@@ -280,7 +400,11 @@ export function decideOpenClientOperationsWorkYear(input: {
       ok: true,
       already_open: true,
       work_year: requested,
-      period_keys: [],
+      period_keys: listMissingSubsequentWorkYearPeriodKeys({
+        workYear: requested,
+        knownPeriodKeys: input.knownPeriodKeys,
+        workStartPeriodKey: input.workStartPeriodKey ?? null,
+      }),
     };
   }
   const workStart =

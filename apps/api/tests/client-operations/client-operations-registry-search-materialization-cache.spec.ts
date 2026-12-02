@@ -473,6 +473,8 @@ test('route: GET /registry opts into the materialization cache; write requests i
   assert.match(get, /\{ materializationCache: true \}/);
   assert.match(routesSource, /if \(req\.method === 'GET' \|\| req\.method === 'HEAD' \|\| req\.method === 'OPTIONS'\) return next\(\)/);
   assert.match(routesSource, /CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS/);
+  assert.match(routesSource, /taxTabCommandWrite/);
+  assert.match(routesSource, /taxTabCommandKeptRegistryMaterializationCache/);
   assert.match(routesSource, /clientOperationsKeepMaterializationCache/);
   assert.match(routesSource, /invalidateClientOperationsRegistryMaterializationCache\(orgId\)/);
   // Auth / org / module / permission middleware precede the route (never cached).

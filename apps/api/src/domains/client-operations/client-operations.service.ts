@@ -99,6 +99,21 @@ import {
 } from './client-operations-work-year.pure.js';
 import { loadOfficeWorkStartPeriodKey } from './client-operations-work-year.service.js';
 import {
+  buildAvailablePeriodSheets,
+  buildHistoricalSheetColumns,
+  buildWorkStartDataProtection,
+  emptyHistoricalSheetAggregate,
+  resolveClientOperationsPeriodSheetKind,
+  type ClientOperationsHistoricalSheetAggregate,
+  type ClientOperationsPeriodSheetChrome,
+  type ClientOperationsPeriodSheetKind,
+  type ClientOperationsWorkStartDataProtection,
+} from './client-operations-historical-sheet.pure.js';
+import {
+  listProtectedWorkingPeriodKeys,
+  loadClientOperationsHistoricalSheet,
+} from './client-operations-historical-sheet.service.js';
+import {
   buildAvailableOperationalPeriods,
   buildIncomeTaxDeductionsRegistryCell,
   buildMaterialCells,
@@ -290,8 +305,13 @@ export type ClientOperationsRegistryResponse = {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    available_period_sheets: ClientOperationsPeriodSheetChrome[];
+    selected_sheet_kind: ClientOperationsPeriodSheetKind;
+    work_start_data_protection: ClientOperationsWorkStartDataProtection | null;
     work_year: ClientOperationsWorkYearChrome;
   };
+  /** Historical Excel aggregate for months before office work-start. Null on working periods. */
+  historical_sheet: ClientOperationsHistoricalSheetAggregate | null;
   /**
    * Periods with meaningful user-entered custom-column / manual-row values.
    * Dedicated to `העתק מידע מחודש` — independent of sheet-tab `available_periods`.
@@ -524,6 +544,9 @@ function buildRegistryAllowedActions(ctx: RequestContext): string[] {
     actions.push('client_operations.edit');
     actions.push('open_client_operations_work_year');
     actions.push('set_client_operations_office_work_start');
+    actions.push('complete_client_operations_incomplete_work_years');
+    actions.push('save_client_operations_historical_sheet');
+    actions.push('undo_client_operations_historical_sheet');
   }
   // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
   // existing workspace modal; it does not invent a second create command.
@@ -585,6 +608,8 @@ function buildRegistryColumnsForAggregate(input: {
  */
 export type ClientOperationsRegistryPreSearchMaterialization = {
   period: ClientOperationsRegistryResponse['period'];
+  historical_sheet: ClientOperationsHistoricalSheetAggregate | null;
+  protected_working_period_keys?: string[];
   /** All opened/known operational keys across years — previous-incomplete, not year tabs. */
   known_period_keys: string[];
   /** Org-scoped periods with meaningful user-entered custom/manual values (copy menu). */
@@ -625,7 +650,46 @@ export type ClientOperationsRegistryReadOptions = {
    * is present, unchanged rows are reused; the named clients are never served stale.
    */
   onlyClientIds?: string[];
+  /**
+   * Rebuild this period's materialization and write-through the cache without
+   * dropping other periods. Used by historical-sheet commands.
+   */
+  replaceMaterializationCache?: boolean;
 };
+
+function decorateRegistryPeriod(input: {
+  selectedPeriodKey: string;
+  defaultPeriodKey: string;
+  availablePeriods: string[];
+  workYear: ClientOperationsWorkYearChrome;
+  workStartPeriodKey: string | null;
+  protectedWorkingPeriodKeys: readonly string[];
+}): ClientOperationsRegistryResponse['period'] {
+  const sheets = buildAvailablePeriodSheets({
+    periodKeys: input.availablePeriods,
+    workStartPeriodKey: input.workStartPeriodKey,
+    protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+  });
+  const selected_sheet_kind =
+    sheets.find((sheet) => sheet.operational_period_key === input.selectedPeriodKey)?.sheet_kind ??
+    resolveClientOperationsPeriodSheetKind({
+      periodKey: input.selectedPeriodKey,
+      workStartPeriodKey: input.workStartPeriodKey,
+      protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+    });
+  return {
+    selected_period_key: input.selectedPeriodKey,
+    default_period_key: input.defaultPeriodKey,
+    available_periods: input.availablePeriods,
+    available_period_sheets: sheets,
+    selected_sheet_kind,
+    work_start_data_protection: buildWorkStartDataProtection({
+      workStartPeriodKey: input.workStartPeriodKey,
+      protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+    }),
+    work_year: input.workYear,
+  };
+}
 
 async function loadHandlerDisplayNamesByUserIds(
   _orgId: string,
@@ -785,6 +849,10 @@ export async function listClientOperationsRegistry(
     });
     materialization = incrementalResolved.value;
     materializationSource = incrementalResolved.source;
+  } else if (options?.replaceMaterializationCache === true) {
+    materialization = await buildMaterialization();
+    clientOperationsRegistryMaterializationCache.set(cacheKey, materialization);
+    materializationSource = 'bypass';
   } else if (options?.materializationCache === true) {
     const resolved = await clientOperationsRegistryMaterializationCache.getOrBuild(
       cacheKey,
@@ -820,23 +888,34 @@ export async function listClientOperationsRegistry(
     filteredCanonicalRows,
     incrementalClientIds,
   );
-  const reporting_dashboard = buildReportingDashboard({
-    rows: filteredCanonicalRows,
-    previous_periods: materialization.reporting_previous_periods,
-    sort_by,
-    kpi_filter: filter_reporting_kpi,
-    selected_period_key: selectedPeriodKey,
-    outstanding_period_facts: materialization.reporting_outstanding_payment_periods ?? [],
-  });
+  const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
+  const reporting_dashboard = isHistoricalSheet
+    ? buildReportingDashboard({
+        rows: [],
+        previous_periods: { incomplete_count: 0, overdue_count: 0, periods: [] },
+        sort_by,
+        kpi_filter: null,
+        selected_period_key: selectedPeriodKey,
+        outstanding_period_facts: [],
+      })
+    : buildReportingDashboard({
+        rows: filteredCanonicalRows,
+        previous_periods: materialization.reporting_previous_periods,
+        sort_by,
+        kpi_filter: filter_reporting_kpi,
+        selected_period_key: selectedPeriodKey,
+        outstanding_period_facts: materialization.reporting_outstanding_payment_periods ?? [],
+      });
   // Manual rows: same pipeline as buildManualRowsForRegistryAggregate — values loaded pre-search,
   // `materializeClientOperationsManualRows` applies searchQ per request.
-  const manual_rows = anyBusinessFilter
-    ? []
-    : materializeClientOperationsManualRows({
-        columnKeys: materialization.columns.map((c) => c.key),
-        valuesBySlotColumn: materialization.manual_row_values_by_slot_column ?? new Map(),
-        searchQ: q,
-      });
+  const manual_rows =
+    isHistoricalSheet || anyBusinessFilter
+      ? []
+      : materializeClientOperationsManualRows({
+          columnKeys: materialization.columns.map((c) => c.key),
+          valuesBySlotColumn: materialization.manual_row_values_by_slot_column ?? new Map(),
+          searchQ: q,
+        });
   const searchAndSortMs = Date.now() - searchMs;
 
   // Personal formatting is request-scoped (user + period). Never store it in the
@@ -846,8 +925,15 @@ export async function listClientOperationsRegistry(
   const response: ClientOperationsRegistryResponse = {
     title_he: 'תפעול לקוחות',
     period: materialization.period,
+    historical_sheet: isHistoricalSheet
+      ? materialization.historical_sheet ??
+        emptyHistoricalSheetAggregate({
+          operationalPeriodKey: selectedPeriodKey,
+          canEdit: canEditRegistry,
+        })
+      : null,
     user_period_data_copy_source_periods: materialization.user_period_data_copy_source_periods,
-    rows,
+    rows: isHistoricalSheet ? [] : rows,
     manual_rows,
     columns: materialization.columns,
     note_types: materialization.note_types,
@@ -994,9 +1080,9 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     ? {
         noteTypes: reuseSharedFrom.note_types,
         period: {
+          ...reuseSharedFrom.period,
           selected_period_key: selectedPeriodKey,
           default_period_key: defaultPeriodKey,
-          available_periods: reuseSharedFrom.period.available_periods,
           work_year:
             reuseSharedFrom.period.work_year ??
             buildClientOperationsWorkYearChrome({
@@ -1007,6 +1093,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
               persistedPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
             }),
         },
+        historicalSheet: reuseSharedFrom.historical_sheet,
+        protectedWorkingPeriodKeys: reuseSharedFrom.protected_working_period_keys ?? [],
         knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
         userPeriodDataCopySourcePeriods: reuseSharedFrom.user_period_data_copy_source_periods,
         filtersContract: reuseSharedFrom.filters,
@@ -1096,6 +1184,9 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const officeWorkStartPromise = reuseChrome
     ? Promise.resolve(reuseChrome.period.work_year?.work_start_period_key ?? null)
     : settled(timed('office_work_start', bootMs, loadOfficeWorkStartPeriodKey(orgId)));
+  const protectedWorkingKeysPromise = reuseChrome
+    ? Promise.resolve(reuseChrome.protectedWorkingPeriodKeys)
+    : settled(timed('protected_working_periods', bootMs, listProtectedWorkingPeriodKeys(orgId)));
 
   const sharedInputsPromise = reuseChrome
     ? Promise.resolve(reuseChrome)
@@ -1107,12 +1198,14 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         manualRowsPeriodSetup,
         manualRowValuesBySlotColumn,
         workStartPeriodKey,
+        protectedWorkingPeriodKeys,
       ] = await Promise.all([
         bootPromise,
         userColumnsExtrasPromise,
         manualRowsPeriodSetupPromise,
         manualRowValuesPromise,
         officeWorkStartPromise,
+        protectedWorkingKeysPromise,
       ]);
       const noteTypes = noteTypesResult.types;
       const workYearDraft = buildClientOperationsWorkYearChrome({
@@ -1135,17 +1228,28 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         defaultPeriodKey,
         workStartPeriodKey,
       });
-      const period = {
-        selected_period_key: selectedPeriodKey,
-        default_period_key: defaultPeriodKey,
-        available_periods: work_year.needs_work_start
-          ? []
-          : yearTabPeriodKeysForSelectedPeriod({
-              knownPeriodKeys,
-              selectedPeriodKey,
-            }),
-        work_year,
-      };
+      const availablePeriods = work_year.needs_work_start
+        ? []
+        : yearTabPeriodKeysForSelectedPeriod({
+            knownPeriodKeys,
+            selectedPeriodKey,
+          });
+      const period = decorateRegistryPeriod({
+        selectedPeriodKey,
+        defaultPeriodKey,
+        availablePeriods,
+        workYear: work_year,
+        workStartPeriodKey,
+        protectedWorkingPeriodKeys,
+      });
+      const historicalSheet =
+        period.selected_sheet_kind === 'historical'
+          ? await loadClientOperationsHistoricalSheet({
+              organizationId: orgId,
+              operationalPeriodKey: selectedPeriodKey,
+              canEdit: canEditRegistry,
+            })
+          : null;
       // Static definitions are cheap; handler options already loaded once for this request.
       const filtersContract = buildClientOperationsRegistryFiltersContract({
         active: filterActive,
@@ -1169,15 +1273,33 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
             ? 'הגעת למגבלת 10 עמודות מותאמות אישית'
             : null,
       });
-      const columns = buildRegistryColumnsForAggregate({
+      const workingColumns = buildRegistryColumnsForAggregate({
         visibleCustomColumns,
         canEdit: canEditRegistry,
         visibilityByColumn: userColumnsPeriodExtras.visibilityByColumn,
         columnsNeedingLegacyBaseline: userColumnsPeriodExtras.columns_needing_legacy_baseline,
       });
+      const columns =
+        period.selected_sheet_kind === 'historical'
+          ? buildHistoricalSheetColumns().map((column) => ({
+              key: column.key,
+              label: column.label,
+              label_key: column.label_key,
+              cell_kind: 'text' as const,
+              value_field: null,
+              visible: column.visible,
+              system: true,
+              editable: true,
+              freeze_default: column.freeze_default,
+              align: column.align,
+              default_width_px: column.default_width_px,
+            }))
+          : workingColumns;
       return {
         noteTypes,
         period,
+        historicalSheet,
+        protectedWorkingPeriodKeys,
         knownPeriodKeys,
         userPeriodDataCopySourcePeriods,
         filtersContract,
@@ -1187,8 +1309,10 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         customColumnsCapability,
         toolbarCapabilities,
         columns,
-        manualRowsPeriodSetup,
-        manualRowValuesBySlotColumn,
+        manualRowsPeriodSetup:
+          period.selected_sheet_kind === 'historical' ? null : manualRowsPeriodSetup,
+        manualRowValuesBySlotColumn:
+          period.selected_sheet_kind === 'historical' ? null : manualRowValuesBySlotColumn,
       };
     })(),
   );
@@ -1206,6 +1330,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     clientsNeedingSetup: ClientOperationsClientNeedingSetup[] = [],
   ): ClientOperationsRegistryPreSearchMaterialization => ({
     period: shared.period,
+    historical_sheet: shared.historicalSheet ?? null,
+    protected_working_period_keys: shared.protectedWorkingPeriodKeys ?? [],
     known_period_keys: shared.knownPeriodKeys,
     user_period_data_copy_source_periods: shared.userPeriodDataCopySourcePeriods,
     built_rows: builtRows,
@@ -1227,6 +1353,21 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     clients_needing_setup: clientsNeedingSetup,
   });
 
+  const [workStartPeriodKeyForKind, protectedWorkingPeriodKeysForKind] = await Promise.all([
+    officeWorkStartPromise,
+    protectedWorkingKeysPromise,
+  ]);
+  if (
+    resolveClientOperationsPeriodSheetKind({
+      periodKey: selectedPeriodKey,
+      workStartPeriodKey: workStartPeriodKeyForKind,
+      protectedWorkingPeriodKeys: protectedWorkingPeriodKeysForKind,
+    }) === 'historical'
+  ) {
+    const shared = await sharedInputsPromise;
+    markStage('historical_sheet_skip_clients', bootMs);
+    return finishMaterialization(shared, []);
+  }
   if (emptyAssignedScope) {
     const shared = await sharedInputsPromise;
     markStage('assigned_scope_empty', bootMs);
@@ -1654,6 +1795,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const previousPeriodKeys = previousIncompletePeriodKeys({
     knownPeriodKeys: sharedInputs.knownPeriodKeys,
     selectedPeriodKey,
+    workStartPeriodKey: sharedInputs.period.work_year.work_start_period_key,
+    protectedWorkingPeriodKeys: sharedInputs.protectedWorkingPeriodKeys,
   });
 
   // VAT due display depends only on tax settings + period — overlap it with phase 2.

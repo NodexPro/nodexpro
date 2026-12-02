@@ -50,6 +50,8 @@ import {
   withDeepOceanOverlayClass,
 } from '../components/glass/deep-ocean-modal';
 import { CLIENT_OPERATIONS_SETUP_WARNING_DISMISSED_COMMAND } from '../lib/client-operations-setup-warning-session.pure';
+import type { ClientOperationsHistoricalSheetAggregate } from '../lib/client-operations-historical-sheet.pure';
+import type { ClientOperationsPeriodSheetChrome, ClientOperationsPeriodSheetKind } from '../components/client-operations/ClientOperationsPeriodSheetTabs';
 
 type ClientOperationsReportingDashboard = {
   kpi_cards: Array<{
@@ -163,6 +165,12 @@ type RegistryAggregate = {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    available_period_sheets?: ClientOperationsPeriodSheetChrome[];
+    selected_sheet_kind?: ClientOperationsPeriodSheetKind;
+    work_start_data_protection?: {
+      contradiction_period_keys: string[];
+      message_key: string;
+    } | null;
     work_year?: {
       selected_year: number;
       opened_years: Array<{ year: number; landing_period_key: string }>;
@@ -171,9 +179,12 @@ type RegistryAggregate = {
       work_start_period_key: string | null;
       work_start_configured: boolean;
       needs_work_start: boolean;
-      plus_action: 'set_office_work_start' | 'open_work_year' | null;
+      complete_work_year: number | null;
+      plus_action: 'set_office_work_start' | 'complete_work_year' | 'open_work_year' | null;
+      needs_identity_completion?: boolean;
     };
   };
+  historical_sheet?: ClientOperationsHistoricalSheetAggregate | null;
   /** Backend-owned periods with meaningful user-entered custom/manual values (copy menu). */
   user_period_data_copy_source_periods?: string[];
   allowed_actions?: string[];
@@ -308,8 +319,14 @@ export function ClientOperationsRegistry() {
     selected_period_key: string;
     default_period_key: string;
     available_periods: string[];
+    available_period_sheets?: ClientOperationsPeriodSheetChrome[];
+    selected_sheet_kind?: ClientOperationsPeriodSheetKind;
+    work_start_data_protection?: NonNullable<RegistryAggregate['period']>['work_start_data_protection'];
     work_year?: NonNullable<RegistryAggregate['period']>['work_year'];
   } | null>(null);
+  const [historicalSheet, setHistoricalSheet] = useState<ClientOperationsHistoricalSheetAggregate | null>(
+    null,
+  );
   const [userPeriodDataCopySourcePeriods, setUserPeriodDataCopySourcePeriods] = useState<string[]>([]);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -324,6 +341,7 @@ export function ClientOperationsRegistry() {
   const cacheOrganizationIdRef = useRef<string | null>(null);
   /** Once-per-entry / in-flight guard — never loop ensure on aggregate refresh. */
   const userSlotsEnsureRef = useRef<'idle' | 'pending' | 'done'>('idle');
+  const identityCompleteRef = useRef<'idle' | 'pending' | 'done'>('idle');
   const periodSetupEmptyRef = useRef<'idle' | 'pending' | 'done'>('idle');
   const periodSetupKeyRef = useRef<string | null>(null);
   const manualRowsSetupRef = useRef<'idle' | 'pending' | 'done'>('idle');
@@ -536,10 +554,16 @@ export function ClientOperationsRegistry() {
         available_periods: Array.isArray(data.period.available_periods)
           ? data.period.available_periods
           : [],
+        available_period_sheets: Array.isArray(data.period.available_period_sheets)
+          ? data.period.available_period_sheets
+          : [],
+        selected_sheet_kind: data.period.selected_sheet_kind,
+        work_start_data_protection: data.period.work_start_data_protection ?? null,
         work_year: data.period.work_year,
       });
       viewedPeriodKeyRef.current = data.period.selected_period_key;
     }
+    setHistoricalSheet(data.historical_sheet ?? null);
     setUserPeriodDataCopySourcePeriods(
       Array.isArray(data?.user_period_data_copy_source_periods)
         ? data.user_period_data_copy_source_periods
@@ -1069,6 +1093,21 @@ export function ClientOperationsRegistry() {
       });
   }, [loading, canEdit, manualRowsPeriodSetup, onRegistryCommand]);
 
+  useEffect(() => {
+    if (loading) return;
+    if (!canEdit) return;
+    if (period?.work_year?.needs_identity_completion !== true) return;
+    if (identityCompleteRef.current !== 'idle') return;
+    identityCompleteRef.current = 'pending';
+    void onRegistryCommand({ command: 'complete_client_operations_incomplete_work_years' })
+      .catch(() => {
+        identityCompleteRef.current = 'idle';
+      })
+      .finally(() => {
+        if (identityCompleteRef.current === 'pending') identityCompleteRef.current = 'done';
+      });
+  }, [loading, canEdit, period?.work_year?.needs_identity_completion, onRegistryCommand]);
+
   if (auth.status !== 'authenticated') {
     return (
       <p className="nx-co-sheet__loading" role="status">
@@ -1146,6 +1185,7 @@ export function ClientOperationsRegistry() {
       onApplyAggregate={applyAggregate}
       onInvalidateStaleLoads={invalidateStaleLoads}
       period={period}
+      historicalSheet={historicalSheet}
       userPeriodDataCopySourcePeriods={userPeriodDataCopySourcePeriods}
       onPeriodChange={onPeriodChange}
       userCellFormatting={userCellFormatting}

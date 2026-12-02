@@ -47,8 +47,11 @@ test('recompute_obligations is a named edit command that reuses the existing eng
   assert.match(cmdRoute, /getClientOperationsCase/);
   const taxSettings = readFileSync(join(srcDir, 'client-operations-commands.service.ts'), 'utf8');
   const taxTab = readFileSync(join(srcDir, 'client-tax-commands.service.ts'), 'utf8');
-  assert.match(taxSettings, /await recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
-  assert.match(taxTab, /await recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
+  assert.match(taxSettings, /updated\.obligation_identity_changed/);
+  assert.match(taxSettings, /recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
+  assert.match(taxTab, /updated\.obligation_identity_changed/);
+  assert.match(taxTab, /recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
+  assert.match(taxTab, /update_tax_notes/);
 });
 
 test('recompute_obligations preserves historical incomplete periods and stays idempotent', () => {

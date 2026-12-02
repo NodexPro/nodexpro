@@ -49,7 +49,10 @@ import {
   revealClientPaymentSecret,
   type PaymentSecretKind,
 } from './client-tax-settings.service.js';
-import { executeTaxTabCommand } from './client-tax-commands.service.js';
+import {
+  executeTaxTabCommand,
+  taxTabCommandKeptRegistryMaterializationCache,
+} from './client-tax-commands.service.js';
 import { executeAccountingCommand } from './client-accounting-commands.service.js';
 import {
   requestPaymentCardAccessCode,
@@ -152,7 +155,9 @@ router.use((req, res, next) => {
     req.body && typeof req.body === 'object' && typeof (req.body as { command?: unknown }).command === 'string'
       ? String((req.body as { command: string }).command)
       : '';
-  const reuseCandidate = CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS.has(command);
+  const taxTabCommandWrite = /\/clients\/[^/]+\/tax\/commands\/?$/.test(req.path);
+  const reuseCandidate =
+    CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS.has(command) || taxTabCommandWrite;
   if (!reuseCandidate) {
     invalidateClientOperationsRegistryMaterializationCache(orgId);
   }
@@ -656,8 +661,12 @@ router.post('/clients/:clientId/tax/commands', ...withEdit, async (req, res, nex
       type?: string;
       payload?: Record<string, unknown>;
       fees_price_chart_view?: unknown;
+      registry_query?: unknown;
     };
     const out = await executeTaxTabCommand(ctx, clientId, body);
+    if (taxTabCommandKeptRegistryMaterializationCache(out)) {
+      res.locals.clientOperationsKeepMaterializationCache = true;
+    }
     return res.json(out);
   } catch (e) {
     next(e);

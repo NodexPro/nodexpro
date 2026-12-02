@@ -10,6 +10,7 @@ import { canManageClientHandlerAssignment } from './organization-client-access.j
 import { parseFeesPriceChartView } from './client-fees-tab.service.js';
 import { type UpdateClientTaxSettingsBody, updateClientTaxSettings } from './client-tax-settings.service.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
+import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
 
 type UpdateProfilePayload = Parameters<typeof updateClientOperationsClientProfile>[2];
 
@@ -87,8 +88,20 @@ export async function executeClientOperationsTaxSettingsCommand(
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as UpdateClientTaxSettingsBody)
       : ({} as UpdateClientTaxSettingsBody);
-  await updateClientTaxSettings(ctx, clientId, body);
-  await recomputeClientObligationsAndTasks(ctx, clientId, new Date());
+  const updated = await updateClientTaxSettings(ctx, clientId, body, { skipReadback: true });
+  const afterWrite: Array<Promise<unknown>> = [];
+  if (updated.needs_period_reconcile && ctx.organizationId) {
+    afterWrite.push(
+      reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
+        organizationId: ctx.organizationId,
+        clientId,
+      }),
+    );
+  }
+  if (updated.obligation_identity_changed) {
+    afterWrite.push(recomputeClientObligationsAndTasks(ctx, clientId, new Date()));
+  }
+  if (afterWrite.length) await Promise.all(afterWrite);
   const feesPv = parseFeesPriceChartView(opts?.fees_price_chart_view);
   return getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
 }

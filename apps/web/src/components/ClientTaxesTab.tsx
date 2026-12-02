@@ -382,6 +382,7 @@ export function ClientTaxesTab({
   taxTab,
   onTaxSettingsUpdated,
   feesPriceChartView,
+  registryQuery,
 }: {
   clientId: string;
   /** Workspace aggregate (`tax_tab`) — display, payment panel, `baseline.settings` for modals, `ui` flags. */
@@ -390,6 +391,8 @@ export function ClientTaxesTab({
   onTaxSettingsUpdated: (next: ClientOperationsCaseResponse) => void;
   /** Keeps fees chart slice stable when the full case is rebuilt (from workspace `fees_tab`). */
   feesPriceChartView?: 'last_15' | 'all';
+  /** Current registry query so the command can splice and return the registry aggregate (no extra GET). */
+  registryQuery?: Record<string, unknown> | null;
 }) {
   const { t } = useI18n();
   /** Edit-layer draft (modals) — synced from `tax_tab.baseline.settings` only. */
@@ -473,6 +476,7 @@ export function ClientTaxesTab({
             type,
             payload,
             fees_price_chart_view: feesPriceChartView ?? 'last_15',
+            ...(registryQuery ? { registry_query: registryQuery } : {}),
           }),
         });
         onTaxSettingsUpdated(out);
@@ -501,7 +505,7 @@ export function ClientTaxesTab({
         setIsSaving(false);
       }
     },
-    [clientId, feesPriceChartView, onTaxSettingsUpdated, t]
+    [clientId, feesPriceChartView, onTaxSettingsUpdated, registryQuery, t]
   );
 
   const handleSaveVatRegistration = () => {

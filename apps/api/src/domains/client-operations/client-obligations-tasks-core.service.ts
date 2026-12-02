@@ -2951,6 +2951,8 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
   // Previous period identities stay untouched — do not deactivate, delete, or
   // overwrite them merely because a newer period is now current.
 
+  const upsertPayloads: Array<Record<string, unknown>> = [];
+  const workEngineEmits: Array<() => Promise<void>> = [];
   for (const rel of relevant) {
     const row = currentByKey.get(keyOf(rel));
     const existingStatus = row ? (String(row.status) as ObligationStatus) : null;
@@ -2982,7 +2984,7 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
     const closeNow = status === 'reported_and_paid';
     const nextBlockingReason = status === 'missing_data' ? 'חסר חומר מהלקוח' : null;
 
-    const payload = {
+    upsertPayloads.push({
       organization_id: orgId,
       client_id: clientId,
       obligation_type: rel.obligation_type,
@@ -2996,12 +2998,7 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
       is_active: true,
       closed_at: closeNow ? new Date().toISOString() : null,
       updated_at: new Date().toISOString(),
-    };
-
-    const { error: upErr } = await supabaseAdmin
-      .from('client_obligations')
-      .upsert(payload, { onConflict: 'organization_id,client_id,obligation_type,period_key' });
-    if (upErr) throw new AppError(500, upErr.message ?? 'client_obligations upsert failed', 'SUPABASE_ERROR');
+    });
 
     // Stage 3C — Work Engine bridge.
     // Emit ONLY on transition into `missing_data` for an allowlisted
@@ -3009,22 +3006,37 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
     // and routes through `intakeWorkEvent`. The bridge is fire-and-forget:
     // any failure is logged but does NOT affect the obligations/tasks flow.
     if (status === 'missing_data' && existingStatus !== 'missing_data') {
-      await emitObligationDocumentsMissingIfMapped({
-        ctx,
-        orgId,
-        clientId,
-        obligationType: rel.obligation_type,
-        periodKey: rel.period_key,
-        dueDate: rel.due_date ?? null,
-        blockingReason: nextBlockingReason,
+      const obligationType = rel.obligation_type;
+      const periodKey = rel.period_key;
+      const dueDate = rel.due_date ?? null;
+      workEngineEmits.push(async () => {
+        await emitObligationDocumentsMissingIfMapped({
+          ctx,
+          orgId,
+          clientId,
+          obligationType,
+          periodKey,
+          dueDate,
+          blockingReason: nextBlockingReason,
+        });
+        if (obligationType === 'payroll_data' && periodKey) {
+          await syncPayrollMaterialWorkEvent(ctx, orgId, clientId, periodKey);
+        }
+        if (obligationType === 'vat_report' && periodKey) {
+          await syncVatMaterialWorkEvent(ctx, orgId, clientId, periodKey);
+        }
       });
-      if (rel.obligation_type === 'payroll_data' && rel.period_key) {
-        await syncPayrollMaterialWorkEvent(ctx, orgId, clientId, rel.period_key);
-      }
-      if (rel.obligation_type === 'vat_report' && rel.period_key) {
-        await syncVatMaterialWorkEvent(ctx, orgId, clientId, rel.period_key);
-      }
     }
+  }
+
+  if (upsertPayloads.length) {
+    const { error: upErr } = await supabaseAdmin
+      .from('client_obligations')
+      .upsert(upsertPayloads, { onConflict: 'organization_id,client_id,obligation_type,period_key' });
+    if (upErr) throw new AppError(500, upErr.message ?? 'client_obligations upsert failed', 'SUPABASE_ERROR');
+  }
+  if (workEngineEmits.length) {
+    await Promise.all(workEngineEmits.map((run) => run()));
   }
 
   await syncTasksFromObligations(orgId, clientId, now);
@@ -3082,6 +3094,20 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
     if (!taskByProblem.has(k)) taskByProblem.set(k, { id: t.id, status: t.status });
   }
 
+  const nowIso = now.toISOString();
+  const resolvedAt = new Date().toISOString();
+  const resolveIds: string[] = [];
+  const fieldUpdates: Array<{
+    id: string;
+    title_he: string;
+    description_he: string | null;
+    priority_score: number;
+    priority_level: string;
+    due_at: string;
+  }> = [];
+  const inserts: Array<Record<string, unknown>> = [];
+  const insertedSourceActionPatches: Array<{ source_id: string; action: string }> = [];
+
   for (const ob of obligationsRows) {
     const obId = String(ob.id);
     const status = String(ob.status) as ObligationStatus;
@@ -3107,32 +3133,24 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
       for (const [k, ex] of taskByProblem.entries()) {
         if (!k.startsWith(`${obId}::`)) continue;
         if (ex.status !== 'open' && ex.status !== 'snoozed') continue;
-        await supabaseAdmin
-          .from('client_tasks')
-          .update({ status: 'resolved', resolved_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-          .eq('id', ex.id)
-          .eq('organization_id', orgId);
+        resolveIds.push(ex.id);
       }
       continue;
     }
 
     if (existing && (existing.status === 'open' || existing.status === 'snoozed')) {
-      await supabaseAdmin
-        .from('client_tasks')
-        .update({
-          title_he,
-          description_he: (ob.blocking_reason as string | null) ?? null,
-          priority_score: priorityScore,
-          priority_level: priorityLevel,
-          due_at: `${dueDate}T00:00:00.000Z`,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-        .eq('organization_id', orgId);
+      fieldUpdates.push({
+        id: existing.id,
+        title_he,
+        description_he: (ob.blocking_reason as string | null) ?? null,
+        priority_score: priorityScore,
+        priority_level: priorityLevel,
+        due_at: `${dueDate}T00:00:00.000Z`,
+      });
       continue;
     }
 
-    const { error: insErr } = await supabaseAdmin.from('client_tasks').insert({
+    inserts.push({
       organization_id: orgId,
       assignee_user_id: (p.assigned_handler_user_id as string | null) ?? null,
       client_id: clientId,
@@ -3140,22 +3158,77 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
       source_id: obId,
       task_type,
       title_he,
-      description_he: (ob.blocking_reason as string | null) ?? null,
+      description_he: action,
       priority_score: priorityScore,
       priority_level: priorityLevel,
       due_at: `${dueDate}T00:00:00.000Z`,
       status: 'open',
       resolved_at: null,
     });
-    if (insErr) throw new AppError(500, insErr.message ?? 'client_tasks insert failed', 'SUPABASE_ERROR');
-    await supabaseAdmin
-      .from('client_tasks')
-      .update({ updated_at: now.toISOString(), description_he: action })
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .eq('source_type', 'obligation')
-      .eq('source_id', obId)
-      .eq('status', 'open');
+    insertedSourceActionPatches.push({ source_id: obId, action });
+  }
+
+  const writes: Array<PromiseLike<unknown>> = [];
+  if (resolveIds.length) {
+    writes.push(
+      supabaseAdmin
+        .from('client_tasks')
+        .update({ status: 'resolved', resolved_at: resolvedAt, updated_at: resolvedAt })
+        .in('id', resolveIds)
+        .eq('organization_id', orgId)
+        .then((res) => {
+          if (res.error) throw new AppError(500, res.error.message ?? 'client_tasks resolve failed', 'SUPABASE_ERROR');
+        }),
+    );
+  }
+  for (const patch of fieldUpdates) {
+    writes.push(
+      supabaseAdmin
+        .from('client_tasks')
+        .update({
+          title_he: patch.title_he,
+          description_he: patch.description_he,
+          priority_score: patch.priority_score,
+          priority_level: patch.priority_level,
+          due_at: patch.due_at,
+          updated_at: resolvedAt,
+        })
+        .eq('id', patch.id)
+        .eq('organization_id', orgId)
+        .then((res) => {
+          if (res.error) throw new AppError(500, res.error.message ?? 'client_tasks update failed', 'SUPABASE_ERROR');
+        }),
+    );
+  }
+  if (inserts.length) {
+    writes.push(
+      supabaseAdmin
+        .from('client_tasks')
+        .insert(inserts)
+        .then((res) => {
+          if (res.error) throw new AppError(500, res.error.message ?? 'client_tasks insert failed', 'SUPABASE_ERROR');
+        }),
+    );
+  }
+  await Promise.all(writes);
+  if (insertedSourceActionPatches.length) {
+    await Promise.all(
+      insertedSourceActionPatches.map((patch) =>
+        supabaseAdmin
+          .from('client_tasks')
+          .update({ updated_at: nowIso, description_he: patch.action })
+          .eq('organization_id', orgId)
+          .eq('client_id', clientId)
+          .eq('source_type', 'obligation')
+          .eq('source_id', patch.source_id)
+          .eq('status', 'open')
+          .then((res) => {
+            if (res.error) {
+              throw new AppError(500, res.error.message ?? 'client_tasks action patch failed', 'SUPABASE_ERROR');
+            }
+          }),
+      ),
+    );
   }
 }
 
