@@ -10,11 +10,8 @@ import {
   getClientOperationsCase,
 } from './client-operations.service.js';
 import { getClientOperationsClientQuickProfile } from './client-operations-client-quick-profile.service.js';
-import { invalidateClientOperationsRegistryMaterializationCache } from './client-operations-registry-materialization-cache.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import {
-  CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS,
-  clientOperationsRegistryCommandReusedMaterialization,
   executeClientOperationsRegistryCommand,
   type ClientOperationsRegistryCommandBody,
 } from './client-operations-registry-custom-columns.service.js';
@@ -49,10 +46,7 @@ import {
   revealClientPaymentSecret,
   type PaymentSecretKind,
 } from './client-tax-settings.service.js';
-import {
-  executeTaxTabCommand,
-  taxTabCommandKeptRegistryMaterializationCache,
-} from './client-tax-commands.service.js';
+import { executeTaxTabCommand } from './client-tax-commands.service.js';
 import { executeAccountingCommand } from './client-accounting-commands.service.js';
 import {
   requestPaymentCardAccessCode,
@@ -108,6 +102,14 @@ const MODULE_CODE = 'client-operations';
 
 const router = Router();
 
+router.use((req, res, next) => {
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+  }
+  next();
+});
+
 const withView = [requirePermission('client_operations.view')];
 const withEdit = [requirePermission('client_operations.edit')];
 const withRegistryCommand = [requirePermission('client_operations.view', 'client_operations.edit')];
@@ -138,34 +140,6 @@ const withClientDocumentsEdit = [requirePermission('client_documents_tab.edit', 
 /** Canonical client ACL for every `:clientId` route — before handler / case load. */
 router.param('clientId', (req, res, next) => {
   void requireAuthorizedClientParam('clientId')(req, res, next);
-});
-
-/**
- * Registry pre-search materialization cache — write safety net.
- * Any non-GET request in this module may change registry rows (notes, profile, tax settings,
- * material facts, manual rows, custom columns, …). Drop the org scope BEFORE the handler runs
- * (so a concurrent GET cannot pin pre-mutation rows for the whole TTL) and again when the
- * response finishes (covers builds that started mid-command). Commands themselves never read
- * the cache — they always return a freshly built aggregate.
- */
-router.use((req, res, next) => {
-  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
-  const orgId = (req.context as RequestContext | undefined)?.organizationId ?? null;
-  const command =
-    req.body && typeof req.body === 'object' && typeof (req.body as { command?: unknown }).command === 'string'
-      ? String((req.body as { command: string }).command)
-      : '';
-  const taxTabCommandWrite = /\/clients\/[^/]+\/tax\/commands\/?$/.test(req.path);
-  const reuseCandidate =
-    CLIENT_OPERATIONS_REGISTRY_CACHE_REUSE_CANDIDATE_COMMANDS.has(command) || taxTabCommandWrite;
-  if (!reuseCandidate) {
-    invalidateClientOperationsRegistryMaterializationCache(orgId);
-  }
-  res.on('finish', () => {
-    if (res.locals.clientOperationsKeepMaterializationCache === true) return;
-    invalidateClientOperationsRegistryMaterializationCache(orgId);
-  });
-  return next();
 });
 
 router.get('/registry', ...withView, async (req, res, next) => {
@@ -217,9 +191,6 @@ router.get('/registry', ...withView, async (req, res, next) => {
         workspace_scope: workspaceScopeRaw,
         workspace_subject_user_id: workspaceSubjectUserIdRaw,
       },
-      // READ path only: repeated search (`q`) over the same org/period/filters reuses the
-      // short-TTL pre-search materialization. Auth/org/RBAC + Stage4 workspace resolve before cache.
-      { materializationCache: true },
     );
     return res.json(result);
   } catch (e) {
@@ -234,9 +205,6 @@ router.post('/registry/commands', ...withRegistryCommand, async (req, res, next)
   try {
     const ctx = req.context as RequestContext;
     const out = await executeClientOperationsRegistryCommand(ctx, body);
-    if (clientOperationsRegistryCommandReusedMaterialization(out)) {
-      res.locals.clientOperationsKeepMaterializationCache = true;
-    }
     logClientOperationsTiming({
       event: 'registry_named_command',
       command,
@@ -339,9 +307,15 @@ router.get('/note-types', ...withView, async (req, res, next) => {
 });
 
 router.get('/reminders/due', ...withView, async (req, res, next) => {
+  const started = Date.now();
   try {
     const ctx = req.context as RequestContext;
     const result = await getDueReminders(ctx);
+    logClientOperationsTiming({
+      event: 'due_reminders',
+      duration_ms: Date.now() - started,
+      organization_id: ctx.organizationId ?? null,
+    });
     return res.json(result);
   } catch (e) {
     next(e);
@@ -664,9 +638,6 @@ router.post('/clients/:clientId/tax/commands', ...withEdit, async (req, res, nex
       registry_query?: unknown;
     };
     const out = await executeTaxTabCommand(ctx, clientId, body);
-    if (taxTabCommandKeptRegistryMaterializationCache(out)) {
-      res.locals.clientOperationsKeepMaterializationCache = true;
-    }
     return res.json(out);
   } catch (e) {
     next(e);

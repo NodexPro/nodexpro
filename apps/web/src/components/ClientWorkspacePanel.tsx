@@ -276,6 +276,7 @@ function emptyTaxPlaceholderBundle(row: RegistryRowForPlaceholderCase): ClientTa
       income_tax_deductions_enabled: false,
       income_tax_deductions_file_number: null,
       income_tax_deductions_frequency: null,
+      income_tax_deductions_handling: 'office',
       income_tax_deductions_ui_selection: 'choose',
       national_insurance_type: null,
       national_insurance_monthly_amount: null,
@@ -401,8 +402,8 @@ export function ClientWorkspacePanel({
   folderModal?: boolean;
   onClose?: () => void;
   initialTab?: string;
-  /** After a confirmed update_profile command — refresh registry without closing the workspace. */
-  onClientProfileSaved?: () => void;
+  /** After a confirmed update_profile command — apply returned registry aggregate (no extra GET). */
+  onClientProfileSaved?: (registry?: unknown) => void;
   /** After מיסים save — apply the registry aggregate returned by the tax command (no extra GET). */
   onTaxSettingsSaved?: (registry?: unknown) => void;
   /** Current registry query forwarded on tax commands so the backend can splice one client. */
@@ -427,12 +428,14 @@ export function ClientWorkspacePanel({
   const clientIdRef = useRef(workspace.client.id);
   const lockedRef = useRef(Boolean(caseHydrating));
   const onClientProfileSavedRef = useRef(onClientProfileSaved);
+  const registryQueryRef = useRef(registryQuery);
   const autosaverRef = useRef<ReturnType<typeof createClientProfileAutosaver> | null>(null);
   const pendingConfirmedCaseRef = useRef<ClientOperationsCaseResponse | null>(null);
   const clientFieldsLocked = Boolean(caseHydrating) || Boolean(hydrationError);
   clientIdRef.current = workspace.client.id;
   lockedRef.current = clientFieldsLocked;
   onClientProfileSavedRef.current = onClientProfileSaved;
+  registryQueryRef.current = registryQuery;
 
   useEffect(() => {
     const cid = workspace.client.id;
@@ -501,11 +504,16 @@ export function ClientWorkspacePanel({
       save: async (sent) => {
         const requestClientId = cid;
         try {
-          const updated = await apiJson<ClientOperationsCaseResponse>(
+          const updated = await apiJson<
+            ClientOperationsCaseResponse & { client_operations_registry?: unknown }
+          >(
             moduleClientOperationsUpdateClientProfile(requestClientId),
             {
               method: 'POST',
-              body: JSON.stringify(buildClientProfileUpdatePayload(sent)),
+              body: JSON.stringify({
+                ...buildClientProfileUpdatePayload(sent),
+                ...(registryQueryRef.current ? { registry_query: registryQueryRef.current } : {}),
+              }),
             },
           );
           if (shouldIgnoreStaleProfileResponse(requestClientId, clientIdRef.current)) {
@@ -532,7 +540,9 @@ export function ClientWorkspacePanel({
         const next = draftFromClientOperationsCase(updated);
         setDraft(next);
         autosaverRef.current?.resetFromServer(next);
-        onClientProfileSavedRef.current?.();
+        onClientProfileSavedRef.current?.(
+          (updated as { client_operations_registry?: unknown }).client_operations_registry,
+        );
       },
       onState: (next) => {
         setProfileSaveState(next);
@@ -1263,7 +1273,7 @@ export function ClientWorkspaceModal({
   error: string;
   initialTab?: string;
   onClose: () => void;
-  onClientProfileSaved?: () => void;
+  onClientProfileSaved?: (registry?: unknown) => void;
   /** After מיסים save — apply the registry aggregate returned by the tax command (no extra GET). */
   onTaxSettingsSaved?: (registry?: unknown) => void;
   registryQuery?: Record<string, unknown> | null;

@@ -77,10 +77,12 @@ test('8 EMBEDDED_FALLBACK_COLUMNS removed', () => {
 
 test('9 displayForColumn business fallback removed', () => {
   assert.match(view, /function displayForColumn/);
-  assert.doesNotMatch(view, /col\.key === 'payroll'/);
-  assert.doesNotMatch(view, /col\.key === 'national_insurance'/);
-  assert.doesNotMatch(view, /col\.value_field/);
-  assert.match(view, /r\.cells\?\.\[col\.key\]/);
+  const fnStart = view.indexOf('function displayForColumn');
+  const fn = view.slice(fnStart, fnStart + 900);
+  assert.doesNotMatch(fn, /col\.key === 'payroll'/);
+  assert.doesNotMatch(fn, /col\.key === 'national_insurance'/);
+  assert.doesNotMatch(fn, /col\.value_field/);
+  assert.match(fn, /r\.cells\?\.\[col\.key\]/);
 });
 
 test('10-12 handler cell display-ready, batched, no N+1', () => {

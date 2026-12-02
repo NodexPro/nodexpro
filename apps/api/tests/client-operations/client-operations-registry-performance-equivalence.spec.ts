@@ -22,10 +22,6 @@ import {
   shiftOperationalPeriodKey,
 } from '../../src/domains/client-operations/client-operations-registry-load.pure.js';
 import { isFilingSubmittedStatus } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
-import {
-  buildClientOperationsRegistryMaterializationCacheKey,
-  clientOperationsRegistryMaterializationCacheOrgPrefix,
-} from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(dir, rel), 'utf8');
@@ -139,7 +135,7 @@ test('obligation keep: year types, selected months, unsubmitted; drop filed old 
       status: 'reported',
       monthPeriodKeys: months,
     }),
-    false,
+    true,
   );
   assert.equal(isFilingSubmittedStatus('reported'), true);
   const orFilter = buildClientObligationsRegistryOrFilter([...months]);
@@ -149,44 +145,10 @@ test('obligation keep: year types, selected months, unsubmitted; drop filed old 
   assert.match(orFilter, /status\.not\.in\./);
 });
 
-test('cache key isolates tenant, workspace, period, legal day; Staff never equals OFFICE', () => {
-  const office = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: 'org-A',
-    accessScopeKey: 'OFFICE',
-    selectedPeriodKey: '2026-10',
-    defaultPeriodKey: '2026-10',
-    legalAsOfDay: '2026-11-01',
-    canEditRegistry: true,
-  });
-  const staff = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: 'org-A',
-    accessScopeKey: 'ASSIGNED:user-1',
-    selectedPeriodKey: '2026-10',
-    defaultPeriodKey: '2026-10',
-    legalAsOfDay: '2026-11-01',
-    canEditRegistry: true,
-  });
-  const otherOrg = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: 'org-B',
-    accessScopeKey: 'OFFICE',
-    selectedPeriodKey: '2026-10',
-    defaultPeriodKey: '2026-10',
-    legalAsOfDay: '2026-11-01',
-    canEditRegistry: true,
-  });
-  const nextDay = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: 'org-A',
-    accessScopeKey: 'OFFICE',
-    selectedPeriodKey: '2026-10',
-    defaultPeriodKey: '2026-10',
-    legalAsOfDay: '2026-11-02',
-    canEditRegistry: true,
-  });
-  assert.notEqual(office, staff);
-  assert.notEqual(office, otherOrg);
-  assert.notEqual(office, nextDay);
-  assert.ok(office.startsWith(clientOperationsRegistryMaterializationCacheOrgPrefix('org-A')));
-  assert.ok(!otherOrg.startsWith(clientOperationsRegistryMaterializationCacheOrgPrefix('org-A')));
+test('registry materialization is live; Staff workspace is resolved per request', () => {
+  const registryService = read('../../src/domains/client-operations/client-operations.service.ts');
+  assert.match(registryService, /resolveClientOperationsWorkspaceScopeFromContext/);
+  assert.doesNotMatch(registryService, /getOrBuild|materializationCache/);
 });
 
 test('source: RPC period keys with fallback; obligation or-filter; no GET-write expansion', () => {
@@ -214,5 +176,5 @@ test('source: FE skips ensure when backend says slots ready; no planner on the c
   assert.match(page, /user_slots_ready/);
   assert.match(page, /ensure_client_operations_user_column_slots/);
   assert.doesNotMatch(page, /planClientOperationsUserSlotKeysToCreate/);
-  assert.match(page, /userSlotsEnsureRef\.current === 'pending'/);
+  assert.match(page, /userSlotsEnsureRef\.current = 'pending'/);
 });

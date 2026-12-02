@@ -94,13 +94,9 @@ test('command path rematerializes one client and still returns a full aggregate'
   assert.match(custom, /refreshClientOperationsRegistryAfterMutation/);
   assert.match(custom, /mutatedClientId: incrementalRegistryClientId/);
   assert.match(custom, /SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS/);
-  assert.match(service, /onlyClientIds/);
-  assert.match(service, /spliceClientRowIntoRegistryMaterialization/);
-  assert.match(service, /source: 'incremental'/);
-  assert.match(service, /materializationSource = incrementalResolved\.source/);
-  assert.match(service, /reuseSharedFrom/);
-  assert.match(service, /shared_reused_from_peek/);
+  assert.match(service, /ensureMutatedClientsInRegistryRows/);
   assert.match(service, /phase1EarlyPromise/);
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
   assert.doesNotMatch(custom, /invalidateClientOperationsRegistryMaterializationCache\(orgId\);\s*const responseQuery/);
   assert.ok(SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS.has('set_material_brought'));
   assert.ok(SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS.has('complete_ni_deductions_126_cycle'));
@@ -133,10 +129,10 @@ test('command refresh prefers body.operational_period_key so the returned aggreg
   assert.match(custom, /responseQuery\.operational_period_key = operationalPeriodKeyFrom\(body\.operational_period_key\)/);
 });
 
-test('no-op ensure slots reuses the GET materialization instead of rebuilding', () => {
+test('no-op ensure slots still returns a live full registry aggregate', () => {
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
-  assert.match(custom, /reuseMaterializationCache = true/);
-  assert.match(custom, /materializationCache: true/);
+  assert.match(custom, /listClientOperationsRegistry\(ctx, responseQuery\)/);
+  assert.doesNotMatch(custom, /materializationCache: true/);
 });
 
 test('concurrent splices onto the same snapshot lose the first write; splicing onto latest keeps both', () => {
@@ -170,11 +166,11 @@ test('runExclusiveByKey serializes writers on one key', async () => {
   assert.deepEqual(order, [1, 2]);
 });
 
-test('command incremental path locks the cache key and re-peeks before splice', () => {
+test('command refresh rebuilds a live aggregate instead of splicing a cache entry', () => {
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
-  assert.match(service, /runExclusiveByKey\(cacheKey/);
-  assert.match(service, /const latest = clientOperationsRegistryMaterializationCache\.peek\(cacheKey\)/);
-  assert.match(service, /do not write the stale snapshot back/);
+  assert.match(service, /refreshClientOperationsRegistryAfterMutation/);
+  assert.doesNotMatch(service, /runExclusiveByKey\(cacheKey/);
+  assert.doesNotMatch(service, /clientOperationsRegistryMaterializationCache\.peek/);
 });
 
 test('VAT due starts before phase 2 await', () => {

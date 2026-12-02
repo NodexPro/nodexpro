@@ -15,6 +15,7 @@ import {
   BILLING_DAY_RANGE_ORDER,
   isAllowedBillingDayRange,
 } from './client-fees-catalog.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import {
   CO_UI,
   FEE_CHARGING_LABEL_KEY,
@@ -51,6 +52,7 @@ function canEditFeesTab(ctx: RequestContext): boolean {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data, error } = await supabaseAdmin
     .from('clients')
     .select('id')
@@ -910,14 +912,28 @@ function renewalBanner(
   };
 }
 
-async function ensureAgreement(orgId: string, clientId: string, userId: string): Promise<AgreementRow> {
+async function loadAgreement(orgId: string, clientId: string): Promise<AgreementRow | null> {
   const { data: row } = await supabaseAdmin
     .from('client_fee_agreements')
     .select('*')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .maybeSingle();
-  if (row) return row as AgreementRow;
+  return (row as AgreementRow | null) ?? null;
+}
+
+function emptyFeeAgreement(orgId: string, clientId: string): AgreementRow {
+  return {
+    id: '',
+    organization_id: orgId,
+    client_id: clientId,
+    has_agreement: false,
+  };
+}
+
+async function ensureAgreement(orgId: string, clientId: string, userId: string): Promise<AgreementRow> {
+  const row = await loadAgreement(orgId, clientId);
+  if (row) return row;
   const { data: ins, error } = await supabaseAdmin
     .from('client_fee_agreements')
     .insert({
@@ -1398,33 +1414,39 @@ export function parseFeesPriceChartView(raw: unknown): FeesPriceChartViewMode {
 export async function getFeesTabReadModel(
   ctx: RequestContext,
   clientId: string,
-  feesPriceChartView: FeesPriceChartViewMode = 'last_15'
+  feesPriceChartView: FeesPriceChartViewMode = 'last_15',
+  options?: { readOnly?: boolean }
 ): Promise<FeesTabResponse | null> {
   const orgId = assertOrg(ctx);
   if (!canViewFeesTab(ctx)) return null;
   await ensureClientInOrg(orgId, clientId);
 
   const canEdit = canEditFeesTab(ctx);
-  const a = await ensureAgreement(orgId, clientId, ctx.user.id);
-  const agreementId = String(a.id);
-
-  const { data: lineRows } = await supabaseAdmin
-    .from('client_fee_service_lines')
-    .select('*')
-    .eq('agreement_id', agreementId)
-    .order('sort_order', { ascending: true });
+  const [existingAgreement, { data: histRows }] = await Promise.all([
+    loadAgreement(orgId, clientId),
+    supabaseAdmin
+      .from('client_fee_price_history')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .order('changed_at', { ascending: false })
+      .limit(400),
+  ]);
+  const a =
+    existingAgreement ??
+    (options?.readOnly ? emptyFeeAgreement(orgId, clientId) : await ensureAgreement(orgId, clientId, ctx.user.id));
+  const agreementId = String(a.id ?? '');
+  const { data: lineRows } = agreementId
+    ? await supabaseAdmin
+        .from('client_fee_service_lines')
+        .select('*')
+        .eq('agreement_id', agreementId)
+        .order('sort_order', { ascending: true })
+    : { data: [] as Record<string, unknown>[] };
 
   const lines = (lineRows ?? []) as Record<string, unknown>[];
   const builtInLines = lines.filter((l) => l.line_kind === 'built_in');
   const customLines = lines.filter((l) => l.line_kind === 'custom');
-
-  const { data: histRows } = await supabaseAdmin
-    .from('client_fee_price_history')
-    .select('*')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .order('changed_at', { ascending: false })
-    .limit(400);
 
   const history = (histRows ?? []) as Record<string, unknown>[];
   const histUserIds = history.map((h) => String(h.changed_by ?? '')).filter(Boolean);

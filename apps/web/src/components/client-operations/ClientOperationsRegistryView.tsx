@@ -559,6 +559,8 @@ export type ClientOperationsIncomeTaxDeductionsCell = {
   editable: boolean;
   completed: boolean | null;
   value: boolean | null;
+  handling?: 'office' | 'external';
+  title_key?: string | null;
 };
 
 export type ClientOperationsRegistryRow = {
@@ -2873,10 +2875,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             applyAggregateReconciled(data);
           }
           preserveEditorDraftIfNeeded(start.key, meta);
-        } else if (onApplyAggregate) {
-          // Off-period completion: cache under response period only — never paint into viewed month.
-          onApplyAggregate(data);
         }
+        // Off-period command completion is not applied. The viewed period waits for its own aggregate.
       }
 
       if (startNext) {
@@ -5745,7 +5745,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           </button>
           <label
             className={`nx-co-sheet__itd-slot${editable ? '' : ' is-inactive'}${saving ? ' is-saving' : ''}`}
-            title={editable ? undefined : t('clientOperations.hasDeductionsFileNoReport')}
+            title={
+              editable
+                ? undefined
+                : t(cell.title_key || 'clientOperations.hasDeductionsFileNoReport')
+            }
           >
             <input
               type="checkbox"
@@ -7286,7 +7290,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             setModalOpen(false);
             setModalInitialTab(undefined);
           }}
-          onClientProfileSaved={reloadRegistry}
+          onClientProfileSaved={(registry) => {
+            if (registry) onApplyAggregate?.(registry);
+            else reloadRegistry();
+          }}
           onTaxSettingsSaved={(registry) => {
             if (registry) onApplyAggregate?.(registry);
           }}
@@ -7557,7 +7564,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           defaultPeriodKey={period?.default_period_key ?? null}
           workYear={period?.work_year ?? null}
           disabled={loading}
-          canOpenWorkYear={Boolean(canEdit && onRegistryCommand && period?.work_year?.plus_action)}
+          canOpenWorkYear={Boolean(
+            canEdit &&
+              onRegistryCommand &&
+              period?.work_year?.plus_action &&
+              (period.work_year.plus_action !== 'confirm_legacy_work_start' ||
+                period.work_year.can_confirm_legacy_work_start === true),
+          )}
           onSelectPeriod={(key) => flushDirtyBeforePeriodChange(key)}
           onOpenWorkYear={(workYear) => {
             if (!onRegistryCommand) return;

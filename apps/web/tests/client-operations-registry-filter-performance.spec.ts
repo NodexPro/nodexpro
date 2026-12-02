@@ -6,14 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  buildClientOperationsRegistryCacheKey,
-  getPeriodAggregateCache,
-  hasActiveClientOperationsBusinessFilters,
-  putPeriodAggregateCache,
-  shouldPrefetchAdjacentPeriods,
-  type PeriodAggregateCacheEntry,
-} from '../src/lib/client-operations-period-aggregate-cache.pure.js';
+import { hasActiveClientOperationsBusinessFilters } from '../src/lib/client-operations-period-aggregate-cache.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const viewSource = readFileSync(
@@ -54,13 +47,8 @@ test('3 selected value updates immediately from query (optimistic)', () => {
 
 test('4 quiet load — table remains visible; no blocking page loader for filters', () => {
   assert.match(viewSource, /applyBusinessFilterChange[\s\S]*\{ quiet: true \}/);
-  assert.match(pageSource, /onQueryChange[\s\S]*preferCache:\s*false/);
+  assert.doesNotMatch(pageSource, /preferCache/);
   assert.match(pageSource, /if \(!options\?\.quiet\) setLoading\(true\)/);
-  // Filter path must not wipe the whole period cache (keyed by period+search+filters).
-  assert.doesNotMatch(
-    pageSource,
-    /onQueryChange[\s\S]{0,500}periodCacheRef\.current\.clear\(\)/,
-  );
 });
 
 test('5 second filter change aborts/supersedes; loadSeq guard; stale cannot paint', () => {
@@ -68,15 +56,11 @@ test('5 second filter change aborts/supersedes; loadSeq guard; stale cannot pain
   assert.match(pageSource, /new AbortController\(\)/);
   assert.match(pageSource, /const seq = \+\+loadSeqRef\.current/);
   assert.match(pageSource, /if \(seq !== loadSeqRef\.current\)/);
-  assert.match(pageSource, /Do NOT cache — stale/);
 });
 
-test('6 one selection = one aggregate request; no adjacent prefetch while filters active', () => {
-  // Guard is the pure policy (filters OR active search) — see shouldPrefetchAdjacentPeriods.
-  assert.match(pageSource, /if \(!shouldPrefetchAdjacentPeriods\(baseQuery\)\) return/);
-  assert.match(pageSource, /never fan-out adjacent-period prefetches/);
-  assert.equal(shouldPrefetchAdjacentPeriods({ filter_material: 'not_received' }), false);
-  assert.equal(shouldPrefetchAdjacentPeriods({}), true);
+test('6 one selection = one aggregate request; no adjacent prefetch', () => {
+  assert.doesNotMatch(pageSource, /prefetchPeriods/);
+  assert.doesNotMatch(pageSource, /shouldPrefetchAdjacentPeriods/);
 });
 
 test('7 no frontend business rows.filter matching', () => {
@@ -95,25 +79,11 @@ test('8 search typing does not reload the aggregate; filters do not debounce', (
   );
 });
 
-test('9 cache key includes period + search + all filters; no mix filtered/unfiltered', () => {
-  assert.match(cacheSource, /buildClientOperationsRegistryCacheKey/);
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ id: string }>>();
-  putPeriodAggregateCache(cache, '2026-09', { id: 'unfiltered' }, {});
-  putPeriodAggregateCache(
-    cache,
-    '2026-09',
-    { id: 'company' },
-    { filter_business_type: 'company' },
-  );
-  assert.equal(getPeriodAggregateCache(cache, '2026-09', {})?.id, 'unfiltered');
-  assert.equal(
-    getPeriodAggregateCache(cache, '2026-09', { filter_business_type: 'company' })?.id,
-    'company',
-  );
-  assert.notEqual(
-    buildClientOperationsRegistryCacheKey('2026-09', {}),
-    buildClientOperationsRegistryCacheKey('2026-09', { filter_business_type: 'company' }),
-  );
+test('9 frontend period cache helpers stay deleted; filter activity remains explicit', () => {
+  assert.doesNotMatch(cacheSource, /export function putPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function getPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function buildClientOperationsRegistryCacheKey/);
+  assert.doesNotMatch(pageSource, /putPeriodAggregateCache|periodCacheRef/);
   assert.equal(
     hasActiveClientOperationsBusinessFilters({ filter_material: 'not_received' }),
     true,

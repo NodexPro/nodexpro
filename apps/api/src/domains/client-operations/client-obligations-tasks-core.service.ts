@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, forbidden, serviceUnavailable } from '../../shared/errors.js';
 import {
@@ -11,7 +12,10 @@ import {
   vatPeriodFileRpcBusinessError,
 } from './client-operations-filing-command.pure.js';
 import { businessDayOfMonth, businessMonthKey, businessPreviousMonthKey, businessYmd } from '../../shared/business-time.js';
-import { emitObligationDocumentsMissingIfMapped } from './client-obligations-work-engine-bridge.js';
+import {
+  emitObligationDocumentsMissingIfMapped,
+  emitObligationOfficeResponsibilityEndedWorkEvent,
+} from './client-obligations-work-engine-bridge.js';
 import {
   syncPayrollMaterialWorkEvent,
   syncVatMaterialWorkEvent,
@@ -30,6 +34,11 @@ import {
   osekPaturDeclarationTaxYear,
   parseOperationalPeriodKey,
 } from './client-operations-operational-period.pure.js';
+import {
+  incomeTaxDeductionsObligationCoversOperationalPeriod,
+  incomeTaxDeductionsStatusPreservesFilingHistory,
+  isIncomeTaxDeductionsExternalHandling,
+} from './client-operations-income-tax-deductions-handling.pure.js';
 import {
   isFilingSubmittedStatus,
   resolveSelfEmployedNiHandlingMethod,
@@ -511,6 +520,7 @@ function assertOrg(ctx: RequestContext): string {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin
     .from('clients')
     .select('id')
@@ -828,7 +838,7 @@ async function loadIncomeTaxDeductionsCommandContext(
 ): Promise<{ freq: IncomeTaxDeductionsFrequency; req: IncomeTaxDeductionsRequirement }> {
   const { data: taxRow, error } = await supabaseAdmin
     .from('client_tax_settings')
-    .select('income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency')
+    .select('income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .maybeSingle();
@@ -836,6 +846,9 @@ async function loadIncomeTaxDeductionsCommandContext(
   const t = (taxRow ?? null) as Record<string, unknown> | null;
   if (!Boolean(t?.income_tax_deductions_enabled)) throw badRequest('מס הכנסה ניכויים לא מופעל');
   if (!String(t?.income_tax_deductions_file_number ?? '').trim()) throw badRequest('חסר מספר תיק ניכויים');
+  if (isIncomeTaxDeductionsExternalHandling(String(t?.income_tax_deductions_handling ?? ''))) {
+    throw badRequest('מס הכנסה ניכויים בטיפול חיצוני');
+  }
   const freq = normalizeIncomeTaxDeductionsFrequency(String(t?.income_tax_deductions_frequency ?? ''));
   if (!freq) throw badRequest('חסרה תדירות דיווח ניכויים');
   const req = resolveIncomeTaxDeductionsRequirement(commandNow, freq);
@@ -853,14 +866,19 @@ async function patchIncomeTaxDeductionsComputedStatuses(
   if (!relevant.some((r) => r.obligation_type === 'income_tax_deductions')) return relevant;
   const { data: taxRow, error: taxErr } = await supabaseAdmin
     .from('client_tax_settings')
-    .select('income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency')
+    .select('income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .maybeSingle();
   if (taxErr) throw new AppError(500, taxErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
   const t = (taxRow ?? null) as Record<string, unknown> | null;
   const freq = normalizeIncomeTaxDeductionsFrequency(String(t?.income_tax_deductions_frequency ?? ''));
-  if (!freq || !Boolean(t?.income_tax_deductions_enabled) || !String(t?.income_tax_deductions_file_number ?? '').trim()) {
+  if (
+    isIncomeTaxDeductionsExternalHandling(String(t?.income_tax_deductions_handling ?? '')) ||
+    !freq ||
+    !Boolean(t?.income_tax_deductions_enabled) ||
+    !String(t?.income_tax_deductions_file_number ?? '').trim()
+  ) {
     return relevant;
   }
   const mm = businessPreviousMonthKey(now);
@@ -2106,6 +2124,7 @@ function buildObligationsTable(
         income_tax_deductions_enabled: boolean | null;
         income_tax_deductions_file_number: string | null;
         income_tax_deductions_frequency: string | null;
+        income_tax_deductions_handling?: string | null;
         vat_frequency: string | null;
         income_tax_advance_enabled: boolean | null;
         national_insurance_standing_order_until: string | null;
@@ -2716,7 +2735,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until'
+        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until'
       )
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
@@ -2821,7 +2840,11 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
 
   {
     const hasItdFile = String(t.income_tax_deductions_file_number ?? '').trim() !== '';
-    if (Boolean(t.income_tax_deductions_enabled) && hasItdFile) {
+    if (
+      Boolean(t.income_tax_deductions_enabled) &&
+      hasItdFile &&
+      !isIncomeTaxDeductionsExternalHandling(String(t.income_tax_deductions_handling ?? ''))
+    ) {
       const freq = normalizeIncomeTaxDeductionsFrequency(String(t.income_tax_deductions_frequency ?? ''));
       if (freq) {
         const req = resolveIncomeTaxDeductionsRequirement(now, freq);
@@ -3039,6 +3062,12 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
     await Promise.all(workEngineEmits.map((run) => run()));
   }
 
+  await excludeIncomeTaxDeductionsOfficeObligationForExternalHandling({
+    ctx,
+    orgId,
+    clientId,
+    now,
+  });
   await syncTasksFromObligations(orgId, clientId, now);
 }
 
@@ -4154,7 +4183,7 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'national_insurance_type,national_insurance_monthly_amount,national_insurance_deductions_file_number,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,vat_frequency,income_tax_advance_enabled,national_insurance_standing_order_until'
+        'national_insurance_type,national_insurance_monthly_amount,national_insurance_deductions_file_number,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,vat_frequency,income_tax_advance_enabled,national_insurance_standing_order_until'
       )
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
@@ -4176,6 +4205,7 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
         income_tax_deductions_enabled: boolean | null;
         income_tax_deductions_file_number: string | null;
         income_tax_deductions_frequency: string | null;
+        income_tax_deductions_handling?: string | null;
         vat_frequency: string | null;
         income_tax_advance_enabled: boolean | null;
         national_insurance_standing_order_until: string | null;
@@ -4327,7 +4357,11 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
     payrollReady: boolean;
     row: IncomeTaxDeductionsPeriodRow;
   } | null = null;
-  if (Boolean(taxSnapshot?.income_tax_deductions_enabled) && String(taxSnapshot?.income_tax_deductions_file_number ?? '').trim()) {
+  if (
+    Boolean(taxSnapshot?.income_tax_deductions_enabled) &&
+    String(taxSnapshot?.income_tax_deductions_file_number ?? '').trim() &&
+    !isIncomeTaxDeductionsExternalHandling(taxSnapshot?.income_tax_deductions_handling)
+  ) {
     const freqItd = normalizeIncomeTaxDeductionsFrequency(String(taxSnapshot?.income_tax_deductions_frequency ?? ''));
     if (freqItd) {
       const reqItd = resolveIncomeTaxDeductionsRequirement(now, freqItd);
@@ -5260,5 +5294,98 @@ export async function runClientOperationsNightPass(
   });
 
   return { processed_clients: processed, organization_id: orgId, as_of_date: ymd(now) };
+}
+
+/**
+ * טיפול חיצוני: current effective-period ITD leaves office work without delete/filed.
+ * Previous-period identities and filing/payment history stay untouched.
+ */
+async function excludeIncomeTaxDeductionsOfficeObligationForExternalHandling(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  now: Date;
+}): Promise<void> {
+  const { data: taxRow, error: taxErr } = await supabaseAdmin
+    .from('client_tax_settings')
+    .select('income_tax_deductions_handling')
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .maybeSingle();
+  if (taxErr) {
+    throw new AppError(500, taxErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
+  }
+  if (
+    !isIncomeTaxDeductionsExternalHandling(
+      String((taxRow as { income_tax_deductions_handling?: string } | null)?.income_tax_deductions_handling ?? ''),
+    )
+  ) {
+    return;
+  }
+  const workingPeriodKey = businessPreviousMonthKey(input.now);
+  const { data: rows, error } = await supabaseAdmin
+    .from('client_obligations')
+    .select('id, period_key, status, is_active')
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .eq('obligation_type', 'income_tax_deductions');
+  if (error) {
+    throw new AppError(500, error.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
+  }
+  const targets = (
+    (rows ?? []) as Array<{
+      id: string;
+      period_key: string;
+      status: string | null;
+      is_active: boolean | null;
+    }>
+  ).filter((row) => {
+    if (row.is_active === false) return false;
+    if (incomeTaxDeductionsStatusPreservesFilingHistory(row.status)) return false;
+    return incomeTaxDeductionsObligationCoversOperationalPeriod({
+      obligationPeriodKey: row.period_key,
+      operationalPeriodKey: workingPeriodKey,
+    });
+  });
+  if (!targets.length) return;
+  const ids = targets.map((row) => row.id);
+  const nowIso = input.now.toISOString();
+  const stillOfficeWork = false;
+  const { error: upErr } = await supabaseAdmin
+    .from('client_obligations')
+    .update({ is_active: stillOfficeWork, updated_at: nowIso })
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .in('id', ids);
+  if (upErr) {
+    throw new AppError(
+      500,
+      upErr.message ?? 'client_obligations office-responsibility update failed',
+      'SUPABASE_ERROR',
+    );
+  }
+  const { error: taskErr } = await supabaseAdmin
+    .from('client_tasks')
+    .update({ status: 'resolved', resolved_at: nowIso, updated_at: nowIso })
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .eq('source_type', 'obligation')
+    .in('source_id', ids)
+    .in('status', ['open', 'snoozed']);
+  if (taskErr) {
+    throw new AppError(500, taskErr.message ?? 'client_tasks office-responsibility resolve failed', 'SUPABASE_ERROR');
+  }
+  await Promise.all(
+    targets.map((row) =>
+      emitObligationOfficeResponsibilityEndedWorkEvent({
+        ctx: input.ctx,
+        orgId: input.orgId,
+        clientId: input.clientId,
+        obligationId: row.id,
+        obligationType: 'income_tax_deductions',
+        periodKey: row.period_key,
+      }),
+    ),
+  );
 }
 

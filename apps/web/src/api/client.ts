@@ -88,7 +88,12 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   if (orgId && shouldAttachOrganizationHeader(path)) {
     headers['X-Organization-Id'] = orgId;
   }
-  return fetch(`${API_URL}${path}`, { ...options, headers });
+  const isClientOperations = path.includes('/client-operations');
+  return fetch(`${API_URL}${path}`, {
+    ...options,
+    cache: isClientOperations ? 'no-store' : options.cache,
+    headers,
+  });
 }
 
 /** DocFlow client portal: no Core Bearer token, no org header; optional `X-Client-Portal-Session`. */

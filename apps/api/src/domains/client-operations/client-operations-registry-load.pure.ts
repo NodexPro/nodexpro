@@ -64,6 +64,7 @@ export function shouldKeepObligationFactForRegistryDashboard(input: {
   monthPeriodKeys: ReadonlySet<string>;
 }): boolean {
   if (isRegistryDashboardYearObligationType(input.obligation_type)) return true;
+  if (isOperationalPeriodKey(input.period_key)) return true;
   if (input.monthPeriodKeys.has(String(input.period_key ?? ''))) return true;
   if (!isFilingSubmittedStatus(input.status)) return true;
   return false;

@@ -24,7 +24,7 @@ test('custom header ellipsizes long titles and keeps a tooltip', () => {
     /\.nx-co-sheet__custom-header \.nx-co-sheet__header-label\s*\{[^}]*text-overflow:\s*ellipsis/s,
   );
   assert.match(cssSource, /\.nx-co-sheet__custom-cell\s*\{[^}]*text-overflow:\s*ellipsis/s);
-  assert.match(viewSource, /title=\{\s*column\.label\.trim\(\)/);
+  assert.match(viewSource, /title=\{\s*\(column\.label \?\? ''\)\.trim\(\)/);
 });
 
 test('custom columns persist width through named command, not localStorage truth', () => {

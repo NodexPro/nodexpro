@@ -467,7 +467,7 @@ test('G4 not entitled (no subscription, no trial): denied + audited, and it wins
   const e = denied(await gateAs('staff'));
   assert.match(String(e.message), /No subscription or trial for this module/);
   assert.equal(moduleDenyAudits().length, 1);
-  assert.equal(e.code, 'FORBIDDEN', 'entitlement denial, not the Staff grant code');
+  assert.equal(e.code, 'MODULE_NOT_ENTITLED', 'entitlement denial, not the Staff grant code');
 });
 
 test('G5 expired subscription is denied with its reason; globally disabled module is denied before any other read', async () => {

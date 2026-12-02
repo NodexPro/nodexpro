@@ -232,7 +232,7 @@ test('annual/capital filing square and named file commands stay render-only', ()
 });
 
 test('registry month tabs stay GET-only and paint annual/capital cells from backend square_chrome', () => {
-  assert.match(tabsSource, /GET registry/);
+  assert.match(tabsSource, /onSelectPeriod/);
   assert.match(viewSource, /square_chrome === 'filed'/);
   assert.doesNotMatch(viewSource, /submitted_on\s*&&\s*.*square_chrome/);
   assert.doesNotMatch(viewSource, /already_filed\s*\?\s*'filed'/);

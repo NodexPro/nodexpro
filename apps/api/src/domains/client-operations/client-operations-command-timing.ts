@@ -3,6 +3,8 @@
  * No PII, document names, file contents, or row payloads.
  */
 
+import { getRequestTimingSnapshot } from '../../shared/request-timing.js';
+
 export function logClientOperationsTiming(input: {
   event: string;
   command?: string | null;
@@ -12,6 +14,7 @@ export function logClientOperationsTiming(input: {
   result?: 'success' | 'failure';
   http_status?: number | null;
 }): void {
+  const db = getRequestTimingSnapshot();
   console.info('[client-operations-timing]', {
     event: input.event,
     command: input.command ?? null,
@@ -20,6 +23,10 @@ export function logClientOperationsTiming(input: {
     organization_id: input.organization_id ?? null,
     result: input.result ?? 'success',
     http_status: input.http_status ?? null,
+    db_calls: db?.calls ?? null,
+    db_sum_ms: db ? Math.round(db.sum_ms) : null,
+    db_max_ms: db ? Math.round(db.max_ms) : null,
+    db_elapsed_ms: db ? Math.round(db.elapsed_ms) : null,
   });
 }
 

@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import { AppError, forbidden, badRequest } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import {
   assertCanAccessClientFromContext,
   filterAuthorizedClientIds,
@@ -51,6 +52,7 @@ export async function listOperationalNoteTypes(): Promise<{ types: OperationalNo
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
 }
@@ -132,14 +134,10 @@ async function buildOperationalNoteMutationResult(
   note?: OperationalNoteDto,
   registryQuery: RegistryQueryInput = {},
 ): Promise<OperationalNoteMutationResult> {
-  const [{ notes }, { listClientOperationsRegistry }, { invalidateClientOperationsRegistryMaterializationCache }] =
-    await Promise.all([
-      listOperationalNotes(ctx, clientId),
-      import('./client-operations.service.js'),
-      import('./client-operations-registry-materialization-cache.js'),
-    ]);
-  // Notes change registry cells (notes column) — fresh aggregate + drop cached pre-search rows.
-  invalidateClientOperationsRegistryMaterializationCache(ctx.organizationId);
+  const [{ notes }, { listClientOperationsRegistry }] = await Promise.all([
+    listOperationalNotes(ctx, clientId),
+    import('./client-operations.service.js'),
+  ]);
   const registry = await listClientOperationsRegistry(ctx, registryQuery);
   return note ? { note, notes, registry } : { notes, registry };
 }

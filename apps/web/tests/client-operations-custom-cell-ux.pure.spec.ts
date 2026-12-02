@@ -120,7 +120,7 @@ test('21: double-click header renames; tooltip shows the full label', () => {
   assert.match(viewSource, /onDoubleClick=\{\(event\) => \{/);
   assert.match(viewSource, /setEditingHeaderColumnId\(column\.custom_column_id\)/);
   assert.match(viewSource, /doubleClickToRenameColumn/);
-  assert.match(viewSource, /column\.label\.trim\(\) \|\|/);
+  assert.match(viewSource, /\(column\.label \?\? ''\)\.trim\(\) \|\|/);
   assert.match(viewSource, /beginResize\(event, column, 'inline-start'\)/);
   assert.match(viewSource, /beginResize\(event, column, 'inline-end'\)/);
 });

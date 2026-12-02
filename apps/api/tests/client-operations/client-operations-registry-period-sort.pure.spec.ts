@@ -25,6 +25,7 @@ const newLate = row({ id: 'n2', name: 'אהוד', created_at: '2026-10-20T08:00:
 test('creation-month clients sort after earlier clients, newest last', () => {
   const october = applyRegistryQueryToRows([newLate, alef, newEarly, bet], {
     operational_period_key: '2026-10',
+    sort_by: 'period_created',
   }).map((r) => r.client_id);
   assert.deepEqual(october, ['a', 'b', 'n1', 'n2']);
 });

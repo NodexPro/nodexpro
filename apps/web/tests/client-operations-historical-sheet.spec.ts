@@ -43,7 +43,11 @@ test('historical UI is backend sheet_kind, grey tabs, named-command autosave, no
   );
   assert.match(tabs, /data-sheet-kind/);
   assert.match(tabs, /is-historical/);
+  assert.match(tabs, /confirm_legacy_work_start/);
+  assert.match(tabs, /useState\(needsWorkStart\)/);
   assert.doesNotMatch(tabs, /workStartPeriodKey\s*</);
+  assert.match(css, /\.nx-co-sheet__period-tab \{[\s\S]*flex:\s*1 1 0;/);
+  assert.match(css, /\.nx-co-sheet__period-tab--plus \{[\s\S]*flex:\s*0 0 auto;/);
   assert.match(css, /\.nx-co-sheet__period-tab\.is-historical/);
   assert.match(view, /selected_sheet_kind === 'historical'/);
   assert.match(view, /save_client_operations_historical_sheet/);
@@ -53,4 +57,24 @@ test('historical UI is backend sheet_kind, grey tabs, named-command autosave, no
   assert.doesNotMatch(page, /localStorage\.setItem|sessionStorage\.setItem/);
   assert.match(grid, /DEBOUNCE_MS/);
   assert.match(grid, /onPaste/);
+  assert.match(grid, /retryMutations/);
+  assert.match(grid, /const localRows = cloneRows\(rowsRef\.current\)/);
+});
+
+test('טיפול חיצוני is localized for he, en, and ru', () => {
+  const he = JSON.parse(readFileSync(join(dir, '../src/i18n/he.json'), 'utf8')) as {
+    clientOperations: { incomeTaxDeductionsExternalHandling?: string; taxes?: { frequency?: { external?: string } } };
+  };
+  const en = JSON.parse(readFileSync(join(dir, '../src/i18n/en.json'), 'utf8')) as {
+    clientOperations: { incomeTaxDeductionsExternalHandling?: string; taxes?: { frequency?: { external?: string } } };
+  };
+  const ru = JSON.parse(readFileSync(join(dir, '../src/i18n/ru.json'), 'utf8')) as {
+    clientOperations: { incomeTaxDeductionsExternalHandling?: string; taxes?: { frequency?: { external?: string } } };
+  };
+  assert.equal(he.clientOperations.incomeTaxDeductionsExternalHandling, 'טיפול חיצוני');
+  assert.equal(he.clientOperations.taxes?.frequency?.external, 'טיפול חיצוני');
+  assert.equal(en.clientOperations.incomeTaxDeductionsExternalHandling, 'External handling');
+  assert.equal(en.clientOperations.taxes?.frequency?.external, 'External handling');
+  assert.equal(ru.clientOperations.incomeTaxDeductionsExternalHandling, 'Внешнее обслуживание');
+  assert.equal(ru.clientOperations.taxes?.frequency?.external, 'Внешнее обслуживание');
 });

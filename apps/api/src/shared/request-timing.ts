@@ -59,6 +59,23 @@ export const timedFetch: typeof fetch = async (input, init) => {
   }
 };
 
+/** Live snapshot for `[client-operations-timing]` logs. Null outside a request. */
+export function getRequestTimingSnapshot(): {
+  calls: number;
+  sum_ms: number;
+  max_ms: number;
+  elapsed_ms: number;
+} | null {
+  const store = storage.getStore();
+  if (!store) return null;
+  return {
+    calls: store.calls,
+    sum_ms: store.sumMs,
+    max_ms: store.maxMs,
+    elapsed_ms: Math.max(0, now() - store.startedAt),
+  };
+}
+
 export function formatServerTiming(store: TimingStore, at: number = now()): string {
   const total = Math.max(0, at - store.startedAt);
   const avg = store.calls > 0 ? store.sumMs / store.calls : 0;

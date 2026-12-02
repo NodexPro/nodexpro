@@ -152,19 +152,9 @@ import {
   loadManualRowValuesBySlotColumnForRegistryAggregate,
 } from './client-operations-manual-rows.service.js';
 import { loadUserPeriodDataCopySourcePeriods } from './client-operations-user-period-data-copy.service.js';
-import {
-  buildClientOperationsRegistryMaterializationCacheKey,
-  clientOperationsRegistryMaterializationCache,
-} from './client-operations-registry-materialization-cache.js';
-import {
-  ensureMutatedClientsInRegistryRows,
-  runExclusiveByKey,
-  spliceClientRowIntoRegistryMaterialization,
-} from './client-operations-registry-incremental.pure.js';
-import type { BoundedTtlCacheSource } from '../../shared/bounded-ttl-cache.js';
+import { ensureMutatedClientsInRegistryRows } from './client-operations-registry-incremental.pure.js';
 import {
   manualRowWorkspaceKeyForScope,
-  manualWorkspaceCacheKey,
   materializeClientOperationsManualRows,
   type ClientOperationsManualRegistryRow,
   type ClientOperationsManualWorkspaceKey,
@@ -179,9 +169,12 @@ import {
   type ClientOperationsRegistryFiltersContract,
   type ClientOperationsRegistryRowFilterFacets,
 } from './client-operations-registry-filters.pure.js';
-import { businessYmd } from '../../shared/business-time.js';
 import { logAggregatePayloadBreakdown } from '../../shared/aggregate-payload-metrics.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
+import {
+  enterAuthorizedClient,
+  isCurrentAuthorizedClient,
+} from './client-operations-authorized-client.js';
 import {
   assertUserIsActiveHandlerEligible,
   listActiveHandlerEligibleMembers,
@@ -198,7 +191,6 @@ import {
   resolveClientOperationsWorkspaceScopeFromContext,
   workspaceAggregateContract,
 } from './client-operations-workspace.service.js';
-import { invalidateClientOperationsRegistryMaterializationCache } from './client-operations-registry-materialization-cache.js';
 import {
   buildNiDeductionsRegistryCellForClient,
   loadEarliestNiDeductionsApplicablePeriodKeysForClients,
@@ -547,6 +539,9 @@ function buildRegistryAllowedActions(ctx: RequestContext): string[] {
     actions.push('complete_client_operations_incomplete_work_years');
     actions.push('save_client_operations_historical_sheet');
     actions.push('undo_client_operations_historical_sheet');
+    if (roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+      actions.push('confirm_client_operations_legacy_work_start');
+    }
   }
   // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
   // existing workspace modal; it does not invent a second create command.
@@ -634,27 +629,6 @@ export type ClientOperationsRegistryPreSearchMaterialization = {
   stage_timings: Record<string, number>;
   materialized_at_ms: number;
   clients_needing_setup?: ClientOperationsClientNeedingSetup[];
-};
-
-export type ClientOperationsRegistryReadOptions = {
-  /**
-   * GET /registry and Work Engine clients-tab GET: reuse the pre-search materialization
-   * within its short TTL (same org + period + filters + capability; `q` / sort are applied
-   * per request).
-   * After a single-client command, used together with `onlyClientIds` so the mutated
-   * client is rebuilt and spliced into the peeked rows — still a full aggregate.
-   */
-  materializationCache?: boolean;
-  /**
-   * Rematerialize only these clients from the database. When the matching cache entry
-   * is present, unchanged rows are reused; the named clients are never served stale.
-   */
-  onlyClientIds?: string[];
-  /**
-   * Rebuild this period's materialization and write-through the cache without
-   * dropping other periods. Used by historical-sheet commands.
-   */
-  replaceMaterializationCache?: boolean;
 };
 
 function decorateRegistryPeriod(input: {
@@ -760,11 +734,10 @@ async function loadGrantedFileAssigneesByClient(
 export async function listClientOperationsRegistry(
   ctx: RequestContext,
   query: RegistryQueryInput = {},
-  options?: ClientOperationsRegistryReadOptions,
 ): Promise<ClientOperationsRegistryResponse> {
   const aggregateStartMs = Date.now();
 
-  // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace BEFORE any cache lookup.
+  // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace before live materialization.
   const orgId = assertOrg(ctx);
   const { workspace, materializationAccess } = await resolveClientOperationsWorkspaceScopeFromContext(ctx, {
     workspace_scope: query.workspace_scope,
@@ -792,78 +765,19 @@ export async function listClientOperationsRegistry(
     ctx.membership?.permissions?.includes('client_operations.edit') === true;
   const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
   const anyBusinessFilter = isAnyClientOperationsBusinessFilterActive(filterActive);
-  const legalAsOfDay = businessYmd(new Date());
 
-  // PRE-SEARCH materialization: expensive; keyed by every dimension that changes base rows (never q/sort).
-  // GET /registry and Work Engine clients-tab pass materializationCache: true.
-  // accessScopeKey = workspace projection (OFFICE / ASSIGNED:<subject>). canEditRegistry separates
-  // viewer action capability so Owner editability cannot leak into Staff view-only caches.
-  const incrementalClientIds = (options?.onlyClientIds ?? [])
-    .map((id) => String(id ?? '').trim())
-    .filter(Boolean);
-  const buildMaterialization = (
-    clientIds?: string[],
-    reuseSharedFrom?: ClientOperationsRegistryPreSearchMaterialization | null,
-  ) =>
-    buildClientOperationsRegistryPreSearchMaterialization({
-      orgId,
-      accessScope: materializationAccess,
-      manualWorkspace,
-      selectedPeriodKey,
-      defaultPeriodKey,
-      canEditRegistry,
-      filterActive,
-      anyBusinessFilter,
-      onlyClientIds: clientIds,
-      reuseSharedFrom,
-    });
-  let materialization: ClientOperationsRegistryPreSearchMaterialization;
-  let materializationSource: 'bypass' | BoundedTtlCacheSource | 'incremental';
-  const cacheKey = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: orgId,
-    accessScopeKey: materializationAccess.access_scope_key,
-    manualWorkspaceKey: manualWorkspaceCacheKey(manualWorkspace),
+  // Live PRE-SEARCH materialization on every request. Business data is never cached.
+  // Auth / org / RBAC / Stage 3 ACL / Stage 4 workspace already resolved above.
+  const materialization = await buildClientOperationsRegistryPreSearchMaterialization({
+    orgId,
+    accessScope: materializationAccess,
+    manualWorkspace,
     selectedPeriodKey,
     defaultPeriodKey,
-    legalAsOfDay,
     canEditRegistry,
+    filterActive,
+    anyBusinessFilter,
   });
-  if (options?.materializationCache === true && incrementalClientIds.length) {
-    const incrementalResolved = await runExclusiveByKey(cacheKey, async () => {
-      const peeked = clientOperationsRegistryMaterializationCache.peek(cacheKey);
-      if (!peeked) {
-        return clientOperationsRegistryMaterializationCache.getOrBuild(cacheKey, () => buildMaterialization());
-      }
-      const rebuilt = await buildMaterialization(incrementalClientIds, peeked);
-      const latest = clientOperationsRegistryMaterializationCache.peek(cacheKey);
-      if (!latest) {
-        // Structural invalidate raced the rebuild — do not write the stale snapshot back.
-        return clientOperationsRegistryMaterializationCache.getOrBuild(cacheKey, () => buildMaterialization());
-      }
-      const next = incrementalClientIds.reduce(
-        (acc, clientId) => spliceClientRowIntoRegistryMaterialization(acc, rebuilt, clientId),
-        latest,
-      );
-      clientOperationsRegistryMaterializationCache.set(cacheKey, next);
-      return { value: next, source: 'incremental' as const };
-    });
-    materialization = incrementalResolved.value;
-    materializationSource = incrementalResolved.source;
-  } else if (options?.replaceMaterializationCache === true) {
-    materialization = await buildMaterialization();
-    clientOperationsRegistryMaterializationCache.set(cacheKey, materialization);
-    materializationSource = 'bypass';
-  } else if (options?.materializationCache === true) {
-    const resolved = await clientOperationsRegistryMaterializationCache.getOrBuild(
-      cacheKey,
-      () => buildMaterialization(),
-    );
-    materialization = resolved.value;
-    materializationSource = resolved.source;
-  } else {
-    materialization = await buildMaterialization();
-    materializationSource = 'bypass';
-  }
 
   // Request-scoped search / sort / business filters on canonical pre-search rows.
   const searchMs = Date.now();
@@ -886,7 +800,7 @@ export async function listClientOperationsRegistry(
       operational_period_key: selectedPeriodKey,
     }),
     filteredCanonicalRows,
-    incrementalClientIds,
+    [],
   );
   const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
   const reporting_dashboard = isHistoricalSheet
@@ -924,7 +838,15 @@ export async function listClientOperationsRegistry(
 
   const response: ClientOperationsRegistryResponse = {
     title_he: 'תפעול לקוחות',
-    period: materialization.period,
+    period: {
+      ...materialization.period,
+      work_year: materialization.period.work_year
+        ? {
+            ...materialization.period.work_year,
+            can_confirm_legacy_work_start: roleHasOfficeClientAccess(ctx.membership?.roleCode),
+          }
+        : materialization.period.work_year,
+    },
     historical_sheet: isHistoricalSheet
       ? materialization.historical_sheet ??
         emptyHistoricalSheetAggregate({
@@ -969,8 +891,6 @@ export async function listClientOperationsRegistry(
       userSheetLayout.setup_warning_dismissed_clients_added_token,
     ),
   };
-  const reusedMaterialization =
-    materializationSource === 'hit' || materializationSource === 'coalesced';
   logAggregatePayloadBreakdown(
     'client_operations_registry_aggregate',
     response as unknown as Record<string, unknown>,
@@ -978,8 +898,7 @@ export async function listClientOperationsRegistry(
       organization_id: orgId,
       duration_ms: Date.now() - aggregateStartMs,
       stage_timings: {
-        ...(reusedMaterialization ? {} : materialization.stage_timings),
-        materialization_cache_hit: reusedMaterialization ? 1 : 0,
+        ...materialization.stage_timings,
         search_sort_manual_rows: searchAndSortMs,
       },
     },
@@ -988,24 +907,14 @@ export async function listClientOperationsRegistry(
 }
 
 /**
- * Command refresh: full aggregate, but a single-client write rematerializes only that client
- * and splices it into the peeked pre-search rows. Structural writes drop the org cache and rebuild.
- * Auth / RBAC / Stage 3 ACL still run on this request before any cache peek.
+ * Command refresh: full live aggregate. Auth / RBAC / Stage 3 ACL run inside the list.
  */
 export async function refreshClientOperationsRegistryAfterMutation(
   ctx: RequestContext,
   query: RegistryQueryInput,
-  options?: { mutatedClientId?: string | null },
+  _options?: { mutatedClientId?: string | null },
 ): Promise<ClientOperationsRegistryResponse> {
-  const mutatedClientId = String(options?.mutatedClientId ?? '').trim();
-  if (mutatedClientId) {
-    return listClientOperationsRegistry(ctx, query, {
-      materializationCache: true,
-      onlyClientIds: [mutatedClientId],
-    });
-  }
-  invalidateClientOperationsRegistryMaterializationCache(ctx.organizationId);
-  return listClientOperationsRegistry(ctx, query, { materializationCache: true });
+  return listClientOperationsRegistry(ctx, query);
 }
 
 /**
@@ -1406,7 +1315,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         supabaseAdmin
           .from('client_tax_settings')
           .select(
-            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency'
+            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling'
           )
           .eq('organization_id', orgId)
           .in('client_id', phase1EarlyIds),
@@ -1504,7 +1413,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         supabaseAdmin
           .from('client_tax_settings')
           .select(
-            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency'
+            'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling'
           )
           .eq('organization_id', orgId)
           .in('client_id', clientIds),
@@ -1551,6 +1460,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_enabled: boolean;
       income_tax_deductions_file_number: string | null;
       income_tax_deductions_frequency: string | null;
+      income_tax_deductions_handling: string | null;
     }
   >();
   for (const t of (taxSettingsRows ?? []) as Array<{
@@ -1567,6 +1477,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     income_tax_deductions_enabled: boolean | null;
     income_tax_deductions_file_number: string | null;
     income_tax_deductions_frequency: string | null;
+    income_tax_deductions_handling?: string | null;
   }>) {
     taxByClient.set(t.client_id, {
       vat_due_type: t.vat_due_type,
@@ -1581,6 +1492,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_enabled: Boolean(t.income_tax_deductions_enabled),
       income_tax_deductions_file_number: t.income_tax_deductions_file_number,
       income_tax_deductions_frequency: t.income_tax_deductions_frequency,
+      income_tax_deductions_handling: t.income_tax_deductions_handling ?? null,
     });
   }
 
@@ -1679,6 +1591,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
         income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
         income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
+        income_tax_deductions_handling: tax?.income_tax_deductions_handling ?? null,
         national_insurance_type: tax?.national_insurance_type ?? null,
         national_insurance_monthly_amount: tax?.national_insurance_monthly_amount ?? null,
         national_insurance_deductions_file_number:
@@ -1872,6 +1785,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           clientIds: matchingClientIds,
           selectedPeriodKey,
           previousPeriodKeys,
+          knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
         }),
         loadCapitalDeclarationKpiInstances({
           organizationId: orgId,
@@ -1906,6 +1820,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           clientIds: [],
           selectedPeriodKey,
           previousPeriodKeys: [],
+          knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
         }),
         [] as Awaited<ReturnType<typeof loadCapitalDeclarationKpiInstances>>,
         [] as Awaited<ReturnType<typeof loadAnnualSubmissionFactsForClients>>,
@@ -2025,6 +1940,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
               income_tax_deductions_enabled: tax.income_tax_deductions_enabled,
               income_tax_deductions_file_number: tax.income_tax_deductions_file_number,
               income_tax_deductions_frequency: tax.income_tax_deductions_frequency,
+              income_tax_deductions_handling: tax.income_tax_deductions_handling,
             },
             incomeDedProfile
           )
@@ -2124,6 +2040,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       configured: seed.incomeTaxDeductionsConfigured,
       due: seed.incomeTaxDeductionsDue,
       completed: incomeTaxDeductionsReportedByClient.get(c.id) ?? false,
+      handling: seed.obligation.income_tax_deductions.handling,
     });
     const pcn_cell = resolvePcnRegistryCell({
       vat_due_type: tax?.vat_due_type ?? null,
@@ -2336,77 +2253,55 @@ export async function getClientOperationsCase(
     }
   };
   const orgId = assertOrg(ctx);
-  await assertCanAccessClientFromContext(ctx, clientId);
-
-  const [{ data: client, error: clientErr }, { data: primaryContact }, { data: profile }] = await timed(
-    'first_db_client_contact_profile',
-    Promise.all([
-    supabaseAdmin
-      .from('clients')
-      .select('id, display_name, tax_id, status, email, phone, address, city, notes, created_at, ended_at')
-      .eq('organization_id', orgId)
-      .eq('id', clientId)
-      .single(),
-    supabaseAdmin
-      .from('client_contacts')
-      .select('full_name, email, phone, title')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .eq('is_primary', true)
-      .maybeSingle(),
-    supabaseAdmin.from('client_operational_profiles').select(PROFILE_SELECT).eq('organization_id', orgId).eq('client_id', clientId).maybeSingle(),
-  ]),
-  );
-
-  if (clientErr) {
-    if (clientErr.code === 'PGRST116' || !client) throw forbidden('Client not found');
-    const errMsg = 'message' in clientErr ? String((clientErr as { message?: string }).message ?? '') : '';
-    throw new AppError(500, errMsg || 'clients query failed', 'SUPABASE_ERROR');
-  }
-  if (!client) throw forbidden('Client not found');
-
-  let assignedHandlerFullName: string | null = null;
-  const handlerId = (profile as { assigned_handler_user_id?: string | null } | null)?.assigned_handler_user_id ?? null;
-
-  const [handlerDisplayMap, handlerEligible] = await Promise.all([
-    handlerId ? loadMemberDisplayNamesByUserIds([handlerId]) : Promise.resolve(new Map<string, string>()),
-    listActiveHandlerEligibleMembers(orgId),
-  ]);
-  if (handlerId) {
-    assignedHandlerFullName = handlerDisplayMap.get(handlerId) ?? null;
+  if (isCurrentAuthorizedClient(orgId, clientId)) {
+    stage_timings.acl = 0;
+  } else {
+    await timed('acl', assertCanAccessClientFromContext(ctx, clientId));
+    enterAuthorizedClient(orgId, clientId);
   }
 
-  const handler_user_options: Array<{ user_id: string; email: string; display_name: string }> = handlerEligible.map(
-    (m) => ({
-      user_id: m.user_id,
-      email: m.email,
-      display_name: m.display_name,
-    }),
-  );
   const chartView: FeesPriceChartViewMode = options?.feesPriceChartView ?? 'last_15';
   const historyOpen = options?.historyOpenSection ?? null;
   // GET case is strictly read-only: no recompute, no folder/profile seeding.
   // Recompute stays on named commands and the night pass. Command refresh
   // also uses this read path so it cannot mutate again.
-  const independentP = Promise.all([
-    timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
-    timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
-    timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId)),
-    timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView)),
-    timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true })),
-    timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true })),
-    timed('tab_capital', getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true })),
-    timed(
-      'tab_documents',
-      getClientDocumentsTabReadModel(ctx, clientId, {
-        readOnly: true,
-        skipEnsureDefaultFolders: true,
-      }),
-    ),
-    timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen)),
-    timed('module_docflow', orgHasActiveModule(orgId, 'docflow')),
-  ]);
+  // Core client row, handler options, and every tab start together — none of the tab
+  // readers need the first_db result to query (they filter by org+client themselves).
+  const firstDbP = timed(
+    'first_db_client_contact_profile',
+    Promise.all([
+      supabaseAdmin
+        .from('clients')
+        .select('id, display_name, tax_id, status, email, phone, address, city, notes, created_at, ended_at')
+        .eq('organization_id', orgId)
+        .eq('id', clientId)
+        .single(),
+      supabaseAdmin
+        .from('client_contacts')
+        .select('full_name, email, phone, title')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .eq('is_primary', true)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('client_operational_profiles')
+        .select(PROFILE_SELECT)
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .maybeSingle(),
+    ]),
+  );
+  const handlerNamesP = firstDbP.then(([, , profileRow]) => {
+    const handlerId =
+      (profileRow.data as { assigned_handler_user_id?: string | null } | null)?.assigned_handler_user_id ?? null;
+    return handlerId
+      ? loadMemberDisplayNamesByUserIds([handlerId])
+      : Promise.resolve(new Map<string, string>());
+  });
   const [
+    [{ data: client, error: clientErr }, { data: primaryContact }, { data: profile }],
+    handlerDisplayMap,
+    handlerEligible,
     [
       tax_settings,
       accounting,
@@ -2422,10 +2317,48 @@ export async function getClientOperationsCase(
     client_obligations_tab,
     client_tasks_tab,
   ] = await Promise.all([
-    independentP,
+    firstDbP,
+    handlerNamesP,
+    timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId)),
+    Promise.all([
+      timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
+      timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
+      timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true })),
+      timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true })),
+      timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true })),
+      timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true })),
+      timed('tab_capital', getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true })),
+      timed(
+        'tab_documents',
+        getClientDocumentsTabReadModel(ctx, clientId, {
+          readOnly: true,
+          skipEnsureDefaultFolders: true,
+        }),
+      ),
+      timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen)),
+      timed('module_docflow', orgHasActiveModule(orgId, 'docflow')),
+    ]),
     timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId)),
     timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId)),
   ]);
+
+  if (clientErr) {
+    if (clientErr.code === 'PGRST116' || !client) throw forbidden('Client not found');
+    const errMsg = 'message' in clientErr ? String((clientErr as { message?: string }).message ?? '') : '';
+    throw new AppError(500, errMsg || 'clients query failed', 'SUPABASE_ERROR');
+  }
+  if (!client) throw forbidden('Client not found');
+
+  const handlerId = (profile as { assigned_handler_user_id?: string | null } | null)?.assigned_handler_user_id ?? null;
+  const assignedHandlerFullName = handlerId ? handlerDisplayMap.get(handlerId) ?? null : null;
+
+  const handler_user_options: Array<{ user_id: string; email: string; display_name: string }> = handlerEligible.map(
+    (m) => ({
+      user_id: m.user_id,
+      email: m.email,
+      display_name: m.display_name,
+    }),
+  );
   logClientOperationsTiming({
     event: 'client_operations_case_aggregate',
     duration_ms: Date.now() - caseStarted,
@@ -2503,13 +2436,21 @@ export async function getClientOperationsCase(
   };
 }
 
+const MODULE_ID_TTL_MS = 30_000;
+const moduleIdByCodeCache = new Map<string, { id: string; expiresAtMs: number }>();
+
 async function orgHasActiveModule(orgId: string, moduleCode: string): Promise<boolean> {
-  const { data: mod } = await supabaseAdmin
-    .from('modules')
-    .select('id')
-    .eq('code', moduleCode)
-    .maybeSingle();
-  const moduleId = typeof (mod as { id?: unknown } | null)?.id === 'string' ? (mod as { id: string }).id : '';
+  const cached = moduleIdByCodeCache.get(moduleCode);
+  let moduleId = cached && cached.expiresAtMs > Date.now() ? cached.id : '';
+  if (!moduleId) {
+    const { data: mod } = await supabaseAdmin
+      .from('modules')
+      .select('id')
+      .eq('code', moduleCode)
+      .maybeSingle();
+    moduleId = typeof (mod as { id?: unknown } | null)?.id === 'string' ? (mod as { id: string }).id : '';
+    if (moduleId) moduleIdByCodeCache.set(moduleCode, { id: moduleId, expiresAtMs: Date.now() + MODULE_ID_TTL_MS });
+  }
   if (!moduleId) return false;
   const { data: row } = await supabaseAdmin
     .from('organization_modules')
@@ -2595,9 +2536,12 @@ export async function updateClientOperationsClientProfile(
   ctx: RequestContext,
   clientId: string,
   body: UpdateClientOperationsClientProfileRequest
-): Promise<ClientOperationsCaseResponse> {
+): Promise<void> {
   const orgId = assertOrg(ctx);
-  await assertCanAccessClientFromContext(ctx, clientId);
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    await assertCanAccessClientFromContext(ctx, clientId);
+    enterAuthorizedClient(orgId, clientId);
+  }
 
   const clientName = String(body.client_name ?? '').trim();
   const taxId = String(body.government_id ?? '').trim();
@@ -2610,21 +2554,22 @@ export async function updateClientOperationsClientProfile(
   if (!ALLOWED_BUSINESS_TYPES.has(businessType)) throw badRequest('Invalid business type');
   if (!status || !ALLOWED_CLIENT_STATUSES.has(status)) throw badRequest('Invalid client status');
 
-  const { data: existingClient } = await supabaseAdmin
-    .from('clients')
-    .select('id, display_name, tax_id, status, email, phone, address, city, created_at, ended_at')
-    .eq('organization_id', orgId)
-    .eq('id', clientId)
-    .maybeSingle();
+  const [{ data: existingClient }, { data: existingProfile }] = await Promise.all([
+    supabaseAdmin
+      .from('clients')
+      .select('id, display_name, tax_id, status, email, phone, address, city, created_at, ended_at')
+      .eq('organization_id', orgId)
+      .eq('id', clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_operational_profiles')
+      .select('assigned_handler_user_id, business_type')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+  ]);
 
   if (!existingClient) throw forbidden('Client not found');
-
-  const { data: existingProfile } = await supabaseAdmin
-    .from('client_operational_profiles')
-    .select('assigned_handler_user_id, business_type')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .maybeSingle();
 
   // Enforce uniqueness of tax_id (government_id) within org.
   if (taxId !== existingClient.tax_id) {
@@ -2801,8 +2746,6 @@ export async function updateClientOperationsClientProfile(
       payload: { client_id: clientId, changes },
     });
   }
-
-  return getClientOperationsCase(ctx, clientId);
 }
 
 async function upsertAssignedHandler(params: {
@@ -2914,7 +2857,6 @@ export async function assignClientHandler(
     });
   }
 
-  invalidateClientOperationsRegistryMaterializationCache(orgId);
   return getClientOperationsCase(ctx, clientId);
 }
 
@@ -2997,7 +2939,6 @@ export async function bulkAssignClientHandler(
     },
   });
 
-  invalidateClientOperationsRegistryMaterializationCache(orgId);
   return {
     organization_id: orgId,
     assigned_handler_user_id: handlerId,

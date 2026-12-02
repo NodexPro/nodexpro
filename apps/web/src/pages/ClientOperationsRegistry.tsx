@@ -28,15 +28,8 @@ import { sanitizeClientOperationsHiddenColumnKeys } from '../lib/client-operatio
 import { clampClientOperationsColumnWidth } from '../lib/client-operations-column-widths.pure';
 import {
   canRenderPeriodBoundRows,
-  getPeriodAggregateCache,
-  putPeriodAggregateCache,
   resolveRegistryAggregatePeriodKey,
-  selectPeriodPrefetchKeys,
   shouldApplyPeriodAggregateResponse,
-  shouldCachePrefetchAggregate,
-  shouldPrefetchAdjacentPeriods,
-  type ClientOperationsRegistryCacheQuery,
-  type PeriodAggregateCacheEntry,
 } from '../lib/client-operations-period-aggregate-cache.pure';
 import {
   resolveRegistryCommandApplyDecision,
@@ -180,8 +173,16 @@ type RegistryAggregate = {
       work_start_configured: boolean;
       needs_work_start: boolean;
       complete_work_year: number | null;
-      plus_action: 'set_office_work_start' | 'complete_work_year' | 'open_work_year' | null;
+      plus_action:
+        | 'set_office_work_start'
+        | 'confirm_legacy_work_start'
+        | 'complete_work_year'
+        | 'open_work_year'
+        | null;
       needs_identity_completion?: boolean;
+      needs_legacy_work_start_confirmation?: boolean;
+      legacy_work_start_year?: number | null;
+      can_confirm_legacy_work_start?: boolean;
     };
   };
   historical_sheet?: ClientOperationsHistoricalSheetAggregate | null;
@@ -333,8 +334,6 @@ export function ClientOperationsRegistry() {
   const viewedPeriodKeyRef = useRef<string | null>(null);
   /** Aggregate period currently painted into rows/manualRows (null = transition). */
   const [renderedAggregatePeriodKey, setRenderedAggregatePeriodKey] = useState<string | null>(null);
-  const periodCacheRef = useRef<Map<string, PeriodAggregateCacheEntry<RegistryAggregate>>>(new Map());
-  const prefetchInflightRef = useRef<Set<string>>(new Set());
   const commandInFlightRef = useRef(0);
   /** Last backend-authoritative available_periods (not FE-optimistic). */
   const backendAvailablePeriodsRef = useRef<string[]>([]);
@@ -363,8 +362,6 @@ export function ClientOperationsRegistry() {
   useEffect(() => {
     if (cacheOrganizationIdRef.current === `${identityEpoch}:${activeOrganizationId ?? ''}`) return;
     cacheOrganizationIdRef.current = `${identityEpoch}:${activeOrganizationId ?? ''}`;
-    periodCacheRef.current.clear();
-    prefetchInflightRef.current.clear();
     backendAvailablePeriodsRef.current = [];
     viewedPeriodKeyRef.current = null;
     setRenderedAggregatePeriodKey(null);
@@ -382,35 +379,6 @@ export function ClientOperationsRegistry() {
     loadAbortRef.current?.abort();
     loadSeqRef.current += 1;
   }, [activeOrganizationId, identityEpoch]);
-
-  const toCacheQuery = useCallback(
-    (src: {
-      q?: string | null;
-      filter_operational_reporting?: string | null;
-      filter_material?: string | null;
-      filter_payroll?: string | null;
-      filter_reporting_type?: string | null;
-      filter_business_type?: string | null;
-      filter_handler?: string | null;
-      filter_reporting_kpi?: string | null;
-      sort_by?: string | null;
-      workspace_scope?: string | null;
-      workspace_subject_user_id?: string | null;
-    }): ClientOperationsRegistryCacheQuery => ({
-      q: src.q ?? null,
-      filter_operational_reporting: src.filter_operational_reporting ?? null,
-      filter_material: src.filter_material ?? null,
-      filter_payroll: src.filter_payroll ?? null,
-      filter_reporting_type: src.filter_reporting_type ?? null,
-      filter_business_type: src.filter_business_type ?? null,
-      filter_handler: src.filter_handler ?? null,
-      filter_reporting_kpi: src.filter_reporting_kpi ?? null,
-      sort_by: src.sort_by ?? null,
-      workspace_scope: src.workspace_scope ?? null,
-      workspace_subject_user_id: src.workspace_subject_user_id ?? null,
-    }),
-    [],
-  );
 
   const registryUrl = useCallback(
     (params: Parameters<typeof moduleClientOperationsRegistry>[0] & {
@@ -460,29 +428,9 @@ export function ClientOperationsRegistry() {
         allowUnresolvedBootstrap: options?.allowUnresolvedBootstrap === true,
       })
     ) {
-      // Late / wrong / missing period never paints. Cache only when identity is explicit.
+      // Late / wrong / missing period never paints.
       // Setup warning is org-scoped, not period-scoped — still apply it on first entry.
       applySetupWarning(data);
-      if (responsePeriod) {
-        putPeriodAggregateCache(
-          periodCacheRef.current,
-          responsePeriod,
-          data,
-          toCacheQuery({
-            q: data.query?.q ?? null,
-            filter_operational_reporting: data.query?.filter_operational_reporting ?? null,
-            filter_material: data.query?.filter_material ?? null,
-            filter_payroll: data.query?.filter_payroll ?? null,
-            filter_reporting_type: data.query?.filter_reporting_type ?? null,
-            filter_business_type: data.query?.filter_business_type ?? null,
-            filter_handler: data.query?.filter_handler ?? null,
-            filter_reporting_kpi: data.query?.filter_reporting_kpi ?? null,
-            sort_by: data.query?.sort_by ?? null,
-            workspace_scope: data.query?.workspace_scope ?? null,
-            workspace_subject_user_id: data.query?.workspace_subject_user_id ?? null,
-          }),
-        );
-      }
       return false;
     }
 
@@ -569,94 +517,13 @@ export function ClientOperationsRegistry() {
         ? data.user_period_data_copy_source_periods
         : [],
     );
-    if (data.period) {
-      putPeriodAggregateCache(
-        periodCacheRef.current,
-        data.period.selected_period_key,
-        data,
-        toCacheQuery({
-          q: data.query?.q ?? null,
-          filter_operational_reporting: data.query?.filter_operational_reporting ?? null,
-          filter_material: data.query?.filter_material ?? null,
-          filter_payroll: data.query?.filter_payroll ?? null,
-          filter_reporting_type: data.query?.filter_reporting_type ?? null,
-          filter_business_type: data.query?.filter_business_type ?? null,
-          filter_handler: data.query?.filter_handler ?? null,
-            filter_reporting_kpi: data.query?.filter_reporting_kpi ?? null,
-          sort_by: data.query?.sort_by ?? null,
-          workspace_scope: data.query?.workspace_scope ?? null,
-          workspace_subject_user_id: data.query?.workspace_subject_user_id ?? null,
-        }),
-      );
-      if (Array.isArray(data.period.available_periods)) {
-        backendAvailablePeriodsRef.current = data.period.available_periods;
-      }
+    if (data.period && Array.isArray(data.period.available_periods)) {
+      backendAvailablePeriodsRef.current = data.period.available_periods;
     }
     setError('');
     applySetupWarning(data);
     return true;
-  }, [toCacheQuery]);
-
-  const prefetchPeriods = useCallback(
-    (
-      baseQuery: {
-        q: string | null;
-        sort_by: string | null;
-        sort_dir: 'asc' | 'desc' | null;
-        filter_operational_reporting?: string | null;
-        filter_material?: string | null;
-        filter_payroll?: string | null;
-        filter_reporting_type?: string | null;
-        filter_business_type?: string | null;
-        filter_handler?: string | null;
-        filter_reporting_kpi?: string | null;
-        workspace_scope?: string | null;
-        workspace_subject_user_id?: string | null;
-      },
-      selectedPeriodKey: string,
-      availablePeriods: string[],
-    ) => {
-      // Active search (`q`) or business filters: never fan-out adjacent-period prefetches
-      // (each is a full registry GET). Resumes when q is empty and no filter is active.
-      if (!shouldPrefetchAdjacentPeriods(baseQuery)) return;
-      if (commandInFlightRef.current > 0) return;
-      if (userSlotsEnsureRef.current === 'pending') return;
-      if (periodSetupEmptyRef.current === 'pending') return;
-      if (manualRowsSetupRef.current === 'pending') return;
-      const cacheQuery = toCacheQuery(baseQuery);
-      const keys = selectPeriodPrefetchKeys({ selectedPeriodKey, availablePeriods, max: 1 });
-      for (const key of keys) {
-        if (getPeriodAggregateCache(periodCacheRef.current, key, cacheQuery)) continue;
-        if (prefetchInflightRef.current.has(key)) continue;
-        prefetchInflightRef.current.add(key);
-        void apiJson<RegistryAggregate>(
-          registryUrl({
-            ...baseQuery,
-            operational_period_key: key,
-            workspace_scope: baseQuery.workspace_scope ?? null,
-            workspace_subject_user_id: baseQuery.workspace_subject_user_id ?? null,
-          }),
-        )
-          .then((data) => {
-            const responsePeriod = resolveRegistryAggregatePeriodKey(data);
-            if (
-              !shouldCachePrefetchAggregate({
-                requestedPeriodKey: key,
-                responsePeriodKey: responsePeriod,
-              })
-            ) {
-              return;
-            }
-            putPeriodAggregateCache(periodCacheRef.current, key, data, cacheQuery);
-          })
-          .catch(() => {})
-          .finally(() => {
-            prefetchInflightRef.current.delete(key);
-          });
-      }
-    },
-    [registryUrl, toCacheQuery],
-  );
+  }, []);
 
   const loadRegistry = useCallback(
     (
@@ -675,11 +542,10 @@ export function ClientOperationsRegistry() {
         workspace_scope?: string | null;
         workspace_subject_user_id?: string | null;
       },
-      options?: { quiet?: boolean; preferCache?: boolean },
+      options?: { quiet?: boolean },
     ) => {
       const periodKey = nextQuery.operational_period_key ?? null;
-      let paintedFromCache = false;
-      const cacheQuery = toCacheQuery(nextQuery);
+      const paintedFromCache = false;
       if (periodKey) {
         viewedPeriodKeyRef.current = periodKey;
         setQuery({
@@ -723,18 +589,7 @@ export function ClientOperationsRegistry() {
             available_periods: available,
           };
         });
-        if (options?.preferCache !== false) {
-          const cached = getPeriodAggregateCache(periodCacheRef.current, periodKey, cacheQuery);
-          if (cached) {
-            applyAggregate(cached, { forcePeriodKey: periodKey });
-            paintedFromCache = true;
-            // Quiet refresh after instant paint.
-            options = { ...options, quiet: true };
-          } else {
-            // Cache miss: never leave previous-period rows under the new tab.
-            clearPeriodBoundPresentation();
-          }
-        }
+        clearPeriodBoundPresentation();
       } else {
         setQuery({
           q: nextQuery.q ?? null,
@@ -774,7 +629,6 @@ export function ClientOperationsRegistry() {
         .then((data) => {
           if (seq !== loadSeqRef.current) {
             // Superseded by a newer load or authoritative mutation (e.g. status paint).
-            // Do NOT cache — stale quiet GETs must not poison period cache / wipe paints.
             return;
           }
           const painted = applyAggregate(data, {
@@ -784,34 +638,6 @@ export function ClientOperationsRegistry() {
           });
           if (!painted) return;
           if (seq !== loadSeqRef.current) return;
-          const selected = resolveRegistryAggregatePeriodKey(data);
-          if (!selected || viewedPeriodKeyRef.current !== selected) return;
-          const available = data.period?.available_periods ?? [];
-          window.setTimeout(() => {
-            if (commandInFlightRef.current > 0) return;
-            if (userSlotsEnsureRef.current === 'pending') return;
-            if (periodSetupEmptyRef.current === 'pending') return;
-            if (manualRowsSetupRef.current === 'pending') return;
-            if (seq !== loadSeqRef.current) return;
-            prefetchPeriods(
-            {
-              q: nextQuery.q,
-              sort_by: nextQuery.sort_by,
-              sort_dir: nextQuery.sort_dir,
-              filter_operational_reporting: nextQuery.filter_operational_reporting ?? null,
-              filter_material: nextQuery.filter_material ?? null,
-              filter_payroll: nextQuery.filter_payroll ?? null,
-              filter_reporting_type: nextQuery.filter_reporting_type ?? null,
-              filter_business_type: nextQuery.filter_business_type ?? null,
-              filter_handler: nextQuery.filter_handler ?? null,
-          filter_reporting_kpi: nextQuery.filter_reporting_kpi ?? null,
-              workspace_scope: nextQuery.workspace_scope ?? null,
-              workspace_subject_user_id: nextQuery.workspace_subject_user_id ?? null,
-            },
-            selected,
-            available,
-          );
-          }, userSlotsEnsureRef.current === 'done' ? 400 : 2500);
         })
         .catch((e) => {
           if (
@@ -837,7 +663,7 @@ export function ClientOperationsRegistry() {
             setError(userFacingApiMessage(e) || t('clientOperations.loadFailed'));
           }
           // Drop optimistic first-touch tab if backend never confirmed it.
-          if (periodKey && !getPeriodAggregateCache(periodCacheRef.current, periodKey, cacheQuery)) {
+          if (periodKey) {
             const backendPeriods = backendAvailablePeriodsRef.current;
             setPeriod((current) => {
               if (!current) return current;
@@ -866,13 +692,12 @@ export function ClientOperationsRegistry() {
           setQueryRefreshPending(false);
         });
     },
-    [applyAggregate, clearPeriodBoundPresentation, prefetchPeriods, registryUrl, toCacheQuery],
+    [applyAggregate, clearPeriodBoundPresentation, registryUrl],
   );
 
   const reloadRegistry = useCallback(
-    (options?: { bypassCache?: boolean }) => {
-      if (options?.bypassCache) periodCacheRef.current.clear();
-      return loadRegistry(query, { quiet: true, preferCache: options?.bypassCache ? false : undefined });
+    (_options?: { bypassCache?: boolean }) => {
+      return loadRegistry(query, { quiet: true });
     },
     [loadRegistry, query],
   );
@@ -904,9 +729,7 @@ export function ClientOperationsRegistry() {
       },
       options?: { quiet?: boolean },
     ) => {
-      // Immediate quiet aggregate reload. Cache is keyed by period+search+filters —
-      // do NOT wipe the whole period cache on every dropdown change.
-      // Search-term change → pending indicator inside the search field (filter-only changes do not flag it).
+      // Immediate quiet aggregate reload from backend. Search-term change → pending indicator.
       if ((next.q ?? null) !== (query.q ?? null)) setQueryRefreshPending(true);
       void loadRegistry(
         {
@@ -916,7 +739,7 @@ export function ClientOperationsRegistry() {
           workspace_scope: query.workspace_scope,
           workspace_subject_user_id: query.workspace_subject_user_id,
         },
-        { quiet: options?.quiet !== false, preferCache: true },
+        { quiet: options?.quiet !== false },
       );
     },
     [loadRegistry, query],
@@ -926,8 +749,6 @@ export function ClientOperationsRegistry() {
     (optionValue: string) => {
       const decoded = decodeClientOperationsWorkspaceOptionValue(optionValue);
       // Workspace switch preserves operational period (independent dimensions).
-      periodCacheRef.current.clear();
-      prefetchInflightRef.current.clear();
       clearPeriodBoundPresentation();
       void loadRegistry(
         {
@@ -935,7 +756,7 @@ export function ClientOperationsRegistry() {
           workspace_scope: decoded.workspace_scope,
           workspace_subject_user_id: decoded.workspace_subject_user_id,
         },
-        { quiet: false, preferCache: false },
+        { quiet: false },
       );
     },
     [clearPeriodBoundPresentation, loadRegistry, query],
@@ -943,13 +764,12 @@ export function ClientOperationsRegistry() {
 
   const onPeriodChange = useCallback(
     (operationalPeriodKey: string) => {
-      // Instant tab + cache paint (key includes active filters); quiet network refresh.
       void loadRegistry(
         {
           ...query,
           operational_period_key: operationalPeriodKey,
         },
-        { quiet: true, preferCache: true },
+        { quiet: false },
       );
     },
     [loadRegistry, query],

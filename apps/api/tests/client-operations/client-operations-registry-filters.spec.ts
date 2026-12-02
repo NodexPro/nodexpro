@@ -447,7 +447,7 @@ test('22 search + filters combine — business filter early; search/sort after',
     ['a'],
   );
   // Early facet match before expensive presentation loads; search via applyRegistryQueryToRows.
-  assert.match(serviceSource, /rowMatchesClientOperationsBusinessFilters/);
+  assert.match(serviceSource, /applyClientOperationsRegistryBusinessFilters/);
   assert.match(serviceSource, /matchingClientIds/);
   assert.match(serviceSource, /phase2_presentation_loads|presentation-only set-based/);
   assert.match(serviceSource, /applyRegistryQueryToRows/);
@@ -458,7 +458,7 @@ test('22 search + filters combine — business filter early; search/sort after',
 });
 
 test('28 early filter before presentation — no per-client N+1 in registry pipeline', () => {
-  assert.match(serviceSource, /rowMatchesClientOperationsBusinessFilters/);
+  assert.match(serviceSource, /applyClientOperationsRegistryBusinessFilters/);
   assert.match(serviceSource, /matchingClientIds/);
   assert.match(serviceSource, /loadNotesAggregatesByClient\(orgId, matchingClientIds\)/);
   assert.match(serviceSource, /Promise\.all\(\[/);
@@ -501,7 +501,7 @@ test('24 stale response protection remains loadSeq-based on FE path', () => {
 
 test('25 manual rows visible with no business filter — policy in aggregate', () => {
   assert.match(serviceSource, /anyBusinessFilter/);
-  assert.match(serviceSource, /manual_rows = anyBusinessFilter\s*\?\s*\[\]/);
+  assert.match(serviceSource, /manual_rows =\s*isHistoricalSheet \|\| anyBusinessFilter\s*\?\s*\[\]/);
 });
 
 test('26 manual rows hidden with any business filter — backend decides', () => {

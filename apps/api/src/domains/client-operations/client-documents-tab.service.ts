@@ -13,6 +13,7 @@ import {
   clientDocumentStorageReadOrder,
 } from './client-operations-filing-evidence.pure.js';
 import { beginAttempt, finalizeAttempt, listAttempts, sendEmail } from '../delivery/index.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
 
 const BUCKET = CLIENT_DOCUMENT_STORAGE_BUCKET;
@@ -151,6 +152,7 @@ function canEditDocumentsTab(ctx: RequestContext): boolean {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin
     .from('clients')
     .select('id')
@@ -303,35 +305,7 @@ export async function getClientDocumentsTabReadModel(
   if (!canViewDocumentsTab(ctx)) return null;
   await ensureClientInOrg(orgId, clientId);
   if (options?.readOnly) {
-    const { data: existingProfile } = await supabaseAdmin
-      .from('client_document_profiles')
-      .select('read_model_version')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle();
-    if (!existingProfile) {
-      const canEdit = canEditDocumentsTab(ctx);
-      return {
-        tab_key: 'client_documents',
-        read_model_version: 1,
-        permissions: { can_view: true, can_edit: canEdit },
-        ui: {
-          tab_title_he: 'מסמכים',
-          tab_title_key: CO_UI.documents.tabTitle,
-          add_folder_label_he: 'הוסף תיקייה',
-          add_folder_label_key: CO_UI.documents.addFolder,
-          add_document_label_he: 'הוסף מסמך',
-          add_document_label_key: CO_UI.documents.addDocument,
-          empty_folders_state_he: 'אין תיקיות',
-          empty_folders_state_key: CO_UI.documents.emptyFolders,
-          empty_documents_state_he: 'אין מסמכים בתיקייה',
-          empty_documents_state_key: CO_UI.documents.emptyDocuments,
-        },
-        folders_grid: { columns_per_row: 3, folders: [] },
-        open_folder: null,
-        file_open_path_template: `/m/client-operations/clients/{clientId}/documents/files/{fileAssetId}/open`,
-      };
-    }
+    // GET / case refresh: never insert profiles or folders.
   } else {
     await ensureDocumentProfile(orgId, clientId);
     if (!options?.skipEnsureDefaultFolders) {
@@ -344,7 +318,31 @@ export async function getClientDocumentsTabReadModel(
     .select('read_model_version, open_folder_id')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
-    .single();
+    .maybeSingle();
+  if (options?.readOnly && !prof) {
+    const canEdit = canEditDocumentsTab(ctx);
+    return {
+      tab_key: 'client_documents',
+      read_model_version: 1,
+      permissions: { can_view: true, can_edit: canEdit },
+      ui: {
+        tab_title_he: 'מסמכים',
+        tab_title_key: CO_UI.documents.tabTitle,
+        add_folder_label_he: 'הוסף תיקייה',
+        add_folder_label_key: CO_UI.documents.addFolder,
+        add_document_label_he: 'הוסף מסמך',
+        add_document_label_key: CO_UI.documents.addDocument,
+        empty_folders_state_he: 'אין תיקיות',
+        empty_folders_state_key: CO_UI.documents.emptyFolders,
+        empty_documents_state_he: 'אין מסמכים בתיקייה',
+        empty_documents_state_key: CO_UI.documents.emptyDocuments,
+      },
+      folders_grid: { columns_per_row: 3, folders: [] },
+      open_folder: null,
+      file_open_path_template: `/m/client-operations/clients/{clientId}/documents/files/{fileAssetId}/open`,
+    };
+  }
+  if (!prof) throw forbidden('Client not found');
   const read_model_version = Number((prof as { read_model_version?: number } | null)?.read_model_version ?? 1);
   let openFolderId = (prof as { open_folder_id?: string | null } | null)?.open_folder_id ?? null;
 

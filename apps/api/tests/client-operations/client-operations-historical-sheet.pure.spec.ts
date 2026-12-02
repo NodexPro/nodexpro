@@ -23,7 +23,9 @@ import {
   listFirstWorkYearPeriodKeys,
   listFirstWorkYearWorkingPeriodKeys,
   listIncompleteOpenedWorkYearIdentityGroups,
+  listMissingFirstYearHistoricalPeriodKeys,
   previousIncompletePeriodKeys,
+  resolveObservedFirstWorkingPeriodKey,
 } from '../../src/domains/client-operations/client-operations-work-year.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +59,50 @@ test('office starting 01.26 gets 12 working tabs', () => {
   });
   assert.equal(sheets.length, 12);
   assert.ok(sheets.every((sheet) => sheet.sheet_kind === 'working'));
+});
+
+test('legacy office 08.26-12.26 without work-start fills 01.26-07.26 historical only', () => {
+  const known = ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  assert.equal(resolveObservedFirstWorkingPeriodKey(known), '2026-08');
+  assert.deepEqual(
+    listMissingFirstYearHistoricalPeriodKeys({
+      workYear: 2026,
+      knownPeriodKeys: known,
+      workStartPeriodKey: null,
+    }),
+    ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07'],
+  );
+  const groups = listIncompleteOpenedWorkYearIdentityGroups({
+    knownPeriodKeys: known,
+    workStartPeriodKey: null,
+  });
+  assert.deepEqual(groups, [
+    {
+      work_year: 2026,
+      period_keys: ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07'],
+    },
+  ]);
+  const after = [...known, ...groups[0]!.period_keys];
+  const sheets = buildAvailablePeriodSheets({
+    periodKeys: after,
+    workStartPeriodKey: '2026-08',
+  });
+  assert.equal(sheets.filter((sheet) => sheet.sheet_kind === 'historical').length, 7);
+  assert.deepEqual(
+    sheets.filter((sheet) => sheet.sheet_kind === 'working').map((sheet) => sheet.operational_period_key),
+    known,
+  );
+  const chrome = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: known,
+    persistedPeriodKeys: known,
+    selectedPeriodKey: '2026-11',
+    defaultPeriodKey: '2026-11',
+    workStartPeriodKey: null,
+  });
+  assert.equal(chrome.needs_identity_completion, true);
+  assert.equal(chrome.plus_action, 'open_work_year');
+  assert.equal(chrome.complete_work_year, null);
+  assert.equal(chrome.next_openable_year, 2027);
 });
 
 test('missing work-start never converts existing periods to historical', () => {
@@ -181,7 +227,25 @@ test('historical save is a named command returning the historical aggregate; tax
   const tabs = read('../../../web/src/components/client-operations/ClientOperationsPeriodSheetTabs.tsx');
   assert.match(custom, /SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND/);
   assert.match(custom, /COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND/);
-  assert.match(custom, /replaceMaterializationCache: true/);
+  assert.match(custom, /resolveUnambiguousFirstYearWorkStartPeriodKey/);
+  assert.match(custom, /persistOfficeWorkStartPeriodKey/);
+  assert.match(custom, /listClientOperationsRegistry\(ctx, responseQuery\)/);
+  assert.doesNotMatch(custom, /replaceMaterializationCache/);
+  assert.match(historicalService, /save_client_operations_historical_sheet/);
+  assert.match(historicalService, /persistHistoricalSheetAtomically/);
+  assert.match(historicalService, /isSupabaseMissingRpcError/);
+  const mig235 = read('../../../../supabase/migrations/235_client_operations_itd_external_handling_and_strict.sql');
+  assert.match(mig235, /client_operations_historical_sheet_cells_row_period_fkey/);
+  assert.match(mig235, /create or replace function public.save_client_operations_historical_sheet/);
+  assert.match(mig235, /HISTORICAL_SHEET_REVISION_CONFLICT/);
+  assert.match(historicalService, /lastActor && lastActor !== input\.ctx\.user\.id/);
+  const mig234 = read('../../../../supabase/migrations/234_client_operations_legacy_first_year_historical.sql');
+  assert.match(mig234, /client_operations_work_start_period_key is null/);
+  assert.match(mig234, /unambiguous/);
+  assert.match(mig234, /generate_series\(/);
+  assert.match(mig234, /period_key < org\.client_operations_work_start_period_key/);
+  assert.match(mig234, /DO NOT APPLY/);
+  assert.doesNotMatch(mig234, /update public\.client_operations_period_applicability_snapshots/);
   assert.match(historicalService, /CLIENT_OPERATIONS_HISTORICAL_SHEET_SAVED/);
   assert.doesNotMatch(custom, /ensurePeriodApplicabilitySnapshots\(\{[\s\S]*historical/);
   assert.match(tax, /skipReadback: true/);

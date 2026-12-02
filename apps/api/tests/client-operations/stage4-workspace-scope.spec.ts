@@ -16,12 +16,6 @@ import {
   roleIsSelectableWorkspaceSubject,
   workspaceProjectionAccessScopeKey,
 } from '../../src/domains/client-operations/client-operations-workspace.pure.js';
-import {
-  buildClientOperationsRegistryMaterializationCacheKey,
-  clearClientOperationsRegistryMaterializationCacheForTests,
-  clientOperationsRegistryMaterializationCache,
-} from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
-import { normalizeClientOperationsRegistryBusinessFilterQuery } from '../../src/domains/client-operations/client-operations-registry-filters.pure.js';
 import { roleHasOfficeClientAccess } from '../../src/domains/client-operations/organization-client-access.pure.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -73,88 +67,26 @@ test('Hebrew labels for OFFICE / MY; staff uses display name', () => {
   );
 });
 
-test('V/W — cache keys isolate OFFICE vs Owner-MY vs Anna vs Dana; edit capability separate', async () => {
-  clearClientOperationsRegistryMaterializationCacheForTests();
-  const filters = normalizeClientOperationsRegistryBusinessFilterQuery({});
-  const base = {
-    organizationId: 'org-X',
-    selectedPeriodKey: '2026-09',
-    defaultPeriodKey: '2026-09',
-    filters,
-  };
-  const office = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: workspaceProjectionAccessScopeKey({ scopeKind: 'OFFICE', workspaceSubjectUserId: null }),
-    canEditRegistry: true,
+test('V/W — workspace projection keys isolate OFFICE vs Owner-MY vs Anna vs Dana', () => {
+  const office = workspaceProjectionAccessScopeKey({ scopeKind: 'OFFICE', workspaceSubjectUserId: null });
+  const ownerMy = workspaceProjectionAccessScopeKey({
+    scopeKind: 'MY',
+    workspaceSubjectUserId: 'marina',
   });
-  const ownerMy = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: workspaceProjectionAccessScopeKey({
-      scopeKind: 'MY',
-      workspaceSubjectUserId: 'marina',
-    }),
-    canEditRegistry: true,
+  const anna = workspaceProjectionAccessScopeKey({
+    scopeKind: 'STAFF',
+    workspaceSubjectUserId: 'anna',
   });
-  const anna = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: workspaceProjectionAccessScopeKey({
-      scopeKind: 'STAFF',
-      workspaceSubjectUserId: 'anna',
-    }),
-    canEditRegistry: true,
+  const dana = workspaceProjectionAccessScopeKey({
+    scopeKind: 'STAFF',
+    workspaceSubjectUserId: 'dana',
   });
-  const dana = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: workspaceProjectionAccessScopeKey({
-      scopeKind: 'STAFF',
-      workspaceSubjectUserId: 'dana',
-    }),
-    canEditRegistry: true,
-  });
-  const annaViewOnly = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: workspaceProjectionAccessScopeKey({
-      scopeKind: 'STAFF',
-      workspaceSubjectUserId: 'anna',
-    }),
-    canEditRegistry: false,
-  });
-
   assert.equal(office.includes('OFFICE'), true);
   assert.notEqual(office, ownerMy);
   assert.notEqual(anna, dana);
   assert.notEqual(office, anna);
-  assert.notEqual(anna, annaViewOnly); // X — viewer action dimension isolated
-
-  let annaBuilds = 0;
-  const annaMat = { tag: 'anna', built_rows: [{ client_id: 'c-anna' }], editable: true } as never;
-  const hit1 = await clientOperationsRegistryMaterializationCache.getOrBuild(anna, async () => {
-    annaBuilds += 1;
-    return annaMat;
-  });
-  const hit2 = await clientOperationsRegistryMaterializationCache.getOrBuild(anna, async () => {
-    annaBuilds += 1;
-    return annaMat;
-  });
-  assert.equal(annaBuilds, 1);
-  assert.equal((hit1.value as { tag: string }).tag, 'anna');
-  assert.equal((hit2.value as { tag: string }).tag, 'anna');
-
-  // Dana must not receive Anna materialization.
-  const danaHit = await clientOperationsRegistryMaterializationCache.getOrBuild(dana, async () => ({
-    tag: 'dana',
-    built_rows: [{ client_id: 'c-dana' }],
-  }) as never);
-  assert.equal((danaHit.value as { tag: string }).tag, 'dana');
-
-  // Owner OFFICE must not collide with Owner MY.
-  const officeHit = await clientOperationsRegistryMaterializationCache.getOrBuild(office, async () => ({
-    tag: 'office',
-    built_rows: [{ client_id: 'all' }],
-  }) as never);
-  assert.equal((officeHit.value as { tag: string }).tag, 'office');
-
-  clearClientOperationsRegistryMaterializationCacheForTests();
+  const service = readSrc('domains/client-operations/client-operations.service.ts');
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
 });
 
 test('Stage4 source contracts — resolver, aggregate, routes, no impersonation, audit actor', () => {
@@ -178,7 +110,7 @@ test('Stage4 source contracts — resolver, aggregate, routes, no impersonation,
   const service = readSrc('domains/client-operations/client-operations.service.ts');
   assert.match(service, /resolveClientOperationsWorkspaceScopeFromContext/);
   assert.match(service, /workspaceAggregateContract/);
-  assert.match(service, /accessScopeKey: materializationAccess\.access_scope_key/);
+  assert.match(service, /accessScope: materializationAccess/);
   assert.match(service, /actorUserId: ctx\.user\.id/);
 
   const routes = readSrc('domains/client-operations/client-operations.routes.ts');

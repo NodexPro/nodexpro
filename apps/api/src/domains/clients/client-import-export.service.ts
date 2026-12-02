@@ -63,7 +63,6 @@ import {
   type ImportProblemRow,
 } from './client-import-review.pure.js';
 import { buildXlsxClientImportTemplate, buildXlsxGrid, parseXlsxFirstSheet } from './client-import-xlsx.pure.js';
-import { invalidateClientOperationsRegistryMaterializationCache } from '../client-operations/client-operations-registry-materialization-cache.js';
 import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
 import { BUNDLED_UI_SOURCE_EN, BUNDLED_UI_SOURCE_HE } from '../platform-localization/bundled-ui-catalog.js';
 
@@ -714,7 +713,6 @@ export async function executeImport(ctx: RequestContext, orgId: string, input: I
   }
 
   const imported = results.filter((row) => row.outcome === 'created').length;
-  if (imported > 0) invalidateClientOperationsRegistryMaterializationCache(orgId);
 
   const locale = resolvePersistedUiLanguage(ctx.user.uiLanguage);
   const summary = summarizeImportRowResults(results, {

@@ -3,7 +3,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -14,12 +14,6 @@ import {
   roleHasOfficeClientAccess,
   type OrganizationClientAccessScope,
 } from '../../src/domains/client-operations/organization-client-access.pure.js';
-import {
-  buildClientOperationsRegistryMaterializationCacheKey,
-  clearClientOperationsRegistryMaterializationCacheForTests,
-  clientOperationsRegistryMaterializationCache,
-} from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
-import { normalizeClientOperationsRegistryBusinessFilterQuery } from '../../src/domains/client-operations/client-operations-registry-filters.pure.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const srcRoot = join(__dirname, '../../src');
@@ -69,60 +63,22 @@ test('J — Staff cannot manage handler assignment', () => {
   assert.equal(canManageClientHandlerAssignment('viewer'), false);
 });
 
-test('P/Q — cache keys isolate OFFICE vs Staff A vs Staff B', async () => {
-  clearClientOperationsRegistryMaterializationCacheForTests();
-  const filters = normalizeClientOperationsRegistryBusinessFilterQuery({});
-  const base = {
-    organizationId: 'org-X',
-    selectedPeriodKey: '2026-09',
-    defaultPeriodKey: '2026-09',
-    canEditRegistry: true,
-    filters,
-  };
-  const officeKey = buildClientOperationsRegistryMaterializationCacheKey({ ...base, accessScopeKey: 'OFFICE' });
-  const aKey = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: 'ASSIGNED:staff-a',
-  });
-  const bKey = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    accessScopeKey: 'ASSIGNED:staff-b',
-  });
-  assert.notEqual(officeKey, aKey);
-  assert.notEqual(aKey, bKey);
-
-  let officeBuilds = 0;
-  let staffBuilds = 0;
-  const officeMat = { built_rows: [{ client_id: 'all' }], tag: 'office' } as never;
-  const staffMat = { built_rows: [{ client_id: 'only-a' }], tag: 'staff-a' } as never;
-
-  const officeHit = await clientOperationsRegistryMaterializationCache.getOrBuild(officeKey, async () => {
-    officeBuilds += 1;
-    return officeMat;
-  });
-  const staffHit = await clientOperationsRegistryMaterializationCache.getOrBuild(aKey, async () => {
-    staffBuilds += 1;
-    return staffMat;
-  });
-  assert.equal(officeBuilds, 1);
-  assert.equal(staffBuilds, 1);
-  assert.notEqual((officeHit.value as { tag: string }).tag, (staffHit.value as { tag: string }).tag);
-
-  // Staff request must not receive office cached rows when using Staff key.
-  const staffAgain = await clientOperationsRegistryMaterializationCache.getOrBuild(aKey, async () => {
-    staffBuilds += 1;
-    return staffMat;
-  });
-  assert.equal(staffBuilds, 1);
-  assert.equal((staffAgain.value as { tag: string }).tag, 'staff-a');
-  assert.equal((staffAgain.value as { built_rows: Array<{ client_id: string }> }).built_rows[0]?.client_id, 'only-a');
-
-  const staffB = await clientOperationsRegistryMaterializationCache.getOrBuild(bKey, async () => ({
-    built_rows: [{ client_id: 'only-b' }],
-    tag: 'staff-b',
-  }) as never);
-  assert.equal((staffB.value as { tag: string }).tag, 'staff-b');
-  clearClientOperationsRegistryMaterializationCacheForTests();
+test('P/Q — OFFICE vs Staff scopes stay distinct without a registry materialization cache', () => {
+  assert.equal(buildClientAccessScopeKey({ kind: 'OFFICE', viewerUserId: 'staff-a' }), 'OFFICE');
+  assert.equal(
+    buildClientAccessScopeKey({ kind: 'ASSIGNED_TO_SELF', viewerUserId: 'staff-a' }),
+    'ASSIGNED:staff-a',
+  );
+  assert.notEqual(
+    buildClientAccessScopeKey({ kind: 'ASSIGNED_TO_SELF', viewerUserId: 'staff-a' }),
+    buildClientAccessScopeKey({ kind: 'ASSIGNED_TO_SELF', viewerUserId: 'staff-b' }),
+  );
+  const service = readSrc('domains/client-operations/client-operations.service.ts');
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
+  assert.equal(
+    existsSync(join(srcRoot, 'domains/client-operations/client-operations-registry-materialization-cache.ts')),
+    false,
+  );
 });
 
 test('filterAuthorizedClientIds respects OFFICE vs ASSIGNED', () => {
@@ -143,14 +99,14 @@ test('Stage3 source contracts — ACL before cache; Staff cannot change handler;
   assert.match(access, /assertCanAccessClient/);
   assert.match(access, /fail closed to assigned-only/);
 
-  const cache = readSrc('domains/client-operations/client-operations-registry-materialization-cache.ts');
-  assert.match(cache, /accessScopeKey/);
-  assert.match(cache, /'v3'/);
-  assert.match(cache, /BEFORE/);
+  assert.equal(
+    existsSync(join(srcRoot, 'domains/client-operations/client-operations-registry-materialization-cache.ts')),
+    false,
+  );
 
   const service = readSrc('domains/client-operations/client-operations.service.ts');
   assert.match(service, /resolveClientOperationsWorkspaceScopeFromContext|resolveOrganizationClientAccessScopeFromContext/);
-  assert.match(service, /accessScopeKey: (?:materializationAccess|accessScope)\.access_scope_key/);
+  assert.doesNotMatch(service, /getOrBuild|CLIENT_OPERATIONS_REGISTRY_MATERIALIZATION_CACHE_ENABLED/);
   assert.match(service, /CLIENT_HANDLER_ASSIGNMENT_FORBIDDEN/);
   assert.match(service, /assignClientHandler/);
   assert.match(service, /bulkAssignClientHandler/);

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { syncNiDeductionsReportingFromPayrollProfile } from './client-obligations-tasks-core.service.js';
@@ -87,6 +88,7 @@ function canEditPayrollTab(ctx: RequestContext): boolean {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin
     .from('clients')
     .select('id')

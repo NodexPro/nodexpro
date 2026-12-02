@@ -28,6 +28,7 @@ import {
   incomeTaxDeductionsCalendarKey,
   isFilingNotApplicableStatus,
   isFilingSubmittedStatus,
+  obligationFactIsActive,
   isAuthoritativeLegalOverdue,
   lookupCalendarDueDate,
   resolvePreviousPeriodVatCalendarDue,
@@ -52,6 +53,7 @@ import {
   buildClientObligationsRegistryOrFilter,
   expandOperationalPeriodKeysForObligationLoad,
 } from './client-operations-registry-load.pure.js';
+import { incomeTaxDeductionsObligationCoversOperationalPeriod } from './client-operations-income-tax-deductions-handling.pure.js';
 
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
@@ -83,6 +85,7 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
   clientIds: string[];
   selectedPeriodKey: string;
   previousPeriodKeys: string[];
+  knownWorkingPeriodKeys?: string[];
 }): Promise<ReportingDashboardLoad> {
   const today = businessYmd(new Date());
   const empty: ReportingDashboardLoad = {
@@ -97,7 +100,12 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
   if (!input.clientIds.length) return empty;
 
   const periodKeys = [...new Set([input.selectedPeriodKey, ...input.previousPeriodKeys])];
-  const obligationMonthKeys = expandOperationalPeriodKeysForObligationLoad(periodKeys);
+  const obligationMonthKeys = [
+    ...new Set([
+      ...expandOperationalPeriodKeysForObligationLoad(periodKeys),
+      ...(input.knownWorkingPeriodKeys ?? []),
+    ]),
+  ].sort();
   const calendarLookups: Array<{ obligation_key: string; reporting_period_key: string }> = [];
   for (const periodKey of periodKeys) {
     for (const obligationKey of REPORTING_OBLIGATION_KEYS) {
@@ -529,8 +537,19 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       due: null,
     });
 
+    const itdFact = clientFacts.find(
+      (fact) =>
+        fact.obligation_type === 'income_tax_deductions' &&
+        incomeTaxDeductionsObligationCoversOperationalPeriod({
+          obligationPeriodKey: fact.period_key,
+          operationalPeriodKey: periodKey,
+        }),
+    );
     checks.push({
-      applicable: Boolean(snap.income_tax_deductions_applicable) && !itd?.not_relevant,
+      applicable:
+        Boolean(snap.income_tax_deductions_applicable) &&
+        !itd?.not_relevant &&
+        obligationFactIsActive(itdFact?.is_active),
       submitted: Boolean(itd?.reported),
       due: input.load.calendarDueByKey.get(calendarDueMapKey(incomeTaxDeductionsCalendarKey(), periodKey)) ?? null,
     });

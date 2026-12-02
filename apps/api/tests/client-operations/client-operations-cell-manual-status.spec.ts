@@ -140,10 +140,9 @@ test('named command + audit for manual status', () => {
   assert.match(commandSource, /resolveAllowedManualStatusesForWrite/);
 });
 
-test('instant period switch uses quiet load + cache; no blocking dirty await', () => {
-  assert.match(pageSource, /preferCache/);
-  assert.match(pageSource, /quiet:\s*true/);
-  assert.match(pageSource, /putPeriodAggregateCache/);
+test('period switch loads backend aggregate without FE cache; no blocking dirty await', () => {
+  assert.doesNotMatch(pageSource, /preferCache/);
+  assert.doesNotMatch(pageSource, /putPeriodAggregateCache/);
   assert.match(pageSource, /shouldApplyPeriodAggregateResponse/);
   assert.match(viewSource, /flushDirtyBeforePeriodChange/);
   assert.match(viewSource, /for \(const key of keys\) void flushCustomCellKey\(key\)/);

@@ -16,6 +16,7 @@ import {
 import { resolvePcnRegistryCell } from '../../src/domains/client-operations/client-operations-registry-presentation.pure.js';
 import {
   buildClientOperationsWorkYearChrome,
+  decideConfirmLegacyOfficeWorkStart,
   decideOpenClientOperationsWorkYear,
   decideSetOfficeWorkStart,
   listCalendarYearPeriodKeys,
@@ -103,7 +104,10 @@ test('3 — reopening an existing year is idempotent', () => {
   assert.equal(decision.ok, true);
   if (decision.ok) {
     assert.equal(decision.already_open, true);
-    assert.deepEqual(decision.period_keys, []);
+    assert.deepEqual(
+      decision.period_keys,
+      listCalendarYearPeriodKeys(2026).filter((key) => key < '2026-10'),
+    );
   }
   const withStart = decideOpenClientOperationsWorkYear({
     requestedYear: 2026,
@@ -202,7 +206,7 @@ test('5 — year switch shows only that year tabs; landing stays in-year', () =>
   assert.equal(chrome.opened_years.find((y) => y.year === 2027)?.landing_period_key, '2027-01');
 });
 
-test('6/24 — existing incomplete years are not backfilled', () => {
+test('6/24 — ambiguous first year waits for Owner/Admin confirmation', () => {
   const known = ['2026-02', '2026-05'];
   assert.deepEqual(
     yearTabPeriodKeysForSelectedPeriod({ knownPeriodKeys: known, selectedPeriodKey: '2026-05' }),
@@ -217,6 +221,12 @@ test('6/24 — existing incomplete years are not backfilled', () => {
     assert.equal(reopen.already_open, true);
     assert.deepEqual(reopen.period_keys, []);
   }
+  const nextYear = decideOpenClientOperationsWorkYear({
+    requestedYear: 2027,
+    knownPeriodKeys: known,
+  });
+  assert.equal(nextYear.ok, false);
+  if (!nextYear.ok) assert.equal(nextYear.code, 'WORK_START_NOT_CONFIGURED');
   const backfill = decideSetOfficeWorkStart({
     workStartPeriodKey: '2026-01',
     persistedPeriodKeys: known,
@@ -224,6 +234,21 @@ test('6/24 — existing incomplete years are not backfilled', () => {
   });
   assert.equal(backfill.ok, false);
   if (!backfill.ok) assert.equal(backfill.code, 'OFFICE_ALREADY_HAS_PERIODS');
+  const confirm = decideConfirmLegacyOfficeWorkStart({
+    workStartPeriodKey: '2026-02',
+    persistedPeriodKeys: known,
+    existingWorkStartPeriodKey: null,
+  });
+  assert.equal(confirm.ok, true);
+  if (confirm.ok) {
+    assert.equal(confirm.legacy_confirm, true);
+    assert.deepEqual(
+      confirm.period_keys,
+      ['2026-01', '2026-03', '2026-04', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'],
+    );
+    assert.equal(confirm.period_keys.includes('2026-02'), false);
+    assert.equal(confirm.period_keys.includes('2026-05'), false);
+  }
   const laterYear = decideOpenClientOperationsWorkYear({
     requestedYear: 2026,
     knownPeriodKeys: [...known, '2027-01'],
@@ -241,8 +266,23 @@ test('6/24 — existing incomplete years are not backfilled', () => {
     workStartPeriodKey: null,
   });
   assert.equal(chrome.needs_work_start, false);
-  assert.equal(chrome.plus_action, 'open_work_year');
-  assert.equal(chrome.next_openable_year, 2027);
+  assert.equal(chrome.plus_action, 'confirm_legacy_work_start');
+  assert.equal(chrome.needs_legacy_work_start_confirmation, true);
+  assert.equal(chrome.legacy_work_start_year, 2026);
+  assert.equal(chrome.next_openable_year, null);
+  assert.equal(chrome.can_open_next_year, false);
+  assert.equal(chrome.needs_identity_completion, false);
+  assert.equal(chrome.complete_work_year, null);
+  const subsequent = buildClientOperationsWorkYearChrome({
+    knownPeriodKeys: [...known, '2027-01'],
+    persistedPeriodKeys: [...known, '2027-01'],
+    selectedPeriodKey: '2027-01',
+    defaultPeriodKey: '2026-11',
+    workStartPeriodKey: null,
+  });
+  assert.equal(subsequent.plus_action, 'confirm_legacy_work_start');
+  assert.equal(subsequent.needs_identity_completion, true);
+  assert.equal(subsequent.complete_work_year, 2027);
 });
 
 test('7/8/9 — previous incomplete stays cross-year and navigates by period key', () => {
@@ -324,6 +364,8 @@ test('21 — GET registry no longer writes snapshots', () => {
   assert.match(registryService, /loadPeriodApplicabilitySnapshots/);
   assert.match(registryService, /loadOfficeWorkStartPeriodKey/);
   assert.match(registryService, /previousIncompletePeriodKeys/);
+  assert.match(registryService, /can_confirm_legacy_work_start: roleHasOfficeClientAccess/);
+  assert.match(registryService, /confirm_client_operations_legacy_work_start/);
   const getRegistry = read('../../src/domains/client-operations/client-operations.routes.ts');
   const getSlice = getRegistry.slice(
     getRegistry.indexOf("router.get('/registry'"),
@@ -339,6 +381,8 @@ test('22/23 — named command is tenant-scoped, audited, and idempotent on uniqu
   assert.match(custom, /COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND/);
   assert.match(custom, /decideOpenClientOperationsWorkYear/);
   assert.match(custom, /decideSetOfficeWorkStart/);
+  assert.match(custom, /decideConfirmLegacyOfficeWorkStart/);
+  assert.match(custom, /LEGACY_WORK_START_CONFIRMATION_FORBIDDEN/);
   assert.match(custom, /insertOpenedWorkYearPeriodKeys/);
   assert.match(custom, /CLIENT_OPERATIONS_WORK_YEAR_OPENED/);
   assert.match(custom, /CLIENT_OPERATIONS_OFFICE_WORK_START_SET/);
@@ -366,7 +410,11 @@ test('source: FE year selector is presentation-only; + opens year command', () =
   assert.match(tabs, /onSetOfficeWorkStart/);
   assert.match(tabs, /clientOperations\.periods\.openNewWorkYear/);
   assert.match(tabs, /clientOperations\.periods\.setWorkStartTitle/);
+  assert.match(tabs, /clientOperations\.periods\.confirmLegacyWorkStartTitle/);
+  assert.match(tabs, /confirm_legacy_work_start/);
   assert.match(tabs, /clientOperations\.periods\.completeYearTitle/);
+  assert.match(tabs, /useState\(needsWorkStart\)/);
+  assert.doesNotMatch(tabs, /useState\(needsLegacyConfirm\)/);
   assert.doesNotMatch(tabs, /Array\.from\(\{\s*length:\s*12/);
   assert.doesNotMatch(tabs, /listFirstWorkYearPeriodKeys|listCalendarYearPeriodKeys/);
   assert.match(view, /open_client_operations_work_year/);

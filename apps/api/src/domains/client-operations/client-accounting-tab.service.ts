@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { encryptJson } from '../../shared/field-encryption.js';
@@ -343,6 +344,7 @@ function assertOrg(ctx: RequestContext): string {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
 }
@@ -629,7 +631,7 @@ export function canEditBlock(ctx: RequestContext, block: BlockKey): boolean {
   return hasPermission(ctx, 'accounting_settings_vehicles.edit') || fallback;
 }
 
-async function getOrCreateParent(orgId: string, clientId: string, userId: string): Promise<Record<string, unknown>> {
+async function loadAccountingParent(orgId: string, clientId: string): Promise<Record<string, unknown> | null> {
   const { data: row, error } = await supabaseAdmin
     .from('client_accounting_settings')
     .select('*')
@@ -637,7 +639,24 @@ async function getOrCreateParent(orgId: string, clientId: string, userId: string
     .eq('client_id', clientId)
     .maybeSingle();
   if (error) throw new AppError(500, error.message ?? 'client_accounting_settings read failed', 'SUPABASE_ERROR');
-  if (row) return row as Record<string, unknown>;
+  return (row as Record<string, unknown> | null) ?? null;
+}
+
+function emptyAccountingParent(orgId: string, clientId: string, userId: string): Record<string, unknown> {
+  return {
+    organization_id: orgId,
+    client_id: clientId,
+    has_vehicles: false,
+    has_business_vehicles: false,
+    is_seasonal_business: false,
+    created_by: userId,
+    updated_by: userId,
+  };
+}
+
+async function getOrCreateParent(orgId: string, clientId: string, userId: string): Promise<Record<string, unknown>> {
+  const existing = await loadAccountingParent(orgId, clientId);
+  if (existing) return existing;
 
   const { data: created, error: insErr } = await supabaseAdmin
     .from('client_accounting_settings')
@@ -1208,13 +1227,16 @@ function buildAccountingTabResponse(
  */
 export async function getAccountingSettingsTabReadModel(
   ctx: RequestContext,
-  clientId: string
+  clientId: string,
+  options?: { readOnly?: boolean }
 ): Promise<AccountingTabResponse | null> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   if (!canViewTab(ctx)) return null;
 
-  const parent = await getOrCreateParent(orgId, clientId, ctx.user.id);
+  const parent = options?.readOnly
+    ? ((await loadAccountingParent(orgId, clientId)) ?? emptyAccountingParent(orgId, clientId, ctx.user.id))
+    : await getOrCreateParent(orgId, clientId, ctx.user.id);
   const [expenseRows, incomeSources, vehicleFleet, emCustomFields] = await Promise.all([
     loadExpenses(orgId, clientId),
     loadIncomeSources(orgId, clientId),
@@ -1226,7 +1248,7 @@ export async function getAccountingSettingsTabReadModel(
 }
 
 export async function getAccountingSettingsTab(ctx: RequestContext, clientId: string): Promise<AccountingTabResponse> {
-  const out = await getAccountingSettingsTabReadModel(ctx, clientId);
+  const out = await getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true });
   if (!out) throw forbidden('Insufficient permission');
   return out;
 }

@@ -1172,6 +1172,7 @@
     "notConfigured": "not configured",
     "configuredNoReportThisMonth": "configured — no report this month",
     "hasDeductionsFileNoReport": "Deductions file exists — no report this month",
+    "incomeTaxDeductionsExternalHandling": "External handling",
     "notRequiredThisMonth": " — not required this month",
     "quickCard": "Quick card",
     "columnName": "Column name",
@@ -1388,6 +1389,9 @@
       "openNewWorkYear": "Open a new work year",
       "setWorkStart": "Set office work start",
       "setWorkStartTitle": "Choose the month and year work starts",
+      "confirmLegacyWorkStart": "Confirm work start",
+      "confirmLegacyWorkStartTitle": "Confirm the first-year work-start month",
+      "confirmLegacyWorkStartHint": "The first opened year is missing months. Owner or Admin choose the work-start month. Existing working tabs stay working; months before that start open as historical Excel sheets.",
       "completeYear": "Complete work year tabs",
       "completeYearTitle": "Open remaining months of this work year",
       "workStartContradiction": "Some months before the office work start already contain working data, so they stay as working tabs."
@@ -1516,6 +1520,12 @@
       }
     },
     "taxes": {
+      "frequency": {
+        "monthly": "Monthly",
+        "biMonthly": "Bi-monthly",
+        "semiAnnual": "Semi-annual",
+        "external": "External handling"
+      },
       "loading": "Loading taxes from the server…",
       "saveFailed": "Save failed",
       "chooseVatPayment": "Choose a VAT payment method",

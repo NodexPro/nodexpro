@@ -62,7 +62,7 @@ export async function buildWorkEngineClientsTabAggregate(params: {
 
   // GET aggregate (same pre-search truth as GET /registry): reuse the org-scoped
   // materialization cache. Auth / workspace / RBAC still run before lookup; commands never read it.
-  const registry = await listClientOperationsRegistry(params.ctx, {}, { materializationCache: true });
+  const registry = await listClientOperationsRegistry(params.ctx, {});
 
   return {
     aggregate_key: 'work_engine_clients_tab_aggregate',

@@ -14,6 +14,7 @@ export type ClientOperationsWorkYearOption = {
 
 export type ClientOperationsWorkYearPlusAction =
   | 'set_office_work_start'
+  | 'confirm_legacy_work_start'
   | 'complete_work_year'
   | 'open_work_year';
 
@@ -28,6 +29,9 @@ export type ClientOperationsWorkYearChrome = {
   complete_work_year: number | null;
   plus_action: ClientOperationsWorkYearPlusAction | null;
   needs_identity_completion?: boolean;
+  needs_legacy_work_start_confirmation?: boolean;
+  legacy_work_start_year?: number | null;
+  can_confirm_legacy_work_start?: boolean;
 };
 
 export type ClientOperationsPeriodSheetKind = 'working' | 'historical';
@@ -76,7 +80,10 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
   const { t } = useI18n();
   const plusAction = workYear?.plus_action ?? null;
   const needsWorkStart = plusAction === 'set_office_work_start';
+  const needsLegacyConfirm = plusAction === 'confirm_legacy_work_start';
+  const needsWorkStartPicker = needsWorkStart || needsLegacyConfirm;
   const completesWorkYear = plusAction === 'complete_work_year';
+  const legacyConfirmYear = workYear?.legacy_work_start_year ?? workYear?.opened_years[0]?.year ?? null;
   const commandYear = workYear?.complete_work_year ?? workYear?.next_openable_year ?? null;
   const seed = parseClientOperationsOperationalPeriodKey(defaultPeriodKey ?? '') ??
     (workYear?.selected_year
@@ -109,17 +116,24 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
   const pendingStartKey =
     pendingYear != null ? buildClientOperationsOperationalPeriodKey(pendingMonth, pendingYear) : null;
   const canSubmitStart =
-    Boolean(canOpenWorkYear) && needsWorkStart && Boolean(pendingStartKey) && Boolean(onSetOfficeWorkStart);
+    Boolean(canOpenWorkYear) &&
+    needsWorkStartPicker &&
+    Boolean(pendingStartKey) &&
+    Boolean(onSetOfficeWorkStart) &&
+    (!needsLegacyConfirm || pendingYear === legacyConfirmYear);
   const canSubmitYear =
     Boolean(canOpenWorkYear) &&
-    !needsWorkStart &&
+    !needsWorkStartPicker &&
     pendingYear != null &&
     commandYear != null &&
     pendingYear === commandYear &&
     Boolean(onOpenWorkYear);
 
   const openPlus = () => {
-    if (needsWorkStart) {
+    if (needsLegacyConfirm) {
+      setPendingYear(legacyConfirmYear);
+      setPendingMonth(seed?.month ?? 1);
+    } else if (needsWorkStart) {
       setPendingYear(seed?.year ?? workYear?.selected_year ?? null);
       setPendingMonth(seed?.month ?? 1);
     } else {
@@ -140,21 +154,21 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
     onSetOfficeWorkStart(pendingStartKey);
   };
 
-  const dialogTitle = needsWorkStart
-    ? t('clientOperations.periods.setWorkStartTitle')
-    : completesWorkYear
-      ? t('clientOperations.periods.completeYearTitle')
-      : t('clientOperations.periods.openNewWorkYear');
-  const plusLabel = needsWorkStart
-    ? t('clientOperations.periods.setWorkStart')
-    : completesWorkYear
-      ? t('clientOperations.periods.completeYear')
-      : t('clientOperations.periods.openYear');
-  const plusTitle = needsWorkStart
-    ? t('clientOperations.periods.setWorkStartTitle')
-    : completesWorkYear
-      ? t('clientOperations.periods.completeYearTitle')
-      : t('clientOperations.periods.openYearTitle');
+  const dialogTitle = needsLegacyConfirm
+    ? t('clientOperations.periods.confirmLegacyWorkStartTitle')
+    : needsWorkStart
+      ? t('clientOperations.periods.setWorkStartTitle')
+      : completesWorkYear
+        ? t('clientOperations.periods.completeYearTitle')
+        : t('clientOperations.periods.openNewWorkYear');
+  const plusLabel = needsLegacyConfirm
+    ? t('clientOperations.periods.confirmLegacyWorkStart')
+    : needsWorkStart
+      ? t('clientOperations.periods.setWorkStart')
+      : completesWorkYear
+        ? t('clientOperations.periods.completeYear')
+        : t('clientOperations.periods.openYear');
+  const plusTitle = dialogTitle;
 
   return (
     <div className="nx-co-sheet__period-tabs" data-testid="client-operations-period-tabs">
@@ -237,13 +251,18 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
           role="dialog"
           aria-label={dialogTitle}
           data-testid={
-            needsWorkStart
-              ? 'client-operations-set-work-start-dialog'
-              : 'client-operations-open-work-year-dialog'
+            needsLegacyConfirm
+              ? 'client-operations-confirm-legacy-work-start-dialog'
+              : needsWorkStart
+                ? 'client-operations-set-work-start-dialog'
+                : 'client-operations-open-work-year-dialog'
           }
         >
           <div className="nx-co-sheet__period-opener-title">{dialogTitle}</div>
-          {needsWorkStart ? (
+          {needsLegacyConfirm ? (
+            <p className="nx-co-sheet__period-opener-hint">{t('clientOperations.periods.confirmLegacyWorkStartHint')}</p>
+          ) : null}
+          {needsWorkStartPicker ? (
             <>
               <label className="nx-co-sheet__period-opener-field">
                 <span>{t('clientOperations.periods.month')}</span>
@@ -262,15 +281,25 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
               </label>
               <label className="nx-co-sheet__period-opener-field">
                 <span>{t('clientOperations.periods.year')}</span>
-                <input
-                  type="number"
-                  min={2000}
-                  max={2100}
-                  value={pendingYear ?? ''}
-                  onChange={(e) => setPendingYear(Number(e.target.value))}
-                  aria-label={t('clientOperations.periods.year')}
-                  data-testid="client-operations-work-start-year"
-                />
+                {needsLegacyConfirm ? (
+                  <input
+                    type="number"
+                    readOnly
+                    value={legacyConfirmYear ?? ''}
+                    aria-label={t('clientOperations.periods.year')}
+                    data-testid="client-operations-work-start-year"
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    min={2000}
+                    max={2100}
+                    value={pendingYear ?? ''}
+                    onChange={(e) => setPendingYear(Number(e.target.value))}
+                    aria-label={t('clientOperations.periods.year')}
+                    data-testid="client-operations-work-start-year"
+                  />
+                )}
               </label>
             </>
           ) : (
@@ -293,10 +322,10 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
             <button
               type="button"
               className="nx-co-sheet__btn is-active"
-              onClick={needsWorkStart ? submitWorkStart : submitOpenYear}
-              disabled={needsWorkStart ? !canSubmitStart : !canSubmitYear}
+              onClick={needsWorkStartPicker ? submitWorkStart : submitOpenYear}
+              disabled={needsWorkStartPicker ? !canSubmitStart : !canSubmitYear}
             >
-              {t('clientOperations.periods.open')}
+              {needsLegacyConfirm ? t('clientOperations.periods.confirmLegacyWorkStart') : t('clientOperations.periods.open')}
             </button>
           </div>
         </div>

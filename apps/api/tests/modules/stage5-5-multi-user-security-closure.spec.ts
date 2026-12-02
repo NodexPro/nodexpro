@@ -309,8 +309,8 @@ test('21. module removal denies the next request: gate reads the live grant, no 
   assert.match(gate, /assertStaffViewerMayUseModule/);
   const svc = api('domains/modules/member-module-access.service.ts');
   assert.doesNotMatch(svc, /new Map\(\)\s*;\s*\/\/\s*cache/i);
-  const cache = api('domains/client-operations/client-operations-registry-materialization-cache.ts');
-  assert.match(cache, /requireModuleActive/);
+  const routes = api('domains/client-operations/client-operations.routes.ts');
+  assert.match(routes, /requireModuleActive\(MODULE_CODE\)/);
 });
 
 test('22. client removal: persisted Income workspace client is re-authorized on every resolve', () => {
@@ -326,9 +326,10 @@ test('23. the 5.1 resolver is read per request (no stale grant cache)', () => {
   assert.doesNotMatch(resolver, /const\s+\w*[Cc]ache\w*\s*=\s*new Map/);
 });
 
-test('24. registry cache key includes the access scope', () => {
-  const cache = api('domains/client-operations/client-operations-registry-materialization-cache.ts');
-  assert.match(cache, /accessScopeKey/);
+test('24. registry materialization is live and scoped by workspace access', () => {
+  const service = api('domains/client-operations/client-operations.service.ts');
+  assert.match(service, /resolveClientOperationsWorkspaceScopeFromContext/);
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
 });
 
 // ── Direct ids (25–28) ──────────────────────────────────────────────────────

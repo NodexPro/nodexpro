@@ -155,6 +155,21 @@ test('FE does not filter registry rows by row_visible / applicability', () => {
   assert.doesNotMatch(view, /rows\.filter\(/);
 });
 
+test('month tabs stretch equally across the period strip; plus stays compact', () => {
+  const css = readFileSync(
+    join(dir, '../src/styles/nx-client-operations-spreadsheet.css'),
+    'utf8',
+  );
+  assert.match(css, /\.nx-co-sheet__period-tab\s*\{[^}]*flex:\s*1 1 0/s);
+  assert.match(css, /\.nx-co-sheet__period-tab\s*\{[^}]*min-width:\s*56px/s);
+  assert.match(css, /\.nx-co-sheet__period-tabs-scroll\s*\{[^}]*overflow-x:\s*auto/s);
+  assert.match(css, /\.nx-co-sheet__period-tab--plus\s*\{[^}]*flex:\s*0 0 auto/s);
+  assert.match(css, /\.nx-co-sheet__period-tab--plus\s*\{[^}]*margin-inline-start:\s*0/s);
+  assert.match(css, /\.nx-co-sheet__work-year\s*\{[^}]*flex:\s*0 0 auto/s);
+  assert.match(css, /\.nx-co-sheet__period-tabs-extra\s*\{[^}]*flex:\s*0 0 auto/s);
+  assert.match(css, /\.nx-co-sheet__period-tab\.is-historical\s*\{/);
+});
+
 test('sheet tab strip is compact; native scrollbar ▲▼ buttons are suppressed', () => {
   const css = readFileSync(
     join(dir, '../src/styles/nx-client-operations-spreadsheet.css'),

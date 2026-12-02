@@ -4,9 +4,11 @@ import {
   assignClientHandler,
   bulkAssignClientHandler,
   getClientOperationsCase,
+  refreshClientOperationsRegistryAfterMutation,
   updateClientOperationsClientProfile,
 } from './client-operations.service.js';
 import { canManageClientHandlerAssignment } from './organization-client-access.js';
+import { parseRegistryQueryInput } from './client-operations-notes.service.js';
 import { parseFeesPriceChartView } from './client-fees-tab.service.js';
 import { type UpdateClientTaxSettingsBody, updateClientTaxSettings } from './client-tax-settings.service.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
@@ -41,11 +43,23 @@ export async function executeClientOperationsProfileCommand(
   if (command !== 'update_profile') {
     throw badRequest(`Unknown profile command: ${command || '(empty)'}`);
   }
-  const body =
+  const raw =
     payload && typeof payload === 'object' && !Array.isArray(payload)
-      ? (payload as UpdateProfilePayload)
-      : ({} as UpdateProfilePayload);
-  return updateClientOperationsClientProfile(ctx, clientId, body);
+      ? (payload as Record<string, unknown>)
+      : {};
+  const registryQuery = parseRegistryQueryInput(raw.registry_query);
+  const hasRegistryQuery = Boolean(
+    raw.registry_query && typeof raw.registry_query === 'object' && !Array.isArray(raw.registry_query),
+  );
+  const { registry_query: _ignored, ...profileFields } = raw;
+  await updateClientOperationsClientProfile(ctx, clientId, profileFields as UpdateProfilePayload);
+  const [caseOut, registry] = await Promise.all([
+    getClientOperationsCase(ctx, clientId),
+    hasRegistryQuery
+      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
+      : Promise.resolve(undefined),
+  ]);
+  return registry ? { ...caseOut, client_operations_registry: registry } : caseOut;
 }
 
 export async function executeBulkAssignClientHandlerCommand(
@@ -69,7 +83,7 @@ export async function executeBulkAssignClientHandlerCommand(
   return {
     ...result,
     registry: await import('./client-operations.service.js').then((m) =>
-      m.listClientOperationsRegistry(ctx, {}, { materializationCache: false }),
+      m.listClientOperationsRegistry(ctx, {}),
     ),
   };
 }

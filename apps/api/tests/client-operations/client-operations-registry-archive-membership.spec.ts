@@ -19,13 +19,6 @@ import {
   shouldEmitOperationalPeriodRegistryRow,
   shouldIncludeArchivedClientInOperationalPeriodRegistry,
 } from '../../src/domains/client-operations/client-operations-operational-period.pure.js';
-import {
-  buildClientOperationsRegistryMaterializationCacheKey,
-  clearClientOperationsRegistryMaterializationCacheForTests,
-  clientOperationsRegistryMaterializationCache,
-  invalidateClientOperationsRegistryMaterializationCache,
-} from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
-import { normalizeClientOperationsRegistryBusinessFilterQuery } from '../../src/domains/client-operations/client-operations-registry-filters.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(dir, rel), 'utf8');
@@ -93,8 +86,6 @@ const OCT_FACTS: PeriodFacts = {
   frozenMembershipIds: new Set([TEST10.id, LIVE.id]),
 };
 
-const noFilters = () => normalizeClientOperationsRegistryBusinessFilterQuery({});
-
 test('archive → disappear: Test10 leaves Oct 2026 even with frozen membership (production case)', () => {
   const defaultPeriodKey = resolveDefaultOperationalPeriodKey(new Date('2026-10-30T08:00:00.000Z'));
   assert.equal(defaultPeriodKey, '2026-09');
@@ -128,33 +119,14 @@ test('period change: archived client stays out of every selected month; live cli
   }
 });
 
-test('reopen page: archive invalidates materialization cache so the next GET cannot reuse archived rows', () => {
-  clearClientOperationsRegistryMaterializationCacheForTests();
-  const orgId = 'org-archive-reopen';
-  const key = buildClientOperationsRegistryMaterializationCacheKey({
-    organizationId: orgId,
-    accessScopeKey: 'OFFICE',
-    selectedPeriodKey: '2026-10',
-    defaultPeriodKey: '2026-09',
-    canEditRegistry: true,
-    filters: noFilters(),
-  });
-  const stale = {
-    built_rows: [{ client_id: TEST10.id, client_name: TEST10.display_name }],
-  } as never;
-  clientOperationsRegistryMaterializationCache.set(key, stale);
-  assert.ok(clientOperationsRegistryMaterializationCache.peek(key));
-
-  const dropped = invalidateClientOperationsRegistryMaterializationCache(orgId);
-  assert.ok(dropped >= 1);
-  assert.equal(clientOperationsRegistryMaterializationCache.peek(key), undefined);
-
+test('reopen page: live aggregate rebuild cannot include archived rows', () => {
   const rebuiltIds = activeRegistryClientIds([TEST10, LIVE], '2026-10', '2026-09', OCT_FACTS);
   assert.deepEqual(rebuiltIds, [LIVE.id]);
-  clearClientOperationsRegistryMaterializationCacheForTests();
+  const service = read('../../src/domains/client-operations/client-operations.service.ts');
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
 });
 
-test('source: Core archive/restore commands own is_archived + audit + cache invalidation', () => {
+test('source: Core archive/restore commands own is_archived + audit', () => {
   const clients = read('../../src/domains/clients/clients.service.ts');
   const archiveFn = clients.slice(
     clients.indexOf('export async function archiveClient'),
@@ -167,11 +139,11 @@ test('source: Core archive/restore commands own is_archived + audit + cache inva
   assert.match(archiveFn, /is_archived:\s*true/);
   assert.match(archiveFn, /eq\('organization_id',\s*orgId\)/);
   assert.match(archiveFn, /CLIENT_ARCHIVED/);
-  assert.match(archiveFn, /invalidateClientOperationsRegistryMaterializationCache\(orgId\)/);
+  assert.doesNotMatch(archiveFn, /invalidateClientOperationsRegistryMaterializationCache/);
   assert.match(restoreFn, /is_archived:\s*false/);
   assert.match(restoreFn, /eq\('organization_id',\s*orgId\)/);
   assert.match(restoreFn, /CLIENT_RESTORED/);
-  assert.match(restoreFn, /invalidateClientOperationsRegistryMaterializationCache\(orgId\)/);
+  assert.doesNotMatch(restoreFn, /invalidateClientOperationsRegistryMaterializationCache/);
 });
 
 test('source: aggregate query is live non-archived; frozen membership is not re-attached', () => {

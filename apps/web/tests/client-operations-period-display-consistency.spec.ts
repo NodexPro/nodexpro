@@ -6,14 +6,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  buildClientOperationsRegistryCacheKey,
-  getPeriodAggregateCache,
-  putPeriodAggregateCache,
-  selectPeriodPrefetchKeys,
-  shouldApplyPeriodAggregateResponse,
-  type PeriodAggregateCacheEntry,
-} from '../src/lib/client-operations-period-aggregate-cache.pure.js';
+import { shouldApplyPeriodAggregateResponse } from '../src/lib/client-operations-period-aggregate-cache.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const pageSource = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
@@ -22,30 +15,15 @@ const viewSource = readFileSync(
   'utf8',
 );
 
-test('08/09/10/11 unfiltered cache keys are distinct', () => {
-  const periods = ['2026-08', '2026-09', '2026-10', '2026-11'];
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ period: string }>>();
-  for (const p of periods) putPeriodAggregateCache(cache, p, { period: p }, {});
-  for (const p of periods) {
-    assert.equal(getPeriodAggregateCache(cache, p, {})?.period, p);
-  }
-  assert.equal(new Set(periods.map((p) => buildClientOperationsRegistryCacheKey(p, {}))).size, 4);
-});
-
-test('filtered cache cannot collide with unfiltered for same period', () => {
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ tag: string }>>();
-  putPeriodAggregateCache(cache, '2026-09', { tag: 'all' }, {});
-  putPeriodAggregateCache(
-    cache,
-    '2026-09',
-    { tag: 'company' },
-    { filter_business_type: 'company' },
+test('frontend period cache helpers stay deleted', () => {
+  const cacheSource = readFileSync(
+    join(dir, '../src/lib/client-operations-period-aggregate-cache.pure.ts'),
+    'utf8',
   );
-  assert.equal(getPeriodAggregateCache(cache, '2026-09', {})?.tag, 'all');
-  assert.equal(
-    getPeriodAggregateCache(cache, '2026-09', { filter_business_type: 'company' })?.tag,
-    'company',
-  );
+  assert.doesNotMatch(cacheSource, /export function putPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function getPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function buildClientOperationsRegistryCacheKey/);
+  assert.doesNotMatch(pageSource, /putPeriodAggregateCache|periodCacheRef/);
 });
 
 test('stale period response cannot paint viewed period', () => {
@@ -58,24 +36,8 @@ test('stale period response cannot paint viewed period', () => {
   );
 });
 
-test('prefetch targets adjacent keys; GET uses TARGET period', () => {
-  assert.deepEqual(
-    selectPeriodPrefetchKeys({
-      selectedPeriodKey: '2026-09',
-      availablePeriods: ['2026-08', '2026-09', '2026-10', '2026-11'],
-      max: 2,
-    }),
-    ['2026-08', '2026-10'],
-  );
-  // Prefetch GETs go through workspace-aware registryUrl (Stage 4), not a bare
-  // moduleClientOperationsRegistry spread — period key + workspace scope preserved.
-  const prefetch = pageSource.slice(
-    pageSource.indexOf('const prefetchPeriods = useCallback('),
-    pageSource.indexOf('const loadRegistry = useCallback('),
-  );
-  assert.match(prefetch, /registryUrl\(\{[\s\S]*?operational_period_key:\s*key/);
-  assert.match(prefetch, /workspace_scope:\s*baseQuery\.workspace_scope/);
-  assert.match(prefetch, /workspace_subject_user_id:\s*baseQuery\.workspace_subject_user_id/);
+test('page does not prefetch adjacent periods', () => {
+  assert.doesNotMatch(pageSource, /prefetchPeriods/);
   assert.match(pageSource, /appendClientOperationsWorkspaceQuery\(moduleClientOperationsRegistry\(params\)/);
 });
 

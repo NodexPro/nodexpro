@@ -8,12 +8,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canRenderPeriodBoundRows,
-  getPeriodAggregateCache,
-  putPeriodAggregateCache,
   resolveRegistryAggregatePeriodKey,
   shouldApplyPeriodAggregateResponse,
-  shouldCachePrefetchAggregate,
-  type PeriodAggregateCacheEntry,
 } from '../src/lib/client-operations-period-aggregate-cache.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -80,11 +76,12 @@ test('1 — cache miss: selected B cannot keep A rows visible (contract)', () =>
   assert.match(page, /setManualRows\(\[\]\)/);
 });
 
-test('2 — cache hit path still uses preferCache + applyAggregate', () => {
+test('2 — period switch does not paint another period from FE cache', () => {
   const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
-  assert.match(page, /preferCache:\s*true/);
-  assert.match(page, /getPeriodAggregateCache/);
-  assert.match(page, /applyAggregate\(cached/);
+  assert.doesNotMatch(page, /preferCache/);
+  assert.doesNotMatch(page, /getPeriodAggregateCache/);
+  assert.doesNotMatch(page, /applyAggregate\(cached/);
+  assert.match(page, /clearPeriodBoundPresentation\(\)/);
 });
 
 test('3 — rapid A→B→C→D: loadSeq drops superseded GETs', () => {
@@ -141,46 +138,20 @@ test('7 — command aggregate missing period cannot paint (source contract)', ()
   );
 });
 
-test('8 — prefetch caches only when response period === requested', () => {
-  assert.equal(
-    shouldCachePrefetchAggregate({
-      requestedPeriodKey: '2026-10',
-      responsePeriodKey: '2026-10',
-    }),
-    true,
+test('8 — frontend period cache helpers stay deleted', () => {
+  const cache = readFileSync(
+    join(dir, '../src/lib/client-operations-period-aggregate-cache.pure.ts'),
+    'utf8',
   );
-  assert.equal(
-    shouldCachePrefetchAggregate({
-      requestedPeriodKey: '2026-10',
-      responsePeriodKey: '2026-09',
-    }),
-    false,
-  );
-  assert.equal(
-    shouldCachePrefetchAggregate({
-      requestedPeriodKey: '2026-10',
-      responsePeriodKey: null,
-    }),
-    false,
-  );
+  assert.doesNotMatch(cache, /export function shouldCachePrefetchAggregate/);
+  assert.doesNotMatch(cache, /export function putPeriodAggregateCache/);
+  assert.doesNotMatch(cache, /export function getPeriodAggregateCache/);
 });
 
-test('9 — composite cache period+filters isolated', () => {
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ tag: string }>>();
-  putPeriodAggregateCache(cache, '2026-08', { tag: 'a' }, { q: null });
-  putPeriodAggregateCache(cache, '2026-09', { tag: 'b' }, { q: null });
-  putPeriodAggregateCache(
-    cache,
-    '2026-09',
-    { tag: 'b-filtered' },
-    { filter_payroll: 'active', q: null },
-  );
-  assert.equal(getPeriodAggregateCache(cache, '2026-08', { q: null })?.tag, 'a');
-  assert.equal(getPeriodAggregateCache(cache, '2026-09', { q: null })?.tag, 'b');
-  assert.equal(
-    getPeriodAggregateCache(cache, '2026-09', { filter_payroll: 'active', q: null })?.tag,
-    'b-filtered',
-  );
+test('9 — registry page does not keep a period aggregate cache', () => {
+  const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
+  assert.doesNotMatch(page, /putPeriodAggregateCache|periodCacheRef/);
+  assert.doesNotMatch(page, /shouldCachePrefetchAggregate/);
 });
 
 test('10 — resolveRegistryAggregatePeriodKey prefers period.selected then query', () => {
@@ -215,31 +186,22 @@ test('11 — selected vs current-working tab states are independent', () => {
   assert.match(tabs, /key === defaultPeriodKey|key === selectedPeriodKey/);
 });
 
-test('12 — prefetch fan-out only after still-current applied load', () => {
+test('12 — no adjacent-period prefetch', () => {
   const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
-  assert.match(page, /prefetchPeriods/);
-  assert.match(page, /shouldCachePrefetchAggregate/);
-  // Prefetch after apply must re-check loadSeq / viewed period.
+  assert.doesNotMatch(page, /prefetchPeriods/);
+  assert.doesNotMatch(page, /shouldCachePrefetchAggregate/);
   assert.match(page, /viewedPeriodKeyRef\.current/);
 });
 
-test('P0 — off-period cell save caches under response period; preferCache return shows value', () => {
+test('P0 — off-period cell save does not paint or cache another period as truth', () => {
   const view = readFileSync(
     join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
     'utf8',
   );
-  assert.match(view, /shouldCacheCellSaveAggregate/);
-  assert.match(view, /onApplyAggregate\(data\)/);
-  assert.match(view, /Off-period completion: cache under response period only/);
-
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ value: string }>>();
-  // Period A save completes while viewing B → reject paint path still caches A.
-  putPeriodAggregateCache(cache, '2026-10', { value: 'from-10' }, { q: null });
-  assert.equal(getPeriodAggregateCache(cache, '2026-11', { q: null }), null);
-  assert.equal(getPeriodAggregateCache(cache, '2026-10', { q: null })?.value, 'from-10');
-  // Period B cannot be populated by A.
-  assert.notEqual(
-    getPeriodAggregateCache(cache, '2026-10', { q: null })?.value,
-    getPeriodAggregateCache(cache, '2026-11', { q: null })?.value,
-  );
+  assert.match(view, /shouldApplyCellSaveAggregate/);
+  assert.match(view, /Off-period command completion is not applied/);
+  assert.doesNotMatch(view, /Off-period completion: cache under response period only/);
+  const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
+  assert.doesNotMatch(page, /putPeriodAggregateCache/);
+  assert.doesNotMatch(page, /preferCache/);
 });

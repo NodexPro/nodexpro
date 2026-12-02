@@ -16,13 +16,11 @@ const cacheSource = readFileSync(
   'utf8',
 );
 
-test('instant period switch: cache + quiet + no blocking dirty await', () => {
-  assert.match(pageSource, /preferCache:\s*true/);
-  assert.match(pageSource, /quiet:\s*true/);
-  assert.match(pageSource, /getPeriodAggregateCache/);
-  assert.match(pageSource, /putPeriodAggregateCache/);
+test('period switch loads the viewed-period aggregate; no FE period cache', () => {
+  assert.doesNotMatch(pageSource, /preferCache/);
+  assert.doesNotMatch(pageSource, /getPeriodAggregateCache/);
+  assert.doesNotMatch(pageSource, /putPeriodAggregateCache/);
   assert.match(pageSource, /shouldApplyPeriodAggregateResponse/);
-  assert.match(pageSource, /selectPeriodPrefetchKeys/);
   assert.match(viewSource, /flushDirtyBeforePeriodChange/);
   assert.match(viewSource, /for \(const key of keys\) void flushCustomCellKey\(key\)/);
   assert.match(viewSource, /onPeriodChange\?\.\(nextPeriodKey\)/);
@@ -88,8 +86,9 @@ test('PROD regression: ordinary VAT/PCN/payroll cells are paint targets via capa
   assert.match(cssSource, /background:\s*transparent/);
 });
 
-test('org change clears period aggregate cache', () => {
-  assert.match(pageSource, /periodCacheRef\.current\.clear\(\)/);
+test('org change resets period presentation', () => {
+  assert.doesNotMatch(pageSource, /periodCacheRef/);
   assert.match(pageSource, /activeOrganizationId/);
   assert.match(pageSource, /backendAvailablePeriodsRef/);
+  assert.match(pageSource, /setRenderedAggregatePeriodKey\(null\)/);
 });

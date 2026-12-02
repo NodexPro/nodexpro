@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { enterAuthorizedClient } from '../domains/client-operations/client-operations-authorized-client.js';
 import { assertCanAccessClientFromContext } from '../domains/client-operations/organization-client-access.js';
 
 /**
@@ -17,6 +18,7 @@ export function requireAuthorizedClientParam(paramName = 'clientId') {
         return res.status(400).json({ code: 'BAD_REQUEST', message: `${paramName} required` });
       }
       await assertCanAccessClientFromContext(ctx, clientId);
+      enterAuthorizedClient(ctx.organizationId, clientId);
       return next();
     } catch (e) {
       return next(e);

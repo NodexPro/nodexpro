@@ -17,8 +17,6 @@ import {
   planManualRowCarryForward,
 } from '../../src/domains/client-operations/client-operations-manual-rows.pure.js';
 import { scopeForMemberClientPolicy } from '../../src/domains/client-operations/organization-client-access.pure.js';
-import { buildClientOperationsRegistryMaterializationCacheKey } from '../../src/domains/client-operations/client-operations-registry-materialization-cache.js';
-import { normalizeClientOperationsRegistryBusinessFilterQuery } from '../../src/domains/client-operations/client-operations-registry-filters.pure.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -242,25 +240,10 @@ test('21-22 cross-organization and revoked subjects are not selectable STAFF sub
   assert.match(sql, /m\.organization_id = new\.organization_id/);
 });
 
-test('cache key separates an OFFICE sheet from a member sheet with the same client scope', () => {
-  const filters = normalizeClientOperationsRegistryBusinessFilterQuery({});
-  const base = {
-    organizationId: 'org',
-    accessScopeKey: 'OFFICE',
-    selectedPeriodKey: '2026-09',
-    defaultPeriodKey: '2026-09',
-    canEditRegistry: true,
-    filters,
-  };
-  const office = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    manualWorkspaceKey: manualWorkspaceCacheKey(backfillExistingManualRowsToOfficeWorkspace()),
-  });
-  const member = buildClientOperationsRegistryMaterializationCacheKey({
-    ...base,
-    manualWorkspaceKey: manualWorkspaceCacheKey(
-      manualRowWorkspaceKeyForScope({ scopeKind: 'STAFF', workspaceSubjectUserId: STAFF_A }),
-    ),
-  });
+test('manual workspace keys separate an OFFICE sheet from a member sheet', () => {
+  const office = manualWorkspaceCacheKey(backfillExistingManualRowsToOfficeWorkspace());
+  const member = manualWorkspaceCacheKey(
+    manualRowWorkspaceKeyForScope({ scopeKind: 'STAFF', workspaceSubjectUserId: STAFF_A }),
+  );
   assert.notEqual(office, member);
 });

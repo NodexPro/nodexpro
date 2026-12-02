@@ -175,8 +175,8 @@ export function shouldWriteManualDraftOverlay(input: {
 
 /**
  * Successful cell-save with no newer pending draft:
- * - paint only when response period === viewed period
- * - always cache under the response period identity when applyAggregateRecommended
+ * paint only when the command returned a period identity.
+ * Period matching is enforced separately by shouldApplyCellSaveAggregate.
  */
 export function shouldCacheCellSaveAggregate(input: {
   applyAggregateRecommended: boolean;

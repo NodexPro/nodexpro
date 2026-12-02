@@ -1,47 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   canRenderPeriodBoundRows,
-  getPeriodAggregateCache,
-  putPeriodAggregateCache,
-  selectPeriodPrefetchKeys,
   shouldApplyPeriodAggregateResponse,
-  shouldCachePrefetchAggregate,
-  type PeriodAggregateCacheEntry,
 } from '../src/lib/client-operations-period-aggregate-cache.pure.js';
 
-test('period cache stores and returns full aggregates by key', () => {
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ rows: number }>>();
-  putPeriodAggregateCache(cache, '2026-09', { rows: 2 });
-  assert.deepEqual(getPeriodAggregateCache(cache, '2026-09'), { rows: 2 });
-  assert.equal(getPeriodAggregateCache(cache, '2026-10'), null);
-});
+const dir = dirname(fileURLToPath(import.meta.url));
+const cacheSource = readFileSync(
+  join(dir, '../src/lib/client-operations-period-aggregate-cache.pure.ts'),
+  'utf8',
+);
 
-test('period cache key separates filtered vs unfiltered aggregates', () => {
-  const cache = new Map<string, PeriodAggregateCacheEntry<{ tag: string }>>();
-  putPeriodAggregateCache(cache, '2026-09', { tag: 'all' }, { q: null });
-  putPeriodAggregateCache(
-    cache,
-    '2026-09',
-    { tag: 'filtered' },
-    { filter_business_type: 'company', q: null },
-  );
-  assert.equal(getPeriodAggregateCache(cache, '2026-09', { q: null })?.tag, 'all');
-  assert.equal(
-    getPeriodAggregateCache(cache, '2026-09', { filter_business_type: 'company' })?.tag,
-    'filtered',
-  );
-});
-
-test('prefetch selects adjacent available periods', () => {
-  assert.deepEqual(
-    selectPeriodPrefetchKeys({
-      selectedPeriodKey: '2026-09',
-      availablePeriods: ['2026-08', '2026-09', '2026-10', '2026-11'],
-      max: 2,
-    }),
-    ['2026-08', '2026-10'],
-  );
+test('frontend period cache helpers are removed', () => {
+  assert.doesNotMatch(cacheSource, /export function putPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function getPeriodAggregateCache/);
+  assert.doesNotMatch(cacheSource, /export function shouldPrefetchAdjacentPeriods/);
+  assert.doesNotMatch(cacheSource, /export function selectPeriodPrefetchKeys/);
+  assert.doesNotMatch(cacheSource, /export function shouldCachePrefetchAggregate/);
+  assert.doesNotMatch(cacheSource, /export function buildClientOperationsRegistryCacheKey/);
+  assert.match(cacheSource, /Business data is never cached on the frontend/);
 });
 
 test('stale period aggregate cannot paint viewed period', () => {
@@ -100,23 +80,6 @@ test('bootstrap flag does not weaken explicit mismatch', () => {
       responsePeriodKey: '2026-08',
       viewedPeriodKey: '2026-09',
       allowUnresolvedBootstrap: true,
-    }),
-    false,
-  );
-});
-
-test('prefetch cache requires confirmed response period', () => {
-  assert.equal(
-    shouldCachePrefetchAggregate({
-      requestedPeriodKey: '2026-08',
-      responsePeriodKey: '2026-08',
-    }),
-    true,
-  );
-  assert.equal(
-    shouldCachePrefetchAggregate({
-      requestedPeriodKey: '2026-08',
-      responsePeriodKey: '2026-09',
     }),
     false,
   );

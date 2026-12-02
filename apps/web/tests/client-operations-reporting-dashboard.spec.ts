@@ -322,7 +322,7 @@ test('VAT filing buttons stay command-gated; tab switch refreshes aggregate with
     /const openFilingDetailModal[\s\S]{0,900}ensure_client_operations_period_vat_obligation/,
   );
   assert.match(pageSource, /operational_period_key: operationalPeriodKey/);
-  assert.match(pageSource, /preferCache: true/);
+  assert.doesNotMatch(pageSource, /preferCache/);
   assert.doesNotMatch(pageSource, /setRows\(\(prev\)[\s\S]*filing_detail/);
   assert.match(pageSource, /setReportingDashboard\(data\?\.reporting_dashboard/);
   assert.doesNotMatch(pageSource, /ensure_client_operations_period_vat_obligation/);

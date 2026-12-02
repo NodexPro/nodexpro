@@ -26,6 +26,7 @@ const ROWS_TABLE = 'client_operations_historical_sheet_rows';
 const CELLS_TABLE = 'client_operations_historical_sheet_cells';
 const REVISIONS_TABLE = 'client_operations_historical_sheet_revisions';
 const CHANGE_LOG_TABLE = 'client_operations_historical_sheet_change_log';
+const SAVE_RPC = 'save_client_operations_historical_sheet';
 
 function assertQueryError(error: { message?: string } | null, fallback: string): void {
   if (error) throw new AppError(500, error.message || fallback, 'SUPABASE_ERROR');
@@ -68,10 +69,10 @@ export async function listProtectedWorkingPeriodKeys(organizationId: string): Pr
       ),
     ].sort();
   }
-  if (!isSupabaseMissingRpcError(error, 'list_client_operations_protected_working_period_keys')) {
-    assertQueryError(error, 'Failed to list protected working periods');
-  }
-  const [snapshots, facts] = await Promise.all([
+  // GET must stay read-only and available: any RPC miss/unavailability falls
+  // through to tenant-scoped table reads. Do not fail the registry for this.
+  const [snapshots, facts, obligations, itdPeriods, niPeriods, manualRows, customCells, documents] =
+    await Promise.all([
     supabaseAdmin
       .from('client_operations_period_applicability_snapshots')
       .select('operational_period_key')
@@ -80,28 +81,62 @@ export async function listProtectedWorkingPeriodKeys(organizationId: string): Pr
       .from('client_operations_period_material_facts')
       .select('operational_period_key')
       .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_obligations')
+      .select('period_key')
+      .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_income_tax_deductions_period')
+      .select('period_key')
+      .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_ni_deductions_period')
+      .select('period_key')
+      .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_operations_manual_row_cell_values')
+      .select('operational_period_key')
+      .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_operations_registry_custom_column_period_values')
+      .select('operational_period_key')
+      .eq('organization_id', organizationId),
+    supabaseAdmin
+      .from('client_documents')
+      .select('operational_period_key')
+      .eq('organization_id', organizationId)
+      .not('operational_period_key', 'is', null),
   ]);
-  if (
-    snapshots.error &&
-    !isSupabaseMissingTableError(snapshots.error, 'client_operations_period_applicability_snapshots')
-  ) {
-    assertQueryError(snapshots.error, 'Failed to list snapshot periods');
+  const tableErrors: Array<{ error: { message?: string } | null; table: string; label: string }> = [
+    { error: snapshots.error, table: 'client_operations_period_applicability_snapshots', label: 'snapshot periods' },
+    { error: facts.error, table: 'client_operations_period_material_facts', label: 'material-fact periods' },
+    { error: obligations.error, table: 'client_obligations', label: 'obligation periods' },
+    { error: itdPeriods.error, table: 'client_income_tax_deductions_period', label: 'ITD periods' },
+    { error: niPeriods.error, table: 'client_ni_deductions_period', label: 'NI deduction periods' },
+    { error: manualRows.error, table: 'client_operations_manual_row_cell_values', label: 'manual-row periods' },
+    { error: customCells.error, table: 'client_operations_registry_custom_column_period_values', label: 'custom-cell periods' },
+    { error: documents.error, table: 'client_documents', label: 'filing-evidence periods' },
+  ];
+  for (const item of tableErrors) {
+    if (item.error && !isSupabaseMissingTableError(item.error, item.table)) {
+      assertQueryError(item.error, `Failed to list ${item.label}`);
+    }
   }
-  if (
-    facts.error &&
-    !isSupabaseMissingTableError(facts.error, 'client_operations_period_material_facts')
-  ) {
-    assertQueryError(facts.error, 'Failed to list material-fact periods');
-  }
+  const keysFrom = (
+    rows: Array<{ operational_period_key?: string; period_key?: string }> | null | undefined,
+  ) =>
+    (rows ?? []).map((row) => String(row.operational_period_key ?? row.period_key ?? ''));
   return [
     ...new Set(
       [
-        ...(((snapshots.data ?? []) as Array<{ operational_period_key?: string }>).map((row) =>
-          String(row.operational_period_key ?? ''),
-        )),
-        ...(((facts.data ?? []) as Array<{ operational_period_key?: string }>).map((row) =>
-          String(row.operational_period_key ?? ''),
-        )),
+        ...keysFrom(snapshots.data as Array<{ operational_period_key?: string }> | null),
+        ...keysFrom(facts.data as Array<{ operational_period_key?: string }> | null),
+        ...keysFrom(obligations.data as Array<{ period_key?: string }> | null),
+        ...keysFrom(itdPeriods.data as Array<{ period_key?: string }> | null),
+        ...keysFrom(niPeriods.data as Array<{ period_key?: string }> | null),
+        ...keysFrom(manualRows.data as Array<{ operational_period_key?: string }> | null),
+        ...keysFrom(customCells.data as Array<{ operational_period_key?: string }> | null),
+        ...keysFrom(documents.data as Array<{ operational_period_key?: string }> | null),
       ].filter(isOperationalPeriodKey),
     ),
   ].sort();
@@ -326,6 +361,80 @@ async function applyMutations(input: {
   }
 }
 
+function historicalSheetRpcBusinessError(error: { message?: string; code?: string } | null): AppError | null {
+  const message = String(error?.message ?? '');
+  if (message.includes('HISTORICAL_SHEET_REVISION_CONFLICT')) {
+    return conflict('Historical sheet was updated by another editor', 'HISTORICAL_SHEET_REVISION_CONFLICT');
+  }
+  if (message.includes('HISTORICAL_SHEET_ROW_LIMIT')) {
+    return badRequest('Historical sheet row limit reached', 'HISTORICAL_SHEET_ROW_LIMIT');
+  }
+  if (message.includes('HISTORICAL_SHEET_ROW_NOT_FOUND')) {
+    return badRequest('Historical sheet row not found', 'HISTORICAL_SHEET_ROW_NOT_FOUND');
+  }
+  if (message.includes('HISTORICAL_SHEET_ROW_EXISTS') || error?.code === '23505') {
+    return conflict('Historical row already exists', 'HISTORICAL_SHEET_ROW_EXISTS');
+  }
+  if (message.includes('HISTORICAL_SHEET_MUTATION_INVALID') || message.includes('HISTORICAL_SHEET_PERIOD_INVALID')) {
+    return badRequest('Historical sheet mutation is invalid', 'HISTORICAL_SHEET_MUTATION_INVALID');
+  }
+  return null;
+}
+
+async function persistHistoricalSheetAtomically(input: {
+  organizationId: string;
+  operationalPeriodKey: string;
+  actorUserId: string;
+  expectedRevision: number;
+  mutations: ClientOperationsHistoricalSheetMutation[];
+  inverse: ClientOperationsHistoricalSheetMutation[];
+  current: ClientOperationsHistoricalSheetAggregate;
+}): Promise<'rpc' | 'sequential'> {
+  const { data, error } = await supabaseAdmin.rpc(SAVE_RPC, {
+    p_organization_id: input.organizationId,
+    p_operational_period_key: input.operationalPeriodKey,
+    p_expected_revision: input.expectedRevision,
+    p_actor_user_id: input.actorUserId,
+    p_mutations: input.mutations,
+    p_inverse: input.inverse,
+  });
+  if (!error) {
+    void data;
+    return 'rpc';
+  }
+  if (!isSupabaseMissingRpcError(error, SAVE_RPC)) {
+    const mapped = historicalSheetRpcBusinessError(error);
+    if (mapped) throw mapped;
+    throwIfStoreMissing(error);
+    throw new AppError(500, error.message ?? 'Historical sheet save failed', 'SUPABASE_ERROR');
+  }
+  await applyMutations({
+    organizationId: input.organizationId,
+    operationalPeriodKey: input.operationalPeriodKey,
+    actorUserId: input.actorUserId,
+    mutations: input.mutations,
+    current: input.current,
+  });
+  await persistSheetRevision({
+    organizationId: input.organizationId,
+    operationalPeriodKey: input.operationalPeriodKey,
+    nextRevision: input.expectedRevision + 1,
+    actorUserId: input.actorUserId,
+  });
+  const { error: logError } = await supabaseAdmin.from(CHANGE_LOG_TABLE).insert({
+    id: randomUUID(),
+    organization_id: input.organizationId,
+    operational_period_key: input.operationalPeriodKey,
+    sheet_revision: input.expectedRevision + 1,
+    actor_user_id: input.actorUserId,
+    mutation: input.mutations,
+    inverse_mutation: input.inverse,
+  });
+  throwIfStoreMissing(logError);
+  assertQueryError(logError, 'Failed to write historical sheet change log');
+  return 'sequential';
+}
+
 export async function saveClientOperationsHistoricalSheet(input: {
   ctx: RequestContext;
   organizationId: string;
@@ -375,31 +484,30 @@ export async function saveClientOperationsHistoricalSheet(input: {
   if (!mutations.length) return current;
 
   const inverse = inverseMutations(mutations, current);
-  await applyMutations({
-    organizationId: input.organizationId,
-    operationalPeriodKey: input.operationalPeriodKey,
-    actorUserId: input.ctx.user.id,
-    mutations,
-    current,
-  });
-  const nextRevision = current.sheet_revision + 1;
-  await persistSheetRevision({
-    organizationId: input.organizationId,
-    operationalPeriodKey: input.operationalPeriodKey,
-    nextRevision,
-    actorUserId: input.ctx.user.id,
-  });
-  const { error: logError } = await supabaseAdmin.from(CHANGE_LOG_TABLE).insert({
-    id: randomUUID(),
-    organization_id: input.organizationId,
-    operational_period_key: input.operationalPeriodKey,
-    sheet_revision: nextRevision,
-    actor_user_id: input.ctx.user.id,
-    mutation: mutations,
-    inverse_mutation: inverse,
-  });
-  throwIfStoreMissing(logError);
-  assertQueryError(logError, 'Failed to write historical sheet change log');
+  try {
+    await persistHistoricalSheetAtomically({
+      organizationId: input.organizationId,
+      operationalPeriodKey: input.operationalPeriodKey,
+      actorUserId: input.ctx.user.id,
+      expectedRevision: expected,
+      mutations,
+      inverse,
+      current,
+    });
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
+      const latest = await loadClientOperationsHistoricalSheet({
+        organizationId: input.organizationId,
+        operationalPeriodKey: input.operationalPeriodKey,
+        canEdit: true,
+      });
+      throw conflict('Historical sheet was updated by another editor', 'HISTORICAL_SHEET_REVISION_CONFLICT', {
+        historical_sheet: latest,
+      });
+    }
+    throw err;
+  }
+  const nextRevision = expected + 1;
   await writeAudit({
     organizationId: input.organizationId,
     actorUserId: input.ctx.user.id,
@@ -477,6 +585,17 @@ export async function undoClientOperationsHistoricalSheet(input: {
       organizationId: input.organizationId,
       operationalPeriodKey: input.operationalPeriodKey,
       canEdit: true,
+    });
+  }
+  const lastActor = String((data as { actor_user_id?: string | null }).actor_user_id ?? '');
+  if (lastActor && lastActor !== input.ctx.user.id) {
+    const current = await loadClientOperationsHistoricalSheet({
+      organizationId: input.organizationId,
+      operationalPeriodKey: input.operationalPeriodKey,
+      canEdit: true,
+    });
+    throw conflict('Historical sheet was updated by another editor', 'HISTORICAL_SHEET_REVISION_CONFLICT', {
+      historical_sheet: current,
     });
   }
   let inverse: ClientOperationsHistoricalSheetMutation[];

@@ -358,7 +358,7 @@ test('annual tab service keeps Core → Commands → Aggregate: named command, r
   const commandFn = serviceSrc.slice(serviceSrc.indexOf('export async function executeAnnualTabCommand'));
   assert.doesNotMatch(commandFn, /getAnnualTabReadModel\(ctx, clientId, scope\)/);
   assert.match(commandFn, /annualHasMissingDocuments/);
-  assert.match(commandFn, /invalidateClientOperationsRegistryMaterializationCache/);
+  assert.doesNotMatch(commandFn, /invalidateClientOperationsRegistryMaterializationCache/);
   assert.match(commandFn, /logClientOperationsTiming/);
   assert.match(serviceSrc, /annual_report_tab\.view/);
   assert.match(serviceSrc, /annual_report_tab\.edit/);

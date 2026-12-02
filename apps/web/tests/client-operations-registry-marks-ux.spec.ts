@@ -62,8 +62,8 @@ test('command notice sits next to the sheet and uses the cyan notice class', () 
   const noticeIdx = view.indexOf('data-testid="client-operations-command-notice"');
   const canvasIdx = view.indexOf('renderSpreadsheetTable()');
   assert.ok(noticeIdx >= 0 && canvasIdx > noticeIdx);
-  assert.match(css, /\.nx-co-sheet__command-notice \{[\s\S]*color:\s*#7decf7/);
-  assert.doesNotMatch(css, /\.nx-co-sheet__command-notice \{[\s\S]*#b91c1c/);
+  assert.match(css, /\.nx-co-sheet__command-notice \{[^}]*color:\s*#7decf7/);
+  assert.doesNotMatch(css, /\.nx-co-sheet__command-notice \{[^}]*#b91c1c/);
 });
 
 test('mark click uses pending state; optimistic fill is presentation-only until aggregate returns', () => {

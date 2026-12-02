@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { AppError, badRequest, forbidden } from '../../shared/errors.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import { projectBusinessProfileCanonicalDates } from './client-business-profile.pure.js';
@@ -153,6 +154,7 @@ function assertOrg(ctx: RequestContext): string {
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
 }

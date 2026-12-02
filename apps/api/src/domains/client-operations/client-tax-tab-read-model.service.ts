@@ -307,6 +307,8 @@ function heReportFreq(v: string | null): string {
       return 'דו חודשי';
     case 'semi_annual':
       return 'חצי שנתי';
+    case 'external':
+      return 'טיפול חיצוני';
     default:
       return '—';
   }
@@ -526,9 +528,10 @@ function buildIncomeTaxDeductionsEditModel(s: ClientTaxSettingsPublic): TaxTabSe
         hint_he: null,
         validation_hint_he: null,
         options: [
-          { value: 'monthly', label_he: 'חד חודשי' },
-          { value: 'bi_monthly', label_he: 'דו חודשי' },
-          { value: 'semi_annual', label_he: 'חצי שנתי' },
+          { value: 'monthly', label_he: 'חד חודשי', label_key: 'clientOperations.taxes.frequency.monthly' },
+          { value: 'bi_monthly', label_he: 'דו חודשי', label_key: 'clientOperations.taxes.frequency.biMonthly' },
+          { value: 'semi_annual', label_he: 'חצי שנתי', label_key: 'clientOperations.taxes.frequency.semiAnnual' },
+          { value: 'external', label_he: 'טיפול חיצוני', label_key: 'clientOperations.taxes.frequency.external' },
         ],
       },
     ],

@@ -11,6 +11,10 @@
 
 import { businessMonthKey, businessPreviousMonthKey } from '../../shared/business-time.js';
 import { canonicalVatFromBusinessType } from './vat-divuach.js';
+import {
+  INCOME_TAX_DEDUCTIONS_EXTERNAL_TITLE_KEY,
+  isIncomeTaxDeductionsExternalHandling,
+} from './client-operations-income-tax-deductions-handling.pure.js';
 
 export const OPERATIONAL_PERIOD_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -145,6 +149,7 @@ export type OperationalPeriodSnapshotInputs = {
   /** Canonical מיסים file number — first gate for מ״ה ניכויים (not persisted on snapshot). */
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
+  income_tax_deductions_handling?: string | null;
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;
   national_insurance_deductions_file_number: string | null;
@@ -376,7 +381,9 @@ export function resolveIncomeTaxDeductionsApplicability(input: {
   file_number: string | null | undefined;
   frequency: string | null | undefined;
   operational_period_key: string;
+  handling?: string | null | undefined;
 }): boolean {
+  if (isIncomeTaxDeductionsExternalHandling(input.handling)) return false;
   if (!resolveIncomeTaxDeductionsFileNumberPresent(input.file_number)) return false;
   return isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(
     input.frequency,
@@ -491,6 +498,7 @@ export type RegistryObligationSemantics = {
     configured: boolean;
     due: boolean;
     frequency: string | null;
+    handling: 'office' | 'external';
   };
 };
 
@@ -567,6 +575,9 @@ export function resolveRegistryObligationSemantics(input: {
   const itdFrequency = itdPinned
     ? (snap?.income_tax_deductions_frequency ?? null)
     : input.live.income_tax_deductions_frequency;
+  const itdHandling = itdPinned
+    ? 'office'
+    : (input.live.income_tax_deductions_handling ?? 'office');
   const itdConfigured = resolveIncomeTaxDeductionsConfigured({
     file_number: itdFile,
     income_tax_deductions_enabled: itdEnabled,
@@ -574,6 +585,7 @@ export function resolveRegistryObligationSemantics(input: {
   });
   const itdDue =
     itdConfigured &&
+    !isIncomeTaxDeductionsExternalHandling(itdHandling) &&
     isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod(itdFrequency, input.periodKey);
 
   const niPinned = historical && snap?.national_insurance_type != null;
@@ -630,6 +642,7 @@ export function resolveRegistryObligationSemantics(input: {
       configured: itdConfigured,
       due: itdDue,
       frequency: itdFrequency,
+      handling: isIncomeTaxDeductionsExternalHandling(itdHandling) ? 'external' : 'office',
     },
   };
 }
@@ -665,6 +678,8 @@ export type IncomeTaxDeductionsRegistryCell = {
   editable: boolean;
   completed: boolean | null;
   value: boolean | null;
+  handling?: 'office' | 'external';
+  title_key?: string | null;
 };
 
 export function resolveIncomeTaxDeductionsConfigured(input: {
@@ -682,7 +697,9 @@ export function buildIncomeTaxDeductionsRegistryCell(input: {
   configured: boolean;
   due: boolean;
   completed: boolean | null | undefined;
+  handling?: string | null | undefined;
 }): IncomeTaxDeductionsRegistryCell {
+  const handling = isIncomeTaxDeductionsExternalHandling(input.handling) ? 'external' : 'office';
   if (!input.configured) {
     return {
       configured: false,
@@ -691,6 +708,21 @@ export function buildIncomeTaxDeductionsRegistryCell(input: {
       editable: false,
       completed: null,
       value: null,
+      handling: 'office',
+      title_key: null,
+    };
+  }
+  if (handling === 'external') {
+    const done = Boolean(input.completed);
+    return {
+      configured: true,
+      due: false,
+      applicable: false,
+      editable: false,
+      completed: done ? true : null,
+      value: done ? true : null,
+      handling: 'external',
+      title_key: INCOME_TAX_DEDUCTIONS_EXTERNAL_TITLE_KEY,
     };
   }
   if (!input.due) {
@@ -702,6 +734,8 @@ export function buildIncomeTaxDeductionsRegistryCell(input: {
       editable: done,
       completed: done ? true : null,
       value: done ? true : null,
+      handling: 'office',
+      title_key: 'clientOperations.hasDeductionsFileNoReport',
     };
   }
   const done = Boolean(input.completed);
@@ -712,6 +746,8 @@ export function buildIncomeTaxDeductionsRegistryCell(input: {
     editable: true,
     completed: done,
     value: done,
+    handling: 'office',
+    title_key: null,
   };
 }
 
@@ -752,6 +788,7 @@ export function computeOperationalPeriodApplicability(
     file_number: inputs.income_tax_deductions_file_number,
     frequency: inputs.income_tax_deductions_frequency,
     operational_period_key: periodKey,
+    handling: inputs.income_tax_deductions_handling,
   });
   const national_insurance_applicable = resolveNationalInsuranceApplicability(
     inputs.national_insurance_type,

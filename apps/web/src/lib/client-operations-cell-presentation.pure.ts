@@ -1,8 +1,7 @@
 /**
  * Client Operations cell presentation.
  * Production hydrate/save is backend-owned (`user_cell_formatting` + named bulk command).
- * localStorage helpers are retained so existing browser data is not deleted until a
- * confirmed cutover; they are not the write path.
+ * Helpers accept an injected Storage only for tests — they never default to browser storage.
  */
 
 export const CLIENT_OPERATIONS_CELL_PRESENTATION_STORAGE_PREFIX =
@@ -163,7 +162,7 @@ export function buildClientOperationsCellPresentationCommandCells(input: {
 export function loadClientOperationsCellPresentation(
   userId: string,
   organizationId: string,
-  storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'getItem'> | null = null,
 ): Record<string, ClientOperationsStoredCellPresentation> {
   if (!storage || !userId || !organizationId) return {};
   try {
@@ -186,7 +185,7 @@ export function saveClientOperationsCellPresentation(
   userId: string,
   organizationId: string,
   presentation: Record<string, ClientOperationsStoredCellPresentation>,
-  storage: Pick<Storage, 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'setItem'> | null = null,
 ): void {
   if (!storage || !userId || !organizationId) return;
   const clean = Object.fromEntries(

@@ -15,6 +15,7 @@ export type ClientTaxSettingsPublic = {
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
+  income_tax_deductions_handling?: 'office' | 'external';
   income_tax_deductions_ui_selection: 'choose' | 'yes' | 'no';
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;

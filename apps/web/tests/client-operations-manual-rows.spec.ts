@@ -110,8 +110,8 @@ test('manual save path uses applyAggregateRecommended + dirty draft reconcile', 
   assert.match(viewSource, /manualDraftOverlayKey/);
   assert.match(viewSource, /shouldWriteManualDraftOverlay/);
   assert.match(viewSource, /shouldCacheCellSaveAggregate/);
-  // Off-period completion caches via onApplyAggregate without painting.
-  assert.match(viewSource, /Off-period completion: cache under response period only/);
+  assert.doesNotMatch(viewSource, /Off-period completion: cache under response period only/);
+  assert.match(viewSource, /shouldApplyCellSaveAggregate/);
   // Persistence starts on change — Enter is optional navigation only.
   assert.match(viewSource, /persistence already started on each keystroke/);
 });

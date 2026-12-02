@@ -1,7 +1,7 @@
 /**
  * Client Operations column widths.
  * System column widths are personal backend prefs. Custom `width_px` stays org-owned.
- * localStorage helpers are retained unused as the write path until a confirmed cutover.
+ * Helpers accept injected Storage only for tests — they never default to browser storage.
  */
 
 export const CLIENT_OPERATIONS_COLUMN_WIDTHS_STORAGE_PREFIX = 'nx.client-operations.column-widths.v1';
@@ -42,7 +42,7 @@ export function omitClientOperationsCustomColumnKeys(
 export function loadClientOperationsColumnWidths(
   userId: string,
   organizationId: string,
-  storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'getItem'> | null = null,
 ): Record<string, number> {
   if (!storage || !userId || !organizationId) return {};
   try {
@@ -63,7 +63,7 @@ export function saveClientOperationsColumnWidths(
   userId: string,
   organizationId: string,
   widths: Record<string, number>,
-  storage: Pick<Storage, 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'setItem'> | null = null,
 ): void {
   if (!storage || !userId || !organizationId) return;
   const clean = Object.fromEntries(

@@ -68,11 +68,7 @@ test('color race: overlays + invalidate stale loads + no deferred cache poison',
   assert.match(viewSource, /onInvalidateStaleLoads/);
   assert.match(pageSource, /invalidateStaleLoads/);
   assert.match(pageSource, /loadSeqRef\.current \+= 1/);
-  assert.match(pageSource, /Do NOT cache/);
-  assert.doesNotMatch(
-    pageSource,
-    /applyAggregate !== false\)[\s\S]*putPeriodAggregateCache[\s\S]*responsePeriod\) putPeriodAggregateCache/,
-  );
+  assert.doesNotMatch(pageSource, /putPeriodAggregateCache/);
 });
 
 test('org change clears undo + overlays', () => {

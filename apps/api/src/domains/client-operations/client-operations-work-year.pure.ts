@@ -27,6 +27,7 @@ export const WORK_YEAR_MAX = 2100;
 
 export type ClientOperationsWorkYearPlusAction =
   | 'set_office_work_start'
+  | 'confirm_legacy_work_start'
   | 'complete_work_year'
   | 'open_work_year';
 
@@ -47,6 +48,16 @@ export type ClientOperationsWorkYearChrome = {
   plus_action: ClientOperationsWorkYearPlusAction | null;
   /** True when an already-opened year is missing calendar-month identities. */
   needs_identity_completion: boolean;
+  /**
+   * Legacy office already has periods, work-start is null, and the first year is not a
+   * contiguous suffix through December. Owner/Admin must confirm work-start before
+   * missing working months are created. Existing working months are never converted.
+   */
+  needs_legacy_work_start_confirmation: boolean;
+  /** First opened work year that the confirmation applies to; null when not required. */
+  legacy_work_start_year: number | null;
+  /** Owner/Admin only — set by the registry aggregate, not by the pure chrome builder. */
+  can_confirm_legacy_work_start?: boolean;
 };
 
 export type OpenWorkYearDecision =
@@ -73,10 +84,16 @@ export type SetOfficeWorkStartDecision =
       work_start_period_key: string;
       work_year: number;
       period_keys: string[];
+      legacy_confirm?: boolean;
     }
   | {
       ok: false;
-      code: 'WORK_START_INVALID' | 'WORK_START_IMMUTABLE' | 'OFFICE_ALREADY_HAS_PERIODS';
+      code:
+        | 'WORK_START_INVALID'
+        | 'WORK_START_IMMUTABLE'
+        | 'OFFICE_ALREADY_HAS_PERIODS'
+        | 'LEGACY_WORK_START_NOT_AMBIGUOUS'
+        | 'LEGACY_WORK_START_YEAR_MISMATCH';
       work_start_period_key: string | null;
     };
 
@@ -158,10 +175,83 @@ export function listOpenedWorkYears(keys: readonly string[]): number[] {
 }
 
 /**
+ * Earliest existing operational period already present for the office.
+ * This is observed working data, not a guessed calendar date.
+ */
+export function resolveObservedFirstWorkingPeriodKey(
+  knownPeriodKeys: readonly string[],
+): string | null {
+  const keys = [...new Set(knownPeriodKeys.filter(isOperationalPeriodKey))].sort();
+  return keys[0] ?? null;
+}
+
+/**
+ * First-year months strictly before the observed/persisted work-start.
+ * These become historical Excel identities. Never invents working months
+ * after the first existing working period (02+05 does not grow into 03–12).
+ */
+export function listMissingFirstYearHistoricalPeriodKeys(input: {
+  workYear: number;
+  knownPeriodKeys: readonly string[];
+  workStartPeriodKey?: string | null;
+}): string[] {
+  const year = parseWorkYear(input.workYear);
+  if (year == null) return [];
+  const existing = filterOperationalPeriodKeysForWorkYear(input.knownPeriodKeys, year);
+  if (!existing.length) return [];
+  const persisted =
+    input.workStartPeriodKey &&
+    workYearFromOperationalPeriodKey(input.workStartPeriodKey) === year
+      ? input.workStartPeriodKey
+      : null;
+  const boundary = persisted ?? existing[0]!;
+  return listCalendarYearPeriodKeys(year).filter(
+    (key) => key < boundary && !existing.includes(key),
+  );
+}
+
+/**
+ * Unambiguous legacy work-start: the earliest existing month of the first opened year,
+ * and every month from that month through December already exists. August–December
+ * 2026 qualifies (work-start = 2026-08). 02+05 or a lone 08 does not.
+ */
+export function resolveUnambiguousFirstYearWorkStartPeriodKey(
+  knownPeriodKeys: readonly string[],
+): string | null {
+  const firstYear = listOpenedWorkYears(knownPeriodKeys)[0];
+  if (firstYear == null) return null;
+  const existing = filterOperationalPeriodKeysForWorkYear(knownPeriodKeys, firstYear);
+  if (!existing.length) return null;
+  const min = existing[0]!;
+  const start = parseOperationalPeriodKey(min);
+  if (!start) return null;
+  for (let month = start.month; month <= 12; month += 1) {
+    const key = formatOperationalPeriodKey({ year: start.year, month });
+    if (!existing.includes(key)) return null;
+  }
+  return min;
+}
+
+export function legacyWorkStartNeedsAdminConfirmation(input: {
+  knownPeriodKeys: readonly string[];
+  workStartPeriodKey?: string | null;
+}): boolean {
+  const workStart =
+    input.workStartPeriodKey && isOperationalPeriodKey(input.workStartPeriodKey)
+      ? input.workStartPeriodKey
+      : null;
+  if (workStart) return false;
+  const known = input.knownPeriodKeys.filter(isOperationalPeriodKey);
+  if (!known.length) return false;
+  return resolveUnambiguousFirstYearWorkStartPeriodKey(known) == null;
+}
+
+/**
  * Tab identities still missing for an already-opened year.
  * Subsequent years always complete to 12 working months (01.27 → Feb–Dec).
- * The first persisted year is completed to 12 only when work-start is configured
- * (Jan–startMonth-1 become historical identities). Without work-start, 02+05 stays 02+05.
+ * First year with a confirmed/unambiguous work-start completes to all 12 calendar
+ * months (historical before start, working from start). Ambiguous legacy first years
+ * wait for Owner/Admin confirmation and do not invent working months.
  */
 export function listMissingSubsequentWorkYearPeriodKeys(input: {
   workYear: number;
@@ -174,14 +264,20 @@ export function listMissingSubsequentWorkYearPeriodKeys(input: {
   if (!existing.length) return [];
   const openedYears = listOpenedWorkYears(input.knownPeriodKeys);
   const earliest = openedYears[0];
-  const startYear = input.workStartPeriodKey
-    ? workYearFromOperationalPeriodKey(input.workStartPeriodKey)
-    : null;
   if (earliest === year) {
-    if (startYear === year && input.workStartPeriodKey) {
-      return listFirstWorkYearPeriodKeys(input.workStartPeriodKey).filter(
-        (key) => !existing.includes(key),
-      );
+    const workStart =
+      input.workStartPeriodKey && isOperationalPeriodKey(input.workStartPeriodKey)
+        ? input.workStartPeriodKey
+        : null;
+    if (workStart) {
+      return listCalendarYearPeriodKeys(year).filter((key) => !existing.includes(key));
+    }
+    const unambiguous = resolveUnambiguousFirstYearWorkStartPeriodKey(input.knownPeriodKeys);
+    if (unambiguous) {
+      return listMissingFirstYearHistoricalPeriodKeys({
+        ...input,
+        workStartPeriodKey: unambiguous,
+      });
     }
     return [];
   }
@@ -294,6 +390,63 @@ export function decideSetOfficeWorkStart(input: {
   };
 }
 
+/**
+ * Owner/Admin confirmation for a legacy office whose first year is not a contiguous
+ * suffix through December. Persists write-once work-start and returns the missing
+ * first-year identities so the year can reach 12 tabs. Existing months are kept.
+ */
+export function decideConfirmLegacyOfficeWorkStart(input: {
+  workStartPeriodKey: unknown;
+  persistedPeriodKeys: readonly string[];
+  existingWorkStartPeriodKey: string | null;
+}): SetOfficeWorkStartDecision {
+  const requested =
+    typeof input.workStartPeriodKey === 'string' && isOperationalPeriodKey(input.workStartPeriodKey)
+      ? input.workStartPeriodKey
+      : null;
+  if (!requested) {
+    return { ok: false, code: 'WORK_START_INVALID', work_start_period_key: null };
+  }
+  const existing =
+    input.existingWorkStartPeriodKey && isOperationalPeriodKey(input.existingWorkStartPeriodKey)
+      ? input.existingWorkStartPeriodKey
+      : null;
+  const persisted = input.persistedPeriodKeys.filter(isOperationalPeriodKey);
+  const firstYear = listOpenedWorkYears(persisted)[0];
+  if (existing) {
+    if (existing !== requested) {
+      return { ok: false, code: 'WORK_START_IMMUTABLE', work_start_period_key: existing };
+    }
+    const year = workYearFromOperationalPeriodKey(existing) ?? firstYear ?? WORK_YEAR_MIN;
+    return {
+      ok: true,
+      already_set: true,
+      legacy_confirm: true,
+      work_start_period_key: existing,
+      work_year: year,
+      period_keys: listCalendarYearPeriodKeys(year).filter((key) => !persisted.includes(key)),
+    };
+  }
+  if (!persisted.length || firstYear == null) {
+    return { ok: false, code: 'WORK_START_INVALID', work_start_period_key: null };
+  }
+  if (resolveUnambiguousFirstYearWorkStartPeriodKey(persisted)) {
+    return { ok: false, code: 'LEGACY_WORK_START_NOT_AMBIGUOUS', work_start_period_key: null };
+  }
+  const requestedYear = workYearFromOperationalPeriodKey(requested);
+  if (requestedYear !== firstYear) {
+    return { ok: false, code: 'LEGACY_WORK_START_YEAR_MISMATCH', work_start_period_key: requested };
+  }
+  return {
+    ok: true,
+    already_set: false,
+    legacy_confirm: true,
+    work_start_period_key: requested,
+    work_year: firstYear,
+    period_keys: listCalendarYearPeriodKeys(firstYear).filter((key) => !persisted.includes(key)),
+  };
+}
+
 export function buildClientOperationsWorkYearChrome(input: {
   knownPeriodKeys: readonly string[];
   selectedPeriodKey: string;
@@ -321,20 +474,38 @@ export function buildClientOperationsWorkYearChrome(input: {
     workStartPeriodKey: workStart,
     persistedPeriodKeys: persisted,
   });
-  const completeWorkYear = needsWorkStart
-    ? null
-    : resolveIncompleteSubsequentWorkYear({
+  const needsLegacyConfirm =
+    !needsWorkStart &&
+    legacyWorkStartNeedsAdminConfirmation({
+      knownPeriodKeys: known,
+      workStartPeriodKey: workStart,
+    });
+  const incompleteGroups = needsWorkStart
+    ? []
+    : listIncompleteOpenedWorkYearIdentityGroups({
         knownPeriodKeys: known,
         workStartPeriodKey: workStart,
-        selectedPeriodKey: input.selectedPeriodKey,
       });
+  const earliestOpenedYear = openedYears[0] ?? null;
+  const subsequentIncompleteYears = incompleteGroups
+    .map((group) => group.work_year)
+    .filter((year) => earliestOpenedYear != null && year !== earliestOpenedYear);
+  const selectedIncompleteYear = workYearFromOperationalPeriodKey(input.selectedPeriodKey);
+  const completeWorkYear =
+    subsequentIncompleteYears.length === 0
+      ? null
+      : selectedIncompleteYear != null && subsequentIncompleteYears.includes(selectedIncompleteYear)
+        ? selectedIncompleteYear
+        : subsequentIncompleteYears[0]!;
   const plusAction: ClientOperationsWorkYearPlusAction | null = needsWorkStart
     ? 'set_office_work_start'
-    : completeWorkYear != null
-      ? 'complete_work_year'
-      : nextOpenable != null
-        ? 'open_work_year'
-        : null;
+    : needsLegacyConfirm
+      ? 'confirm_legacy_work_start'
+      : completeWorkYear != null
+        ? 'complete_work_year'
+        : nextOpenable != null
+          ? 'open_work_year'
+          : null;
   return {
     selected_year: selectedYear,
     opened_years: openedYears.map((year) => ({
@@ -346,14 +517,21 @@ export function buildClientOperationsWorkYearChrome(input: {
           defaultPeriodKey: input.defaultPeriodKey,
         }) ?? `${year}-01`,
     })),
-    next_openable_year: needsWorkStart || completeWorkYear != null ? null : nextOpenable,
-    can_open_next_year: !needsWorkStart && completeWorkYear == null && nextOpenable != null,
+    next_openable_year:
+      needsWorkStart || needsLegacyConfirm || completeWorkYear != null ? null : nextOpenable,
+    can_open_next_year:
+      !needsWorkStart &&
+      !needsLegacyConfirm &&
+      completeWorkYear == null &&
+      nextOpenable != null,
     work_start_period_key: workStart,
     work_start_configured: workStart != null,
     needs_work_start: needsWorkStart,
     complete_work_year: completeWorkYear,
     plus_action: plusAction,
-    needs_identity_completion: completeWorkYear != null,
+    needs_identity_completion: incompleteGroups.length > 0,
+    needs_legacy_work_start_confirmation: needsLegacyConfirm,
+    legacy_work_start_year: needsLegacyConfirm ? earliestOpenedYear : null,
   };
 }
 
@@ -434,6 +612,9 @@ export function decideOpenClientOperationsWorkYear(input: {
     };
   }
   const maxOpened = openedYears[openedYears.length - 1]!;
+  if (!workStart && resolveUnambiguousFirstYearWorkStartPeriodKey(input.knownPeriodKeys) == null) {
+    return { ok: false, code: 'WORK_START_NOT_CONFIGURED', work_year: requested };
+  }
   if (requested !== maxOpened + 1) {
     return { ok: false, code: 'WORK_YEAR_SKIP_NOT_ALLOWED', work_year: requested };
   }

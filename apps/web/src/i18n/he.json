@@ -1172,6 +1172,7 @@
     "notConfigured": "לא מוגדר",
     "configuredNoReportThisMonth": "מוגדר — אין דיווח בחודש זה",
     "hasDeductionsFileNoReport": "יש תיק ניכויים — אין דיווח בחודש זה",
+    "incomeTaxDeductionsExternalHandling": "טיפול חיצוני",
     "notRequiredThisMonth": " — לא נדרש החודש",
     "quickCard": "כרטיס מהיר",
     "columnName": "שם עמודה",
@@ -1388,6 +1389,9 @@
       "openNewWorkYear": "פתיחת שנת עבודה חדשה",
       "setWorkStart": "תחילת עבודה במשרד",
       "setWorkStartTitle": "בחירת חודש ושנת תחילת העבודה",
+      "confirmLegacyWorkStart": "אישור תחילת עבודה",
+      "confirmLegacyWorkStartTitle": "אישור חודש תחילת העבודה בשנה הראשונה",
+      "confirmLegacyWorkStartHint": "בשנה הראשונה חסרים חודשים. Owner או Admin בוחרים את חודש תחילת העבודה. כרטיסיות עבודה קיימות נשמרות; החודשים שלפני התחלה נפתחים כגיליון Excel היסטורי.",
       "completeYear": "השלמת חודשי שנת העבודה",
       "completeYearTitle": "פתיחת החודשים החסרים בשנת העבודה",
       "workStartContradiction": "בחודשים שלפני תחילת העבודה במשרד כבר קיימים נתוני עבודה, לכן הם נשארים ככרטיסיות עבודה."
@@ -1516,6 +1520,12 @@
       }
     },
     "taxes": {
+      "frequency": {
+        "monthly": "חד חודשי",
+        "biMonthly": "דו חודשי",
+        "semiAnnual": "חצי שנתי",
+        "external": "טיפול חיצוני"
+      },
       "loading": "טוען תצוגת מיסים מהשרת…",
       "saveFailed": "שמירה נכשלה",
       "chooseVatPayment": "נא לבחור שיטת תשלום מע״מ",

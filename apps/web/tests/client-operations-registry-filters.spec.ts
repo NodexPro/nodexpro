@@ -22,9 +22,12 @@ const cssSource = readFileSync(
 test('separate filter bar strip exists below toolbar', () => {
   assert.match(viewSource, /nx-co-sheet__filter-bar/);
   assert.match(viewSource, /renderFilterBar\(\)/);
-  assert.match(viewSource, /\{renderSpreadsheetToolbar\(\)\}[\s\S]*\{renderFilterBar\(\)\}/);
+  assert.match(
+    viewSource,
+    /isHistoricalSheet \? null : renderSpreadsheetToolbar\(\)[\s\S]*isHistoricalSheet \? null : renderFilterBar\(\)/,
+  );
   assert.match(cssSource, /\.nx-co-sheet__filter-bar\b/);
-  assert.match(viewSource, /נקה סינון/);
+  assert.match(viewSource, /t\('clientOperations\.clearFilter'\)/);
 });
 
 test('filter definitions rendered from aggregate — no FE option construction', () => {

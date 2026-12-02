@@ -28,6 +28,7 @@ import { intakeWorkEvent } from '../work-engine/work-engine.event-intake.service
 import {
   PLATFORM_EVENT_ANNUAL_REPORT_DOCUMENTS_MISSING,
   PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
+  PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_OFFICE_RESPONSIBILITY_ENDED,
   PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_PAYMENT_ATTESTED,
   PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_PAYMENT_OUTSTANDING,
   PLATFORM_EVENT_PAYROLL_DOCUMENTS_MISSING,
@@ -184,6 +185,31 @@ export async function emitObligationFiledWorkEvent(input: {
       obligation_id: input.obligationId,
       obligation_type: input.obligationType,
       canonical_id: input.canonicalId,
+    },
+  });
+}
+
+export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  obligationId: string;
+  obligationType: string;
+  periodKey: string;
+}): Promise<void> {
+  await emitClientOperationsWorkEvent({
+    ctx: input.ctx,
+    orgId: input.orgId,
+    clientId: input.clientId,
+    eventType: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_OFFICE_RESPONSIBILITY_ENDED,
+    sourceEntityId: `${input.clientId}::${input.obligationType}::${input.periodKey}::office_responsibility_ended`,
+    periodKey: input.periodKey,
+    payload: {
+      obligation_id: input.obligationId,
+      obligation_type: input.obligationType,
+      reason: 'income_tax_deductions_external_handling',
+      status_preserved: true,
+      is_active: false,
     },
   });
 }

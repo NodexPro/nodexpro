@@ -1,13 +1,6 @@
 /**
- * Period aggregate presentation cache (not business truth).
- * Cache key MUST include period + search + business filters so filtered and
- * unfiltered aggregates never collide.
+ * Period aggregate paint guards. Business data is never cached on the frontend.
  */
-
-export type PeriodAggregateCacheEntry<T> = {
-  aggregate: T;
-  cachedAtMs: number;
-};
 
 export type ClientOperationsRegistryCacheQuery = {
   q?: string | null;
@@ -19,35 +12,9 @@ export type ClientOperationsRegistryCacheQuery = {
   filter_handler?: string | null;
   filter_reporting_kpi?: string | null;
   sort_by?: string | null;
-  /** Stage 4 — workspace projection identity (presentation cache only). */
   workspace_scope?: string | null;
   workspace_subject_user_id?: string | null;
 };
-
-/** Stable cache key: period + search + all business filters + workspace projection. */
-export function buildClientOperationsRegistryCacheKey(
-  periodKey: string,
-  query?: ClientOperationsRegistryCacheQuery | null,
-): string {
-  const period = String(periodKey ?? '').trim();
-  if (!period) return '';
-  const norm = (v: string | null | undefined) => String(v ?? '').trim();
-  const sort = norm(query?.sort_by);
-  return [
-    period,
-    norm(query?.q),
-    norm(query?.filter_operational_reporting),
-    norm(query?.filter_material),
-    norm(query?.filter_payroll),
-    norm(query?.filter_reporting_type),
-    norm(query?.filter_business_type),
-    norm(query?.filter_handler),
-    norm(query?.filter_reporting_kpi),
-    sort === '' || sort === 'priority' ? 'priority' : sort,
-    norm(query?.workspace_scope),
-    norm(query?.workspace_subject_user_id),
-  ].join('\u001f');
-}
 
 export function hasActiveClientOperationsBusinessFilters(
   query?: ClientOperationsRegistryCacheQuery | null,
@@ -61,69 +28,6 @@ export function hasActiveClientOperationsBusinessFilters(
       String(query?.filter_handler ?? '').trim() ||
       String(query?.filter_reporting_kpi ?? '').trim(),
   );
-}
-
-/**
- * Adjacent-period prefetch policy (presentation only — no business meaning).
- * Skipped while a free-text search is active (normalized `q` non-empty): each prefetch is a full
- * registry GET and would fan out per keystroke. Also skipped under any business filter.
- * Resumes automatically once `q` is empty again.
- */
-export function shouldPrefetchAdjacentPeriods(
-  query?: ClientOperationsRegistryCacheQuery | null,
-): boolean {
-  if (String(query?.q ?? '').trim()) return false;
-  if (hasActiveClientOperationsBusinessFilters(query)) return false;
-  return true;
-}
-
-export function putPeriodAggregateCache<T>(
-  cache: Map<string, PeriodAggregateCacheEntry<T>>,
-  periodKey: string,
-  aggregate: T,
-  query?: ClientOperationsRegistryCacheQuery | null,
-): void {
-  const key = buildClientOperationsRegistryCacheKey(periodKey, query);
-  if (!key) return;
-  cache.set(key, { aggregate, cachedAtMs: Date.now() });
-}
-
-export function getPeriodAggregateCache<T>(
-  cache: Map<string, PeriodAggregateCacheEntry<T>>,
-  periodKey: string,
-  query?: ClientOperationsRegistryCacheQuery | null,
-): T | null {
-  const key = buildClientOperationsRegistryCacheKey(periodKey, query);
-  if (!key) return null;
-  return cache.get(key)?.aggregate ?? null;
-}
-
-/** Adjacent periods for quiet prefetch (±1 month around selected, within available). */
-export function selectPeriodPrefetchKeys(input: {
-  selectedPeriodKey: string;
-  availablePeriods: string[];
-  max?: number;
-}): string[] {
-  const available = [...new Set(input.availablePeriods.filter(Boolean))].sort();
-  const selected = String(input.selectedPeriodKey ?? '').trim();
-  if (!selected || !available.length) return [];
-  const idx = available.indexOf(selected);
-  const max = input.max ?? 4;
-  const out: string[] = [];
-  if (idx >= 0) {
-    for (const offset of [-1, 1, -2, 2]) {
-      const next = available[idx + offset];
-      if (next && next !== selected) out.push(next);
-      if (out.length >= max) break;
-    }
-  } else {
-    for (const key of available) {
-      if (key === selected) continue;
-      out.push(key);
-      if (out.length >= max) break;
-    }
-  }
-  return out;
 }
 
 /** Explicit period identity from a registry/command aggregate (no row inference). */
@@ -166,17 +70,6 @@ export function shouldApplyPeriodAggregateResponse(input: {
     return input.allowUnresolvedBootstrap === true;
   }
   return response === viewed;
-}
-
-/** Prefetch may cache under requested key only when response confirms that period. */
-export function shouldCachePrefetchAggregate(input: {
-  requestedPeriodKey: string;
-  responsePeriodKey: string | null | undefined;
-}): boolean {
-  const requested = String(input.requestedPeriodKey ?? '').trim();
-  const response = String(input.responsePeriodKey ?? '').trim();
-  if (!requested || !response) return false;
-  return requested === response;
 }
 
 /**

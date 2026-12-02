@@ -76,6 +76,17 @@ function expandPermissionCodesWithRbacLegacy(codes: string[]): string[] {
   return [...out];
 }
 
+/** Role catalog is loaded live so RBAC grant/revoke takes effect immediately. */
+async function loadRolePermissionCodes(roleCode: string): Promise<string[]> {
+  const key = String(roleCode ?? '').trim();
+  if (!key) return [];
+  const { data: perms } = await supabaseAdmin
+    .from('rbac_role_permissions')
+    .select('permission_code')
+    .eq('role_code', key);
+  return (perms ?? []).map((p) => (p as { permission_code: string }).permission_code);
+}
+
 /**
  * Merge legacy role_permissions rows with rbac_role_permissions for the mapped RBAC role.
  * Without this, users only in organization_users never receive module RBAC rows (e.g. DocFlow).
@@ -86,11 +97,7 @@ export async function mergeLegacyOrganizationUserPermissions(
 ): Promise<string[]> {
   const key = (legacyRoleCode ?? '').trim().toLowerCase();
   const rbacRole = LEGACY_ORG_ROLE_TO_RBAC_ROLE[key] ?? 'staff';
-  const { data: rows } = await supabaseAdmin
-    .from('rbac_role_permissions')
-    .select('permission_code')
-    .eq('role_code', rbacRole);
-  const rbacCodes = (rows ?? []).map((r) => (r as { permission_code: string }).permission_code);
+  const rbacCodes = await loadRolePermissionCodes(rbacRole);
   const combined = [...new Set([...directPermissionCodesFromRolePermissions, ...rbacCodes])];
   return expandPermissionCodesWithRbacLegacy(combined);
 }
@@ -114,13 +121,7 @@ export async function loadMembershipWithPermissions(
   if (!m) return null;
 
   const roleCode = (m as { role_code: string }).role_code;
-
-  const { data: perms } = await supabaseAdmin
-    .from('rbac_role_permissions')
-    .select('permission_code')
-    .eq('role_code', roleCode);
-
-  const rbacCodes = (perms ?? []).map((p) => (p as { permission_code: string }).permission_code);
+  const rbacCodes = await loadRolePermissionCodes(roleCode);
   const legacyCodes = new Set<string>();
   for (const code of rbacCodes) {
     for (const leg of RBAC_TO_LEGACY[code] ?? []) legacyCodes.add(leg);

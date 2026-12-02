@@ -56,12 +56,11 @@ test('registry NI month settings overlap phase 1 and stay keyed to selectedPerio
   assert.match(niBlock, /throughPeriodKey: selectedPeriodKey/);
 });
 
-test('registry materialization cache key includes organization and selected period', () => {
+test('registry materialization is live and tenant-scoped', () => {
   const src = api('domains/client-operations/client-operations.service.ts');
-  assert.match(
-    src,
-    /buildClientOperationsRegistryMaterializationCacheKey\(\{[\s\S]*organizationId: orgId[\s\S]*selectedPeriodKey/,
-  );
+  assert.match(src, /const orgId = assertOrg\(ctx\)/);
+  assert.match(src, /buildClientOperationsRegistryPreSearchMaterialization/);
+  assert.doesNotMatch(src, /buildClientOperationsRegistryMaterializationCacheKey/);
 });
 
 test('reminders due wait off the login/dashboard/registry critical path', () => {

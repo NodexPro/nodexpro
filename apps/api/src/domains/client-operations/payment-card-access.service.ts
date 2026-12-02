@@ -137,8 +137,7 @@ export async function getPaymentSecureSessionsForUser(
   userId: string,
   clientId: string
 ): Promise<{ vat: PaymentSecureSessionInfo; income_tax: PaymentSecureSessionInfo }> {
-  await deactivateExpiredSessions(orgId, clientId, userId);
-
+  // GET is read-only: expiry is applied in memory. Persist deactivation on named OTP commands.
   const { data: rows } = await supabaseAdmin
     .from('client_sensitive_access_sessions')
     .select('payment_context, expires_at, is_active')
@@ -187,6 +186,7 @@ export async function requestPaymentCardAccessCode(
 ): Promise<{ challenge_id: string; expires_in_seconds: number }> {
   const orgId = assertOrg(ctx);
   const userId = ctx.user.id;
+  await deactivateExpiredSessions(orgId, clientId, userId);
 
   const { data: client } = await supabaseAdmin
     .from('clients')
@@ -263,6 +263,7 @@ export async function verifyPaymentCardAccessCode(
 ): Promise<{ secure_session_active: boolean; expires_at: string }> {
   const orgId = assertOrg(ctx);
   const userId = ctx.user.id;
+  await deactivateExpiredSessions(orgId, clientId, userId);
 
   const { data: ch, error } = await supabaseAdmin
     .from('client_sensitive_access_challenges')

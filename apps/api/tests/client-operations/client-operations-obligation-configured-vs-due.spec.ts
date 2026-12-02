@@ -159,7 +159,7 @@ test('E — current/open period prefers live tax; tax save reconciles + cache in
   assert.doesNotMatch(serviceSrc, /Boolean\(snapshot\?\.vat_applicable\)/);
   assert.doesNotMatch(serviceSrc, /Boolean\(snapshot\?\.income_tax_advance_applicable\)/);
   assert.match(taxSettingsSrc, /reconcileCurrentOpenPeriodApplicabilitySnapshotForClient/);
-  assert.match(routesSrc, /invalidateClientOperationsRegistryMaterializationCache/);
+  assert.doesNotMatch(routesSrc, /invalidateClientOperationsRegistryMaterializationCache/);
   // No duplicate reconcile machinery outside tax-settings + existing service.
   assert.match(taxSettingsSrc, /Historical period snapshots remain frozen/);
 });

@@ -62,10 +62,10 @@ test('2 duplicate inner title תפעול לקוחות is not rendered in the she
     viewSource,
     /headerWorkspaceSlot\s*\?\s*createPortal\(headerEndCluster, headerWorkspaceSlot\)\s*:\s*headerEndCluster/,
   );
-  assert.match(viewSource, /\{renderSpreadsheetToolbar\(\)\}/);
+  assert.match(viewSource, /isHistoricalSheet \? null : renderSpreadsheetToolbar\(\)/);
   const fullscreenIdx = viewSource.indexOf("data-fullscreen={fullscreenOpen ? 'true' : 'false'}");
   const portalIdx = viewSource.indexOf('createPortal(headerEndCluster, headerWorkspaceSlot)');
-  const toolbarIdx = viewSource.indexOf('{renderSpreadsheetToolbar()}');
+  const toolbarIdx = viewSource.indexOf('isHistoricalSheet ? null : renderSpreadsheetToolbar()');
   assert.ok(
     fullscreenIdx > 0 && portalIdx > fullscreenIdx && toolbarIdx > portalIdx,
     'fullscreen → header cluster → toolbar order',

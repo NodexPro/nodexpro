@@ -36,6 +36,15 @@ import {
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import { resolveReportingDueDatesBatch } from '../country-pack/reporting-calendar-resolver.service.js';
 import { businessYmd } from '../../shared/business-time.js';
+import {
+  incomeTaxDeductionsNiAutoEligible,
+  incomeTaxDeductionsOfficeReportingComplete,
+  isIncomeTaxDeductionsUiExternalFrequency,
+  mapIncomeTaxDeductionsFrequencyUiToStored,
+  mapIncomeTaxDeductionsStoredToUiFrequency,
+  normalizeIncomeTaxDeductionsHandling,
+  type IncomeTaxDeductionsHandling,
+} from './client-operations-income-tax-deductions-handling.pure.js';
 
 export type ClientTaxSettingsRow = {
   id: string;
@@ -51,6 +60,8 @@ export type ClientTaxSettingsRow = {
   income_tax_deductions_file_number: string | null;
   /** May be absent on rows before migration 036 */
   income_tax_deductions_frequency?: string | null;
+  /** May be absent on rows before migration 235. office | external. */
+  income_tax_deductions_handling?: IncomeTaxDeductionsHandling | null;
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;
   national_insurance_deductions_file_number: string | null;
@@ -84,6 +95,7 @@ export type ClientTaxSettingsPublic = {
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
+  income_tax_deductions_handling: IncomeTaxDeductionsHandling;
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;
   national_insurance_deductions_file_number: string | null;
@@ -242,8 +254,12 @@ function resolveIncomeTaxDeductionsStatusToProfile(
 ): string | null | undefined {
   if (next.income_tax_deductions_enabled) {
     if (
-      (next.income_tax_deductions_file_number ?? '').trim() &&
-      next.income_tax_deductions_frequency
+      incomeTaxDeductionsOfficeReportingComplete({
+        enabled: true,
+        fileNumber: next.income_tax_deductions_file_number,
+        frequency: next.income_tax_deductions_frequency,
+        handling: next.income_tax_deductions_handling,
+      })
     ) {
       return 'כן';
     }
@@ -280,8 +296,10 @@ function resolveNationalInsuranceDeductionsStatusToProfile(
 ): string | null | undefined {
   if (next.income_tax_deductions_enabled) {
     if (
-      (next.income_tax_deductions_file_number ?? '').trim() &&
-      next.income_tax_deductions_frequency
+      incomeTaxDeductionsNiAutoEligible({
+        enabled: true,
+        fileNumber: next.income_tax_deductions_file_number,
+      })
     ) {
       const niFile = computeNiDeductionsAuto(true, next.income_tax_deductions_file_number);
       if (niFile) return 'כן';
@@ -303,8 +321,10 @@ async function syncNationalInsuranceDeductionsStatusToProfile(
   let status: string | null | undefined = undefined;
   if (next.income_tax_deductions_enabled) {
     if (
-      (next.income_tax_deductions_file_number ?? '').trim() &&
-      next.income_tax_deductions_frequency
+      incomeTaxDeductionsNiAutoEligible({
+        enabled: true,
+        fileNumber: next.income_tax_deductions_file_number,
+      })
     ) {
       const niFile = computeNiDeductionsAuto(true, next.income_tax_deductions_file_number);
       if (niFile) status = 'כן';
@@ -485,8 +505,7 @@ async function resolveVatFilingDueDateFromCalendar(input: {
     lookups: [{ obligation_key: obligationKey, reporting_period_key: lookup }],
   });
   const hit = resolved.get(calendarDueMapKey(obligationKey, lookup));
-  if (!hit?.resolved || !hit.filing_due_date) return null;
-  return String(hit.filing_due_date).slice(0, 10);
+  return hit?.resolved && hit.filing_due_date ? String(hit.filing_due_date).slice(0, 10) : null;
 }
 
 function vatDivuachFieldsFromRow(
@@ -541,7 +560,13 @@ function rowToPublic(
     income_tax_advance_ui_selection: deriveIncomeTaxAdvanceUiSelection(r, profileAdvanceStatus),
     income_tax_deductions_enabled: r.income_tax_deductions_enabled,
     income_tax_deductions_file_number: r.income_tax_deductions_file_number,
-    income_tax_deductions_frequency: r.income_tax_deductions_frequency ?? null,
+    income_tax_deductions_frequency: mapIncomeTaxDeductionsStoredToUiFrequency({
+      frequency: r.income_tax_deductions_frequency ?? null,
+      handling: r.income_tax_deductions_handling,
+    }),
+    income_tax_deductions_handling: normalizeIncomeTaxDeductionsHandling(
+      r.income_tax_deductions_handling,
+    ),
     income_tax_deductions_ui_selection: deriveIncomeTaxDeductionsUiSelection(r, profileDeductionsStatus),
     national_insurance_type: r.national_insurance_type,
     national_insurance_monthly_amount: r.national_insurance_monthly_amount,
@@ -595,7 +620,12 @@ function computeUi(
   const ded = r.income_tax_deductions_enabled;
   const dedIncomplete =
     ded &&
-    (!(r.income_tax_deductions_file_number ?? '').trim() || !r.income_tax_deductions_frequency);
+    !incomeTaxDeductionsOfficeReportingComplete({
+      enabled: true,
+      fileNumber: r.income_tax_deductions_file_number,
+      frequency: r.income_tax_deductions_frequency,
+      handling: r.income_tax_deductions_handling,
+    });
 
   const ni = r.national_insurance_type === 'yes';
   const niIncomplete = ni && (r.national_insurance_monthly_amount == null || Number.isNaN(Number(r.national_insurance_monthly_amount)));
@@ -655,6 +685,7 @@ export function computeNationalInsuranceDeductionsRegistryDisplayHe(
     income_tax_deductions_enabled: boolean;
     income_tax_deductions_file_number: string | null;
     income_tax_deductions_frequency: string | null;
+    income_tax_deductions_handling?: string | null;
   } | null,
   incomeTaxDeductionsProfileStatus: string | null
 ): string | null {
@@ -663,8 +694,10 @@ export function computeNationalInsuranceDeductionsRegistryDisplayHe(
     return null;
   }
   if (tax.income_tax_deductions_enabled) {
-    const complete =
-      (tax.income_tax_deductions_file_number ?? '').trim() && tax.income_tax_deductions_frequency;
+    const complete = incomeTaxDeductionsNiAutoEligible({
+      enabled: true,
+      fileNumber: tax.income_tax_deductions_file_number,
+    });
     if (!complete) return null;
     const niFile = computeNiDeductionsAuto(true, tax.income_tax_deductions_file_number);
     return niFile ? 'כן' : null;
@@ -810,25 +843,27 @@ async function loadClientTaxIdAndName(
 
 export async function getClientTaxSettings(ctx: RequestContext, clientId: string): Promise<ClientTaxSettingsResponse> {
   const orgId = assertOrg(ctx);
+  const [profileSlice, taxRead, clientSnap, sessions] = await Promise.all([
+    getClientOperationalProfileSlice(orgId, clientId),
+    supabaseAdmin
+      .from('client_tax_settings')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+    loadClientTaxIdAndName(orgId, clientId),
+    getPaymentSecureSessionsForUser(orgId, ctx.user.id, clientId),
+  ]);
   const {
     business_type: businessType,
     income_tax_advance_status: profileAdvanceStatus,
     income_tax_deductions_status: profileDeductionsStatus,
-  } = await getClientOperationalProfileSlice(orgId, clientId);
-
-  const { data: row, error: taxReadErr } = await supabaseAdmin
-    .from('client_tax_settings')
-    .select('*')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .maybeSingle();
+  } = profileSlice;
+  const { data: row, error: taxReadErr } = taxRead;
 
   if (taxReadErr) {
     throw new AppError(500, taxReadErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
   }
-
-  const clientSnap = await loadClientTaxIdAndName(orgId, clientId);
-  const sessions = await getPaymentSecureSessionsForUser(orgId, ctx.user.id, clientId);
 
   if (!row) {
     const empty: ClientTaxSettingsRow = {
@@ -844,6 +879,7 @@ export async function getClientTaxSettings(ctx: RequestContext, clientId: string
       income_tax_deductions_enabled: false,
       income_tax_deductions_file_number: null,
       income_tax_deductions_frequency: null,
+      income_tax_deductions_handling: 'office',
       national_insurance_type: null,
       national_insurance_monthly_amount: null,
       national_insurance_deductions_file_number: null,
@@ -911,6 +947,7 @@ export type UpdateClientTaxSettingsBody = Partial<{
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
+  income_tax_deductions_handling: IncomeTaxDeductionsHandling | null;
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;
   national_insurance_deductions_file_number: string | null;
@@ -936,6 +973,76 @@ const ALLOW = {
   pay: new Set(['credit', 'bank_order', 'voucher', 'other']),
 };
 
+/**
+ * Enum / type checks that do not need the current tax row.
+ * Call before PostgREST loads so an invalid payload returns 400 without the
+ * client+settings+profile round-trips (same messages as the previous in-line checks).
+ */
+export function assertClientTaxSettingsBodyEnums(body: UpdateClientTaxSettingsBody): void {
+  if (body.vat_type !== undefined && body.vat_type != null && !ALLOW.vat_type.has(body.vat_type)) {
+    throw badRequest('Invalid vat_type');
+  }
+  if (
+    body.vat_frequency !== undefined &&
+    body.vat_frequency != null &&
+    !ALLOW.vat_frequency.has(body.vat_frequency)
+  ) {
+    throw badRequest('Invalid vat_frequency');
+  }
+  if (body.vat_due_type !== undefined && body.vat_due_type != null && !ALLOW.vat_due_type.has(body.vat_due_type)) {
+    throw badRequest('Invalid vat_due_type');
+  }
+  if (body.income_tax_advance_percent !== undefined) {
+    if (body.income_tax_advance_percent != null && typeof body.income_tax_advance_percent !== 'number') {
+      throw badRequest('Invalid percent');
+    }
+  }
+  if (
+    body.income_tax_advance_frequency !== undefined &&
+    body.income_tax_advance_frequency != null &&
+    !ALLOW.freq.has(body.income_tax_advance_frequency)
+  ) {
+    throw badRequest('Invalid income_tax_advance_frequency');
+  }
+  if (
+    body.income_tax_deductions_frequency !== undefined &&
+    body.income_tax_deductions_frequency != null &&
+    !ALLOW.freq.has(body.income_tax_deductions_frequency) &&
+    !isIncomeTaxDeductionsUiExternalFrequency(body.income_tax_deductions_frequency)
+  ) {
+    throw badRequest('Invalid income_tax_deductions_frequency');
+  }
+  if (
+    body.income_tax_deductions_handling !== undefined &&
+    body.income_tax_deductions_handling != null &&
+    body.income_tax_deductions_handling !== 'office' &&
+    body.income_tax_deductions_handling !== 'external'
+  ) {
+    throw badRequest('Invalid income_tax_deductions_handling');
+  }
+  if (
+    body.national_insurance_type !== undefined &&
+    body.national_insurance_type != null &&
+    !ALLOW.ni.has(body.national_insurance_type)
+  ) {
+    throw badRequest('Invalid national_insurance_type');
+  }
+  if (
+    body.vat_payment_method !== undefined &&
+    body.vat_payment_method != null &&
+    !ALLOW.pay.has(body.vat_payment_method)
+  ) {
+    throw badRequest('Invalid vat_payment_method');
+  }
+  if (
+    body.income_tax_payment_method !== undefined &&
+    body.income_tax_payment_method != null &&
+    !ALLOW.pay.has(body.income_tax_payment_method)
+  ) {
+    throw badRequest('Invalid income_tax_payment_method');
+  }
+}
+
 /** Canonical tax-identity fields that change obligations / period applicability / registry VAT columns. */
 export function taxSettingsObligationIdentityKey(row: Pick<
   ClientTaxSettingsRow,
@@ -948,6 +1055,7 @@ export function taxSettingsObligationIdentityKey(row: Pick<
   | 'income_tax_deductions_enabled'
   | 'income_tax_deductions_file_number'
   | 'income_tax_deductions_frequency'
+  | 'income_tax_deductions_handling'
   | 'national_insurance_type'
   | 'national_insurance_monthly_amount'
   | 'national_insurance_deductions_file_number'
@@ -962,6 +1070,7 @@ export function taxSettingsObligationIdentityKey(row: Pick<
     row.income_tax_deductions_enabled,
     row.income_tax_deductions_file_number,
     row.income_tax_deductions_frequency,
+    normalizeIncomeTaxDeductionsHandling(row.income_tax_deductions_handling),
     row.national_insurance_type,
     row.national_insurance_monthly_amount,
     row.national_insurance_deductions_file_number,
@@ -986,6 +1095,7 @@ export async function updateClientTaxSettings(
   body: UpdateClientTaxSettingsBody,
   options?: UpdateClientTaxSettingsOptions
 ): Promise<UpdateClientTaxSettingsResult> {
+  assertClientTaxSettingsBodyEnums(body);
   const orgId = assertOrg(ctx);
   const userId = ctx.user.id;
 
@@ -1021,6 +1131,7 @@ export async function updateClientTaxSettings(
         income_tax_deductions_enabled: false,
         income_tax_deductions_file_number: null,
         income_tax_deductions_frequency: null,
+        income_tax_deductions_handling: 'office',
         national_insurance_type: null,
         national_insurance_monthly_amount: null,
         national_insurance_deductions_file_number: null,
@@ -1050,15 +1161,12 @@ export async function updateClientTaxSettings(
   };
 
   if (body.vat_type !== undefined) {
-    if (body.vat_type != null && !ALLOW.vat_type.has(body.vat_type)) throw badRequest('Invalid vat_type');
     pick('vat_type', body.vat_type ?? null);
   }
   if (body.vat_frequency !== undefined) {
-    if (body.vat_frequency != null && !ALLOW.vat_frequency.has(body.vat_frequency)) throw badRequest('Invalid vat_frequency');
     pick('vat_frequency', body.vat_frequency ?? null);
   }
   if (body.vat_due_type !== undefined) {
-    if (body.vat_due_type != null && !ALLOW.vat_due_type.has(body.vat_due_type)) throw badRequest('Invalid vat_due_type');
     pick('vat_due_type', body.vat_due_type ?? null);
   }
   if (body.income_tax_advance_ui_selection !== undefined) {
@@ -1075,13 +1183,9 @@ export async function updateClientTaxSettings(
     pick('income_tax_advance_enabled', Boolean(body.income_tax_advance_enabled));
   }
   if (body.income_tax_advance_percent !== undefined) {
-    if (body.income_tax_advance_percent != null && typeof body.income_tax_advance_percent !== 'number') throw badRequest('Invalid percent');
     pick('income_tax_advance_percent', body.income_tax_advance_percent);
   }
   if (body.income_tax_advance_frequency !== undefined) {
-    if (body.income_tax_advance_frequency != null && !ALLOW.freq.has(body.income_tax_advance_frequency)) {
-      throw badRequest('Invalid income_tax_advance_frequency');
-    }
     pick('income_tax_advance_frequency', body.income_tax_advance_frequency ?? null);
   }
   if (body.income_tax_deductions_ui_selection !== undefined) {
@@ -1090,31 +1194,44 @@ export async function updateClientTaxSettings(
       next.income_tax_deductions_enabled = false;
       next.income_tax_deductions_file_number = null;
       next.income_tax_deductions_frequency = null;
+      next.income_tax_deductions_handling = 'office';
     } else if (s === 'yes') {
       next.income_tax_deductions_enabled = true;
     }
   }
   if (body.income_tax_deductions_enabled !== undefined && body.income_tax_deductions_ui_selection === undefined) {
     pick('income_tax_deductions_enabled', Boolean(body.income_tax_deductions_enabled));
+    if (!next.income_tax_deductions_enabled) {
+      next.income_tax_deductions_handling = 'office';
+      next.income_tax_deductions_frequency = null;
+    }
   }
   if (body.income_tax_deductions_file_number !== undefined) {
     pick('income_tax_deductions_file_number', body.income_tax_deductions_file_number?.trim() ?? null);
   }
   if (body.income_tax_deductions_frequency !== undefined) {
-    if (body.income_tax_deductions_frequency != null && !ALLOW.freq.has(body.income_tax_deductions_frequency)) {
-      throw badRequest('Invalid income_tax_deductions_frequency');
+    const mapped = mapIncomeTaxDeductionsFrequencyUiToStored({
+      enabled: next.income_tax_deductions_enabled,
+      uiFrequency: body.income_tax_deductions_frequency,
+    });
+    next.income_tax_deductions_frequency = mapped.frequency;
+    next.income_tax_deductions_handling = mapped.handling;
+  }
+  if (body.income_tax_deductions_handling !== undefined) {
+    next.income_tax_deductions_handling = normalizeIncomeTaxDeductionsHandling(
+      body.income_tax_deductions_handling,
+    );
+    if (next.income_tax_deductions_handling === 'external') {
+      next.income_tax_deductions_frequency = null;
     }
-    pick('income_tax_deductions_frequency', body.income_tax_deductions_frequency ?? null);
   }
   if (body.national_insurance_type !== undefined) {
-    if (body.national_insurance_type != null && !ALLOW.ni.has(body.national_insurance_type)) throw badRequest('Invalid national_insurance_type');
     pick('national_insurance_type', body.national_insurance_type ?? null);
   }
   if (body.national_insurance_monthly_amount !== undefined) {
     pick('national_insurance_monthly_amount', body.national_insurance_monthly_amount);
   }
   if (body.vat_payment_method !== undefined) {
-    if (body.vat_payment_method != null && !ALLOW.pay.has(body.vat_payment_method)) throw badRequest('Invalid vat_payment_method');
     pick('vat_payment_method', body.vat_payment_method ?? null);
     if (next.vat_payment_method === 'credit') {
       next.vat_other_payment_text = null;
@@ -1128,9 +1245,6 @@ export async function updateClientTaxSettings(
     }
   }
   if (body.income_tax_payment_method !== undefined) {
-    if (body.income_tax_payment_method != null && !ALLOW.pay.has(body.income_tax_payment_method)) {
-      throw badRequest('Invalid income_tax_payment_method');
-    }
     pick('income_tax_payment_method', body.income_tax_payment_method ?? null);
     if (next.income_tax_payment_method === 'credit') {
       next.income_tax_other_payment_text = null;
@@ -1226,7 +1340,12 @@ export async function updateClientTaxSettings(
   }
   if (next.income_tax_deductions_enabled) {
     if (!(next.income_tax_deductions_file_number ?? '').trim()) throw badRequest('תיק ניכויים required');
-    if (!next.income_tax_deductions_frequency) throw badRequest('מס הכנסה ניכויים: frequency required');
+    if (
+      normalizeIncomeTaxDeductionsHandling(next.income_tax_deductions_handling) !== 'external' &&
+      !next.income_tax_deductions_frequency
+    ) {
+      throw badRequest('מס הכנסה ניכויים: frequency required');
+    }
   }
   if (next.national_insurance_type === 'yes') {
     if (next.national_insurance_monthly_amount == null || Number.isNaN(Number(next.national_insurance_monthly_amount))) {
@@ -1258,6 +1377,9 @@ export async function updateClientTaxSettings(
     income_tax_deductions_enabled: next.income_tax_deductions_enabled,
     income_tax_deductions_file_number: next.income_tax_deductions_file_number,
     income_tax_deductions_frequency: next.income_tax_deductions_frequency,
+    income_tax_deductions_handling: normalizeIncomeTaxDeductionsHandling(
+      next.income_tax_deductions_handling,
+    ),
     national_insurance_type: next.national_insurance_type,
     national_insurance_monthly_amount: next.national_insurance_monthly_amount,
     national_insurance_deductions_file_number: next.national_insurance_deductions_file_number,
@@ -1287,6 +1409,11 @@ export async function updateClientTaxSettings(
 
   if (error || !saved) {
     const em = error?.message ?? '';
+    if (em.includes('income_tax_deductions_handling')) {
+      throw badRequest(
+        'חסרה עמודת income_tax_deductions_handling בבסיס הנתונים. הרץ את המיגרציה 235_client_operations_itd_external_handling_and_strict.sql ואז נסה שוב.'
+      );
+    }
     if (
       em.includes('income_tax_deductions_frequency') ||
       em.includes('schema cache') ||
@@ -1357,6 +1484,7 @@ export async function updateClientTaxSettings(
       'income_tax_deductions_enabled',
       'income_tax_deductions_file_number',
       'income_tax_deductions_frequency',
+      'income_tax_deductions_handling',
       'national_insurance_type',
       'national_insurance_monthly_amount',
       'national_insurance_deductions_file_number',

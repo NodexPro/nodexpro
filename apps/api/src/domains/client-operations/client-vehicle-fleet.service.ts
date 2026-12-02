@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
@@ -561,6 +562,7 @@ function assertOrgCtx(ctx: RequestContext): string {
 }
 
 async function ensureClientInOrgFleet(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
 }

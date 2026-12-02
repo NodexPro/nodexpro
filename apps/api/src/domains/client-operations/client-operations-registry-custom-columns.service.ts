@@ -28,13 +28,16 @@ import {
 } from './client-operations-operational-period.service.js';
 import {
   COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND,
+  decideConfirmLegacyOfficeWorkStart,
   decideOpenClientOperationsWorkYear,
   decideSetOfficeWorkStart,
   listIncompleteOpenedWorkYearIdentityGroups,
   OPEN_CLIENT_OPERATIONS_WORK_YEAR_COMMAND,
+  resolveUnambiguousFirstYearWorkStartPeriodKey,
   resolveWorkYearLandingPeriodKey,
   SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND,
 } from './client-operations-work-year.pure.js';
+import { roleHasOfficeClientAccess } from './organization-client-access.pure.js';
 import {
   insertOpenedWorkYearPeriodKeys,
   loadOfficeWorkStartPeriodKey,
@@ -691,7 +694,7 @@ async function loadMaterialCommandObligation(input: {
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'vat_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_deductions_file_number',
+        'vat_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling, national_insurance_type, national_insurance_monthly_amount, national_insurance_deductions_file_number',
       )
       .eq('organization_id', input.orgId)
       .eq('client_id', input.clientId)
@@ -708,6 +711,7 @@ async function loadMaterialCommandObligation(input: {
     income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
     income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
     income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
+    income_tax_deductions_handling: tax?.income_tax_deductions_handling ?? null,
     national_insurance_type: tax?.national_insurance_type ?? null,
     national_insurance_monthly_amount: tax?.national_insurance_monthly_amount ?? null,
     national_insurance_deductions_file_number:
@@ -769,11 +773,24 @@ export async function executeClientOperationsRegistryCommand(
       listKnownOperationalPeriodKeys(orgId),
       loadOfficeWorkStartPeriodKey(orgId),
     ]);
-    const decision = decideSetOfficeWorkStart({
+    let decision = decideSetOfficeWorkStart({
       workStartPeriodKey: body.work_start_period_key,
       persistedPeriodKeys,
       existingWorkStartPeriodKey,
     });
+    if (!decision.ok && decision.code === 'OFFICE_ALREADY_HAS_PERIODS') {
+      if (!roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+        throw forbidden(
+          'Only Owner or Admin may confirm legacy office work start',
+          'LEGACY_WORK_START_CONFIRMATION_FORBIDDEN',
+        );
+      }
+      decision = decideConfirmLegacyOfficeWorkStart({
+        workStartPeriodKey: body.work_start_period_key,
+        persistedPeriodKeys,
+        existingWorkStartPeriodKey,
+      });
+    }
     if (!decision.ok) {
       if (decision.code === 'WORK_START_IMMUTABLE') {
         throw conflict('Office work start cannot be changed', decision.code);
@@ -781,7 +798,11 @@ export async function executeClientOperationsRegistryCommand(
       throw badRequest(
         decision.code === 'OFFICE_ALREADY_HAS_PERIODS'
           ? 'Existing offices keep persisted periods; work start is not backfilled'
-          : 'work_start_period_key is invalid',
+          : decision.code === 'LEGACY_WORK_START_NOT_AMBIGUOUS'
+            ? 'This office already has a contiguous first year; work start is recorded automatically'
+            : decision.code === 'LEGACY_WORK_START_YEAR_MISMATCH'
+              ? 'Legacy work start must be a month of the first opened work year'
+              : 'work_start_period_key is invalid',
         decision.code,
       );
     }
@@ -798,6 +819,21 @@ export async function executeClientOperationsRegistryCommand(
         periodKeys: decision.period_keys,
         actorUserId: ctx.user.id,
       });
+    }
+    if (decision.legacy_confirm) {
+      const knownAfterConfirm = [...new Set([...persistedPeriodKeys, ...decision.period_keys])].sort();
+      const extraGroups = listIncompleteOpenedWorkYearIdentityGroups({
+        knownPeriodKeys: knownAfterConfirm,
+        workStartPeriodKey: decision.work_start_period_key,
+      });
+      for (const group of extraGroups) {
+        await insertOpenedWorkYearPeriodKeys({
+          organizationId: orgId,
+          workYear: group.work_year,
+          periodKeys: group.period_keys,
+          actorUserId: ctx.user.id,
+        });
+      }
     }
     if (!decision.already_set) {
       await writeAudit({
@@ -876,14 +912,25 @@ export async function executeClientOperationsRegistryCommand(
       body.operational_period_key = landing;
     }
   } else if (command === COMPLETE_CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMMAND) {
-    const [knownPeriodKeys, workStartPeriodKey] = await Promise.all([
+    const [knownPeriodKeys, loadedWorkStartPeriodKey] = await Promise.all([
       listKnownOperationalPeriodKeys(orgId),
       loadOfficeWorkStartPeriodKey(orgId),
     ]);
     const groups = listIncompleteOpenedWorkYearIdentityGroups({
       knownPeriodKeys,
-      workStartPeriodKey,
+      workStartPeriodKey: loadedWorkStartPeriodKey,
     });
+    let recordedWorkStartPeriodKey: string | null = null;
+    if (!loadedWorkStartPeriodKey) {
+      const unambiguous = resolveUnambiguousFirstYearWorkStartPeriodKey(knownPeriodKeys);
+      if (unambiguous) {
+        await persistOfficeWorkStartPeriodKey({
+          organizationId: orgId,
+          workStartPeriodKey: unambiguous,
+        });
+        recordedWorkStartPeriodKey = unambiguous;
+      }
+    }
     for (const group of groups) {
       await insertOpenedWorkYearPeriodKeys({
         organizationId: orgId,
@@ -892,15 +939,16 @@ export async function executeClientOperationsRegistryCommand(
         actorUserId: ctx.user.id,
       });
     }
-    if (groups.length) {
+    if (groups.length || recordedWorkStartPeriodKey) {
       await writeAudit({
         organizationId: orgId,
         actorUserId: ctx.user.id,
         moduleCode: 'client-operations',
         entityType: 'client_operations_work_year',
-        entityId: groups.map((group) => String(group.work_year)).join(','),
+        entityId: groups.map((group) => String(group.work_year)).join(',') || recordedWorkStartPeriodKey,
         action: AUDIT_ACTIONS.CLIENT_OPERATIONS_INCOMPLETE_WORK_YEARS_COMPLETED,
         payload: {
+          recorded_work_start_period_key: recordedWorkStartPeriodKey,
           groups: groups.map((group) => ({
             work_year: group.work_year,
             period_keys: group.period_keys,
@@ -1949,15 +1997,13 @@ export async function executeClientOperationsRegistryCommand(
     command === SAVE_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND ||
     command === UNDO_CLIENT_OPERATIONS_HISTORICAL_SHEET_COMMAND
   ) {
-    const refreshed = await listClientOperationsRegistry(ctx, responseQuery, {
-      replaceMaterializationCache: true,
-    });
+    const refreshed = await listClientOperationsRegistry(ctx, responseQuery);
     markClientOperationsRegistryCommandReusedMaterialization(refreshed);
     return refreshed;
   }
   // No-op ensure: GET already populated the materialization — do not drop it and rebuild.
   if (reuseMaterializationCache) {
-    const reused = await listClientOperationsRegistry(ctx, responseQuery, { materializationCache: true });
+    const reused = await listClientOperationsRegistry(ctx, responseQuery);
     markClientOperationsRegistryCommandReusedMaterialization(reused);
     return reused;
   }

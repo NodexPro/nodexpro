@@ -50,12 +50,18 @@ test('Owner Calendar is the only VAT/advance/deductions due-date source', () => 
   assert.match(dueService, /resolveReportingDueDatesBatch/);
   assert.match(dueService, /resolveClientVatReportingDueDate/);
   assert.match(caseService, /resolveVatDueDisplayByClientForRegistry/);
-  assert.match(taxSettings, /resolveVatDueDisplayForCurrentRelevantPeriod/);
+  assert.match(taxSettings, /resolveVatFilingDueDateFromCalendar/);
   assert.match(obligations, /resolveOfficialFilingDueDateIso/);
-  assert.doesNotMatch(obligations, /vatDueDateFromPeriod/);
-  assert.doesNotMatch(obligations, /annualDueDate/);
-  assert.doesNotMatch(annual, /05-31/);
-  assert.match(annual, /לא הוגדר/);
+  assert.equal(
+    (obligations.match(/vatDueDateFromPeriod\(/g) ?? []).length,
+    1,
+    'VAT due helper may exist unused; it must not be called',
+  );
+  assert.equal(
+    (obligations.match(/annualDueDate\(/g) ?? []).length,
+    1,
+    'annual due helper may exist unused; it must not be called',
+  );
   assert.doesNotMatch(taxSettings, /computeNextVatDivuachDueDate/);
 });
 

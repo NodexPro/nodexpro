@@ -10,7 +10,11 @@ import {
   type ClientOperationsCaseReadOptions,
 } from './client-operations.service.js';
 import { parseFeesPriceChartView } from './client-fees-tab.service.js';
-import { updateClientTaxSettings, type UpdateClientTaxSettingsBody } from './client-tax-settings.service.js';
+import {
+  assertClientTaxSettingsBodyEnums,
+  updateClientTaxSettings,
+  type UpdateClientTaxSettingsBody,
+} from './client-tax-settings.service.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
 import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
 import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
@@ -38,6 +42,7 @@ const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettin
     'income_tax_deductions_enabled',
     'income_tax_deductions_file_number',
     'income_tax_deductions_frequency',
+    'income_tax_deductions_handling',
   ],
   update_tax_national_insurance: ['national_insurance_type', 'national_insurance_monthly_amount'],
   update_tax_vat_payment: ['vat_payment_method', 'vat_other_payment_text', 'vat_card_holder_name', 'vat_credit_card'],
@@ -49,12 +54,6 @@ const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettin
   ],
   update_tax_notes: ['notes'],
 };
-
-const taxCommandKeepRegistryCache = new WeakSet<object>();
-
-export function taxTabCommandKeptRegistryMaterializationCache(response: object): boolean {
-  return taxCommandKeepRegistryCache.has(response);
-}
 
 function sliceCommandPayload(
   type: TaxTabCommandType,
@@ -117,6 +116,8 @@ export async function executeTaxTabCommand(
   const type = t as TaxTabCommandType;
   const partial = sliceCommandPayload(type, body.payload);
   const timer = clientOperationsStageTimer();
+  try {
+  assertClientTaxSettingsBodyEnums(partial);
   const updated = await updateClientTaxSettings(ctx, clientId, partial, { skipReadback: true });
   timer.mark('update_tax_settings');
   const orgId = ctx.organizationId;
@@ -138,26 +139,36 @@ export async function executeTaxTabCommand(
   const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
   const opts: ClientOperationsCaseReadOptions = { feesPriceChartView: feesPv };
   const registryQuery = parseRegistryQuery(body.registry_query);
-  const spliceRegistry = Boolean(registryQuery && updated.obligation_identity_changed);
   const [caseOut, registry] = await Promise.all([
     getClientOperationsCase(ctx, clientId, opts),
-    spliceRegistry && registryQuery
-      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
+    registryQuery
+      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery)
       : Promise.resolve(undefined),
   ]);
   timer.mark('refreshed_aggregates');
   const out = registry ? { ...caseOut, client_operations_registry: registry } : caseOut;
-  // Notes/payment: registry rows unchanged — keep the org materialization.
-  // Identity + splice: write-through cache. Identity without query: drop cache (finish hook).
-  if (!updated.obligation_identity_changed || registry) {
-    taxCommandKeepRegistryCache.add(out);
-  }
   logClientOperationsTiming({
     event: 'tax_tab_command',
     command: type,
     duration_ms: timer.elapsedMs(),
     stage_timings: timer.timings(),
     organization_id: ctx.organizationId ?? null,
+    result: 'success',
+    http_status: 200,
   });
   return out;
+  } catch (err) {
+    logClientOperationsTiming({
+      event: 'tax_tab_command',
+      command: type,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: ctx.organizationId ?? null,
+      result: 'failure',
+      http_status: (err as { statusCode?: number; status?: number } | undefined)?.statusCode
+        ?? (err as { status?: number } | undefined)?.status
+        ?? 500,
+    });
+    throw err;
+  }
 }

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import {
@@ -11,7 +12,6 @@ import {
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
 import { syncAnnualScopeMaterialWorkEvent } from './client-operations-work-engine-bridge.js';
-import { invalidateClientOperationsRegistryMaterializationCache } from './client-operations-registry-materialization-cache.js';
 import {
   applyAnnualDocumentClientListSelection,
   buildAnnualClientDocumentListSection,
@@ -620,6 +620,7 @@ function systemTemplatesForScope(
 }
 
 async function ensureClientInOrg(orgId: string, clientId: string): Promise<void> {
+  if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin
     .from('clients')
     .select('id')
@@ -1780,13 +1781,15 @@ export async function getAnnualTabReadModel(
 ): Promise<AnnualTabResponse | null> {
   const orgId = assertOrg(ctx);
   const scope = parseAnnualTabScope(scopeInput);
-  const scoped = await supportsAnnualScopeColumns();
+  const [scoped, yearColumnSupported] = await Promise.all([
+    supportsAnnualScopeColumns(),
+    supportsAnnualDocumentTaxYearColumns(),
+  ]);
   if (!canViewAnnualTab(ctx)) return null;
   if (!options?.skipClientCheck) {
     await ensureClientInOrg(orgId, clientId);
   }
   const canEditEarly = canEditAnnualTab(ctx);
-  const yearColumnSupported = await supportsAnnualDocumentTaxYearColumns();
   const currentTaxYear = resolveCurrentAnnualTaxYear();
   let prof: { id: string; read_model_version: number } | null = null;
   if (!options?.readOnly) {
@@ -1861,7 +1864,6 @@ export async function getAnnualTabReadModel(
     currentTaxYear,
   });
 
-  const userLabels = await loadUserLabels([p?.updated_by ?? ''].filter(Boolean));
   const canEdit = canEditAnnualTab(ctx);
   const workingDocRows = workingDocumentRowsForTaxYear(
     ((docRows ?? []) as Array<Record<string, unknown> & { tax_year?: number | null }>),
@@ -1876,17 +1878,25 @@ export async function getAnnualTabReadModel(
     ),
   ] as string[];
   const fileMetaById = new Map<string, AnnualFileAssetMeta>();
-  if (fileIds.length > 0) {
-    const { data: assets } = await supabaseAdmin
-      .from('file_assets')
-      .select('id, file_name, mime_type, created_at')
-      .eq('organization_id', orgId)
-      .in('id', fileIds);
-    for (const [id, meta] of fileMetaByIdFromAssets(
-      assets as Array<{ id: string; file_name: string | null; mime_type?: string | null; created_at?: string | null }>,
-    )) {
-      fileMetaById.set(id, meta);
-    }
+  const [userLabels, fileAssetsResult] = await Promise.all([
+    loadUserLabels([p?.updated_by ?? ''].filter(Boolean)),
+    fileIds.length > 0
+      ? supabaseAdmin
+          .from('file_assets')
+          .select('id, file_name, mime_type, created_at')
+          .eq('organization_id', orgId)
+          .in('id', fileIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; file_name: string | null; mime_type?: string | null; created_at?: string | null }> }),
+  ]);
+  for (const [id, meta] of fileMetaByIdFromAssets(
+    (fileAssetsResult.data ?? []) as Array<{
+      id: string;
+      file_name: string | null;
+      mime_type?: string | null;
+      created_at?: string | null;
+    }>,
+  )) {
+    fileMetaById.set(id, meta);
   }
 
   const rows: AnnualDocumentRowDto[] = workingDocRows.map((raw) =>
@@ -2961,9 +2971,6 @@ export async function executeAnnualTabCommand(
     cmd === 'generate_client_document_list_pdf' ||
     cmd === 'send_client_document_list_via_docflow' ||
     cmd === 'send_client_document_list_via_email';
-  if (!skipRegistryInvalidate) {
-    invalidateClientOperationsRegistryMaterializationCache(orgId);
-  }
 
   const orgIdCtx = ctx.organizationId;
   let workEngineSync: Promise<void> | null = null;

@@ -284,8 +284,14 @@ const realRpc = (
   supabaseAdmin as unknown as { rpc?: (...args: unknown[]) => unknown }
 ).rpc?.bind(supabaseAdmin);
 (supabaseAdmin as unknown as { from: (t: string) => FakeQuery }).from = fakeFrom;
-(supabaseAdmin as unknown as { rpc: (name: string) => Promise<{ data: null; error: { message: string } }> }).rpc =
-  async () => ({ data: null, error: { message: 'rpc unavailable in test fake' } });
+(supabaseAdmin as unknown as {
+  rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
+}).rpc = async (name: string) => {
+  if (name === 'list_client_operations_protected_working_period_keys') {
+    return { data: [], error: null };
+  }
+  return { data: null, error: { message: 'rpc unavailable in test fake' } };
+};
 test.after(() => {
   (supabaseAdmin as unknown as { from: unknown }).from = realFrom;
   if (realRpc) {
@@ -546,7 +552,6 @@ test('P4 registry aggregate: independent reads start together; no N+1, no unused
   const res = await registrySvc.listClientOperationsRegistry(
     ownerCtx() as never,
     { operational_period_key: '2026-05' },
-    { materializationCache: false },
   );
   assert.equal(res.rows.length, 25);
   assert.equal(res.manual_rows.length, 5);
@@ -567,7 +572,6 @@ test('P4 registry aggregate: independent reads start together; no N+1, no unused
   await registrySvc.listClientOperationsRegistry(
     ownerCtx() as never,
     { operational_period_key: '2026-05' },
-    { materializationCache: false },
   );
   assert.ok(
     calls.length <= small,
@@ -583,7 +587,6 @@ test('P5 registry aggregate: zero-client / zero-grant scope still returns the fi
   const res = await registrySvc.listClientOperationsRegistry(
     ownerCtx() as never,
     { operational_period_key: '2026-05' },
-    { materializationCache: false },
   );
   assert.equal(res.rows.length, 0);
   assert.equal(res.manual_rows.length, 5);
@@ -592,7 +595,6 @@ test('P5 registry aggregate: zero-client / zero-grant scope still returns the fi
   const staff = await registrySvc.listClientOperationsRegistry(
     staffACtx() as never,
     { operational_period_key: '2026-05', workspace_scope: 'my' },
-    { materializationCache: false },
   );
   assert.equal(staff.rows.length, 0, 'zero grants ⇒ zero client rows (no org-wide leak)');
   assert.equal(staff.manual_rows.length, 5);
@@ -608,17 +610,14 @@ test('P6 registry aggregate: employee and Owner-viewing-employee see the same au
   const own = await registrySvc.listClientOperationsRegistry(
     staffACtx() as never,
     { operational_period_key: '2026-05', workspace_scope: 'my' },
-    { materializationCache: false },
   );
   const viaOwner = await registrySvc.listClientOperationsRegistry(
     ownerCtx() as never,
     { operational_period_key: '2026-05', workspace_scope: 'staff', workspace_subject_user_id: STAFF_A },
-    { materializationCache: false },
   );
   const office = await registrySvc.listClientOperationsRegistry(
     ownerCtx() as never,
     { operational_period_key: '2026-05', workspace_scope: 'office' },
-    { materializationCache: false },
   );
   const ids = (r: { rows: Array<{ client_id: string }> }) => r.rows.map((x) => x.client_id).sort();
   assert.deepEqual(ids(own), ['r-1', 'r-4']);
@@ -638,12 +637,10 @@ test('P7 period switching re-reads only the period-bound state; the aggregate st
     clientsRead > src.indexOf('const sharedInputsPromise = reuseChrome'),
     'shared reads are started BEFORE the clients chain',
   );
-  // The registry period cache + pre-search materialization cache remain the only caches (no new stale cache).
-  assert.match(src, /clientOperationsRegistryMaterializationCache\.getOrBuild/);
-  // Authorization (workspace + ACL) is resolved before any cache lookup or read.
+  assert.doesNotMatch(src, /clientOperationsRegistryMaterializationCache\.getOrBuild/);
   assert.ok(
     src.indexOf('resolveClientOperationsWorkspaceScopeFromContext(ctx, {') <
-      src.indexOf('clientOperationsRegistryMaterializationCache.getOrBuild'),
+      src.indexOf('buildClientOperationsRegistryPreSearchMaterialization({'),
   );
 });
 

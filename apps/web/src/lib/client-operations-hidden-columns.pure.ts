@@ -1,7 +1,7 @@
 /**
  * Client Operations hidden-column preferences.
  * Production hydrate/save is backend-owned (`user_hidden_column_keys` + named command).
- * localStorage helpers are retained unused as the write path until a confirmed cutover.
+ * Helpers accept injected Storage only for tests — they never default to browser storage.
  */
 
 import {
@@ -46,7 +46,7 @@ export function sanitizeClientOperationsHiddenColumnKeys(
 export function loadClientOperationsHiddenColumns(
   userId: string,
   organizationId: string,
-  storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'getItem'> | null = null,
 ): Set<string> {
   if (!storage || !userId || !organizationId) return new Set();
   try {
@@ -67,7 +67,7 @@ export function saveClientOperationsHiddenColumns(
   userId: string,
   organizationId: string,
   hidden: Iterable<string>,
-  storage: Pick<Storage, 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
+  storage: Pick<Storage, 'setItem'> | null = null,
 ): void {
   if (!storage || !userId || !organizationId) return;
   const clean = sanitizeClientOperationsHiddenColumnKeys(hidden);

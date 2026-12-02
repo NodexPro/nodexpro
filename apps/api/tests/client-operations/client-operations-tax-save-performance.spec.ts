@@ -51,13 +51,13 @@ test('tax command skips obligation recompute unless identity changed', () => {
   assert.doesNotMatch(taxTab, /await updateClientTaxSettings\(ctx, clientId, partial\);\s*await recomputeClientObligationsAndTasks/);
 });
 
-test('notes/payment keep registry materialization; identity splices one client', () => {
+test('tax command always returns a live full registry when a query is present', () => {
   const taxTab = read('client-tax-commands.service.ts');
   const routes = read('client-operations.routes.ts');
-  assert.match(routes, /taxTabCommandWrite/);
-  assert.match(routes, /taxTabCommandKeptRegistryMaterializationCache/);
-  assert.match(taxTab, /mutatedClientId: clientId/);
-  assert.match(taxTab, /!updated\.obligation_identity_changed \|\| registry/);
+  assert.doesNotMatch(routes, /taxTabCommandKeptRegistryMaterializationCache/);
+  assert.doesNotMatch(taxTab, /mutatedClientId: clientId/);
+  assert.match(taxTab, /refreshClientOperationsRegistryAfterMutation\(ctx, registryQuery\)/);
+  assert.doesNotMatch(taxTab, /taxCommandKeepRegistryCache/);
 });
 
 test('obligation upserts are one batch; historical identities are not deactivated', () => {
@@ -93,6 +93,62 @@ test('task sync writes run in parallel and do not drop historical obligations', 
   assert.match(sync, /await Promise\.all\(writes\)/);
   assert.match(sync, /\.insert\(inserts\)/);
   assert.match(sync, /\.in\('id', resolveIds\)/);
+});
+
+test('phase 2: notes still rebuilds full case; GET tabs do not insert; tax reads overlap', () => {
+  const taxTab = read('client-tax-commands.service.ts');
+  const taxSettings = read('client-tax-settings.service.ts');
+  const caseSrc = read('client-operations.service.ts');
+  const fees = read('client-fees-tab.service.ts');
+  const accounting = read('client-accounting-tab.service.ts');
+  const payments = read('payment-card-access.service.ts');
+  const routes = read('client-operations.routes.ts');
+  const commands = read('client-operations-commands.service.ts');
+
+  const getTax = taxSettings.slice(taxSettings.indexOf('export async function getClientTaxSettings'));
+  const getTaxFn = getTax.slice(0, getTax.indexOf('export type UpdateClientTaxSettingsBody'));
+  assert.match(getTaxFn, /Promise\.all\(\[/);
+  assert.match(getTaxFn, /getClientOperationalProfileSlice/);
+  assert.match(getTaxFn, /loadClientTaxIdAndName/);
+  assert.match(getTaxFn, /getPaymentSecureSessionsForUser/);
+  assert.doesNotMatch(
+    getTaxFn.slice(0, getTaxFn.indexOf('if (!row)')),
+    /await getClientOperationalProfileSlice[\s\S]*await supabaseAdmin[\s\S]*await loadClientTaxIdAndName[\s\S]*await getPaymentSecureSessionsForUser/,
+  );
+
+  const caseFn = caseSrc.slice(caseSrc.indexOf('export async function getClientOperationsCase'));
+  assert.match(caseFn, /isCurrentAuthorizedClient/);
+  assert.match(caseFn, /enterAuthorizedClient/);
+  assert.match(caseFn, /getAccountingSettingsTabReadModel\(ctx, clientId, \{ readOnly: true \}\)/);
+  assert.match(caseFn, /getFeesTabReadModel\(ctx, clientId, chartView, \{ readOnly: true \}\)/);
+  assert.match(caseFn, /firstDbP/);
+  assert.match(caseFn, /Promise\.all\(\[\s*firstDbP/);
+
+  assert.match(fees, /options\?\.readOnly \? emptyFeeAgreement/);
+  assert.match(fees, /emptyFeeAgreement/);
+
+  assert.match(accounting, /options\?\.readOnly/);
+  assert.match(accounting, /loadAccountingParent/);
+  assert.match(accounting, /emptyAccountingParent/);
+
+  const getSessions = payments.slice(payments.indexOf('export async function getPaymentSecureSessionsForUser'));
+  const getSessionsFn = getSessions.slice(0, getSessions.indexOf('export async function assertPaymentCardSecureSessionActive'));
+  assert.doesNotMatch(getSessionsFn, /deactivateExpiredSessions/);
+
+  assert.match(taxTab, /getClientOperationsCase\(ctx, clientId, opts\)/);
+  assert.match(taxTab, /assertClientTaxSettingsBodyEnums\(partial\)/);
+  assert.match(taxTab, /result: 'failure'/);
+  assert.match(taxSettings, /export function assertClientTaxSettingsBodyEnums/);
+  const updateFn = taxSettings.slice(taxSettings.indexOf('export async function updateClientTaxSettings'));
+  assert.match(
+    updateFn.slice(0, updateFn.indexOf('await Promise.all')),
+    /assertClientTaxSettingsBodyEnums\(body\)/,
+  );
+  assert.match(fees, /Promise\.all\(\[\s*loadAgreement/);
+  assert.match(commands, /refreshClientOperationsRegistryAfterMutation/);
+  assert.match(commands, /client_operations_registry/);
+  assert.doesNotMatch(routes, /profileWrite|taxTabCommandKeptRegistryMaterializationCache|client-operations-registry-materialization-cache|materializationCache/);
+  assert.match(routes, /listClientOperationsRegistry/);
 });
 
 test('sequential RTT budget vs production before/after (no live office writes)', () => {

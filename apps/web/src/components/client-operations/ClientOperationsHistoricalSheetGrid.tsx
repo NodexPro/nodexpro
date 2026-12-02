@@ -65,7 +65,20 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
     setRows(cloneRows(sheet.rows));
     setRevision(sheet.sheet_revision);
     setStatus('idle');
-  }, [sheet.operational_period_key, sheet.sheet_revision]);
+  }, [sheet.operational_period_key]);
+
+  useEffect(() => {
+    const pending = diffHistoricalSheetMutations({
+      baseline: baselineRef.current,
+      next: rowsRef.current,
+    });
+    if (pending.length) return;
+    baselineRef.current = cloneRows(sheet.rows);
+    rowsRef.current = cloneRows(sheet.rows);
+    revisionRef.current = sheet.sheet_revision;
+    setRows(cloneRows(sheet.rows));
+    setRevision(sheet.sheet_revision);
+  }, [sheet.sheet_revision, sheet.rows]);
 
   const applyServerSheet = useCallback((next: ClientOperationsHistoricalSheetAggregate) => {
     baselineRef.current = cloneRows(next.rows);
@@ -99,7 +112,36 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
         const current = error.details?.historical_sheet as ClientOperationsHistoricalSheetAggregate | undefined;
-        if (current && typeof current.sheet_revision === 'number') applyServerSheet(current);
+        if (current && typeof current.sheet_revision === 'number') {
+          const localRows = cloneRows(rowsRef.current);
+          baselineRef.current = cloneRows(current.rows);
+          revisionRef.current = current.sheet_revision;
+          setRevision(current.sheet_revision);
+          rowsRef.current = localRows;
+          setRows(localRows);
+          const retryMutations = diffHistoricalSheetMutations({
+            baseline: baselineRef.current,
+            next: localRows,
+          });
+          if (retryMutations.length) {
+            try {
+              const retried = await onSave({
+                expected_sheet_revision: current.sheet_revision,
+                mutations: retryMutations,
+              });
+              if (retried) applyServerSheet(retried);
+              setStatus('saved');
+              return;
+            } catch (retryError) {
+              if (retryError instanceof ApiError && retryError.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
+                setStatus('conflict');
+                return;
+              }
+              setStatus('error');
+              throw retryError;
+            }
+          }
+        }
         setStatus('conflict');
         return;
       }
@@ -257,7 +299,16 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
                     const current = error.details?.historical_sheet as
                       | ClientOperationsHistoricalSheetAggregate
                       | undefined;
-                    if (current) applyServerSheet(current);
+                    const pending = diffHistoricalSheetMutations({
+                      baseline: baselineRef.current,
+                      next: rowsRef.current,
+                    });
+                    if (current && !pending.length) applyServerSheet(current);
+                    else if (current && typeof current.sheet_revision === 'number') {
+                      baselineRef.current = cloneRows(current.rows);
+                      revisionRef.current = current.sheet_revision;
+                      setRevision(current.sheet_revision);
+                    }
                     setStatus('conflict');
                     return;
                   }

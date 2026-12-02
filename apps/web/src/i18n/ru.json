@@ -88,6 +88,12 @@
     "organizationCreatedSessionFailed": "Организация создана, но рабочая среда не синхронизирована. Обновите страницу или откройте панель."
   },
   "clientOperations": {
+    "incomeTaxDeductionsExternalHandling": "Внешнее обслуживание",
+    "taxes": {
+      "frequency": {
+        "external": "Внешнее обслуживание"
+      }
+    },
     "retry": "Повторить",
     "fillColor": "Цвет заливки",
     "chooseFillColor": "Выбор цвета заливки",
