@@ -449,6 +449,7 @@ export function ClientOperationsTodoBoardModal({
     <div
       className="nx-co-todo-overlay"
       role="presentation"
+      dir={lang === 'he' ? 'rtl' : 'ltr'}
       data-testid="client-operations-todo-overlay"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !createOpen && !editTask && !archiveOpen && !completeTask) onClose();
@@ -681,6 +682,7 @@ export function ClientOperationsTodoBoardModal({
                   aria-label={t('clientOperations.todo.searchArchive')}
                 />
                 <select
+                  dir={lang === 'he' ? 'rtl' : 'ltr'}
                   className="nx-co-todo-archive__filter"
                   value={archivePriority}
                   onChange={(e) => {

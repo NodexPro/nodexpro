@@ -29,7 +29,7 @@ export function ClientNoteModal({
   onReminderAtChange,
   children,
 }: NoteModalProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   if (!open) return null;
   const notesTitle = clientName
     ? t('clientOperations.notes.titleNamed').replace('{{name}}', clientName)
@@ -105,6 +105,7 @@ export function ClientNoteModal({
                   <select
                     id="note-type"
                     className="nx-select"
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={noteType}
                     onChange={(e) => onTypeChange(e.target.value)}
                     style={inputStyle}

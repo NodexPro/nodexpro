@@ -78,12 +78,14 @@ function PayrollFieldInput({
   onChange,
   disabled,
   t,
+  lang,
 }: {
   field: PayrollFieldModel;
   value: unknown;
   onChange: (v: unknown) => void;
   disabled: boolean;
   t: (key: string) => string;
+  lang: string;
 }) {
   if (field.type === 'textarea') {
     return (
@@ -98,7 +100,7 @@ function PayrollFieldInput({
   }
   if (field.type === 'select' && field.options) {
     return (
-      <select className="nx-fees-inp" value={value == null ? '' : String(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
+      <select dir={lang === 'he' ? 'rtl' : 'ltr'} className="nx-fees-inp" value={value == null ? '' : String(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
         <option value="">—</option>
         {field.options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -140,7 +142,7 @@ export function ClientPayrollTab({
   payrollTab: PayrollTabModel;
   onCaseUpdated: (next: ClientOperationsCaseResponse) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [editSection, setEditSection] = useState<PayrollSectionModel | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
@@ -359,7 +361,7 @@ export function ClientPayrollTab({
       </div>
 
       {editSection ? (
-        <div className="nx-modal-overlay" role="presentation" onClick={(e) => e.target === e.currentTarget && !busy && setEditSection(null)}>
+        <div className="nx-modal-overlay" role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'} onClick={(e) => e.target === e.currentTarget && !busy && setEditSection(null)}>
           <div
             className={`nx-modal nx-fees-editor-modal${
               editSection.section_key === 'deductions'
@@ -374,6 +376,7 @@ export function ClientPayrollTab({
             }`}
             role="dialog"
             aria-modal="true"
+            dir={lang === 'he' ? 'rtl' : 'ltr'}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="nx-modal-header">
@@ -393,6 +396,7 @@ export function ClientPayrollTab({
                     value={draft[f.key]}
                     disabled={busy}
                     t={t}
+                    lang={lang}
                     onChange={(v) => setDraft((x) => ({ ...x, [f.key]: v }))}
                   />
                 </div>

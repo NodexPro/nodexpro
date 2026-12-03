@@ -11,6 +11,7 @@ import {
   payrollLineLabelKey,
   payrollOptionLabelKey,
 } from './client-operations-ui-labels.pure.js';
+import { loadPayrollTabFactsRpc } from './client-operations-tab-facts.rpc.js';
 
 type PayrollCommandType =
   | 'update_payroll_status'
@@ -246,32 +247,48 @@ export async function getPayrollTabReadModel(
     await ensurePayrollProfile(orgId, clientId);
   }
 
-  const [{ data: client }, { data: tax }, { data: accountingSettings }, { data: payroll }] = await Promise.all([
-    supabaseAdmin
-      .from('clients')
-      .select('display_name, created_at, city, address, postal_code, phone, email')
-      .eq('organization_id', orgId)
-      .eq('id', clientId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('client_tax_settings')
-      .select('income_tax_deductions_file_number')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('client_accounting_settings')
-      .select('occupation_field')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('client_payroll_profiles')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-  ]);
+  const rpc = await loadPayrollTabFactsRpc(orgId, clientId);
+  let client: unknown;
+  let tax: unknown;
+  let accountingSettings: unknown;
+  let payroll: unknown;
+  if (rpc !== undefined) {
+    client = rpc?.client ?? null;
+    tax = rpc?.tax ?? null;
+    accountingSettings = rpc?.accounting ?? null;
+    payroll = rpc?.payroll ?? null;
+  } else {
+    const batch = await Promise.all([
+      supabaseAdmin
+        .from('clients')
+        .select('display_name, created_at, city, address, postal_code, phone, email')
+        .eq('organization_id', orgId)
+        .eq('id', clientId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('client_tax_settings')
+        .select('income_tax_deductions_file_number')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('client_accounting_settings')
+        .select('occupation_field')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('client_payroll_profiles')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .maybeSingle(),
+    ]);
+    client = batch[0].data;
+    tax = batch[1].data;
+    accountingSettings = batch[2].data;
+    payroll = batch[3].data;
+  }
 
   const c = asObj(client);
   const t = asObj(tax);

@@ -505,7 +505,7 @@ function FeeFieldInput({
   disabled: boolean;
   onChange: (key: string, v: unknown) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const common = { disabled, id: `fee-f-${f.key}` };
   if (f.type === 'textarea') {
     return (
@@ -542,6 +542,7 @@ function FeeFieldInput({
     return (
       <select
         {...common}
+        dir={lang === 'he' ? 'rtl' : 'ltr'}
         className="nx-fees-inp"
         value={value != null ? String(value) : ''}
         onChange={(e) => onChange(f.key, e.target.value || null)}
@@ -599,7 +600,7 @@ export function ClientFeesTab({
   feesTab: FeesTabModel;
   onCaseUpdated: (next: ClientOperationsCaseResponse) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [includedLines, setIncludedLines] = useState<Array<Record<string, unknown>>>([]);
   const [customLines, setCustomLines] = useState<Array<Record<string, unknown>>>([]);
@@ -1039,11 +1040,12 @@ export function ClientFeesTab({
           <div
             className="nx-modal-overlay"
             role="presentation"
+            dir={lang === 'he' ? 'rtl' : 'ltr'}
             onClick={(e) => {
               if (e.target === e.currentTarget && !saveBusy && !fxDialog) setFeesEditOpen(false);
             }}
           >
-          <div className="nx-modal nx-fees-editor-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+          <div className="nx-modal nx-fees-editor-modal" role="dialog" aria-modal="true" dir={lang === 'he' ? 'rtl' : 'ltr'} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <div className="nx-modal-title-wrap">
                 <h2 className="nx-modal-title">{t('clientOperations.fees.editFees')}</h2>
@@ -1112,6 +1114,7 @@ export function ClientFeesTab({
                               <tr>
                                 <td>
                                   <select
+                                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                                     className="nx-fees-inp nx-fees-inp--table"
                                     value={String(line.catalog_code ?? '')}
                                     disabled={!canEdit}
@@ -1135,6 +1138,7 @@ export function ClientFeesTab({
                                 </td>
                                 <td>
                                   <select
+                                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                                     className="nx-fees-inp nx-fees-inp--table"
                                     value={String(line.charging_type ?? 'monthly')}
                                     disabled={!canEdit}
@@ -1191,6 +1195,7 @@ export function ClientFeesTab({
                                 <td>
                                   <div className="nx-fees-currency-cell">
                                     <select
+                                      dir={lang === 'he' ? 'rtl' : 'ltr'}
                                       className="nx-fees-inp nx-fees-inp--table"
                                       aria-label={t('clientOperations.fees.columns.currency')}
                                       value={String(line.currency_code ?? 'ILS')}
@@ -1221,6 +1226,7 @@ export function ClientFeesTab({
                                 </td>
                                 <td>
                                   <select
+                                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                                     className="nx-fees-inp nx-fees-inp--table"
                                     aria-label={t('clientOperations.fees.vatMode')}
                                     value={String(line.vat_mode ?? 'before_vat')}
@@ -1384,6 +1390,7 @@ export function ClientFeesTab({
                               </td>
                               <td>
                                 <select
+                                  dir={lang === 'he' ? 'rtl' : 'ltr'}
                                   className="nx-fees-inp nx-fees-inp--table"
                                   value={String(line.charging_type ?? 'monthly')}
                                   disabled={!canEdit}
@@ -1440,6 +1447,7 @@ export function ClientFeesTab({
                               <td>
                                 <div className="nx-fees-currency-cell">
                                   <select
+                                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                                     className="nx-fees-inp nx-fees-inp--table"
                                     aria-label={t('clientOperations.fees.columns.currency')}
                                     value={String(line.currency_code ?? 'ILS')}
@@ -1535,6 +1543,7 @@ export function ClientFeesTab({
             <div
               className="nx-modal-overlay nx-fees-fx-overlay"
               role="presentation"
+              dir={lang === 'he' ? 'rtl' : 'ltr'}
               onClick={(e) => {
                 if (e.target === e.currentTarget && !saveBusy) setFxDialog(null);
               }}

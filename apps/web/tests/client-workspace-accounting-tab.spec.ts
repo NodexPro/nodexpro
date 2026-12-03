@@ -71,14 +71,18 @@ test('Business Profile card hides peak months via visible and formats dates like
   );
 });
 
-test('Hebrew accounting editors inherit RTL plaintext bidi on native selects; LTR locales stay LTR', () => {
+test('Hebrew accounting editors inherit RTL isolate bidi on native selects; LTR locales stay LTR', () => {
   assert.match(accountingSrc, /const editorDir = lang === 'he' \? 'rtl' : 'ltr'/);
   assert.match(accountingSrc, /dir=\{editorDir\}/);
   assert.match(profileSrc, /dir=\{lang === 'he' \? 'rtl' : 'ltr'\}/);
-  assert.match(accountingCss, /unicode-bidi:\s*plaintext/);
+  assert.match(panelSrc, /dir=\{lang === 'he' \? 'rtl' : 'ltr'\}/);
+  assert.match(accountingCss, /unicode-bidi:\s*isolate/);
+  assert.doesNotMatch(accountingCss, /unicode-bidi:\s*plaintext/);
   const modalCss = readFileSync(join(dir, '../src/styles/nx-modal.css'), 'utf8');
   assert.match(modalCss, /html\[dir='rtl'\] \.nx-accounting-editor-modal select/);
   assert.match(modalCss, /html\[dir='ltr'\] \.nx-accounting-editor-modal select/);
+  assert.match(modalCss, /unicode-bidi:\s*isolate/);
+  assert.doesNotMatch(modalCss, /unicode-bidi:\s*plaintext/);
 });
 
 test('Expense Management editor keeps named commands and a harness-seeded populated modal path', () => {
@@ -141,9 +145,10 @@ test('Accounting Settings premium skin is scoped to the workspace modal Accounti
   assert.doesNotMatch(accountingCss, /createPortal|translateY\(max\(-60px/);
 });
 
-test('Income and expense editors prefetch block modals and keep dark text on white fields', () => {
-  assert.match(accountingSrc, /prefetchKeys:\s*BlockKey\[\]\s*=\s*\['income',\s*'expense_management',\s*'expenses'\]/);
-  assert.match(accountingSrc, /void loadBlockModal\(key\)/);
+test('Income and expense editors open from tab.block_modals and keep dark text on white fields', () => {
+  assert.match(accountingSrc, /prefetchKeys:\s*BlockKey\[\]\s*=\s*\['income',\s*'expense_management',\s*'expenses',\s*'vehicles',\s*'documents'\]/);
+  assert.match(accountingSrc, /tab\.block_modals/);
+  assert.match(accountingSrc, /fromTab && fromTab\.version === block\.version/);
   assert.match(accountingSrc, /setModalOpen\(true\)/);
   assert.match(accountingSrc, /cached && cached\.version === block\.version/);
   assert.match(accountingCss, /nx-accounting-editor-modal input[\s\S]*#102d49/);

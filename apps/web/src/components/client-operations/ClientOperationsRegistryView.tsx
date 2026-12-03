@@ -3897,6 +3897,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         command: 'rename_client_operations_custom_column',
         column_id: column.custom_column_id,
         label,
+        operational_period_key: query?.operational_period_key ?? period?.selected_period_key ?? null,
       });
       setEditingHeaderColumnId(null);
     } catch (error) {
@@ -4538,6 +4539,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         command: 'create_client_operations_custom_column',
         label: addColumnLabel.trim(),
         data_type: addColumnDataType,
+        operational_period_key: query?.operational_period_key ?? period?.selected_period_key ?? null,
       });
       setAddColumnOpen(false);
       setAddColumnLabel('');
@@ -5164,6 +5166,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 <label className="nx-co-sheet__btn nx-co-sheet__number-format">
                   {t('clientOperations.numberFormat')}
                   <select
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={
                       currentCellPres?.numberFormat
                       ?? presentationToolDefaults.numberFormat
@@ -5298,6 +5301,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       <label className="nx-co-sheet__reporting-sort">
         <span>{t('clientOperations.registry.reporting.sortLabel')}</span>
         <select
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
           value={activeSort === 'client_name' ? 'client_name' : 'priority'}
           disabled={!onQueryChange}
           onChange={(event) => {
@@ -5411,6 +5415,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 <span className="nx-co-sheet__filter-label">{localizeSystemLabel(t, def.label_key, def.label_he)}</span>
                 <select
                   className="nx-co-sheet__filter-select"
+                  dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={selected}
                   disabled={!onQueryChange}
                   title={localizeSystemLabel(t, def.label_key, def.label_he)}
@@ -7378,6 +7383,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                   {t('clients.create.type')}
                   <select
                     ref={createTypeRef}
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={createType}
                     onChange={(ev) => setCreateType(ev.target.value)}
                     aria-invalid={createInvalidField === 'client_type'}
@@ -7653,6 +7659,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         <select
           id="client-operations-workspace-select"
           className="nx-co-app-header__workspace-select"
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
           value={workspaceSelectValue}
           disabled={!onWorkspaceChange}
           onChange={(event) => onWorkspaceChange?.(event.target.value)}
@@ -8076,6 +8083,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                       <label className="nx-co-ni-modal__field">
                         <span>{t('clientOperations.columnStartPeriod')}</span>
                         <select
+                          dir={lang === 'he' ? 'rtl' : 'ltr'}
                           value={settingsStartPeriod}
                           onChange={(event) => applyStartPeriod(event.target.value)}
                         >
@@ -8090,6 +8098,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                         <label className="nx-co-ni-modal__field">
                           <span>{t('clientOperations.existingDataStartPeriod')}</span>
                           <select
+                            dir={lang === 'he' ? 'rtl' : 'ltr'}
                             value={settingsLegacyBaseline}
                             onChange={(event) => setSettingsLegacyBaseline(event.target.value)}
                           >
@@ -8168,7 +8177,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               <button type="button" className="nx-co-sheet__close" onClick={() => setAddColumnOpen(false)} aria-label={t('clientOperations.close')}>×</button>
               <h2>{t('clientOperations.addColumn')}</h2>
               <label>{t('clientOperations.columnName')}<input value={addColumnLabel} onChange={(event) => setAddColumnLabel(event.target.value)} autoFocus /></label>
-              <label>{t('clientOperations.dataType')}<select value={addColumnDataType} onChange={(event) => setAddColumnDataType(event.target.value as typeof addColumnDataType)}><option value="text">{t('clientOperations.text')}</option><option value="number">{t('clientOperations.formatNumber')}</option><option value="date">{t('clientOperations.formatDate')}</option><option value="boolean">{t('clientOperations.yesNo')}</option></select></label>
+              <label>{t('clientOperations.dataType')}<select dir={lang === 'he' ? 'rtl' : 'ltr'} value={addColumnDataType} onChange={(event) => setAddColumnDataType(event.target.value as typeof addColumnDataType)}><option value="text">{t('clientOperations.text')}</option><option value="number">{t('clientOperations.formatNumber')}</option><option value="date">{t('clientOperations.formatDate')}</option><option value="boolean">{t('clientOperations.yesNo')}</option></select></label>
               <div className="nx-co-sheet__dialog-actions"><button type="button" className="nx-co-sheet__btn" onClick={() => setAddColumnOpen(false)}>{t('clientOperations.cancel')}</button><button type="button" className="nx-co-sheet__btn is-active" onClick={() => void createColumn()} disabled={!addColumnLabel.trim()}>{t('clientOperations.save')}</button></div>
             </div>
           </div>

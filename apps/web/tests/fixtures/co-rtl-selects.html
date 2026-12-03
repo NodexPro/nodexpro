@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>CO isolated modal select RTL/LTR</title>
+  <style>
+    body { font-family: sans-serif; padding: 24px; }
+    section { margin-bottom: 32px; border: 1px solid #ccc; padding: 16px; }
+    select, option { unicode-bidi: isolate; text-align: start; }
+    [dir='rtl'] select, [dir='rtl'] option { direction: rtl; text-align: right; unicode-bidi: isolate; }
+    [dir='ltr'] select, [dir='ltr'] option { direction: ltr; text-align: left; unicode-bidi: isolate; }
+    label { display: block; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <section id="he" dir="rtl" lang="he">
+    <h2>עברית RTL — כולל רכבים</h2>
+    <label>הכנסות<select dir="rtl"><option>בחר</option><option>משכורת</option><option>עסק</option></select></label>
+    <label>הוצאות<select dir="rtl"><option>בחר</option><option>שכירות</option><option>רכב</option></select></label>
+    <label>רכבים — סוג בעלות<select dir="rtl"><option>בחר</option><option>רכב עסקי</option><option>רכב פרטי</option><option>ליסינג</option></select></label>
+    <label>רכבים — שיוך<select dir="rtl"><option>בחר</option><option>בעל העסק</option><option>בן/בת זוג</option><option>עובד</option></select></label>
+    <label>רכבים — סטטוס<select dir="rtl"><option>פעיל</option><option>נמכר</option><option>לא פעיל</option></select></label>
+    <label>שכר<select dir="rtl"><option>בחר</option><option>כן</option><option>לא</option></select></label>
+    <label>מיסים<select dir="rtl"><option>בחר</option><option>חודשי</option><option>דו-חודשי</option></select></label>
+  </section>
+  <section id="en" dir="ltr" lang="en">
+    <h2>English LTR — including vehicles</h2>
+    <label>Income<select dir="ltr"><option>Choose</option><option>Salary</option><option>Business</option></select></label>
+    <label>Vehicles — ownership<select dir="ltr"><option>Choose</option><option>Business vehicle</option><option>Private vehicle</option></select></label>
+    <label>Vehicles — assigned to<select dir="ltr"><option>Choose</option><option>Owner</option><option>Spouse</option></select></label>
+  </section>
+  <section id="ru" dir="ltr" lang="ru">
+    <h2>Русский LTR — включая транспорт</h2>
+    <label>Доходы<select dir="ltr"><option>Выбрать</option><option>Зарплата</option><option>Бизнес</option></select></label>
+    <label>Транспорт — владение<select dir="ltr"><option>Выбрать</option><option>Рабочий</option><option>Личный</option></select></label>
+  </section>
+</body>
+</html>

@@ -170,6 +170,7 @@ export function ClientOperationsAnnualCapitalFilingModal(props: {
                   <span>{t(annualFiling.modal.tax_year_label_key)}</span>
                   <select
                     className="nx-co-annual-capital-select"
+                    dir={dir}
                     value={state.taxYear}
                     disabled={!canSubmit}
                     onChange={(event) => {

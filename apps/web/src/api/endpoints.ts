@@ -286,6 +286,8 @@ export const moduleClientOperationsAccountingSettingsTab = (clientId: string) =>
   `/m/client-operations/clients/${clientId}/accounting-settings/tab`;
 export const moduleClientOperationsAccountingSettingsBlockModal = (clientId: string, blockKey: string) =>
   `/m/client-operations/clients/${clientId}/accounting-settings/blocks/${blockKey}/modal`;
+export const moduleClientOperationsAccountingRevealSoftwareSecret = (clientId: string) =>
+  `/m/client-operations/clients/${clientId}/accounting-settings/reveal-software-secret`;
 export const moduleClientOperationsAccountingSettingsBlockSave = (clientId: string, blockKey: string) =>
   `/m/client-operations/clients/${clientId}/accounting-settings/blocks/${blockKey}/commands/save_block`;
 export const moduleClientOperationsAccountingSettingsBlockNormalizeDraft = (clientId: string, blockKey: string) =>

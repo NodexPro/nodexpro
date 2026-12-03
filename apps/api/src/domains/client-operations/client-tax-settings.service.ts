@@ -36,6 +36,7 @@ import {
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import { resolveReportingDueDatesBatch } from '../country-pack/reporting-calendar-resolver.service.js';
 import { businessYmd } from '../../shared/business-time.js';
+import { loadTaxSettingsFactsRpc } from './client-operations-tab-facts.rpc.js';
 import {
   incomeTaxDeductionsNiAutoEligible,
   incomeTaxDeductionsOfficeReportingComplete,
@@ -843,27 +844,51 @@ async function loadClientTaxIdAndName(
 
 export async function getClientTaxSettings(ctx: RequestContext, clientId: string): Promise<ClientTaxSettingsResponse> {
   const orgId = assertOrg(ctx);
-  const [profileSlice, taxRead, clientSnap, sessions] = await Promise.all([
-    getClientOperationalProfileSlice(orgId, clientId),
-    supabaseAdmin
-      .from('client_tax_settings')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-    loadClientTaxIdAndName(orgId, clientId),
+  const [rpc, sessionRows] = await Promise.all([
+    loadTaxSettingsFactsRpc(orgId, clientId),
     getPaymentSecureSessionsForUser(orgId, ctx.user.id, clientId),
   ]);
+  let profileSlice: {
+    business_type: string | null;
+    income_tax_advance_status: string | null;
+    income_tax_deductions_status: string | null;
+  };
+  let row: unknown;
+  let clientSnap: { tax_id: string | null; display_name: string | null };
+  const sessions = sessionRows;
+  if (rpc !== undefined) {
+    const p = rpc?.profile ?? {};
+    const bt = typeof p.business_type === 'string' && p.business_type.trim() ? p.business_type : null;
+    profileSlice = {
+      business_type: bt,
+      income_tax_advance_status: (p.income_tax_advance_status as string | null) ?? null,
+      income_tax_deductions_status: (p.income_tax_deductions_status as string | null) ?? null,
+    };
+    row = rpc?.tax ?? null;
+    clientSnap = rpc?.client ?? { tax_id: null, display_name: null };
+  } else {
+    const [loadedProfile, taxRead, loadedClient] = await Promise.all([
+      getClientOperationalProfileSlice(orgId, clientId),
+      supabaseAdmin
+        .from('client_tax_settings')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .maybeSingle(),
+      loadClientTaxIdAndName(orgId, clientId),
+    ]);
+    profileSlice = loadedProfile;
+    if (taxRead.error) {
+      throw new AppError(500, taxRead.error.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
+    }
+    row = taxRead.data;
+    clientSnap = loadedClient;
+  }
   const {
     business_type: businessType,
     income_tax_advance_status: profileAdvanceStatus,
     income_tax_deductions_status: profileDeductionsStatus,
   } = profileSlice;
-  const { data: row, error: taxReadErr } = taxRead;
-
-  if (taxReadErr) {
-    throw new AppError(500, taxReadErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
-  }
 
   if (!row) {
     const empty: ClientTaxSettingsRow = {

@@ -395,7 +395,7 @@ export function ClientTaxesTab({
   /** Current registry query so the command can splice and return the registry aggregate (no extra GET). */
   registryQuery?: Record<string, unknown> | null;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   /** Edit-layer draft (modals) — synced from `tax_tab.baseline.settings` only. */
   const [modalDraft, setModalDraft] = useState<ClientTaxSettingsPublic>(() => createEmptyTaxSettingsPublic());
   const [activeSectionModal, setActiveSectionModal] = useState<TaxTabSectionKey | null>(null);
@@ -1060,7 +1060,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {vatRegistrationModalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatRegistration')}</h3>
@@ -1070,7 +1070,7 @@ export function ClientTaxesTab({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <label style={{ fontSize: 13, fontWeight: 600 }}>
                   {t('clientOperations.taxes.fields.vat')}
-                  <select
+                  <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={modalDraft.vat_type ?? ''}
                     onChange={(e) =>
                       setModalDraft((s) => ({ ...s, vat_type: e.target.value ? e.target.value : null }))
@@ -1086,7 +1086,7 @@ export function ClientTaxesTab({
                 </label>
                 <label style={{ fontSize: 13, fontWeight: 600 }}>
                   {t('clientOperations.taxes.fields.vatFrequency')}
-                  <select
+                  <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={modalDraft.vat_frequency ?? ''}
                     onChange={(e) =>
                       setModalDraft((s) => ({ ...s, vat_frequency: e.target.value ? e.target.value : null }))
@@ -1103,7 +1103,7 @@ export function ClientTaxesTab({
                 {!ui?.osek_patur_vat_due ? (
                   <label style={{ fontSize: 13, fontWeight: 600 }}>
                     {t('clientOperations.taxes.fields.vatDueDay')}
-                    <select
+                    <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                       value={modalDraft.vat_due_type ?? ''}
                       onChange={(e) =>
                         setModalDraft((s) => ({ ...s, vat_due_type: e.target.value ? e.target.value : null }))
@@ -1146,7 +1146,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {notesModalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.notes')}</h3>
@@ -1183,7 +1183,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {vatPaymentEditorOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatPayment')}</h3>
@@ -1198,7 +1198,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-body">
               <label style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 12 }}>
                 {t('clientOperations.taxes.fields.paymentMethod')}
-                <select
+                <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={modalDraft.vat_payment_method ?? ''}
                   onChange={(e) => handleVatPaymentMethodChange(e.target.value)}
                   style={{ width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db' }}
@@ -1251,7 +1251,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {incomeTaxPaymentEditorOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.incomeTaxPayment')}</h3>
@@ -1266,7 +1266,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-body">
               <label style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 12 }}>
                 {t('clientOperations.taxes.fields.paymentMethod')}
-                <select
+                <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={modalDraft.income_tax_payment_method ?? ''}
                   onChange={(e) => handleIncomeTaxPaymentMethodChange(e.target.value)}
                   style={{ width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db' }}
@@ -1320,6 +1320,7 @@ export function ClientTaxesTab({
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
           role="presentation"
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
           onClick={() => handleAdvanceModalCancel()}
         >
           <div
@@ -1367,7 +1368,7 @@ export function ClientTaxesTab({
                 }}
               >
                 {t('clientOperations.taxes.fields.advances')}
-                <select
+                <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={
                     modalDraft.income_tax_advance_ui_selection ??
                     (modalDraft.income_tax_advance_enabled ? 'yes' : 'choose')
@@ -1440,7 +1441,7 @@ export function ClientTaxesTab({
                   }}
                 >
                   {t('clientOperations.taxes.fields.reportingFrequency')}
-                  <select
+                  <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={modalDraft.income_tax_advance_frequency ?? ''}
                     onChange={(e) =>
                       setModalDraft((s) => ({
@@ -1492,6 +1493,7 @@ export function ClientTaxesTab({
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
           role="presentation"
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
           onClick={() => handleDeductionsModalCancel()}
         >
           <div
@@ -1539,7 +1541,7 @@ export function ClientTaxesTab({
                 }}
               >
                 {t('clientOperations.taxes.cards.incomeTaxDeductions')}
-                <select
+                <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={
                     modalDraft.income_tax_deductions_ui_selection ??
                     (modalDraft.income_tax_deductions_enabled ? 'yes' : 'choose')
@@ -1609,7 +1611,7 @@ export function ClientTaxesTab({
                   }}
                 >
                   {t('clientOperations.taxes.fields.reportingFrequency')}
-                  <select
+                  <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={modalDraft.income_tax_deductions_frequency ?? ''}
                     onChange={(e) =>
                       setModalDraft((s) => ({
@@ -1663,6 +1665,7 @@ export function ClientTaxesTab({
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
           role="presentation"
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
           onClick={() => handleNationalInsuranceModalCancel()}
         >
           <div
@@ -1710,7 +1713,7 @@ export function ClientTaxesTab({
                 }}
               >
                 {t('clientOperations.taxes.cards.niSelfEmployed')}
-                <select
+                <select dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={modalDraft.national_insurance_type ?? ''}
                   onChange={(e) => handleNationalInsuranceSelectChange(e.target.value)}
                   style={{
@@ -1790,7 +1793,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {showVatCreditModal ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatCreditTitle')}</h3>
@@ -1876,7 +1879,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {showItCreditModal ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxCreditTitle')}</h3>
@@ -1965,7 +1968,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {(ui?.vat_other_modal ?? false) || vatPaymentOtherModalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatOtherTitle')}</h3>
@@ -2004,7 +2007,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {(ui?.income_tax_other_modal ?? false) || incomeTaxPaymentOtherModalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxOtherTitle')}</h3>
@@ -2046,7 +2049,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {verifyModalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10001 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10001 }} role="presentation" dir={lang === 'he' ? 'rtl' : 'ltr'}>
           <div className="nx-modal" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.verifyTitle')}</h3>

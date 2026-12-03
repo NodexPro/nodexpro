@@ -77,7 +77,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
     onSetOfficeWorkStart,
     trailing,
   } = props;
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const plusAction = workYear?.plus_action ?? null;
   const needsWorkStart = plusAction === 'set_office_work_start';
   const needsLegacyConfirm = plusAction === 'confirm_legacy_work_start';
@@ -177,6 +177,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
           <span className="nx-co-sheet__work-year-label">{t('clientOperations.periods.workYear')}</span>
           <select
             className="nx-co-sheet__work-year-select"
+            dir={lang === 'he' ? 'rtl' : 'ltr'}
             value={selectedYear ?? ''}
             disabled={disabled || openedYears.length < 2}
             aria-label={t('clientOperations.periods.workYear')}
@@ -267,6 +268,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
               <label className="nx-co-sheet__period-opener-field">
                 <span>{t('clientOperations.periods.month')}</span>
                 <select
+                  dir={lang === 'he' ? 'rtl' : 'ltr'}
                   value={pendingMonth}
                   onChange={(e) => setPendingMonth(Number(e.target.value))}
                   aria-label={t('clientOperations.periods.month')}
@@ -306,6 +308,7 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
             <label className="nx-co-sheet__period-opener-field">
               <span>{t('clientOperations.periods.year')}</span>
               <select
+                dir={lang === 'he' ? 'rtl' : 'ltr'}
                 value={pendingYear ?? ''}
                 onChange={(e) => setPendingYear(Number(e.target.value))}
                 aria-label={t('clientOperations.periods.year')}

@@ -574,6 +574,7 @@ export function ClientAnnualReportTab({
               <span className="nx-annual-older-year-label">{t(olderYearSelect.label_key)}</span>
               <select
                 className="nx-annual-older-year-select"
+                dir={lang === 'he' ? 'rtl' : 'ltr'}
                 data-testid="annual-tab-older-year-select"
                 value={extraYears.includes(displayedYear as number) ? String(displayedYear) : ''}
                 disabled={!olderYearSelect.can_select}
@@ -792,6 +793,7 @@ export function ClientAnnualReportTab({
           <div className="nx-annual-missing-dropdown-wrap">
             <select
               className="nx-annual-missing-dropdown"
+              dir={lang === 'he' ? 'rtl' : 'ltr'}
               defaultValue=""
               aria-label={localizeSystemLabel(
                 t,
@@ -1572,7 +1574,7 @@ function SubmissionDialog({
   onClose: () => void;
   onSave: (payload: Record<string, unknown>) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const isEdit = state.mode === 'edit';
   const r = isEdit ? state.row : null;
   const [taxYear, setTaxYear] = useState(isEdit ? String(r!.tax_year) : String(defaultTaxYear ?? ''));
@@ -1590,7 +1592,7 @@ function SubmissionDialog({
         <label>{t('clientOperations.annual.submissionDate')}</label>
         <input type="date" min="2023-01-01" value={submittedOn} onChange={(e) => setSubmittedOn(e.target.value)} disabled={busy} />
         <label>{t('clientOperations.annual.status')}</label>
-        <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
+        <select dir={lang === 'he' ? 'rtl' : 'ltr'} value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
           <option value="submitted">{t('clientOperations.annual.submitted')}</option>
           <option value="late">{t('clientOperations.annual.late')}</option>
           <option value="extension">{t('clientOperations.annual.extended')}</option>

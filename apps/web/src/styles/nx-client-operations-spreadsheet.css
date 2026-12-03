@@ -1045,16 +1045,19 @@
   border: 0;
   padding: 0;
   margin: 0;
-  color: inherit;
+  color: var(--nx-text-primary);
+  -webkit-text-fill-color: var(--nx-text-primary);
   background: transparent;
   text-align: inherit;
   cursor: text;
   font: inherit;
-  line-height: inherit;
+  line-height: 1.35;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: inherit;
+  white-space: nowrap;
+  visibility: visible;
+  opacity: 1;
 }
 
 .nx-co-sheet__custom-cell-input {

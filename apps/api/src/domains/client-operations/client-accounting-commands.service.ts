@@ -113,7 +113,7 @@ export async function executeAccountingCommand(
 
   const blockKey = BLOCK_SAVE_COMMANDS[t];
   if (blockKey) {
-    await saveAccountingBlock(ctx, clientId, blockKey, payload);
+    await saveAccountingBlock(ctx, clientId, blockKey, payload, { rebuildTab: false });
     return getClientOperationsCase(ctx, clientId, opts);
   }
 

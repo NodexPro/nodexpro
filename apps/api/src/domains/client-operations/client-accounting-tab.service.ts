@@ -3,15 +3,22 @@ import type { RequestContext } from '../../shared/context.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { encryptJson } from '../../shared/field-encryption.js';
+import {
+  assertClientDataEncryptionConfigured,
+  decryptJson,
+  encryptJson,
+} from '../../shared/field-encryption.js';
+import { sanitizeSoftwareAccessWrite } from './client-software-credential.pure.js';
 import {
   loadVehicleFleet,
+  mapVehicleFleetFacts,
   type VehicleBlockActionDto,
   type VehicleFleetRow,
   type VehicleListItemDto,
   type VehiclesYesNoFieldDto,
   vehicleFleetRowSummaryFields,
 } from './client-vehicle-fleet.service.js';
+import { loadAccountingWorkspaceFactsRpc } from './client-operations-tab-facts.rpc.js';
 import {
   EXPENSE_MGMT_CUSTOM_FIELD_MAX_TOTAL,
   EXPENSE_MGMT_CUSTOM_FIELD_OPTIONS_MAX,
@@ -71,6 +78,8 @@ type FieldSchema = {
   max_length?: number;
   min?: number;
   max?: number;
+  /** True when an encrypted secret exists. Never send the plaintext in this model. */
+  secret_saved?: boolean;
   /** type === vehicle_fleet: ownership enum options (server-defined). */
   fleet_ownership_options?: Option[];
   fleet_vehicle_class_options?: Option[];
@@ -240,6 +249,8 @@ export type AccountingTabResponse = {
   tab_label_key?: string;
   layout: { type: 'grid'; columns: 2 };
   blocks: AccountingBlockCard[];
+  /** Ready-to-render block editors — opening a card uses this, not a second GET. */
+  block_modals: Record<BlockKey, AccountingBlockModalResponse>;
 };
 
 export type AccountingBlockModalResponse = {
@@ -629,6 +640,47 @@ export function canEditBlock(ctx: RequestContext, block: BlockKey): boolean {
   }
   if (block === 'documents') return hasPermission(ctx, 'accounting_settings_documents.edit') || fallback;
   return hasPermission(ctx, 'accounting_settings_vehicles.edit') || fallback;
+}
+
+const SOFTWARE_SECRET_FIELDS: Record<string, { block: BlockKey; column: string }> = {
+  income_password: { block: 'income', column: 'income_password_encrypted' },
+  expense_software_password: { block: 'expense_management', column: 'expense_software_password_encrypted' },
+  expense_system_password: { block: 'documents', column: 'expense_system_password_encrypted' },
+  income_system_password: { block: 'documents', column: 'income_system_password_encrypted' },
+};
+
+function secretFieldMeta(encrypted: unknown): { value: null; secret_saved: boolean } {
+  return { value: null, secret_saved: Boolean(toStrOrNull(encrypted)) };
+}
+
+/** Reveal one stored third-party software secret. Never include this value in aggregates. */
+export async function revealAccountingSoftwareSecret(
+  ctx: RequestContext,
+  clientId: string,
+  fieldKey: string,
+): Promise<{ value: string }> {
+  const orgId = assertOrg(ctx);
+  await ensureClientInOrg(orgId, clientId);
+  const spec = SOFTWARE_SECRET_FIELDS[String(fieldKey ?? '').trim()];
+  if (!spec) throw badRequest('Invalid software secret field');
+  if (!canEditBlock(ctx, spec.block)) throw forbidden('Insufficient permission');
+  assertClientDataEncryptionConfigured();
+  const parent = await loadAccountingParent(orgId, clientId);
+  if (!parent) throw forbidden('Accounting settings not found');
+  const enc = toStrOrNull(parent[spec.column]);
+  if (!enc) throw badRequest('No software secret on file');
+  const raw = decryptJson<{ password?: unknown }>(enc);
+  const value = typeof raw.password === 'string' ? raw.password : '';
+  await writeAudit({
+    organizationId: orgId,
+    actorUserId: ctx.user.id,
+    moduleCode: 'client-operations',
+    entityType: `accounting_settings_${spec.block}`,
+    entityId: clientId,
+    action: AUDIT_ACTIONS.ACCOUNTING_SOFTWARE_SECRET_REVEALED,
+    payload: { client_id: clientId, block_key: spec.block, field_key: String(fieldKey).trim() },
+  });
+  return { value };
 }
 
 async function loadAccountingParent(orgId: string, clientId: string): Promise<Record<string, unknown> | null> {
@@ -1198,14 +1250,56 @@ function buildVehiclesCard(parent: Record<string, unknown>, fleet: VehicleFleetR
   };
 }
 
+type AccountingWorkspaceFacts = {
+  parent: Record<string, unknown>;
+  expenseRows: Awaited<ReturnType<typeof loadExpenses>>;
+  incomeSources: Awaited<ReturnType<typeof loadIncomeSources>>;
+  vehicleFleet: VehicleFleetRow[];
+  emCustomFields: ExpenseMgmtCustomFieldRow[];
+  mainBusinessType: string | null;
+};
+
+async function loadAccountingWorkspaceFacts(
+  ctx: RequestContext,
+  clientId: string,
+  options?: { readOnly?: boolean },
+): Promise<AccountingWorkspaceFacts> {
+  const orgId = assertOrg(ctx);
+  const rpc = await loadAccountingWorkspaceFactsRpc(orgId, clientId);
+  if (rpc) {
+    let parent = rpc.parent;
+    if (!parent) {
+      parent = options?.readOnly
+        ? emptyAccountingParent(orgId, clientId, ctx.user.id)
+        : await getOrCreateParent(orgId, clientId, ctx.user.id);
+    }
+    return {
+      parent,
+      expenseRows: rpc.expenses,
+      incomeSources: rpc.incomeSources,
+      vehicleFleet: mapVehicleFleetFacts(rpc.vehicles),
+      emCustomFields: rpc.emCustomFields as ExpenseMgmtCustomFieldRow[],
+      mainBusinessType: rpc.mainBusinessType,
+    };
+  }
+  const parent = options?.readOnly
+    ? ((await loadAccountingParent(orgId, clientId)) ?? emptyAccountingParent(orgId, clientId, ctx.user.id))
+    : await getOrCreateParent(orgId, clientId, ctx.user.id);
+  const [expenseRows, incomeSources, vehicleFleet, emCustomFields, mainBusinessType] = await Promise.all([
+    loadExpenses(orgId, clientId),
+    loadIncomeSources(orgId, clientId),
+    loadVehicleFleet(orgId, clientId),
+    loadExpenseMgmtCustomFields(orgId, clientId),
+    loadMainBusinessType(orgId, clientId),
+  ]);
+  return { parent, expenseRows, incomeSources, vehicleFleet, emCustomFields, mainBusinessType };
+}
+
 function buildAccountingTabResponse(
   ctx: RequestContext,
-  parent: Record<string, unknown>,
-  expenseRows: Awaited<ReturnType<typeof loadExpenses>>,
-  incomeSources: Awaited<ReturnType<typeof loadIncomeSources>>,
-  vehicleFleet: VehicleFleetRow[],
-  emCustomFields: ExpenseMgmtCustomFieldRow[] = []
+  facts: AccountingWorkspaceFacts,
 ): AccountingTabResponse {
+  const { parent, expenseRows, incomeSources, vehicleFleet, emCustomFields } = facts;
   return {
     tab_key: 'accounting_settings',
     tab_label: 'הגדרות הנה״ח',
@@ -1218,6 +1312,13 @@ function buildAccountingTabResponse(
       buildDocumentsCard(parent, canEditBlock(ctx, 'documents')),
       buildVehiclesCard(parent, vehicleFleet, canEditBlock(ctx, 'vehicles')),
     ],
+    block_modals: {
+      expenses: buildAccountingBlockModalFromFacts(ctx, 'expenses', facts),
+      income: buildAccountingBlockModalFromFacts(ctx, 'income', facts),
+      expense_management: buildAccountingBlockModalFromFacts(ctx, 'expense_management', facts),
+      documents: buildAccountingBlockModalFromFacts(ctx, 'documents', facts),
+      vehicles: buildAccountingBlockModalFromFacts(ctx, 'vehicles', facts),
+    },
   };
 }
 
@@ -1234,17 +1335,8 @@ export async function getAccountingSettingsTabReadModel(
   await ensureClientInOrg(orgId, clientId);
   if (!canViewTab(ctx)) return null;
 
-  const parent = options?.readOnly
-    ? ((await loadAccountingParent(orgId, clientId)) ?? emptyAccountingParent(orgId, clientId, ctx.user.id))
-    : await getOrCreateParent(orgId, clientId, ctx.user.id);
-  const [expenseRows, incomeSources, vehicleFleet, emCustomFields] = await Promise.all([
-    loadExpenses(orgId, clientId),
-    loadIncomeSources(orgId, clientId),
-    loadVehicleFleet(orgId, clientId),
-    loadExpenseMgmtCustomFields(orgId, clientId),
-  ]);
-
-  return buildAccountingTabResponse(ctx, parent, expenseRows, incomeSources, vehicleFleet, emCustomFields);
+  const facts = await loadAccountingWorkspaceFacts(ctx, clientId, options);
+  return buildAccountingTabResponse(ctx, facts);
 }
 
 export async function getAccountingSettingsTab(ctx: RequestContext, clientId: string): Promise<AccountingTabResponse> {
@@ -1261,13 +1353,20 @@ export async function getAccountingBlockModal(
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   if (!canViewTab(ctx)) throw forbidden('Insufficient permission');
+  const facts = await loadAccountingWorkspaceFacts(ctx, clientId, { readOnly: true });
+  return buildAccountingBlockModalFromFacts(ctx, blockKey, facts);
+}
 
-  const parent = await getOrCreateParent(orgId, clientId, ctx.user.id);
-  const mainBusinessType = await loadMainBusinessType(orgId, clientId);
+function buildAccountingBlockModalFromFacts(
+  ctx: RequestContext,
+  blockKey: BlockKey,
+  facts: AccountingWorkspaceFacts,
+): AccountingBlockModalResponse {
+  const { parent, mainBusinessType } = facts;
   const canEdit = canEditBlock(ctx, blockKey);
 
   if (blockKey === 'expenses') {
-    const rows = await loadExpenses(orgId, clientId);
+    const rows = facts.expenseRows;
     const byCode = new Map(rows.map((r) => [r.expense_type_code, r]));
     const value = EXPENSE_TYPES.map((e) => {
       const row = byCode.get(e.code);
@@ -1309,7 +1408,7 @@ export async function getAccountingBlockModal(
   }
 
   if (blockKey === 'income') {
-    const selectedRows = await loadIncomeSources(orgId, clientId);
+    const selectedRows = facts.incomeSources;
     const selectedCodes = selectedRows.map((s) => s.source_code);
     const selectedMap = new Map(selectedRows.map((s) => [s.source_code, s]));
     const addTypeOptions = additionalBusinessTypeOptionsByMain(mainBusinessType);
@@ -1420,7 +1519,7 @@ export async function getAccountingBlockModal(
             label: 'סיסמה',
             label_key: ACCOUNTING_FIELD_LABEL_KEY.income_password,
             type: 'secure_text',
-            value: null,
+            ...secretFieldMeta(parent.income_password_encrypted),
             required: false,
             visible: true,
             editable: canEdit,
@@ -1444,7 +1543,7 @@ export async function getAccountingBlockModal(
   }
 
   if (blockKey === 'expense_management') {
-    const customFields = await loadExpenseMgmtCustomFields(orgId, clientId);
+    const customFields = facts.emCustomFields;
     const emDraft: Record<string, unknown> = {
       expense_delivery_method: toStrOrNull(parent.expense_delivery_method),
       expense_software_name: toStrOrNull(parent.expense_software_name),
@@ -1503,7 +1602,7 @@ export async function getAccountingBlockModal(
         label: 'סיסמה למערכת הוצאות',
         label_key: ACCOUNTING_FIELD_LABEL_KEY.expense_software_password,
         type: 'secure_text',
-        value: null,
+        ...secretFieldMeta(parent.expense_software_password_encrypted),
         required: false,
         visible: true,
         editable: canEdit,
@@ -1679,10 +1778,10 @@ export async function getAccountingBlockModal(
           },
           { key: 'expense_management_system', label: 'מערכת ניהול הוצאות', type: 'text', value: toStrOrNull(parent.expense_management_system), required: false, visible: true, editable: canEdit, max_length: 200 },
           { key: 'expense_system_username', label: 'שם משתמש מערכת הוצאות', type: 'text', value: toStrOrNull(parent.expense_system_username), required: false, visible: true, editable: canEdit, max_length: 200 },
-          { key: 'expense_system_password', label: 'סיסמת מערכת הוצאות', type: 'secure_text', value: null, required: false, visible: true, editable: canEdit, placeholder: '***' },
+          { key: 'expense_system_password', label: 'סיסמת מערכת הוצאות', type: 'secure_text', ...secretFieldMeta(parent.expense_system_password_encrypted), required: false, visible: true, editable: canEdit, placeholder: '***' },
           { key: 'income_management_system', label: 'מערכת ניהול הכנסות', type: 'text', value: toStrOrNull(parent.documents_income_management_system), required: false, visible: true, editable: canEdit, max_length: 200 },
           { key: 'income_system_username', label: 'שם משתמש מערכת הכנסות', type: 'text', value: toStrOrNull(parent.income_system_username), required: false, visible: true, editable: canEdit, max_length: 200 },
-          { key: 'income_system_password', label: 'סיסמת מערכת הכנסות', type: 'secure_text', value: null, required: false, visible: true, editable: canEdit, placeholder: '***' },
+          { key: 'income_system_password', label: 'סיסמת מערכת הכנסות', type: 'secure_text', ...secretFieldMeta(parent.income_system_password_encrypted), required: false, visible: true, editable: canEdit, placeholder: '***' },
           { key: 'access_notes', label: 'הערות גישה', type: 'textarea', value: toStrOrNull(parent.access_notes), required: false, visible: true, editable: canEdit, max_length: 1000 },
         ],
         documentsVis
@@ -1726,12 +1825,22 @@ async function writeBlockAudit(ctx: RequestContext, clientId: string, block: Blo
   });
 }
 
+async function maybeRebuildAccountingTab(
+  ctx: RequestContext,
+  clientId: string,
+  rebuildTab: boolean | undefined,
+): Promise<AccountingTabResponse | null> {
+  if (rebuildTab === false) return null;
+  return getAccountingSettingsTab(ctx, clientId);
+}
+
 export async function saveAccountingBlock(
   ctx: RequestContext,
   clientId: string,
   blockKey: BlockKey,
-  body: Record<string, unknown>
-): Promise<AccountingTabResponse> {
+  body: Record<string, unknown>,
+  options?: { rebuildTab?: boolean },
+): Promise<AccountingTabResponse | null> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   if (!canEditBlock(ctx, blockKey)) throw forbidden('Insufficient permission');
@@ -1813,22 +1922,9 @@ export async function saveAccountingBlock(
       .single();
     if (updErr || !updatedParent) throw new AppError(500, updErr?.message ?? 'Update expenses version failed', 'SUPABASE_ERROR');
 
-    const [, expenseRowsFresh, incomeSources, vehicleFleetFresh, emCustomFieldsFresh] = await Promise.all([
-      writeBlockAudit(ctx, clientId, 'expenses', ['expense_items']),
-      loadExpenses(orgId, clientId),
-      loadIncomeSources(orgId, clientId),
-      loadVehicleFleet(orgId, clientId),
-      loadExpenseMgmtCustomFields(orgId, clientId),
-    ]);
-
-    return buildAccountingTabResponse(
-      ctx,
-      updatedParent as Record<string, unknown>,
-      expenseRowsFresh,
-      incomeSources,
-      vehicleFleetFresh,
-      emCustomFieldsFresh
-    );
+    await writeBlockAudit(ctx, clientId, 'expenses', ['expense_items']);
+    void updatedParent;
+    return maybeRebuildAccountingTab(ctx, clientId, options?.rebuildTab);
   } else if (blockKey === 'income') {
     const sourceItems = Array.isArray(body.income_source_items) ? body.income_source_items : [];
     const allowed = new Set(INCOME_SOURCES.map((x) => x.code));
@@ -1885,11 +1981,16 @@ export async function saveAccountingBlock(
     const otherDetails = toStrOrNull(body.other_income_details);
     if (!unique.includes('other') && otherDetails) throw badRequest('other_income_details allowed only with other');
     if (otherDetails && otherDetails.length > 500) throw badRequest('other_income_details too long');
-    const incomeUserCode = toStrOrNull(body.income_user_code);
+    const incomeAccess = sanitizeSoftwareAccessWrite({
+      incomingUsername: toStrOrNull(body.income_user_code),
+      incomingPassword: toStrOrNull(body.income_password),
+      clearPassword: body.income_password_clear === true,
+    });
+    const incomeUserCode = incomeAccess.username;
     if (incomeUserCode && incomeUserCode.length > 200) throw badRequest('income_user_code too long');
     const incomeOpenLink = toStrOrNull(body.income_software_open_link);
     if (incomeOpenLink && incomeOpenLink.length > 1000) throw badRequest('income_software_open_link too long');
-    const incomePassword = toStrOrNull(body.income_password);
+    const incomePassword = incomeAccess.password;
 
     const { error: delErr } = await supabaseAdmin
       .from('client_accounting_income_sources')
@@ -1925,9 +2026,11 @@ export async function saveAccountingBlock(
         income_management_system: toStrOrNull(body.income_management_system),
         income_user_code: incomeUserCode,
         income_software_open_link: incomeOpenLink,
-        ...(incomePassword != null
-          ? { income_password_encrypted: encryptJson({ password: incomePassword }) }
-          : {}),
+        ...(incomeAccess.clearPassword
+          ? { income_password_encrypted: null }
+          : incomePassword != null
+            ? { income_password_encrypted: encryptJson({ password: incomePassword }) }
+            : {}),
         income_version: currentVersion + 1,
         updated_by: ctx.user.id,
       })
@@ -1943,7 +2046,11 @@ export async function saveAccountingBlock(
       'other_income_details',
       'income_management_system',
       'income_user_code',
-      ...(incomePassword != null ? ['income_password_changed'] : []),
+      ...(incomeAccess.clearPassword
+        ? ['income_password_cleared']
+        : incomePassword != null
+          ? ['income_password_changed']
+          : []),
       'income_software_open_link',
     ]);
   } else if (blockKey === 'documents') {
@@ -1952,15 +2059,25 @@ export async function saveAccountingBlock(
     const dueDay = toIntOrNull(body.documents_due_day);
     if (dueDay != null && (dueDay < 1 || dueDay > 31)) throw badRequest('documents_due_day must be 1-31');
 
-    const expUser = toStrOrNull(body.expense_system_username);
-    const incUser = toStrOrNull(body.income_system_username);
+    const expenseAccess = sanitizeSoftwareAccessWrite({
+      incomingUsername: toStrOrNull(body.expense_system_username),
+      incomingPassword: toStrOrNull(body.expense_system_password),
+      clearPassword: body.expense_system_password_clear === true,
+    });
+    const incomeSysAccess = sanitizeSoftwareAccessWrite({
+      incomingUsername: toStrOrNull(body.income_system_username),
+      incomingPassword: toStrOrNull(body.income_system_password),
+      clearPassword: body.income_system_password_clear === true,
+    });
+    const expUser = expenseAccess.username;
+    const incUser = incomeSysAccess.username;
     if (expUser && expUser.length > 200) throw badRequest('expense_system_username too long');
     if (incUser && incUser.length > 200) throw badRequest('income_system_username too long');
     const notes = toStrOrNull(body.access_notes);
     if (notes && notes.length > 1000) throw badRequest('access_notes too long');
 
-    const expensePass = toStrOrNull(body.expense_system_password);
-    const incomePass = toStrOrNull(body.income_system_password);
+    const expensePass = expenseAccess.password;
+    const incomePass = incomeSysAccess.password;
 
     const patch: Record<string, unknown> = {
       document_delivery_method: delivery,
@@ -1973,8 +2090,10 @@ export async function saveAccountingBlock(
       documents_version: currentVersion + 1,
       updated_by: ctx.user.id,
     };
-    if (expensePass != null) patch.expense_system_password_encrypted = encryptJson({ password: expensePass });
-    if (incomePass != null) patch.income_system_password_encrypted = encryptJson({ password: incomePass });
+    if (expenseAccess.clearPassword) patch.expense_system_password_encrypted = null;
+    else if (expensePass != null) patch.expense_system_password_encrypted = encryptJson({ password: expensePass });
+    if (incomeSysAccess.clearPassword) patch.income_system_password_encrypted = null;
+    else if (incomePass != null) patch.income_system_password_encrypted = encryptJson({ password: incomePass });
 
     const { error: updErr } = await supabaseAdmin
       .from('client_accounting_settings')
@@ -1988,10 +2107,18 @@ export async function saveAccountingBlock(
       'documents_due_day',
       'expense_management_system',
       'expense_system_username',
-      ...(expensePass != null ? ['expense_system_password_changed'] : []),
+      ...(expenseAccess.clearPassword
+        ? ['expense_system_password_cleared']
+        : expensePass != null
+          ? ['expense_system_password_changed']
+          : []),
       'income_management_system',
       'income_system_username',
-      ...(incomePass != null ? ['income_system_password_changed'] : []),
+      ...(incomeSysAccess.clearPassword
+        ? ['income_system_password_cleared']
+        : incomePass != null
+          ? ['income_system_password_changed']
+          : []),
       'access_notes',
     ]);
   } else if (blockKey === 'expense_management') {
@@ -2008,7 +2135,12 @@ export async function saveAccountingBlock(
       throw badRequest('Invalid expense_documents_order_level');
     }
     const name = toStrOrNull(body.expense_software_name);
-    const user = toStrOrNull(body.expense_software_username);
+    const expenseSwAccess = sanitizeSoftwareAccessWrite({
+      incomingUsername: toStrOrNull(body.expense_software_username),
+      incomingPassword: toStrOrNull(body.expense_software_password),
+      clearPassword: body.expense_software_password_clear === true,
+    });
+    const user = expenseSwAccess.username;
     const url = toStrOrNull(body.expense_software_url);
     const notes = toStrOrNull(body.expense_management_notes);
     if (name && name.length > 200) throw badRequest('expense_software_name too long');
@@ -2016,7 +2148,7 @@ export async function saveAccountingBlock(
     if (url && url.length > 1000) throw badRequest('expense_software_url too long');
     if (notes && notes.length > 2000) throw badRequest('expense_management_notes too long');
 
-    const pass = toStrOrNull(body.expense_software_password);
+    const pass = expenseSwAccess.password;
     const patch: Record<string, unknown> = {
       expense_delivery_method: deliveryMethod,
       expense_software_name: name,
@@ -2028,7 +2160,8 @@ export async function saveAccountingBlock(
       expense_management_version: currentVersion + 1,
       updated_by: ctx.user.id,
     };
-    if (pass != null) patch.expense_software_password_encrypted = encryptJson({ password: pass });
+    if (expenseSwAccess.clearPassword) patch.expense_software_password_encrypted = null;
+    else if (pass != null) patch.expense_software_password_encrypted = encryptJson({ password: pass });
 
     const { error: updErr } = await supabaseAdmin
       .from('client_accounting_settings')
@@ -2045,7 +2178,11 @@ export async function saveAccountingBlock(
       'expense_delivery_method',
       'expense_software_name',
       'expense_software_username',
-      ...(pass != null ? ['expense_software_password_changed'] : []),
+      ...(expenseSwAccess.clearPassword
+        ? ['expense_software_password_cleared']
+        : pass != null
+          ? ['expense_software_password_changed']
+          : []),
       'expense_software_url',
       'expense_uploaded_by',
       'expense_documents_order_level',
@@ -2070,25 +2207,12 @@ export async function saveAccountingBlock(
       .single();
     if (updErr || !updatedParent) throw new AppError(500, updErr?.message ?? 'Update vehicles failed', 'SUPABASE_ERROR');
 
-    const [, expenseRowsFresh, incomeSources, vehicleFleetFresh, emCustomFieldsFresh] = await Promise.all([
-      writeBlockAudit(ctx, clientId, 'vehicles', ['has_vehicles']),
-      loadExpenses(orgId, clientId),
-      loadIncomeSources(orgId, clientId),
-      loadVehicleFleet(orgId, clientId),
-      loadExpenseMgmtCustomFields(orgId, clientId),
-    ]);
-
-    return buildAccountingTabResponse(
-      ctx,
-      updatedParent as Record<string, unknown>,
-      expenseRowsFresh,
-      incomeSources,
-      vehicleFleetFresh,
-      emCustomFieldsFresh
-    );
+    await writeBlockAudit(ctx, clientId, 'vehicles', ['has_vehicles']);
+    void updatedParent;
+    return maybeRebuildAccountingTab(ctx, clientId, options?.rebuildTab);
   }
 
-  return getAccountingSettingsTab(ctx, clientId);
+  return maybeRebuildAccountingTab(ctx, clientId, options?.rebuildTab);
 }
 
 export async function addExpenseManagementCustomFieldApi(

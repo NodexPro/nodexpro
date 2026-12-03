@@ -140,6 +140,7 @@ export const AUDIT_ACTIONS = {
   ACCOUNTING_SETTINGS_DOCUMENTS_UPDATED: 'accounting_settings.documents_updated',
   ACCOUNTING_SETTINGS_VEHICLES_UPDATED: 'accounting_settings.vehicles_updated',
   ACCOUNTING_SETTINGS_EXPENSE_MANAGEMENT_UPDATED: 'accounting_settings.expense_management_updated',
+  ACCOUNTING_SOFTWARE_SECRET_REVEALED: 'accounting_settings.software_secret_revealed',
   /** שכ״ט — עדכון הסכם (שדות הסכם / הנחה / חידוש) דרך פקודה */
   CLIENT_FEE_AGREEMENT_UPDATED: 'client_fee_agreement.updated',
   /** שכר — עדכון דרך פקודות payroll tab */

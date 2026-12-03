@@ -59,7 +59,8 @@ test('2/3/4/5 — autosave debounce + blur/Enter/period flush', () => {
   assert.match(viewSource, /flushDirtyBeforePeriodChange/);
   assert.match(viewSource, /tryStartCustomCellSave/);
   assert.match(viewSource, /rememberCustomCellDraft/);
-  assert.match(viewSource, /onBlur=\{\(\) => void commitCustomCellEdit/);
+  assert.match(viewSource, /onBlur=\{\(event\) => \{/);
+  assert.match(viewSource, /void commitCustomCellEdit\(row, column, cellDraft\)/);
   assert.match(viewSource, /event\.key === 'Enter'/);
 });
 
@@ -195,4 +196,23 @@ test('period values stay independent — visibility never copies cells', () => {
   assert.match(periodsService, /Visibility\/config only/);
   assert.doesNotMatch(periodsService, /period_values[\s\S]{0,80}\.delete\(/);
   assert.match(viewSource, /operational_period_key: query\?\.operational_period_key/);
+});
+
+test('create ensures a visibility row for the command period so named cells stay displayed; rename does not unhide', () => {
+  const createIdx = commandService.indexOf("command === 'create_client_operations_custom_column'");
+  const renameIdx = commandService.indexOf("command === 'rename_client_operations_custom_column'");
+  const createSlice = commandService.slice(createIdx, renameIdx);
+  const renameSlice = commandService.slice(renameIdx, commandService.indexOf("command === 'set_client_operations_custom_column_width'"));
+  assert.match(createSlice, /ensureVisibilityRowForPeriod/);
+  assert.doesNotMatch(renameSlice, /ensureVisibilityRowForPeriod/);
+  assert.match(viewSource, /create_client_operations_custom_column[\s\S]{0,280}operational_period_key/);
+  assert.match(viewSource, /rename_client_operations_custom_column[\s\S]{0,280}operational_period_key/);
+});
+
+test('saving a custom cell value does not override explicit period visibility', () => {
+  const idx = periodsService.indexOf('export async function setPeriodCustomColumnValue');
+  assert.ok(idx >= 0);
+  const slice = periodsService.slice(idx, idx + 900);
+  assert.doesNotMatch(slice, /ensureVisibilityRowForPeriod/);
+  assert.match(slice, /upsertPeriodCustomColumnValueRow/);
 });

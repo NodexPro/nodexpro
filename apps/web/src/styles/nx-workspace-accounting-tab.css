@@ -477,6 +477,16 @@
   opacity: 1;
 }
 
+@keyframes nx-co-autofill-start {
+  from { opacity: 0.999; }
+  to { opacity: 1; }
+}
+
+.nx-co-software-credential-input:-webkit-autofill {
+  animation-name: nx-co-autofill-start;
+  animation-duration: 1ms;
+}
+
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal input:-webkit-autofill,
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal input:-webkit-autofill:hover,
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal input:-webkit-autofill:focus,
@@ -485,6 +495,8 @@
   caret-color: #102d49;
   box-shadow: 0 0 0 1000px #ffffff inset;
   -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+  animation-name: nx-co-autofill-start;
+  animation-duration: 1ms;
 }
 
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .client-field-box {
@@ -504,5 +516,19 @@
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .client-field-box option {
   direction: inherit;
   text-align: start;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
+}
+
+[dir='rtl'] select,
+[dir='rtl'] option {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: isolate;
+}
+
+[dir='ltr'] select,
+[dir='ltr'] option {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
 }

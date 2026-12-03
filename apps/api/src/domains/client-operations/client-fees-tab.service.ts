@@ -28,6 +28,7 @@ import {
   FEE_VAT_MODE_LABEL_KEY,
   FEE_FIELD_LABEL_KEY,
 } from './client-operations-ui-labels.pure.js';
+import { loadFeesTabFactsRpc } from './client-operations-tab-facts.rpc.js';
 
 function withFeeFieldKey(field: FeesAgreementFieldDto): FeesAgreementFieldDto {
   return { ...field, label_key: field.label_key ?? FEE_FIELD_LABEL_KEY[field.key] };
@@ -1422,28 +1423,41 @@ export async function getFeesTabReadModel(
   await ensureClientInOrg(orgId, clientId);
 
   const canEdit = canEditFeesTab(ctx);
-  const [existingAgreement, { data: histRows }] = await Promise.all([
-    loadAgreement(orgId, clientId),
-    supabaseAdmin
-      .from('client_fee_price_history')
-      .select('*')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .order('changed_at', { ascending: false })
-      .limit(400),
-  ]);
+  const rpc = await loadFeesTabFactsRpc(orgId, clientId);
+  let existingAgreement: AgreementRow | null;
+  let histRows: unknown[] | null;
+  let lineRows: Record<string, unknown>[] | null;
+  if (rpc !== undefined) {
+    existingAgreement = (rpc?.agreement as AgreementRow | null) ?? null;
+    histRows = rpc?.history ?? [];
+    lineRows = rpc?.lines ?? [];
+  } else {
+    const [loadedAgreement, historyRes] = await Promise.all([
+      loadAgreement(orgId, clientId),
+      supabaseAdmin
+        .from('client_fee_price_history')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .order('changed_at', { ascending: false })
+        .limit(400),
+    ]);
+    existingAgreement = loadedAgreement;
+    histRows = historyRes.data ?? [];
+    const agreementIdForLines = String(existingAgreement?.id ?? '');
+    const linesRes = agreementIdForLines
+      ? await supabaseAdmin
+          .from('client_fee_service_lines')
+          .select('*')
+          .eq('agreement_id', agreementIdForLines)
+          .order('sort_order', { ascending: true })
+      : { data: [] as Record<string, unknown>[] };
+    lineRows = (linesRes.data ?? []) as Record<string, unknown>[];
+  }
   const a =
     existingAgreement ??
     (options?.readOnly ? emptyFeeAgreement(orgId, clientId) : await ensureAgreement(orgId, clientId, ctx.user.id));
   const agreementId = String(a.id ?? '');
-  const { data: lineRows } = agreementId
-    ? await supabaseAdmin
-        .from('client_fee_service_lines')
-        .select('*')
-        .eq('agreement_id', agreementId)
-        .order('sort_order', { ascending: true })
-    : { data: [] as Record<string, unknown>[] };
-
   const lines = (lineRows ?? []) as Record<string, unknown>[];
   const builtInLines = lines.filter((l) => l.line_kind === 'built_in');
   const customLines = lines.filter((l) => l.line_kind === 'custom');

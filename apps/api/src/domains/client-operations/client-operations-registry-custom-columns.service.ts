@@ -73,6 +73,7 @@ import {
   setNiDeductionsReportedStepForRegistry,
 } from './client-operations-ni-deductions-registry.service.js';
 import {
+  ensureVisibilityRowForPeriod,
   initializeUserColumnsForPeriod,
   loadActiveCustomColumnsExtended,
   setCustomColumnPeriodSettings,
@@ -1026,7 +1027,14 @@ export async function executeClientOperationsRegistryCommand(
     } else {
       assertQueryError(error, 'Failed to create custom registry column');
       if (!data) throw new AppError(500, 'Custom registry column was not returned after create', 'SUPABASE_ERROR');
-      await audit(ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_CUSTOM_COLUMN_CREATED, data.id, { key, label, data_type });
+      const createdId = (data as { id: string }).id;
+      await ensureVisibilityRowForPeriod({
+        organizationId: orgId,
+        columnId: createdId,
+        operationalPeriodKey: operationalPeriodKeyFrom(body.operational_period_key),
+        actorUserId: ctx.user.id,
+      });
+      await audit(ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_CUSTOM_COLUMN_CREATED, createdId, { key, label, data_type });
     }
   } else if (command === 'ensure_client_operations_user_column_slots') {
     const ensured = await ensureClientOperationsUserColumnSlots({

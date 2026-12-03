@@ -998,6 +998,22 @@ export async function deleteVehicleFleetItem(
   });
 }
 
+export function mapVehicleFleetFacts(rows: Record<string, unknown>[]): VehicleFleetRow[] {
+  return sortFleetRows(
+    rows.map((r) => {
+      const base = mapRawRowToFleet(r);
+      return {
+        ...base,
+        license_file_name: r.license_file_name == null ? null : String(r.license_file_name),
+        comprehensive_insurance_file_name:
+          r.comprehensive_insurance_file_name == null ? null : String(r.comprehensive_insurance_file_name),
+        compulsory_insurance_file_name:
+          r.compulsory_insurance_file_name == null ? null : String(r.compulsory_insurance_file_name),
+      };
+    }),
+  );
+}
+
 function mapRawRowToFleet(r: Record<string, unknown>): VehicleFleetRow {
   const ownership_kind = (r.ownership_kind as OwnershipKind) ?? 'business_vehicle';
   return {

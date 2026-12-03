@@ -15,12 +15,23 @@ import {
   moduleClientOperationsAccountingSettingsBlockModal,
   moduleClientOperationsAccountingSettingsBlockNormalizeDraft,
   moduleClientOperationsAccountingSettingsModalVisibility,
+  moduleClientOperationsAccountingRevealSoftwareSecret,
   moduleClientOperationsVehicleFleetItemModal,
   moduleClientOperationsVehicleFleetItemModalVisibility,
 } from '../api/endpoints';
 import type { ClientOperationsCaseResponse } from './ClientWorkspacePanel';
 import { ClientOperationsConfirmDialog } from './client-operations/ClientOperationsChromeDialogs';
+import {
+  ClientSoftwareCredentialAutofillTrap,
+  ClientSoftwareCredentialField,
+} from './client-operations/ClientSoftwareCredentialField';
 import { WorkspaceNestedDialogClose } from './WorkspaceNestedDialogClose';
+import {
+  clientSoftwareSecretClearKey,
+  isClientSoftwareSecretKey,
+  isClientSoftwareUsernameKey,
+  sanitizeClientSoftwareUsernameForSave,
+} from '../lib/client-software-credential-field.pure';
 import '../styles/nx-workspace-accounting-tab.css';
 
 type VehicleFleetUploadApiResponse = {
@@ -91,6 +102,7 @@ type FieldSchema = {
   max?: number;
   group_label?: string;
   display_as?: 'radio';
+  secret_saved?: boolean;
 };
 
 /** Modal API returns nested `value` for vehicle_file; draft + save expect flat asset id + file name keys. */
@@ -288,6 +300,7 @@ export type AccountingTabResponse = {
   tab_label: string;
   layout: { type: 'grid'; columns: 2 };
   blocks: AccountingBlockCard[];
+  block_modals?: Partial<Record<BlockKey, AccountingBlockModalResponse>>;
 };
 
 type AccountingBlockModalResponse = {
@@ -388,7 +401,8 @@ export function ClientAccountingSettingsTab({
   const [fieldVisibility, setFieldVisibility] = useState<Record<string, boolean> | null>(() =>
     autopenExpenseEditor && seededExpenseModal ? visibilityFromModal(seededExpenseModal) : null,
   );
-  const [revealedSecureFields, setRevealedSecureFields] = useState<Record<string, boolean>>({});
+  const [revealedSecretValues, setRevealedSecretValues] = useState<Record<string, string>>({});
+  const [revealSecretBusy, setRevealSecretBusy] = useState<Record<string, boolean>>({});
 
   const [vehicleItemOpen, setVehicleItemOpen] = useState(false);
   const [vehicleItemLoading, setVehicleItemLoading] = useState(false);
@@ -715,33 +729,16 @@ export function ClientAccountingSettingsTab({
 
   useEffect(() => {
     if (!tab) return;
-    const prefetchKeys: BlockKey[] = ['income', 'expense_management', 'expenses'];
+    const prefetchKeys: BlockKey[] = ['income', 'expense_management', 'expenses', 'vehicles', 'documents'];
     for (const key of prefetchKeys) {
       const block = tab.blocks.find((b) => b.block_key === key);
       if (!block) continue;
-      const cached = modalCacheRef.current[key];
-      if (cached && cached.version === block.version) continue;
-      void loadBlockModal(key).catch(() => {
-        /* click path still fetches and surfaces modalError */
-      });
+      const fromTab = tab.block_modals?.[key];
+      if (fromTab && fromTab.version === block.version) {
+        modalCacheRef.current[key] = fromTab;
+      }
     }
-    const vehicles = tab.blocks.find((b) => b.block_key === 'vehicles');
-    if (!vehicles) return;
-    const v = Number(vehicles.version);
-    if (!Number.isFinite(v)) return;
-    const hit = vehicleFleetAddModalCacheRef.current;
-    if (hit?.version === v) return;
-    void fetchVehicleItemModal(null)
-      .then((m) => {
-        vehicleFleetAddModalCacheRef.current = {
-          version: v,
-          payload: { ...m, parent_vehicles_version: v },
-        };
-      })
-      .catch(() => {
-        /* click path still fetches and surfaces vehicleItemError */
-      });
-  }, [tab, loadBlockModal, fetchVehicleItemModal]);
+  }, [tab]);
 
   const applyBlockModal = (out: AccountingBlockModalResponse) => {
     setModal(out);
@@ -755,7 +752,15 @@ export function ClientAccountingSettingsTab({
     setModalError('');
     setModalTitle(fillI18n(t('clientOperations.accounting.editBlock'), { label: blockLbl(block) }));
     setModalOpen(true);
-    setRevealedSecureFields({});
+    setRevealedSecretValues({});
+    setRevealSecretBusy({});
+
+    const fromTab = tab?.block_modals?.[block.block_key];
+    if (fromTab && fromTab.version === block.version) {
+      modalCacheRef.current[block.block_key] = fromTab;
+      applyBlockModal(fromTab);
+      return;
+    }
 
     const cached = modalCacheRef.current[block.block_key];
     if (cached && cached.version === block.version) {
@@ -779,7 +784,18 @@ export function ClientAccountingSettingsTab({
     setModalSaving(true);
     setModalError('');
     try {
-      const payload = { expected_version: modal.version, ...draft };
+      const payload: Record<string, unknown> = { expected_version: modal.version, ...draft };
+      for (const key of Object.keys(payload)) {
+        if (isClientSoftwareUsernameKey(key)) {
+          payload[key] = sanitizeClientSoftwareUsernameForSave(payload[key] as string | null);
+        }
+        if (isClientSoftwareSecretKey(key) && !String(payload[key] ?? '').trim()) {
+          delete payload[key];
+        }
+        if (key.endsWith('_clear') && payload[key] !== true) {
+          delete payload[key];
+        }
+      }
       const commandType =
         modal.block_key === 'income'
           ? 'save_accounting_income_block'
@@ -795,12 +811,17 @@ export function ClientAccountingSettingsTab({
           payload,
         }),
       });
-      setTab(fullCase.accounting_settings_tab ?? null);
-      delete modalCacheRef.current[modal.block_key];
+      const nextTab = fullCase.accounting_settings_tab ?? null;
+      setTab(nextTab);
+      const refreshedModal = nextTab?.block_modals?.[modal.block_key];
+      if (refreshedModal) modalCacheRef.current[modal.block_key] = refreshedModal;
+      else delete modalCacheRef.current[modal.block_key];
       onAccountingCaseUpdated(fullCase);
       setModalOpen(false);
       setModal(null);
       setFieldVisibility(null);
+      setRevealedSecretValues({});
+      setRevealSecretBusy({});
     } catch (e) {
       setModalError(userFacingApiMessage(e));
     } finally {
@@ -835,11 +856,14 @@ export function ClientAccountingSettingsTab({
       );
       setTab(fullCase.accounting_settings_tab ?? null);
       onAccountingCaseUpdated(fullCase);
-      delete modalCacheRef.current.expense_management;
-      const refreshed = await loadBlockModal('expense_management');
-      setModal(refreshed);
-      setDraft(buildDraftFromModal(refreshed));
-      setFieldVisibility(visibilityFromModal(refreshed));
+      const refreshed = fullCase.accounting_settings_tab?.block_modals?.expense_management;
+      if (refreshed) {
+        modalCacheRef.current.expense_management = refreshed;
+        applyBlockModal(refreshed);
+      } else {
+        delete modalCacheRef.current.expense_management;
+        applyBlockModal(await loadBlockModal('expense_management'));
+      }
     } catch (e) {
       setModalError(userFacingApiMessage(e));
     }
@@ -882,15 +906,19 @@ export function ClientAccountingSettingsTab({
       );
       setTab(fullCase.accounting_settings_tab ?? null);
       onAccountingCaseUpdated(fullCase);
-      delete modalCacheRef.current.expense_management;
-      const refreshed = await loadBlockModal('expense_management');
-      setModal(refreshed);
-      setDraft(buildDraftFromModal(refreshed));
-      setFieldVisibility(visibilityFromModal(refreshed));
+      const refreshed = fullCase.accounting_settings_tab?.block_modals?.expense_management;
+      if (refreshed) {
+        modalCacheRef.current.expense_management = refreshed;
+        applyBlockModal(refreshed);
+      } else {
+        delete modalCacheRef.current.expense_management;
+        applyBlockModal(await loadBlockModal('expense_management'));
+      }
       setEmAddFieldOpen(false);
       setEmAddLabel('');
       setEmAddFieldType('');
-      const capNext = refreshed.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
+      const capNext =
+        refreshed?.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
       setEmAddOptionRowCount(1);
       setEmAddOptionRows(emptyEmOptionRows(capNext));
     } catch (e) {
@@ -900,73 +928,105 @@ export function ClientAccountingSettingsTab({
     }
   };
 
+  const revealStoredSecret = async (fieldKey: string) => {
+    setRevealSecretBusy((s) => ({ ...s, [fieldKey]: true }));
+    try {
+      const out = await apiJson<{ value: string }>(moduleClientOperationsAccountingRevealSoftwareSecret(clientId), {
+        method: 'POST',
+        body: JSON.stringify({ field_key: fieldKey }),
+      });
+      setRevealedSecretValues((s) => ({ ...s, [fieldKey]: out.value }));
+    } catch (e) {
+      setModalError(userFacingApiMessage(e));
+    } finally {
+      setRevealSecretBusy((s) => ({ ...s, [fieldKey]: false }));
+    }
+  };
+
+  const copySecretValue = async (value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      /* silent */
+    }
+  };
+
+  const renderAccountingTextOrSecretField = (f: FieldSchema, disabled: boolean, withKey: boolean): ReactNode => {
+    const isSecure = f.type === 'secure_text' || isClientSoftwareSecretKey(f.key);
+    const isUsername = isClientSoftwareUsernameKey(f.key);
+    return (
+      <div className="client-field" key={withKey ? f.key : undefined}>
+        <div className="client-field-label">{fieldLbl(f)}</div>
+        <div className="client-field-box">
+          {isSecure ? (
+            <ClientSoftwareCredentialField
+              kind="secret"
+              clientId={clientId}
+              fieldKey={f.key}
+              draftValue={(draft[f.key] as string | null | undefined) ?? ''}
+              secretSaved={Boolean(f.secret_saved)}
+              disabled={disabled}
+              maxLength={f.max_length}
+              revealedValue={revealedSecretValues[f.key] ?? null}
+              revealBusy={Boolean(revealSecretBusy[f.key])}
+              onDraft={(next) =>
+                setDraft((d) => {
+                  const nextDraft = { ...d, [f.key]: next };
+                  delete nextDraft[clientSoftwareSecretClearKey(f.key)];
+                  return nextDraft;
+                })
+              }
+              onReveal={() => void revealStoredSecret(f.key)}
+              onHideReveal={() =>
+                setRevealedSecretValues((s) => {
+                  const next = { ...s };
+                  delete next[f.key];
+                  return next;
+                })
+              }
+              onCopy={(value) => void copySecretValue(value)}
+              onClear={() =>
+                setDraft((d) => ({
+                  ...d,
+                  [f.key]: '',
+                  [clientSoftwareSecretClearKey(f.key)]: true,
+                }))
+              }
+            />
+          ) : isUsername ? (
+            <ClientSoftwareCredentialField
+              kind="username"
+              clientId={clientId}
+              fieldKey={f.key}
+              value={(draft[f.key] as string | null | undefined) ?? ''}
+              disabled={disabled}
+              maxLength={f.max_length}
+              onValue={(next) => setDraft((d) => ({ ...d, [f.key]: next }))}
+            />
+          ) : (
+            <input
+              type="text"
+              value={(draft[f.key] as string | null | undefined) ?? ''}
+              onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+              disabled={disabled}
+              placeholder={f.placeholder}
+              maxLength={f.max_length}
+              autoComplete="off"
+              style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
+            />
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderExpenseManagementModalField = (f: FieldSchema): ReactNode => {
     if (!modal) return null;
     const disabled = !f.editable || !modal.can_edit || modalSaving;
 
     if (f.type === 'text' || f.type === 'secure_text') {
-      const isSecure = f.type === 'secure_text';
-      const secureRevealed = Boolean(revealedSecureFields[f.key]);
-      return (
-        <div className="client-field">
-          <div className="client-field-label">{fieldLbl(f)}</div>
-          <div className="client-field-box">
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: isSecure ? '1fr auto auto' : '1fr',
-                gap: 8,
-                width: '100%',
-                alignItems: 'center',
-              }}
-            >
-              <input
-                type={isSecure ? (secureRevealed ? 'text' : 'password') : 'text'}
-                value={(draft[f.key] as string | null | undefined) ?? ''}
-                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                disabled={disabled}
-                placeholder={f.placeholder}
-                maxLength={f.max_length}
-                style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
-              />
-              {isSecure ? (
-                <button
-                  type="button"
-                  className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                  onClick={() => setRevealedSecureFields((s) => ({ ...s, [f.key]: !secureRevealed }))}
-                  disabled={disabled}
-                  title={secureRevealed ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-                  aria-label={secureRevealed ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-                  style={{ minWidth: 36, paddingInline: 10 }}
-                >
-                  {secureRevealed ? '🙈' : '👁'}
-                </button>
-              ) : null}
-              {isSecure ? (
-                <button
-                  type="button"
-                  className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                  onClick={async () => {
-                    const value = (draft[f.key] as string | null | undefined) ?? '';
-                    if (!value) return;
-                    try {
-                      await navigator.clipboard.writeText(value);
-                    } catch {
-                      /* silent */
-                    }
-                  }}
-                  disabled={disabled || !((draft[f.key] as string | null | undefined) ?? '')}
-                  title={t('clientOperations.accounting.copyPassword')}
-                  aria-label={t('clientOperations.accounting.copyPassword')}
-                  style={{ minWidth: 44, paddingInline: 10 }}
-                >
-                  {t('clientOperations.copy')}
-                </button>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      );
+      return renderAccountingTextOrSecretField(f, disabled, false);
     }
 
     if (f.type === 'textarea') {
@@ -1460,18 +1520,27 @@ export function ClientAccountingSettingsTab({
       </div>
 
       {modalOpen ? (
-        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation">
+        <div className="nx-modal-overlay" style={{ zIndex: 10000 }} role="presentation" dir={editorDir}>
           <div
             className="nx-modal nx-accounting-editor-modal"
+            dir={editorDir}
             style={{
               maxWidth: modal?.block_key === 'expense_management' ? 880 : 760,
-              direction: editorDir,
             }}
             onClick={(e) => e.stopPropagation()}
           >
+            <ClientSoftwareCredentialAutofillTrap />
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{modalTitle}</h3>
-              <WorkspaceNestedDialogClose disabled={modalSaving} onClick={() => setModalOpen(false)} />
+              <WorkspaceNestedDialogClose
+                disabled={modalSaving}
+                onClick={() => {
+                  setModalOpen(false);
+                  setModal(null);
+                  setRevealedSecretValues({});
+                  setRevealSecretBusy({});
+                }}
+              />
             </div>
             <div className="nx-modal-body">
               {modalLoading && !modal ? (
@@ -1557,62 +1626,7 @@ export function ClientAccountingSettingsTab({
                     .map((f) => {
                   const disabled = !f.editable || !modal.can_edit || modalSaving;
                   if (f.type === 'text' || f.type === 'secure_text') {
-                    const isSecure = f.type === 'secure_text';
-                    const secureRevealed = Boolean(revealedSecureFields[f.key]);
-                    return (
-                      <div className="client-field" key={f.key}>
-                        <div className="client-field-label">{fieldLbl(f)}</div>
-                        <div className="client-field-box">
-                          <div style={{ display: 'grid', gridTemplateColumns: isSecure ? '1fr auto auto' : '1fr', gap: 8, width: '100%', alignItems: 'center' }}>
-                            <input
-                              type={isSecure ? (secureRevealed ? 'text' : 'password') : 'text'}
-                              value={(draft[f.key] as string | null | undefined) ?? ''}
-                              onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                              disabled={disabled}
-                              placeholder={f.placeholder}
-                              maxLength={f.max_length}
-                              style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
-                            />
-                            {isSecure ? (
-                              <button
-                                type="button"
-                                className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                                onClick={() =>
-                                  setRevealedSecureFields((s) => ({ ...s, [f.key]: !secureRevealed }))
-                                }
-                                disabled={disabled}
-                                title={secureRevealed ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-                                aria-label={secureRevealed ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-                                style={{ minWidth: 36, paddingInline: 10 }}
-                              >
-                                {secureRevealed ? '🙈' : '👁'}
-                              </button>
-                            ) : null}
-                            {isSecure ? (
-                              <button
-                                type="button"
-                                className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                                onClick={async () => {
-                                  const value = (draft[f.key] as string | null | undefined) ?? '';
-                                  if (!value) return;
-                                  try {
-                                    await navigator.clipboard.writeText(value);
-                                  } catch {
-                                    // silent fallback: keep UX simple in this modal
-                                  }
-                                }}
-                                disabled={disabled || !((draft[f.key] as string | null | undefined) ?? '')}
-                                title={t('clientOperations.accounting.copyPassword')}
-                                aria-label={t('clientOperations.accounting.copyPassword')}
-                                style={{ minWidth: 44, paddingInline: 10 }}
-                              >
-                                {t('clientOperations.copy')}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    );
+                    return renderAccountingTextOrSecretField(f, disabled, true);
                   }
                   if (f.type === 'textarea') {
                     return (
@@ -1635,6 +1649,7 @@ export function ClientAccountingSettingsTab({
                         <div className="client-field-label">{fieldLbl(f)}</div>
                         <div className="client-field-box">
                           <select
+                            dir={editorDir}
                             value={(draft[f.key] as string | null | undefined) ?? ''}
                             onChange={(e) => {
                               const next = e.target.value ? e.target.value : null;
@@ -1663,7 +1678,6 @@ export function ClientAccountingSettingsTab({
                               });
                             }}
                             disabled={disabled}
-                            dir={editorDir}
                             style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
                           >
                             <option value="">{t('clientOperations.choose')}</option>
@@ -1908,6 +1922,7 @@ export function ClientAccountingSettingsTab({
                                 {it.source_code === 'business' && it.selected ? (
                                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                                     <select
+                                      dir={editorDir}
                                       disabled={disabled}
                                       value={it.additional_business_type ?? ''}
                                       onChange={(e) => {
@@ -2059,11 +2074,13 @@ export function ClientAccountingSettingsTab({
           className="nx-modal-overlay"
           style={{ zIndex: 10001 }}
           role="presentation"
+          dir={editorDir}
           onClick={() => setVehicleItemOpen(false)}
         >
           <div
             className="nx-modal nx-accounting-editor-modal"
-            style={{ maxWidth: 720, direction: editorDir }}
+            dir={editorDir}
+            style={{ maxWidth: 720 }}
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
@@ -2164,6 +2181,7 @@ export function ClientAccountingSettingsTab({
                             <div className="client-field-label">{fieldLbl(f)}</div>
                             <div className="client-field-box">
                               <select
+                                dir={editorDir}
                                 value={(v as string | null | undefined) ?? ''}
                                 disabled={dis}
                                 onChange={(e) =>
@@ -2188,6 +2206,7 @@ export function ClientAccountingSettingsTab({
                             <div className="client-field-label">{fieldLbl(f)}</div>
                             <div className="client-field-box">
                               <select
+                                dir={editorDir}
                                 value={Boolean(v) ? 'true' : 'false'}
                                 disabled={dis}
                                 onChange={(e) => patchVehicleItemDraft({ [f.key]: e.target.value === 'true' })}
@@ -2369,7 +2388,8 @@ export function ClientAccountingSettingsTab({
         >
           <div
             className="nx-modal nx-accounting-editor-modal"
-            style={{ maxWidth: 520, direction: editorDir }}
+            dir={editorDir}
+            style={{ maxWidth: 520 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="nx-modal-header">
@@ -2403,6 +2423,7 @@ export function ClientAccountingSettingsTab({
               <div className="client-field" style={{ marginTop: 12 }}>
                 <div className="client-field-label">{t('clientOperations.accounting.fieldType')}</div>
                 <select
+                  dir={editorDir}
                   value={emAddFieldType}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -2461,6 +2482,7 @@ export function ClientAccountingSettingsTab({
                     <div className="client-field">
                       <div className="client-field-label">{countLbl}</div>
                       <select
+                        dir={editorDir}
                         value={n}
                         onChange={(e) => {
                           const nextN = Number(e.target.value);

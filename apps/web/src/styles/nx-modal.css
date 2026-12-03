@@ -1369,21 +1369,25 @@
 .nx-accounting-editor-modal option {
   direction: inherit;
   text-align: start;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
 }
 
+html[dir='rtl'] select,
+html[dir='rtl'] option,
 html[dir='rtl'] .nx-accounting-editor-modal select,
 html[dir='rtl'] .nx-accounting-editor-modal option {
   direction: rtl;
   text-align: right;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
 }
 
+html[dir='ltr'] select,
+html[dir='ltr'] option,
 html[dir='ltr'] .nx-accounting-editor-modal select,
 html[dir='ltr'] .nx-accounting-editor-modal option {
   direction: ltr;
   text-align: left;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
 }
 
 /* Accounting editor modal: compact rectangular footer buttons */

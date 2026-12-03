@@ -66,6 +66,7 @@ import {
   getAccountingSettingsTab,
   normalizeAccountingBlockDraft,
   removeExpenseManagementCustomFieldApi,
+  revealAccountingSoftwareSecret,
   saveAccountingBlock,
 } from './client-accounting-tab.service.js';
 import {
@@ -947,6 +948,22 @@ router.get('/clients/:clientId/accounting-settings/vehicle-fleet/files/:fileAsse
     const orgId = ctx.organizationId!;
     const out = await getVehicleFleetFileOpenUrl(ctx, orgId, clientId, fileAssetId);
     return res.json(out);
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** One third-party software secret. Never returned from aggregates or modal GET. */
+router.post('/clients/:clientId/accounting-settings/reveal-software-secret', ...withAccountingBlockEdit, async (req, res, next) => {
+  try {
+    const ctx = req.context as RequestContext;
+    const clientId = String(req.params.clientId ?? '');
+    if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
+    const fieldKey = String((req.body as { field_key?: unknown })?.field_key ?? '').trim();
+    if (!fieldKey) return res.status(400).json({ code: 'BAD_REQUEST', message: 'field_key required' });
+    res.setHeader('Cache-Control', 'no-store');
+    const payload = await revealAccountingSoftwareSecret(ctx, clientId, fieldKey);
+    return res.json(payload);
   } catch (e) {
     next(e);
   }

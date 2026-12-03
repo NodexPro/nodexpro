@@ -19,6 +19,7 @@ import {
   periodsOnOrAfterStart,
   type PeriodTypedValue,
 } from './client-operations-user-columns-periods.pure.js';
+import { loadUserColumnsPeriodFactsRpc } from './client-operations-tab-facts.rpc.js';
 
 export type RegistryCustomColumnDefinitionExtended = {
   id: string;
@@ -250,36 +251,56 @@ export async function buildUserColumnsPeriodAggregateExtras(input: {
   // A column needs the legacy-baseline prompt only while `legacy_baseline_completed_at` is unset, so only
   // those columns need the legacy scan up front (one batched read — never one read per column).
   const unbaselinedColumnIds = input.columns.filter((c) => !c.legacy_baseline_completed_at).map((c) => c.id);
-  const [visibilityIds, visibilityByColumn, setupComplete, unbaselinedSignals] = await Promise.all([
-    loadPeriodVisibilityColumnIds(input.organizationId, input.selectedPeriodKey),
-    loadAllVisibilityByColumn(input.organizationId),
-    isUserColumnsPeriodSetupComplete(input.organizationId, input.selectedPeriodKey),
-    loadMeaningfulCustomColumnValueSignals({
-      organizationId: input.organizationId,
-      periodColumnIds: [],
-      legacyColumnIds: unbaselinedColumnIds,
-    }),
-  ]);
-
-  // Prior-data eligibility feeds ONLY the pending period-setup dialog. When the selected period setup is
-  // already complete the full-history value scan is not needed at all.
+  const rpc = await loadUserColumnsPeriodFactsRpc({
+    organizationId: input.organizationId,
+    periodKey: input.selectedPeriodKey,
+    columnIds: input.columns.map((c) => c.id),
+    unbaselinedColumnIds,
+  });
+  let visibilityIds: Set<string>;
+  let visibilityByColumn: Map<string, string[]>;
+  let setupComplete: boolean;
+  let unbaselinedLegacy: Set<string>;
   const meaningfulPrior = new Set<string>();
-  if (!setupComplete && input.columns.length) {
-    const baselinedColumnIds = input.columns.filter((c) => c.legacy_baseline_completed_at).map((c) => c.id);
-    const prior = await loadMeaningfulCustomColumnValueSignals({
-      organizationId: input.organizationId,
-      periodColumnIds: input.columns.map((c) => c.id),
-      legacyColumnIds: baselinedColumnIds,
-    });
-    for (const id of prior.period) meaningfulPrior.add(id);
-    // Legacy meaningful counts for eligibility only AFTER baseline completed
-    // (baseline itself creates period values at chosen period).
-    for (const id of prior.legacy) meaningfulPrior.add(id);
+  if (rpc) {
+    visibilityIds = rpc.visibilityIds;
+    visibilityByColumn = rpc.visibilityByColumn;
+    setupComplete = rpc.setupComplete;
+    unbaselinedLegacy = rpc.unbaselinedLegacyMeaningful;
+    if (!setupComplete && input.columns.length) {
+      for (const id of rpc.periodMeaningful) meaningfulPrior.add(id);
+      for (const id of rpc.legacyMeaningful) meaningfulPrior.add(id);
+    }
+  } else {
+    const [loadedVisibilityIds, loadedVisibilityByColumn, loadedSetupComplete, unbaselinedSignals] = await Promise.all([
+      loadPeriodVisibilityColumnIds(input.organizationId, input.selectedPeriodKey),
+      loadAllVisibilityByColumn(input.organizationId),
+      isUserColumnsPeriodSetupComplete(input.organizationId, input.selectedPeriodKey),
+      loadMeaningfulCustomColumnValueSignals({
+        organizationId: input.organizationId,
+        periodColumnIds: [],
+        legacyColumnIds: unbaselinedColumnIds,
+      }),
+    ]);
+    visibilityIds = loadedVisibilityIds;
+    visibilityByColumn = loadedVisibilityByColumn;
+    setupComplete = loadedSetupComplete;
+    unbaselinedLegacy = unbaselinedSignals.legacy;
+    if (!setupComplete && input.columns.length) {
+      const baselinedColumnIds = input.columns.filter((c) => c.legacy_baseline_completed_at).map((c) => c.id);
+      const prior = await loadMeaningfulCustomColumnValueSignals({
+        organizationId: input.organizationId,
+        periodColumnIds: input.columns.map((c) => c.id),
+        legacyColumnIds: baselinedColumnIds,
+      });
+      for (const id of prior.period) meaningfulPrior.add(id);
+      for (const id of prior.legacy) meaningfulPrior.add(id);
+    }
   }
 
   const legacyFlags = new Map<string, boolean>();
   for (const column of input.columns) {
-    legacyFlags.set(column.id, unbaselinedSignals.legacy.has(column.id));
+    legacyFlags.set(column.id, unbaselinedLegacy.has(column.id));
   }
 
   const needingBaseline = new Set<string>();

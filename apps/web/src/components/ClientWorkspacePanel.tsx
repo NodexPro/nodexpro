@@ -1306,7 +1306,7 @@ export function ClientWorkspaceModal({
   onTaxSettingsSaved?: (registry?: unknown) => void;
   registryQuery?: Record<string, unknown> | null;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const profileFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   if (!open) return null;
 
@@ -1325,11 +1325,12 @@ export function ClientWorkspaceModal({
     <div
       className="nx-modal-overlay"
       role="presentation"
+      dir={lang === 'he' ? 'rtl' : 'ltr'}
       onClick={(e) => {
         if (e.target === e.currentTarget) void requestModalClose();
       }}
     >
-      <div className="nx-modal nx-workspace-modal" role="dialog" aria-modal="true">
+      <div className="nx-modal nx-workspace-modal" role="dialog" aria-modal="true" dir={lang === 'he' ? 'rtl' : 'ltr'}>
         {showPanel ? (
           <ClientWorkspacePanel
             workspace={workspace!}
