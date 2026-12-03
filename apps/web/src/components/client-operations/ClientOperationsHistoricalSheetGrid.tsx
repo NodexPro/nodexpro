@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { ApiError } from '../../api/client';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
+  cloneHistoricalSheetRows,
   diffHistoricalSheetMutations,
   historicalSheetRowsEqual,
   parseHistoricalTsvGrid,
   sanitizeHistoricalSheetCellText,
+  shouldAcceptIncomingHistoricalSheet,
+  threeWayHistoricalSheetMerge,
   type ClientOperationsHistoricalSheetAggregate,
   type ClientOperationsHistoricalSheetMutation,
   type ClientOperationsHistoricalSheetRow,
@@ -31,6 +34,18 @@ const DISPLAY_MIN_ROWS = 24;
 /** In-RAM drafts only — not a frontend aggregate cache and not a durable browser store. */
 const historicalRamDrafts = new Map<string, ClientOperationsHistoricalSheetRow[]>();
 
+/** Per-period command chain. Other sheets stay independent; navigation is not blocked. */
+const historicalPeriodSaveChains = new Map<string, Promise<void>>();
+
+function enqueueHistoricalPeriodSave(periodKey: string, task: () => Promise<void>): Promise<void> {
+  const next = (historicalPeriodSaveChains.get(periodKey) ?? Promise.resolve()).then(task, task);
+  historicalPeriodSaveChains.set(
+    periodKey,
+    next.catch(() => undefined),
+  );
+  return next;
+}
+
 function newRowId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -42,7 +57,7 @@ function newRowId(): string {
 }
 
 function cloneRows(rows: ClientOperationsHistoricalSheetRow[]): ClientOperationsHistoricalSheetRow[] {
-  return rows.map((row) => ({ ...row, cells: { ...row.cells } }));
+  return cloneHistoricalSheetRows(rows);
 }
 
 function hasPendingHistoricalDraft(
@@ -74,6 +89,8 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
   const statusRef = useRef(status);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveChainRef = useRef(Promise.resolve());
+  const flushingRef = useRef(false);
+  const queuedFlushRef = useRef(false);
   const fillerInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -97,13 +114,20 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
       baseline: baselineRef.current,
       next: rowsRef.current,
     });
-    if (pending.length) return;
+    const accept = shouldAcceptIncomingHistoricalSheet({
+      incomingPeriodKey: sheet.operational_period_key,
+      incomingRevision: sheet.sheet_revision,
+      currentPeriodKey: sheet.operational_period_key,
+      currentRevision: revisionRef.current,
+      hasLocalDraft: pending.length > 0 || statusRef.current === 'saving' || statusRef.current === 'pending',
+    });
+    if (!accept) return;
     baselineRef.current = cloneRows(sheet.rows);
     rowsRef.current = cloneRows(sheet.rows);
     revisionRef.current = sheet.sheet_revision;
     setRows(cloneRows(sheet.rows));
     setRevision(sheet.sheet_revision);
-  }, [sheet.sheet_revision, sheet.rows]);
+  }, [sheet.sheet_revision, sheet.rows, sheet.operational_period_key]);
 
   const persistRamDraft = useCallback(
     (next: ClientOperationsHistoricalSheetRow[]) => {
@@ -134,68 +158,107 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    const mutations = diffHistoricalSheetMutations({
-      baseline: baselineRef.current,
-      next: rowsRef.current,
-    });
-    if (!mutations.length) {
-      setStatus((current) => (current === 'pending' ? 'idle' : current));
+    if (flushingRef.current) {
+      queuedFlushRef.current = true;
       return;
     }
-    setStatus('saving');
+    flushingRef.current = true;
     try {
-      const saved = await onSave({
-        expected_sheet_revision: revisionRef.current,
-        mutations,
-      });
-      if (saved) applyServerSheet(saved);
-      setStatus('saved');
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
-        const current = error.details?.historical_sheet as ClientOperationsHistoricalSheetAggregate | undefined;
-        if (current && typeof current.sheet_revision === 'number') {
-          const localRows = cloneRows(rowsRef.current);
-          baselineRef.current = cloneRows(current.rows);
-          revisionRef.current = current.sheet_revision;
-          setRevision(current.sheet_revision);
-          rowsRef.current = localRows;
-          setRows(localRows);
-          persistRamDraft(localRows);
-          const retryMutations = diffHistoricalSheetMutations({
-            baseline: baselineRef.current,
-            next: localRows,
-          });
-          if (retryMutations.length) {
-            try {
-              const retried = await onSave({
-                expected_sheet_revision: current.sheet_revision,
-                mutations: retryMutations,
-              });
-              if (retried) applyServerSheet(retried);
-              setStatus('saved');
-              return;
-            } catch (retryError) {
-              if (retryError instanceof ApiError && retryError.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
-                setStatus('conflict');
-                return;
-              }
-              setStatus('error');
-              throw retryError;
-            }
-          }
+      while (true) {
+        queuedFlushRef.current = false;
+        const sentRows = cloneRows(rowsRef.current);
+        const mutations = diffHistoricalSheetMutations({
+          baseline: baselineRef.current,
+          next: sentRows,
+        });
+        if (!mutations.length) {
+          setStatus((current) => (current === 'pending' || current === 'saving' ? 'idle' : current));
+          if (!queuedFlushRef.current) break;
+          continue;
         }
-        setStatus('conflict');
-        return;
+        setStatus('saving');
+        try {
+          const saved = await onSave({
+            expected_sheet_revision: revisionRef.current,
+            mutations,
+          });
+          const serverRows = saved ? cloneRows(saved.rows) : sentRows;
+          const serverRevision = saved?.sheet_revision ?? revisionRef.current + 1;
+          const merged = threeWayHistoricalSheetMerge({
+            sentRows,
+            localRows: rowsRef.current,
+            serverRows,
+          });
+          baselineRef.current = serverRows;
+          revisionRef.current = serverRevision;
+          setRevision(serverRevision);
+          if (!merged.hasUnsentEdits) {
+            if (saved) applyServerSheet(saved);
+            else {
+              rowsRef.current = serverRows;
+              persistRamDraft(serverRows);
+              setRows(serverRows);
+            }
+            setStatus('saved');
+            if (!queuedFlushRef.current) break;
+            continue;
+          }
+          rowsRef.current = merged.rows;
+          persistRamDraft(merged.rows);
+          setRows(merged.rows);
+          continue;
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'HISTORICAL_SHEET_REVISION_CONFLICT') {
+            const current = error.details?.historical_sheet as
+              | ClientOperationsHistoricalSheetAggregate
+              | undefined;
+            const localRows = cloneRows(rowsRef.current);
+            persistRamDraft(localRows);
+            if (!current || typeof current.sheet_revision !== 'number') {
+              setStatus('conflict');
+              break;
+            }
+            const merged = threeWayHistoricalSheetMerge({
+              sentRows,
+              localRows,
+              serverRows: current.rows,
+            });
+            baselineRef.current = cloneRows(current.rows);
+            revisionRef.current = current.sheet_revision;
+            setRevision(current.sheet_revision);
+            rowsRef.current = merged.rows;
+            persistRamDraft(merged.rows);
+            setRows(merged.rows);
+            if (merged.overlappingKeys.length) {
+              setStatus('conflict');
+              break;
+            }
+            if (!merged.hasUnsentEdits) {
+              applyServerSheet(current);
+              setStatus('saved');
+              break;
+            }
+            continue;
+          }
+          persistRamDraft(rowsRef.current);
+          setStatus('error');
+          throw error;
+        }
       }
-      persistRamDraft(rowsRef.current);
-      setStatus('error');
-      throw error;
+    } finally {
+      flushingRef.current = false;
+      if (queuedFlushRef.current) {
+        queuedFlushRef.current = false;
+        await flush();
+      }
     }
   }, [applyServerSheet, onSave, persistRamDraft]);
 
   useEffect(() => {
-    onRegisterFlush?.(() => saveChainRef.current.then(() => flush()));
-  }, [flush, onRegisterFlush]);
+    onRegisterFlush?.(() =>
+      enqueueHistoricalPeriodSave(sheet.operational_period_key, () => flush()),
+    );
+  }, [flush, onRegisterFlush, sheet.operational_period_key]);
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -219,9 +282,20 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
     setStatus('pending');
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
-      saveChainRef.current = saveChainRef.current.then(() => flush()).catch(() => undefined);
+      saveChainRef.current = enqueueHistoricalPeriodSave(sheet.operational_period_key, () =>
+        flush().catch(() => undefined),
+      );
     }, DEBOUNCE_MS);
-  }, [canEdit, disabled, flush]);
+  }, [canEdit, disabled, flush, sheet.operational_period_key]);
+
+  useEffect(() => {
+    const pending = diffHistoricalSheetMutations({
+      baseline: baselineRef.current,
+      next: rowsRef.current,
+    });
+    if (!pending.length) return;
+    scheduleSave();
+  }, [sheet.operational_period_key, scheduleSave]);
 
   const commitRows = useCallback(
     (next: ClientOperationsHistoricalSheetRow[]) => {
@@ -370,9 +444,15 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
       moveActive(0, -1);
-    } else if (event.key === 'Delete' && event.ctrlKey && rowId) {
-      event.preventDefault();
-      clearRange([rowId], [columnKey]);
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && rowId) {
+      const target = event.currentTarget;
+      const selectedAll =
+        target.selectionStart === 0 && target.selectionEnd === target.value.length && target.value.length > 0;
+      const caretOnly = target.selectionStart === target.selectionEnd;
+      if (event.ctrlKey || selectedAll || (event.key === 'Delete' && caretOnly)) {
+        event.preventDefault();
+        clearRange([rowId], [columnKey]);
+      }
     }
   };
 
@@ -495,9 +575,10 @@ export function ClientOperationsHistoricalSheetGrid(props: Props) {
                         value={row.cells[column.key] ?? ''}
                         disabled={!canEdit || disabled}
                         aria-label={column.label_key ? t(column.label_key) : column.label}
-                        onFocus={() => {
+                        onFocus={(event) => {
                           setFillerActive(null);
                           setActive({ rowId: row.row_id, columnKey: column.key });
+                          event.currentTarget.select();
                         }}
                         onChange={(event) => setCell(row.row_id, column.key, event.target.value)}
                         onKeyDown={(event) => onCellKeyDown(event, row.row_id, column.key)}

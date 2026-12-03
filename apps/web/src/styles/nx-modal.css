@@ -1365,6 +1365,27 @@
   flex: 0 1 auto;
 }
 
+.nx-accounting-editor-modal select,
+.nx-accounting-editor-modal option {
+  direction: inherit;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+
+html[dir='rtl'] .nx-accounting-editor-modal select,
+html[dir='rtl'] .nx-accounting-editor-modal option {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: plaintext;
+}
+
+html[dir='ltr'] .nx-accounting-editor-modal select,
+html[dir='ltr'] .nx-accounting-editor-modal option {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+
 /* Accounting editor modal: compact rectangular footer buttons */
 .nx-accounting-editor-modal .nx-btn {
   border-radius: 6px !important;

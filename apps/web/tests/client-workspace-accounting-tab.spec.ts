@@ -43,6 +43,7 @@ test('Accounting Settings tab still renders existing business-profile fields fro
 test('nested business-profile editor hides peak months and close date; open date stays editable', () => {
   assert.match(profileSrc, /BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS/);
   assert.match(profileSrc, /!BUSINESS_PROFILE_EDITOR_HIDDEN_KEYS\.has\(f\.key\)/);
+  assert.match(profileSrc, /editorGroups/);
   assert.match(profileSrc, /'peak_months'/);
   assert.match(profileSrc, /'business_close_date'/);
   assert.doesNotMatch(
@@ -63,11 +64,21 @@ test('Business Profile card hides peak months via visible and formats dates like
   const harness = readFileSync(join(dir, 'client-workspace-accounting-tab-harness.tsx'), 'utf8');
   assert.match(harness, /key: 'peak_months'[\s\S]*visible: false/);
   assert.match(harness, /key: 'business_open_date'[\s\S]*editable: true/);
-  assert.match(harness, /key: 'business_open_date'[\s\S]*group_key: 'business_scope'/);
+  assert.match(harness, /key: 'business_open_date'[\s\S]*group_key: 'general_info'/);
   assert.doesNotMatch(
     harness,
     /key: 'peak_months'[\s\S]*visible: true[\s\S]*key: 'business_open_date'/,
   );
+});
+
+test('Hebrew accounting editors inherit RTL plaintext bidi on native selects; LTR locales stay LTR', () => {
+  assert.match(accountingSrc, /const editorDir = lang === 'he' \? 'rtl' : 'ltr'/);
+  assert.match(accountingSrc, /dir=\{editorDir\}/);
+  assert.match(profileSrc, /dir=\{lang === 'he' \? 'rtl' : 'ltr'\}/);
+  assert.match(accountingCss, /unicode-bidi:\s*plaintext/);
+  const modalCss = readFileSync(join(dir, '../src/styles/nx-modal.css'), 'utf8');
+  assert.match(modalCss, /html\[dir='rtl'\] \.nx-accounting-editor-modal select/);
+  assert.match(modalCss, /html\[dir='ltr'\] \.nx-accounting-editor-modal select/);
 });
 
 test('Expense Management editor keeps named commands and a harness-seeded populated modal path', () => {

@@ -192,6 +192,22 @@ export const moduleClientOperationsRegistry = (params?: {
   return qs ? `/m/client-operations/registry?${qs}` : '/m/client-operations/registry';
 };
 export const moduleClientOperationsRegistryCommands = () => '/m/client-operations/registry/commands';
+export const moduleClientOperationsRegistryClientSearch = (params?: {
+  q?: string | null;
+  workspace_scope?: string | null;
+  workspace_subject_user_id?: string | null;
+}) => {
+  const sp = new URLSearchParams();
+  if (params?.q?.trim()) sp.set('q', params.q.trim());
+  if (params?.workspace_scope?.trim()) sp.set('workspace_scope', params.workspace_scope.trim());
+  if (params?.workspace_subject_user_id?.trim()) {
+    sp.set('workspace_subject_user_id', params.workspace_subject_user_id.trim());
+  }
+  const qs = sp.toString();
+  return qs
+    ? `/m/client-operations/registry/client-search?${qs}`
+    : '/m/client-operations/registry/client-search';
+};
 /** GET אגרגט תיק; `fees_price_chart_view=all` — גרף מחירים מלא (ברירת מחדל בשרת: last_15) */
 export function moduleClientOperationsCase(
   clientId: string,

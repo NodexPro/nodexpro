@@ -514,7 +514,18 @@ export function ClientOperationsRegistry() {
       });
       viewedPeriodKeyRef.current = data.period.selected_period_key;
     }
-    setHistoricalSheet(data.historical_sheet ?? null);
+    setHistoricalSheet((current) => {
+      const next = data.historical_sheet ?? null;
+      if (!next) return null;
+      if (
+        current &&
+        current.operational_period_key === next.operational_period_key &&
+        next.sheet_revision < current.sheet_revision
+      ) {
+        return current;
+      }
+      return next;
+    });
     setUserPeriodDataCopySourcePeriods(
       Array.isArray(data?.user_period_data_copy_source_periods)
         ? data.user_period_data_copy_source_periods

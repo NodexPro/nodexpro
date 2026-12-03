@@ -61,9 +61,9 @@ const accounting: ClientBusinessProfileSectionResponse = {
       required: false,
       editable: true,
       visible: true,
-      group_key: 'business_scope',
-      group_label: 'תחום העסק',
-      group_order: 1,
+      group_key: 'general_info',
+      group_label: 'מידע כללי',
+      group_order: 3,
       row_order: 2,
     },
     {
@@ -175,7 +175,7 @@ const accounting: ClientBusinessProfileSectionResponse = {
       group_key: 'general_info',
       group_label: 'מידע כללי',
       group_order: 3,
-      row_order: 2,
+      row_order: 3,
     },
   ],
 };

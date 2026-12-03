@@ -53,7 +53,15 @@ test('Accounting Settings section edits Core business_opened_on and hides peak m
   assert.match(serviceSrc, /peak_months = uniqueSortedMonths\(Array\.isArray\(preservedPeakRaw\)/);
   assert.match(serviceSrc, /persistCoreBusinessOpenedOn/);
   assert.match(serviceSrc, /business_opened_on: businessOpenedOn/);
-  assert.match(serviceSrc, /key: 'business_open_date'[\s\S]{0,500}group_key: 'business_scope'/);
+  assert.match(serviceSrc, /editable: canEdit,\s*\n\s*visible: true,\s*\n\s*group_key: 'general_info',/);
+  assert.match(
+    serviceSrc,
+    /group_label_key: BUSINESS_PROFILE_GROUPS.general_info.label_key,\s*\r?\n\s*group_order: BUSINESS_PROFILE_GROUPS.general_info.order,\s*\r?\n\s*row_order: 2,/,
+  );
+  assert.match(
+    serviceSrc,
+    /key: 'business_close_date',\s*\r?\n\s*label: 'סגירת עסק',[\s\S]*?row_order: 3,/,
+  );
   assert.doesNotMatch(serviceSrc, /created_at:/);
   assert.doesNotMatch(serviceSrc, /r\.business_open_date as string/);
   assert.doesNotMatch(serviceSrc, /peak_months: is_seasonal_business \? peak_months : null,\s*\n\s*business_open_date/);

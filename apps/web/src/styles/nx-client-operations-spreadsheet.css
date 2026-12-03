@@ -776,9 +776,13 @@
 }
 
 .nx-co-sheet__table {
-  width: max-content;
-  min-width: 100%;
-  border-collapse: collapse;
+  /* Width is the sum of column px (inline --nx-co-sheet-table-width). Never stretch to 100%
+     — that redistributes sibling columns when one is resized. */
+  width: var(--nx-co-sheet-table-width, max-content);
+  min-width: var(--nx-co-sheet-table-width, max-content);
+  max-width: none;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
   font-size: 13px;
   color: var(--nx-text-primary);
@@ -792,11 +796,14 @@
 
 .nx-co-sheet__table th,
 .nx-co-sheet__table td {
+  box-sizing: border-box;
   border: 1px solid var(--nx-grid);
   padding: 6px 10px;
   vertical-align: middle;
   white-space: nowrap;
   background: var(--nx-table-bg);
+  min-width: 0;
+  max-width: none;
 }
 
 .nx-co-sheet__table thead th {
@@ -821,8 +828,7 @@
 
 .nx-co-sheet__table th {
   position: relative;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 
 .nx-co-sheet__table td {
@@ -832,18 +838,19 @@
 
 .nx-co-sheet__resize-handle {
   position: absolute;
-  inset-inline-start: 0;
+  inset-inline-start: auto;
+  inset-inline-end: -3px;
   top: 0;
   width: 7px;
   height: 100%;
   cursor: col-resize;
   touch-action: none;
-  z-index: 2;
+  z-index: 4;
 }
 
 .nx-co-sheet__resize-handle.is-end {
   inset-inline-start: auto;
-  inset-inline-end: 0;
+  inset-inline-end: -3px;
 }
 
 .nx-co-sheet__resize-handle:hover {
@@ -2239,12 +2246,32 @@ button.nx-co-sheet__ni-clip:disabled {
   user-select: auto;
 }
 
-.nx-co-sheet__historical .nx-co-sheet__historical-input {
-  border: 0;
+.nx-co-sheet__historical .nx-co-sheet__table td.is-focused {
+  outline: 1px solid var(--nx-co-brand);
+  outline-offset: -1px;
   box-shadow: none;
+  z-index: 3;
+  position: relative;
+}
+
+.nx-co-sheet__historical .nx-co-sheet__table td.is-focused.is-format-selected {
+  box-shadow: none;
+}
+
+.nx-co-sheet__historical .nx-co-sheet__historical-input,
+.nx-co-sheet__historical .nx-co-sheet__historical-input:focus,
+.nx-co-sheet__historical .nx-co-sheet__historical-input:focus-visible,
+.nx-co-sheet__historical .nx-co-sheet__historical-input:hover,
+.nx-co-sheet__historical .nx-co-sheet__historical-input:active {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  appearance: none;
+  -webkit-appearance: none;
   height: 100%;
   min-height: 29px;
   padding: 0 8px;
+  background: transparent;
 }
 
 .nx-co-sheet__historical-toolbar {
@@ -2281,6 +2308,8 @@ button.nx-co-sheet__ni-clip:disabled {
 .nx-co-sheet__historical-input {
   width: 100%;
   border: 0;
+  outline: 0;
+  box-shadow: none;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2640,6 +2669,62 @@ button.nx-co-sheet__ni-clip:disabled {
 
 .nx-co-sheet__toolbar-group--search {
   margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-co-sheet__formula-bar {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 140px;
+  max-width: min(560px, 46vw);
+}
+
+.nx-co-sheet__formula-bar-input {
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  resize: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  background: linear-gradient(180deg, rgba(8, 36, 71, 0.72), rgba(6, 26, 51, 0.88));
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  white-space: pre;
+}
+
+.nx-co-sheet__formula-bar-input:focus-visible {
+  outline: none;
+  border-color: rgba(56, 189, 248, 0.95);
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.35),
+    0 0 16px rgba(14, 165, 233, 0.28);
+}
+
+.nx-co-sheet__formula-bar-input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nx-co-sheet__table tbody tr.is-search-hit td,
+.nx-co-sheet__table tbody tr:nth-child(even).is-search-hit td {
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.nx-co-sheet__table tbody tr.is-search-hit.is-selected td,
+.nx-co-sheet__table tbody tr:nth-child(even).is-search-hit.is-selected td {
+  background: rgba(56, 189, 248, 0.28);
 }
 
 .nx-co-sheet__fill-picker-wrap {

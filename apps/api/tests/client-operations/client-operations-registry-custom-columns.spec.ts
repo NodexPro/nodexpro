@@ -131,10 +131,10 @@ test('value loads are batched by org + client ids (no N\+1)', () => {
 });
 
 test('custom column width is clamped and org-scoped via named command', () => {
-  assert.equal(CLIENT_OPERATIONS_CUSTOM_COLUMN_WIDTH_MIN, 96);
+  assert.equal(CLIENT_OPERATIONS_CUSTOM_COLUMN_WIDTH_MIN, 48);
   assert.equal(CLIENT_OPERATIONS_CUSTOM_COLUMN_WIDTH_DEFAULT, 160);
   assert.equal(CLIENT_OPERATIONS_CUSTOM_COLUMN_WIDTH_MAX, 480);
-  assert.equal(clampClientOperationsCustomColumnWidth(10), 96);
+  assert.equal(clampClientOperationsCustomColumnWidth(10), 48);
   assert.equal(clampClientOperationsCustomColumnWidth(999), 480);
   assert.equal(clampClientOperationsCustomColumnWidth('220.4'), 220);
   assert.equal(clampClientOperationsCustomColumnWidth(undefined), 160);
@@ -147,6 +147,11 @@ test('custom column width is clamped and org-scoped via named command', () => {
   assert.match(migration, /add column if not exists width_px integer not null default 160/);
   assert.match(migration, /drop constraint if exists client_operations_registry_custom_columns_width_px_check/);
   assert.match(migration, /width_px >= 96 and width_px <= 480/);
+  const widthFollowUp = readFileSync(
+    join(dir, '../../../../supabase/migrations/239_client_operations_registry_facts_rpc.sql'),
+    'utf8',
+  );
+  assert.match(widthFollowUp, /width_px >= 48 and width_px <= 480/);
   assert.match(migration, /Does not rewrite labels, keys, period values, or RLS/);
   assert.doesNotMatch(migration, /value_text|period_values|update\s+.*label/i);
   assert.doesNotMatch(migration, /disable row level security/i);

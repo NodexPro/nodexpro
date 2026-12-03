@@ -991,6 +991,7 @@ export function ClientAccountingSettingsTab({
           <div className="client-field-label">{fieldLbl(f)}</div>
           <div className="client-field-box">
             <select
+              dir={editorDir}
               value={(draft[f.key] as string | null | undefined) ?? ''}
               onChange={(e) => {
                 const next = e.target.value ? e.target.value : null;
@@ -1075,6 +1076,7 @@ export function ClientAccountingSettingsTab({
           <div className="client-field-label">{fieldLbl(f)}</div>
           <div className="client-field-box">
             <select
+              dir={editorDir}
               value={sel}
               onChange={(e) => {
                 const v = e.target.value;
@@ -1661,6 +1663,7 @@ export function ClientAccountingSettingsTab({
                               });
                             }}
                             disabled={disabled}
+                            dir={editorDir}
                             style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
                           >
                             <option value="">{t('clientOperations.choose')}</option>
@@ -1684,6 +1687,7 @@ export function ClientAccountingSettingsTab({
                               setDraft((d) => ({ ...d, [f.key]: nextVal }));
                             }}
                             disabled={disabled}
+                            dir={editorDir}
                             style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
                           >
                             {(f.options ?? []).map((o) => (

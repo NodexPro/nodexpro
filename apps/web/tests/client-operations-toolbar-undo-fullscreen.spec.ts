@@ -21,7 +21,8 @@ test('search: no visible חפש text button; magnifier inside field', () => {
   assert.match(viewSource, /nx-co-sheet__search-field/);
   assert.match(viewSource, /nx-co-sheet__search-icon/);
   assert.doesNotMatch(viewSource, />\s*חפש\s*</);
-  assert.match(viewSource, /applyLiveSearch\(searchDraft\)/);
+  assert.match(viewSource, /focusRegistryClient/);
+  assert.match(viewSource, /searchClientsNotInAggregate/);
   assert.match(viewSource, /event\.key === 'Enter'/);
 });
 

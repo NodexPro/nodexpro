@@ -85,8 +85,8 @@ test('font-size pure: normalizeClientOperationsFontSize exported', () => {
 
 // ── Column resize: RTL-aware delta function ──────────────────────────────────
 
-test('resize pure: handle edge is inline-start (RTL-first CSS)', () => {
-  assert.match(resizeSource, /CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE.*=.*'inline-start'/);
+test('resize pure: handle edge is inline-end (Excel trailing border)', () => {
+  assert.match(resizeSource, /CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE.*=.*'inline-end'/);
 });
 
 test('resize pure: computeClientOperationsColumnResizeDelta handles RTL by checking physical right', () => {

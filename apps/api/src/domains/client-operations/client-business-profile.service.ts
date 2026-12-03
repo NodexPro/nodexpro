@@ -280,10 +280,10 @@ export async function getClientBusinessProfileSection(
         required: false,
         editable: canEdit,
         visible: true,
-        group_key: 'business_scope',
-        group_label: BUSINESS_PROFILE_GROUPS.business_scope.label,
-        group_label_key: BUSINESS_PROFILE_GROUPS.business_scope.label_key,
-        group_order: BUSINESS_PROFILE_GROUPS.business_scope.order,
+        group_key: 'general_info',
+        group_label: BUSINESS_PROFILE_GROUPS.general_info.label,
+        group_label_key: BUSINESS_PROFILE_GROUPS.general_info.label_key,
+        group_order: BUSINESS_PROFILE_GROUPS.general_info.order,
         row_order: 2,
       },
       {
@@ -410,7 +410,7 @@ export async function getClientBusinessProfileSection(
         group_key: 'general_info',
         group_label: BUSINESS_PROFILE_GROUPS.general_info.label,
         group_order: BUSINESS_PROFILE_GROUPS.general_info.order,
-        row_order: 2,
+        row_order: 3,
       },
     ],
   };

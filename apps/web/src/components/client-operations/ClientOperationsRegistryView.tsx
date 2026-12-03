@@ -28,6 +28,10 @@ import {
   moveClientOperationsSearchSuggestionIndex,
   type ClientOperationsSearchSuggestion,
 } from '../../lib/client-operations-search-suggestions.pure';
+import {
+  isClientOperationsFormulaBarColumn,
+  isClientOperationsFormulaBarEditable,
+} from '../../lib/client-operations-formula-bar.pure';
 import { useAuth } from '../../contexts/AuthContext';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
@@ -57,6 +61,7 @@ import {
 } from '../../lib/client-operations-filing-date-field.pure';
 import {
   orgClients,
+  moduleClientOperationsRegistryClientSearch,
   moduleClientOperationsCase,
   moduleClientOperationsClientQuickProfile,
   moduleClientOperationsOperationalNotes,
@@ -127,6 +132,7 @@ import {
 import {
   computeClientOperationsColumnResizeDelta,
   CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE,
+  sumClientOperationsSpreadsheetColumnWidths,
   type ClientOperationsResizeHandleEdge,
 } from '../../lib/client-operations-column-resize.pure';
 import {
@@ -1103,6 +1109,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     userPeriodDataCopySourcePeriods = [],
     onPeriodChange,
   } = props;
+  void searchPending;
   const isHistoricalSheet = period?.selected_sheet_kind === 'historical';
   const historicalFlushRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -1197,6 +1204,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [searchDraft, setSearchDraft] = useState(query?.q ?? '');
   const [searchSuggestionsOpen, setSearchSuggestionsOpen] = useState(false);
   const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
+  const [searchHitClientId, setSearchHitClientId] = useState<string | null>(null);
+  const [remoteSearchPending, setRemoteSearchPending] = useState(false);
+  const [formulaBarActive, setFormulaBarActive] = useState(false);
+  const formulaBarFocusedRef = useRef(false);
   // Freeze sticky CSS retained; toolbar toggle is hidden — keep pinned columns on by default.
   const freezeOn = true;
   const [bordersOn, setBordersOn] = useState(true);
@@ -1487,10 +1498,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 
   const focusRegistryClient = (clientId: string) => {
     setSelectedRowId(clientId);
+    setSearchHitClientId(clientId);
     searchScrollClientIdRef.current = clientId;
     const row = document.querySelector(`tr[data-client-id="${CSS.escape(clientId)}"]`);
     if (!row) return;
-    row.scrollIntoView({ block: 'nearest' });
+    row.scrollIntoView({ block: 'center' });
     searchScrollClientIdRef.current = null;
   };
 
@@ -1500,13 +1512,59 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const nextDraft = suggestion.query || suggestion.client_name;
     setSearchDraft(nextDraft);
     focusRegistryClient(suggestion.client_id);
-    if (suggestion.query) applyLiveSearch(suggestion.query);
+  };
+
+  const searchClientsNotInAggregate = async (raw: string) => {
+    const q = raw.trim();
+    if (!q || remoteSearchPending) return;
+    setRemoteSearchPending(true);
+    try {
+      const result = await apiJson<{
+        matches?: Array<{ client_id?: string; client_name?: string | null; tax_id?: string | null }>;
+      }>(
+        moduleClientOperationsRegistryClientSearch({
+          q,
+          workspace_scope: query?.workspace_scope ?? null,
+          workspace_subject_user_id: query?.workspace_subject_user_id ?? null,
+        }),
+      );
+      const match = (result.matches ?? []).find((item) => String(item.client_id ?? '').trim());
+      const clientId = String(match?.client_id ?? '').trim();
+      if (!clientId) return;
+      if (rows.some((row) => row.client_id === clientId)) {
+        focusRegistryClient(clientId);
+        return;
+      }
+      openClientModal({
+        client_id: clientId,
+        client_name: match?.client_name ?? null,
+        tax_id: match?.tax_id ?? null,
+        cells: {},
+      } as ClientOperationsRegistryRow);
+    } catch {
+      // Local suggestions already covered the in-sheet set; a failed lookup must not wipe rows.
+    } finally {
+      setRemoteSearchPending(false);
+    }
   };
 
   const confirmTypedSearch = () => {
     setSearchSuggestionsOpen(false);
     if (!isCap('search')) return;
-    applyLiveSearch(searchDraft);
+    const highlighted = searchSuggestions[searchActiveIndex] ?? (searchSuggestions.length === 1 ? searchSuggestions[0] : undefined);
+    if (highlighted) {
+      confirmSearchSuggestion(highlighted);
+      return;
+    }
+    if (searchSuggestions[0]) {
+      confirmSearchSuggestion(searchSuggestions[0]);
+      return;
+    }
+    if (!searchDraft.trim()) {
+      applyLiveSearch('');
+      return;
+    }
+    void searchClientsNotInAggregate(searchDraft);
   };
 
   const onSearchDraftChange = (value: string) => {
@@ -2517,7 +2575,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     event.stopPropagation();
     const startX = event.clientX;
     const startWidth = widthForColumn(column);
-    const direction = (document.dir as 'rtl' | 'ltr') === 'rtl' ? 'rtl' : 'ltr';
+    const direction = lang === 'he' ? 'rtl' : 'ltr';
     setIsResizingColumn(true);
     const previousUserSelect = document.body.style.userSelect;
     document.body.style.userSelect = 'none';
@@ -4509,9 +4567,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 
   /**
    * ONE search field. Typing updates suggestions from the current aggregate only.
-   * `applyLiveSearch` runs on clear, Enter without a highlight, the icon, or a chosen suggestion.
+   * Confirming a suggestion scrolls to the row; it does not filter the registry GET.
    */
-  const searchBusy = searchPending;
+  const searchBusy = remoteSearchPending;
   const searchListId = 'client-operations-search-suggestions';
   const activeSuggestion = searchSuggestionsOpen ? searchSuggestions[searchActiveIndex] : undefined;
   const renderSearchField = (placement: 'toolbar') => (
@@ -4956,6 +5014,89 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 
         <div className="nx-co-sheet__toolbar-group nx-co-sheet__toolbar-group--search">
           {renderSearchField('toolbar')}
+          {(() => {
+            const formulaColumn = focusedCell?.colKey
+              ? columns.find((column) => column.key === focusedCell.colKey) ?? null
+              : null;
+            const formulaRow = focusedCell?.clientId
+              ? rows.find((row) => row.client_id === focusedCell.clientId) ?? null
+              : null;
+            const formulaActive = Boolean(
+              formulaColumn &&
+                formulaRow &&
+                !focusedCell?.rowKey &&
+                isClientOperationsFormulaBarColumn(formulaColumn),
+            );
+            const formulaEditable = Boolean(
+              formulaActive &&
+                formulaColumn &&
+                isClientOperationsFormulaBarEditable({ column: formulaColumn, canEdit }),
+            );
+            const formulaPk =
+              formulaRow && formulaColumn ? cellKey(formulaRow.client_id, formulaColumn.key) : null;
+            const displayedFormula =
+              formulaActive && formulaRow && formulaColumn
+                ? displayCustomColumnValue(
+                    formulaRow,
+                    formulaColumn,
+                    customCellDraftForDisplay(formulaRow, formulaColumn),
+                  )
+                : '';
+            const formulaText =
+              formulaActive && (formulaBarActive || editingCellKey === formulaPk)
+                ? cellDraft
+                : displayedFormula;
+            return (
+              <div className="nx-co-sheet__formula-bar" data-testid="client-operations-formula-bar">
+                <textarea
+                  className="nx-co-sheet__formula-bar-input"
+                  rows={1}
+                  dir={lang === 'he' ? 'rtl' : 'ltr'}
+                  spellCheck={false}
+                  disabled={!formulaActive}
+                  readOnly={!formulaEditable}
+                  value={formulaText}
+                  title={formulaText || t('clientOperations.formulaBar')}
+                  aria-label={t('clientOperations.formulaBar')}
+                  placeholder={formulaActive ? t('clientOperations.formulaBarPlaceholder') : ''}
+                  onFocus={() => {
+                    if (!formulaRow || !formulaColumn) return;
+                    formulaBarFocusedRef.current = true;
+                    setFormulaBarActive(true);
+                    setCellDraft(
+                      displayCustomColumnValue(
+                        formulaRow,
+                        formulaColumn,
+                        customCellDraftForDisplay(formulaRow, formulaColumn),
+                      ),
+                    );
+                  }}
+                  onBlur={() => {
+                    formulaBarFocusedRef.current = false;
+                    setFormulaBarActive(false);
+                  }}
+                  onChange={(event) => {
+                    if (!formulaEditable || !formulaRow || !formulaColumn) return;
+                    const next = event.target.value;
+                    setCellDraft(next);
+                    scheduleCustomCellAutosave(formulaRow, formulaColumn, next);
+                  }}
+                  onKeyDown={(event) => {
+                    if (!formulaRow || !formulaColumn) return;
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      const next = (event.currentTarget as HTMLTextAreaElement).value;
+                      if (formulaEditable) void commitCustomCellEdit(formulaRow, formulaColumn, next);
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      cancelCustomCellEdit(formulaRow, formulaColumn);
+                    }
+                  }}
+                />
+              </div>
+            );
+          })()}
         </div>
         {/* HIDDEN for now — keep underlying capabilities/handlers for later restore:
             סינון / מיון ↑ / מיון ↓ / הקפאה */}
@@ -6008,7 +6149,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     return displayForColumn(r, col, t);
   };
 
-  const renderSpreadsheetTable = () => (
+  const renderSpreadsheetTable = () => {
+    const tableWidthPx = sumClientOperationsSpreadsheetColumnWidths(
+      visibleColumns.map((column) => widthForColumn(column)),
+    );
+    return (
     <div
       ref={sheetCanvasRef}
       className="nx-co-sheet__canvas"
@@ -6024,13 +6169,33 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         }
       }}
     >
-      <table className={`nx-co-sheet__table${freezeOn ? ' is-frozen' : ''}${bordersOn ? '' : ' is-borders-off'}${isResizingColumn ? ' is-resizing' : ''}`}>
+      <table
+        className={`nx-co-sheet__table${freezeOn ? ' is-frozen' : ''}${bordersOn ? '' : ' is-borders-off'}${isResizingColumn ? ' is-resizing' : ''}`}
+        style={{
+          width: tableWidthPx,
+          minWidth: tableWidthPx,
+          ['--nx-co-sheet-table-width' as string]: `${tableWidthPx}px`,
+        }}
+      >
         <colgroup>
-          {visibleColumns.map((column) => <col key={column.key} style={{ width: widthForColumn(column) }} />)}
+          {visibleColumns.map((column) => {
+            const width = widthForColumn(column);
+            return (
+              <col
+                key={column.key}
+                style={{ width, minWidth: width, maxWidth: width }}
+              />
+            );
+          })}
         </colgroup>
         <thead><tr>
           {visibleColumns.map((column) => (
-            <th key={column.key} data-col={column.key} data-freeze={column.freeze_default ? 'true' : 'false'} style={{ textAlign: column.align }}>
+            <th
+              key={column.key}
+              data-col={column.key}
+              data-freeze={column.freeze_default ? 'true' : 'false'}
+              style={{ textAlign: column.align, width: widthForColumn(column) }}
+            >
               {column.key === 'material_brought' ? (
                 <div className="nx-co-sheet__material-header">
                   <span className="nx-co-sheet__material-header-title">{t('clientOperations.material')}</span>
@@ -6125,8 +6290,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               ) : (
                 systemColumnHeaderLabel(column, t)
               )}
-              <span className="nx-co-sheet__resize-handle" role="separator" aria-label={`${t('clientOperations.resizeColumn')} ${systemColumnHeaderLabel(column, t)}`} onMouseDown={(event) => beginResize(event, column, 'inline-start')} />
-              <span className="nx-co-sheet__resize-handle is-end" role="separator" aria-label={`${t('clientOperations.resizeColumn')} ${systemColumnHeaderLabel(column, t)}`} onMouseDown={(event) => beginResize(event, column, 'inline-end')} />
+              <span className="nx-co-sheet__resize-handle is-end" role="separator" aria-label={`${t('clientOperations.resizeColumn')} ${systemColumnHeaderLabel(column, t)}`} onMouseDown={(event) => beginResize(event, column, CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE)} />
             </th>
           ))}
         </tr></thead>
@@ -6138,6 +6302,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               data-client-id={row.client_id}
               className={[
                 selectedRowId === row.client_id ? 'is-selected' : '',
+                searchHitClientId === row.client_id ? 'is-search-hit' : '',
                 row.reporting?.row_tone ? `is-reporting-row-${row.reporting.row_tone}` : '',
               ].filter(Boolean).join(' ') || undefined}
               title={row.reporting?.row_tone_label_key ? t(row.reporting.row_tone_label_key) : undefined}
@@ -6226,7 +6391,15 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                     ]
                       .filter(Boolean)
                       .join(' ') || undefined}
-                    title={reportingCell ? t(reportingCell.tooltip_key || reportingCell.tone_label_key) : undefined}
+                    title={
+                      column.key === 'client_name'
+                        ? (row.client_name ?? undefined)
+                        : reportingCell
+                          ? t(reportingCell.tooltip_key || reportingCell.tone_label_key)
+                          : column.cell_kind === 'custom'
+                            ? displayCustomColumnValue(row, column, customCellDraftForDisplay(row, column)) || undefined
+                            : undefined
+                    }
                     onMouseDown={(event) => {
                       // Paint mode owns the gesture via capture click — do not turn into format selection.
                       beginFormatPointerSelection(event, row.client_id, column);
@@ -6283,7 +6456,16 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                                 scheduleCustomCellAutosave(row, column, next);
                               }}
                               onClick={(event) => event.stopPropagation()}
-                              onBlur={() => void commitCustomCellEdit(row, column, cellDraft)}
+                              onBlur={(event) => {
+                                const next = event.relatedTarget;
+                                if (
+                                  next instanceof Element &&
+                                  next.closest('.nx-co-sheet__formula-bar')
+                                ) {
+                                  return;
+                                }
+                                void commitCustomCellEdit(row, column, cellDraft);
+                              }}
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') {
                                   event.preventDefault();
@@ -6512,6 +6694,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       ) : null}
     </div>
   );
+  };
 
   const modals = (
     <>
@@ -7539,7 +7722,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             {commandError}
           </div>
         ) : null}
-        {backgroundSavePending || searchPending ? (
+        {backgroundSavePending ? (
           <p
             className="nx-co-sheet__save-indicator"
             role="status"

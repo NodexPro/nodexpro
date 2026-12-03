@@ -9,6 +9,7 @@ import {
   listClientOperationsRegistry,
   getClientOperationsCase,
 } from './client-operations.service.js';
+import { searchClientOperationsRegistryClients } from './client-operations-registry-client-search.service.js';
 import { getClientOperationsClientQuickProfile } from './client-operations-client-quick-profile.service.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import {
@@ -192,6 +193,23 @@ router.get('/registry', ...withView, async (req, res, next) => {
         workspace_subject_user_id: workspaceSubjectUserIdRaw,
       },
     );
+    return res.json(result);
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.get('/registry/client-search', ...withView, async (req, res, next) => {
+  try {
+    const ctx = req.context as RequestContext;
+    const result = await searchClientOperationsRegistryClients(ctx, {
+      q: typeof req.query.q === 'string' ? req.query.q : null,
+      workspace_scope: typeof req.query.workspace_scope === 'string' ? req.query.workspace_scope : null,
+      workspace_subject_user_id:
+        typeof req.query.workspace_subject_user_id === 'string'
+          ? req.query.workspace_subject_user_id
+          : null,
+    });
     return res.json(result);
   } catch (e) {
     next(e);

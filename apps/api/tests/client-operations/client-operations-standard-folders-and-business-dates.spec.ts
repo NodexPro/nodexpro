@@ -111,7 +111,7 @@ test('Core treatment/business dates are independent of created_at and CO period 
   assert.match(profileSrc, /business_open_date = parseDateOnlyOptional\(body\.business_open_date\)/);
   assert.match(profileSrc, /editable: canEdit/);
   assert.match(profileSrc, /persistCoreBusinessOpenedOn/);
-  assert.match(profileSrc, /key: 'business_open_date'[\s\S]{0,500}group_key: 'business_scope'/);
+  assert.match(profileSrc, /key: 'business_open_date'[\s\S]{0,500}group_key: 'general_info'/);
   assert.doesNotMatch(profileSrc, /clientCreatedAt/);
   assert.doesNotMatch(profileSrc, /r\.business_open_date as string/);
   assert.doesNotMatch(profileSrc, /peak_months: is_seasonal_business \? peak_months : null,\s*\n\s*business_open_date/);

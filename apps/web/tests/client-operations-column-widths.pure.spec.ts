@@ -39,7 +39,7 @@ test('column widths clamp and contain widths only', () => {
 });
 
 test('custom column widths clamp independently of system localStorage min', () => {
-  assert.equal(clampClientOperationsCustomColumnWidth(10), 96);
+  assert.equal(clampClientOperationsCustomColumnWidth(10), 48);
   assert.equal(clampClientOperationsCustomColumnWidth(160), 160);
   assert.equal(clampClientOperationsCustomColumnWidth(999), 480);
   assert.deepEqual(

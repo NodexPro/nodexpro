@@ -1113,6 +1113,8 @@
     "searching": "Searching…",
     "searchSuggestions": "Matching clients",
     "searchNoMatches": "No matches found",
+    "formulaBar": "Cell contents",
+    "formulaBarPlaceholder": "Custom cell contents",
     "sheetTools": "Spreadsheet tools",
     "mobileTools": "Tools",
     "mobileFilters": "Filters",

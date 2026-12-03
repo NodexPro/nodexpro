@@ -3,12 +3,8 @@
  *
  * The authorized client set is the registry aggregate already on screen
  * (period, workspace and active filters). This does not query another client
- * source and does not decide visibility. It narrows those rows for the dropdown
- * with the same fields the registry `q` read uses: client name and ready-to-render
- * cell values, plus tax id when the aggregate exposes it on the row.
- *
- * Confirming a suggestion or pressing Enter still applies `q` through the
- * existing aggregate read. Suggestions never write.
+ * source and does not decide visibility. Confirming a suggestion scrolls to
+ * that row; it must not replace or filter the painted aggregate.
  */
 
 export type ClientOperationsSearchSuggestionSource = {
@@ -22,12 +18,20 @@ export type ClientOperationsSearchSuggestion = {
   client_id: string;
   client_name: string;
   identifier: string | null;
-  /** Token for the existing registry `q` contract. Empty when no name or cell can carry it. */
+  /** Display token for the search field after confirm. */
   query: string;
 };
 
+export function normalizeClientOperationsSearchText(value: string | null | undefined): string {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase();
+}
+
 function includesQuery(value: string | null | undefined, q: string): boolean {
-  return String(value ?? '').toLowerCase().includes(q);
+  return normalizeClientOperationsSearchText(value).includes(q);
 }
 
 function matchingCellValue(
@@ -48,7 +52,7 @@ export function matchClientOperationsRegistrySuggestions(
   rows: readonly ClientOperationsSearchSuggestionSource[],
   rawQuery: string,
 ): ClientOperationsSearchSuggestion[] {
-  const q = rawQuery.trim().toLowerCase();
+  const q = normalizeClientOperationsSearchText(rawQuery);
   if (!q) return [];
   const out: ClientOperationsSearchSuggestion[] = [];
   for (const row of rows) {

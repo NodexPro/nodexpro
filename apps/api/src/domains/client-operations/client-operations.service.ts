@@ -208,6 +208,7 @@ import {
   type ReportingDashboardLoad,
 } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
+import { loadClientOperationsRegistryFactsRpc } from './client-operations-registry-facts.rpc.js';
 import {
   buildReportingDashboard,
   isClientOperationsReportingFilterId,
@@ -1318,6 +1319,14 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
   const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
   const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
+  const rpcFacts = await loadClientOperationsRegistryFactsRpc({
+    organizationId: orgId,
+    periodKey: selectedPeriodKey,
+    payrollPeriodKey,
+    clientIds: officeWidePhase1 ? null : phase1EarlyIds,
+  });
+  if (rpcFacts) markStage('registry_facts_rpc', setupMs);
+  else markStage('registry_facts_rpc_fallback', setupMs);
   const startPhase1FacetInputs = (clientIds: string[] | null) => {
     let profilesQuery = supabaseAdmin
       .from('client_operational_profiles')
@@ -1360,17 +1369,20 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     ]);
   };
   const phase1EarlyPromise =
-    officeWidePhase1 || phase1EarlyIds ? startPhase1FacetInputs(phase1EarlyIds) : null;
+    rpcFacts || !(officeWidePhase1 || phase1EarlyIds)
+      ? null
+      : startPhase1FacetInputs(phase1EarlyIds);
   const niMonthSettingsEarlyPromise =
-    officeWidePhase1 || phase1EarlyIds
-      ? loadSelfEmployedNiMonthSettings({
+    rpcFacts || !(officeWidePhase1 || phase1EarlyIds)
+      ? null
+      : loadSelfEmployedNiMonthSettings({
           organizationId: orgId,
           clientIds: phase1EarlyIds,
           throughPeriodKey: selectedPeriodKey,
-        })
-      : null;
-  const activeClientsResult = await timed('active_clients', setupMs, activeClientsQuery);
-  const { data: activeClients } = activeClientsResult;
+        });
+  const activeClients = rpcFacts
+    ? rpcFacts.clients
+    : ((await timed('active_clients', setupMs, activeClientsQuery)).data as RegistryClientRow[] | null);
 
   const activeSafe = ((activeClients ?? []) as RegistryClientRow[]).filter((c) =>
     shouldIncludeArchivedClientInOperationalPeriodRegistry({
@@ -1404,13 +1416,14 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const clientIds = safeClients.map((c) => c.id);
-  const niMonthSettingsPromise =
-    niMonthSettingsEarlyPromise
+  const niMonthSettingsPromise = rpcFacts
+    ? Promise.resolve(rpcFacts.niMonthSettingsByClient)
+    : (niMonthSettingsEarlyPromise
     ?? loadSelfEmployedNiMonthSettings({
       organizationId: orgId,
       clientIds,
       throughPeriodKey: selectedPeriodKey,
-    });
+    }));
 
   // Phase 1 — set-based inputs required to compute row filter facets (all clients).
   const phase1Ms = Date.now();
@@ -1422,7 +1435,17 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     payrollWorkflowByClient,
     manualStatusesByClientColumn,
     grantedAssigneesByClient,
-  ] = phase1EarlyPromise
+  ] = rpcFacts
+    ? [
+        { data: rpcFacts.profiles },
+        { data: rpcFacts.taxSettingsRows },
+        rpcFacts.snapshots,
+        rpcFacts.materialFacts,
+        rpcFacts.payrollWorkflowByClient,
+        rpcFacts.manualStatusesByClientColumn,
+        rpcFacts.grantedAssigneesByClient,
+      ]
+    : phase1EarlyPromise
     ? await phase1EarlyPromise
     : await startPhase1FacetInputs(clientIds);
   markStage('phase1_facet_inputs', phase1Ms);

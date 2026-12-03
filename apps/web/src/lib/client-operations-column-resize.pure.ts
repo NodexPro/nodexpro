@@ -1,6 +1,8 @@
 /**
  * Physical column-resize delta for Client Operations headers.
- * Handle edge geometry — do not blindly invert because of document.dir.
+ * Excel: the user grabs the trailing (inline-end) border of one column.
+ * Dual start+end handles on every header share a border with the neighbor and
+ * invert the wrong column — keep a single inline-end handle.
  */
 
 export type ClientOperationsResizeHandleEdge = 'inline-start' | 'inline-end';
@@ -25,5 +27,13 @@ export function computeClientOperationsColumnResizeDelta(input: {
   return delta === 0 ? 0 : delta;
 }
 
-/** Current spreadsheet CSS places the handle at inset-inline-start. */
-export const CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE: ClientOperationsResizeHandleEdge = 'inline-start';
+/** Spreadsheet CSS places the only handle at inset-inline-end (Excel trailing edge). */
+export const CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE: ClientOperationsResizeHandleEdge = 'inline-end';
+
+export function sumClientOperationsSpreadsheetColumnWidths(widths: readonly number[]): number {
+  let total = 0;
+  for (const width of widths) {
+    if (Number.isFinite(width) && width > 0) total += width;
+  }
+  return total;
+}

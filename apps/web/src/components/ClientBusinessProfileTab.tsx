@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { apiJson, type ApiError } from '../api/client';
 import { moduleClientOperationsAccountingCommands } from '../api/endpoints';
 import { useI18n } from '../i18n/I18nProvider';
@@ -147,6 +147,26 @@ export function ClientBusinessProfileTab({
       .sort((a, b) => a.group_order - b.group_order || a.row_order - b.row_order || a.label.localeCompare(b.label));
   }, [section.fields]);
 
+  const editorGroups = useMemo(() => {
+    const grouped = fieldOrder.reduce<
+      Map<string, { key: string; title: string; order: number; fields: ClientBusinessProfileField[] }>
+    >((acc, f) => {
+      const ex = acc.get(f.group_key);
+      if (ex) {
+        ex.fields.push(f);
+        return acc;
+      }
+      acc.set(f.group_key, {
+        key: f.group_key,
+        title: localizeSystemLabel(t, f.group_label_key, f.group_label),
+        order: f.group_order,
+        fields: [f],
+      });
+      return acc;
+    }, new Map());
+    return Array.from(grouped.values()).sort((a, b) => a.order - b.order);
+  }, [fieldOrder, t]);
+
   const profileGroups = useMemo(() => {
     const grouped = section.fields
       .filter((f) => f.visible)
@@ -280,7 +300,14 @@ export function ClientBusinessProfileTab({
 
   const renderEditorGrid = () => (
     <div className="client-profile-grid">
-      {fieldOrder.map((f) => {
+      {editorGroups.map((g) => (
+        <Fragment key={g.key}>
+          <div className="client-field client-field-full">
+            <div className="client-field-label" style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>
+              {g.title}
+            </div>
+          </div>
+          {g.fields.map((f) => {
           const fieldError = fieldErrors[f.key];
 
           const fieldLabel = localizeSystemLabel(t, f.label_key, f.label);
@@ -352,6 +379,7 @@ export function ClientBusinessProfileTab({
                     }
                     aria-label={fieldLabel}
                     disabled={disabled}
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                     className={empty ? 'client-field-select-choose' : undefined}
                     style={{ border: 'none', background: 'transparent', padding: 0, width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
                   >
@@ -379,6 +407,7 @@ export function ClientBusinessProfileTab({
                     onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value === 'true' }))}
                     aria-label={fieldLabel}
                     disabled={disabled}
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
                     style={{ border: 'none', background: 'transparent', padding: 0, width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
                   >
                     {(f.options ?? []).map((o) => (
@@ -454,6 +483,8 @@ export function ClientBusinessProfileTab({
 
           return null;
         })}
+        </Fragment>
+      ))}
     </div>
   );
 
@@ -507,7 +538,7 @@ export function ClientBusinessProfileTab({
             if (e.target === e.currentTarget) closeEditModal();
           }}
         >
-          <div className="nx-modal nx-accounting-editor-modal" role="dialog" aria-modal="true" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
+          <div className="nx-modal nx-accounting-editor-modal" role="dialog" aria-modal="true" style={{ maxWidth: 720 }} dir={lang === 'he' ? 'rtl' : 'ltr'} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{localizeSystemLabel(t, section.section_label_key, section.section_label)}</h3>
               <WorkspaceNestedDialogClose disabled={saveBusy} onClick={closeEditModal} />

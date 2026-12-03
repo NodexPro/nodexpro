@@ -499,3 +499,10 @@
   -webkit-text-fill-color: #102d49 !important;
   caret-color: #102d49;
 }
+
+.nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .client-field-box select,
+.nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .client-field-box option {
+  direction: inherit;
+  text-align: start;
+  unicode-bidi: plaintext;
+}

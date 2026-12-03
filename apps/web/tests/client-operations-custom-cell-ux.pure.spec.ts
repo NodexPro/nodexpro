@@ -67,7 +67,7 @@ test('6-8: single click activates editor with immediate focus/value', () => {
 });
 
 test('9: clicking another cell flushes previous dirty draft', () => {
-  assert.match(viewSource, /onBlur=\{\(\) => void commitCustomCellEdit/);
+  assert.match(viewSource, /void commitCustomCellEdit\(row, column, cellDraft\)/);
   assert.match(viewSource, /clearEditingKey/);
   assert.match(
     viewSource,
@@ -121,8 +121,8 @@ test('21: double-click header renames; tooltip shows the full label', () => {
   assert.match(viewSource, /setEditingHeaderColumnId\(column\.custom_column_id\)/);
   assert.match(viewSource, /doubleClickToRenameColumn/);
   assert.match(viewSource, /\(column\.label \?\? ''\)\.trim\(\) \|\|/);
-  assert.match(viewSource, /beginResize\(event, column, 'inline-start'\)/);
-  assert.match(viewSource, /beginResize\(event, column, 'inline-end'\)/);
+  assert.doesNotMatch(viewSource, /beginResize\(event, column, 'inline-start'\)/);
+  assert.match(viewSource, /beginResize\(event, column, CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE\)/);
 });
 
 test('column settings modal uses the NI deep-ocean two-column RTL layout', () => {

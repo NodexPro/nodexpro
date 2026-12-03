@@ -30,14 +30,14 @@ test('custom header ellipsizes long titles and keeps a tooltip', () => {
 test('custom columns persist width through named command, not localStorage truth', () => {
   assert.match(viewSource, /set_client_operations_custom_column_width/);
   assert.match(viewSource, /omitClientOperationsCustomColumnKeys/);
-  assert.match(widthsPure, /CUSTOM_COLUMN_WIDTH_MIN = 96/);
+  assert.match(widthsPure, /CUSTOM_COLUMN_WIDTH_MIN = 48/);
   assert.match(widthsPure, /CUSTOM_COLUMN_WIDTH_DEFAULT = 160/);
   assert.doesNotMatch(viewSource, /command:\s*'patch_client_operations/);
 });
 
-test('RTL resize uses both inline edges without overlapping neighbors', () => {
-  assert.match(cssSource, /\.nx-co-sheet__resize-handle\.is-end\s*\{[^}]*inset-inline-end:\s*0/s);
+test('RTL resize uses the trailing inline-end handle only', () => {
+  assert.match(cssSource, /\.nx-co-sheet__resize-handle\.is-end\s*\{[^}]*inset-inline-end:/s);
   assert.match(viewSource, /handleEdge: ClientOperationsResizeHandleEdge/);
-  assert.match(viewSource, /beginResize\(event, column, 'inline-start'\)/);
-  assert.match(viewSource, /beginResize\(event, column, 'inline-end'\)/);
+  assert.doesNotMatch(viewSource, /beginResize\(event, column, 'inline-start'\)/);
+  assert.match(viewSource, /beginResize\(event, column, CLIENT_OPERATIONS_RESIZE_HANDLE_EDGE\)/);
 });

@@ -30,6 +30,12 @@ const rows = [
     tax_id: '999',
     cells: { client_name: 'Other Office', tax_id: '999' },
   },
+  {
+    client_id: 'c-ru',
+    client_name: 'Иван Петров',
+    tax_id: '777000111',
+    cells: { client_name: 'Иван Петров', tax_id: '777000111' },
+  },
 ];
 
 test('typing narrows suggestions without inventing clients', () => {
@@ -50,6 +56,10 @@ test('matching is case-insensitive for English and works for Hebrew and numbers'
   assert.deepEqual(
     matchClientOperationsRegistrySuggestions(rows, 'כהן').map((row) => row.client_id),
     ['c-he'],
+  );
+  assert.deepEqual(
+    matchClientOperationsRegistrySuggestions(rows, 'ПЕТРОВ').map((row) => row.client_id),
+    ['c-ru'],
   );
   const numeric = matchClientOperationsRegistrySuggestions(rows, '514000001');
   assert.equal(numeric.length, 1);
