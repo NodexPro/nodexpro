@@ -17,6 +17,11 @@ import {
   formatOwnerCount,
   formatOwnerDurationMs,
   formatOwnerPercentileDisplay,
+  formatOwnerBytes,
+  formatOwnerByteRate,
+  counterDelta,
+  buildOwnerDiskIoMonitoring,
+  sanitizeOwnerSlowQuery,
   percentileFromExactValues,
   percentileFromHistogram,
   sanitizeFePerfPayload,
@@ -335,6 +340,146 @@ test('migration 242 fixes idx_scan join and never returns query text', () => {
   assert.match(sql, /temp_blks_written/);
   assert.doesNotMatch(sql, /from pg_statio_user_indexes\s+where/);
   assert.doesNotMatch(sql, /s\.query[,\s]/);
+});
+
+test('migration 243 reads extensions.pg_stat_statements and never returns query text', () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/243_platform_observability_disk_io_facts_statements_schema.sql'),
+    'utf8',
+  );
+  assert.match(sql, /search_path = public, extensions, pg_temp/);
+  assert.match(sql, /from extensions\.pg_stat_statements s/);
+  assert.match(sql, /from extensions\.pg_stat_statements_info s/);
+  assert.match(sql, /statements_reason/);
+  assert.match(sql, /blocked_sessions/);
+  assert.match(sql, /blocking_sessions/);
+  assert.match(sql, /platform_translation_keys/);
+  assert.match(sql, /grant execute on function public.platform_observability_disk_io_facts\(\) to service_role/i);
+  assert.match(sql, /revoke all on function public.platform_observability_disk_io_facts\(\) from anon, authenticated/i);
+  assert.doesNotMatch(sql, /s\.query[,\s]/);
+  assert.doesNotMatch(sql, /grant execute[^\n]+authenticated/i);
+  const sql242 = readFileSync(
+    join(dir, '../../../../supabase/migrations/242_platform_observability_disk_io_facts_pgcompat.sql'),
+    'utf8',
+  );
+  assert.match(sql242, /from pg_stat_statements s/);
+  assert.doesNotMatch(sql242, /from extensions\.pg_stat_statements/);
+});
+
+test('disk IO monitoring formats units and never invents zeros', () => {
+  assert.equal(formatOwnerBytes(null), null);
+  assert.equal(formatOwnerBytes(undefined), null);
+  assert.match(formatOwnerBytes(1024 * 1024 * 1024 * 1024 * 1.44) ?? '', /TB/);
+  assert.equal(formatOwnerByteRate(null, 60_000).per_min, null);
+  assert.equal(formatOwnerByteRate(5 * 1024 * 1024, 500).per_min, null);
+  assert.equal(counterDelta(10, 20, false), null);
+  assert.equal(counterDelta(10, 5, true), null);
+  assert.equal(counterDelta(12, 5, false), 7);
+  const oneSample = buildOwnerDiskIoMonitoring({
+    currentFacts: { stats_reset: '2026-02-12T00:00:00.000Z', database: { temp_bytes: 1000, temp_files: 2 } },
+    previousFacts: null,
+    currentAtMs: 2_000,
+    previousAtMs: null,
+  });
+  assert.equal(oneSample.temp_growth_mb_per_min_display, null);
+  assert.match(String(oneSample.growth_unavailable_reason), /two Disk IO samples/);
+  const reset = buildOwnerDiskIoMonitoring({
+    currentFacts: {
+      stats_reset: '2026-12-04T00:00:00.000Z',
+      database: { temp_bytes: 0, temp_files: 0 },
+      wal: { available: true, wal_bytes: 1 },
+    },
+    previousFacts: {
+      stats_reset: '2026-02-12T00:00:00.000Z',
+      database: { temp_bytes: 1000, temp_files: 2 },
+      wal: { available: true, wal_bytes: 10 },
+    },
+    currentAtMs: 120_000,
+    previousAtMs: 60_000,
+  });
+  assert.equal(reset.temp_growth_mb_per_min_display, null);
+  assert.match(String(reset.growth_unavailable_reason), /reset/);
+  const grown = buildOwnerDiskIoMonitoring({
+    currentFacts: {
+      stats_reset: '2026-02-12T00:00:00.000Z',
+      database: { temp_bytes: 20 * 1024 * 1024, temp_files: 4 },
+      wal: { available: true, wal_bytes: 10 * 1024 * 1024 },
+      table_io: [
+        { table_name: 'work_items', n_tup_ins: 12, n_tup_upd: 40 },
+        { table_name: 'platform_translation_keys', n_tup_ins: 1, n_tup_upd: 34333 },
+      ],
+    },
+    previousFacts: {
+      stats_reset: '2026-02-12T00:00:00.000Z',
+      database: { temp_bytes: 10 * 1024 * 1024, temp_files: 2 },
+      wal: { available: true, wal_bytes: 5 * 1024 * 1024 },
+      table_io: [
+        { table_name: 'work_items', n_tup_ins: 10, n_tup_upd: 30 },
+        { table_name: 'platform_translation_keys', n_tup_ins: 1, n_tup_upd: 34330 },
+      ],
+    },
+    currentAtMs: 120_000,
+    previousAtMs: 60_000,
+  });
+  assert.equal(grown.temp_growth_mb_per_min_display, '10 MB/min');
+  assert.equal(grown.work_items_updates_delta_display, '10 updates');
+  assert.equal(grown.translation_keys_updates_delta_display, '3 updates');
+  const leaked = sanitizeOwnerSlowQuery({
+    queryid: '99',
+    calls: 4,
+    mean_ms: 12.5,
+    total_ms: 50,
+    temp_blks_read: 1,
+    temp_blks_written: 2,
+    shared_blks_read: 3,
+    query: 'select * from clients where email = $1',
+    query_params: ['secret'],
+  });
+  assert.equal(leaked?.queryid_display, '99');
+  assert.equal(leaked?.query, undefined);
+  assert.equal(leaked?.query_params, undefined);
+  assert.doesNotMatch(JSON.stringify(leaked), /select \*/);
+});
+
+test('disk IO previous sample stays in RAM and GET does not invent growth zeros', async () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true });
+  const facts = (tempBytes: number) => ({
+    stats_reset: '2026-02-12T00:00:00.000Z',
+    statements_available: true,
+    statements_reason: null,
+    slow_queries: [{ queryid: '1', calls: 2, mean_ms: 10, total_ms: 20, temp_blks_read: 0, temp_blks_written: 3, shared_blks_read: 4, query: 'select 1' }],
+    connections: { total: 8, active: 1, idle: 7, idle_in_transaction: 0, waiting_on_lock: 0, blocked_sessions: 0, blocking_sessions: 0, long_running_active_30s: 0, max_connections: 60 },
+    database: { temp_bytes: tempBytes, temp_files: 2, deadlocks: 0, conflicts: 0 },
+    wal: { available: true, wal_bytes: 1024 },
+  });
+  let n = 0;
+  setDiskIoFactsLoader(async () => {
+    n += 1;
+    return { ok: true, facts: facts(n === 1 ? 10 * 1024 * 1024 : 25 * 1024 * 1024) };
+  });
+  await refreshDiskIoFacts(true);
+  const first = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: { monitoring: { temp_growth_mb_per_min_display: string | null; growth_unavailable_reason: string | null } };
+    slow_queries: Array<Record<string, unknown>>;
+  };
+  assert.equal(first.disk_io.monitoring.temp_growth_mb_per_min_display, null);
+  assert.match(String(first.disk_io.monitoring.growth_unavailable_reason), /two Disk IO samples/);
+  assert.equal(first.slow_queries[0]?.query, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await refreshDiskIoFacts(true);
+  const second = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: {
+      monitoring: { temp_growth_mb_per_min_display: string | null };
+      postgres_sessions: { total_display: string | null };
+    };
+    sources: Array<{ source_key: string; status: string }>;
+    slow_queries: Array<Record<string, unknown>>;
+  };
+  assert.match(String(second.disk_io.monitoring.temp_growth_mb_per_min_display), /MB\/min/);
+  assert.equal(second.disk_io.postgres_sessions.total_display, '8 sessions');
+  assert.equal(second.sources.find((row) => row.source_key === 'pg_stat_statements')?.status, 'included');
+  assert.equal(second.slow_queries[0]?.query, undefined);
 });
 
 test('migration 241 is service_role only and never returns query text', () => {

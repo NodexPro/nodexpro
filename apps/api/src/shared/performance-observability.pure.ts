@@ -318,6 +318,214 @@ export function formatOwnerPercentileDisplay(
   return reliable ? formatted : `${formatted} · insufficient_samples`;
 }
 
+export function asNonNegativeNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return null;
+}
+
+/** Ready-to-render byte size. Never invents 0 when the source is missing. */
+export function formatOwnerBytes(bytes: number | null | undefined): string | null {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return null;
+  const mb = bytes / (1024 * 1024);
+  const gb = bytes / (1024 * 1024 * 1024);
+  const tb = bytes / (1024 * 1024 * 1024 * 1024);
+  if (tb >= 1) return `${Math.round(mb)} MB (${Math.round(gb * 10) / 10} GB / ${Math.round(tb * 100) / 100} TB)`;
+  if (gb >= 1) return `${Math.round(mb)} MB (${Math.round(gb * 10) / 10} GB)`;
+  if (mb >= 1) return `${Math.round(mb * 10) / 10} MB`;
+  return `${Math.round(bytes)} B`;
+}
+
+export function formatOwnerByteRate(
+  deltaBytes: number | null | undefined,
+  elapsedMs: number | null | undefined,
+): { per_min: string | null; per_hour: string | null } {
+  if (
+    typeof deltaBytes !== 'number' ||
+    typeof elapsedMs !== 'number' ||
+    !Number.isFinite(deltaBytes) ||
+    !Number.isFinite(elapsedMs) ||
+    elapsedMs < 1000 ||
+    deltaBytes < 0
+  ) {
+    return { per_min: null, per_hour: null };
+  }
+  const perMin = (deltaBytes / elapsedMs) * 60_000 / (1024 * 1024);
+  const perHour = perMin * 60;
+  return {
+    per_min: `${Math.round(perMin * 100) / 100} MB/min`,
+    per_hour: `${Math.round(perHour * 10) / 10} MB/hour`,
+  };
+}
+
+export function counterDelta(
+  current: number | null | undefined,
+  previous: number | null | undefined,
+  resetChanged: boolean,
+): number | null {
+  if (resetChanged) return null;
+  if (typeof current !== 'number' || typeof previous !== 'number') return null;
+  if (!Number.isFinite(current) || !Number.isFinite(previous) || current < 0 || previous < 0) return null;
+  if (current < previous) return null;
+  return current - previous;
+}
+
+function readNestedNumber(source: unknown, path: string[]): number | null {
+  let cursor: unknown = source;
+  for (const key of path) {
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) return null;
+    cursor = (cursor as Record<string, unknown>)[key];
+  }
+  return asNonNegativeNumber(cursor);
+}
+
+function tableCounter(facts: unknown, tableName: string, field: 'n_tup_ins' | 'n_tup_upd'): number | null {
+  if (!facts || typeof facts !== 'object' || Array.isArray(facts)) return null;
+  const bags = [(facts as Record<string, unknown>).table_io, (facts as Record<string, unknown>).work_engine_tables];
+  for (const bag of bags) {
+    if (!Array.isArray(bag)) continue;
+    const row = bag.find(
+      (item) => item && typeof item === 'object' && !Array.isArray(item) && item.table_name === tableName,
+    ) as Record<string, unknown> | undefined;
+    if (row) return asNonNegativeNumber(row[field]);
+  }
+  return null;
+}
+
+export function buildOwnerDiskIoMonitoring(input: {
+  currentFacts: unknown;
+  previousFacts: unknown;
+  currentAtMs: number | null;
+  previousAtMs: number | null;
+}): Record<string, unknown> {
+  const current = input.currentFacts && typeof input.currentFacts === 'object' && !Array.isArray(input.currentFacts)
+    ? (input.currentFacts as Record<string, unknown>)
+    : null;
+  const database = current?.database && typeof current.database === 'object' && !Array.isArray(current.database)
+    ? (current.database as Record<string, unknown>)
+    : null;
+  const tempBytes = asNonNegativeNumber(database?.temp_bytes);
+  const tempFiles = asNonNegativeNumber(database?.temp_files);
+  const avgFile =
+    tempBytes != null && tempFiles != null && tempFiles > 0 ? tempBytes / tempFiles : null;
+  const statsReset = typeof current?.stats_reset === 'string'
+    ? current.stats_reset
+    : typeof database?.stats_reset === 'string'
+      ? database.stats_reset
+      : null;
+  const previousReset = input.previousFacts && typeof input.previousFacts === 'object' && !Array.isArray(input.previousFacts)
+    ? typeof (input.previousFacts as Record<string, unknown>).stats_reset === 'string'
+      ? String((input.previousFacts as Record<string, unknown>).stats_reset)
+      : typeof ((input.previousFacts as Record<string, unknown>).database as Record<string, unknown> | undefined)?.stats_reset === 'string'
+        ? String(((input.previousFacts as Record<string, unknown>).database as Record<string, unknown>).stats_reset)
+        : null
+    : null;
+  const resetChanged = Boolean(statsReset && previousReset && statsReset !== previousReset);
+  const elapsedMs =
+    input.currentAtMs != null && input.previousAtMs != null && input.currentAtMs > input.previousAtMs
+      ? input.currentAtMs - input.previousAtMs
+      : null;
+  const hasPair = input.previousFacts != null && elapsedMs != null && elapsedMs >= 1000 && !resetChanged;
+  const growthReason = !input.previousFacts
+    ? 'Need two Disk IO samples in this API process.'
+    : resetChanged
+      ? 'Statistics were reset since the previous sample.'
+      : elapsedMs == null || elapsedMs < 1000
+        ? 'Sample interval is too short to compute a rate.'
+        : null;
+  const tempDelta = hasPair
+    ? counterDelta(tempBytes, readNestedNumber(input.previousFacts, ['database', 'temp_bytes']), false)
+    : null;
+  const walDelta = hasPair
+    ? counterDelta(
+        readNestedNumber(current, ['wal', 'wal_bytes']),
+        readNestedNumber(input.previousFacts, ['wal', 'wal_bytes']),
+        false,
+      )
+    : null;
+  const rates = formatOwnerByteRate(tempDelta, elapsedMs);
+  const walRates = formatOwnerByteRate(walDelta, elapsedMs);
+  const workInserts = hasPair
+    ? counterDelta(
+        tableCounter(current, 'work_items', 'n_tup_ins'),
+        tableCounter(input.previousFacts, 'work_items', 'n_tup_ins'),
+        false,
+      )
+    : null;
+  const workUpdates = hasPair
+    ? counterDelta(
+        tableCounter(current, 'work_items', 'n_tup_upd'),
+        tableCounter(input.previousFacts, 'work_items', 'n_tup_upd'),
+        false,
+      )
+    : null;
+  const translationInserts = hasPair
+    ? counterDelta(
+        tableCounter(current, 'platform_translation_keys', 'n_tup_ins'),
+        tableCounter(input.previousFacts, 'platform_translation_keys', 'n_tup_ins'),
+        false,
+      )
+    : null;
+  const translationUpdates = hasPair
+    ? counterDelta(
+        tableCounter(current, 'platform_translation_keys', 'n_tup_upd'),
+        tableCounter(input.previousFacts, 'platform_translation_keys', 'n_tup_upd'),
+        false,
+      )
+    : null;
+  return {
+    stats_reset_display: statsReset,
+    measured_at_display: input.currentAtMs != null ? new Date(input.currentAtMs).toISOString() : null,
+    temp_bytes_display: formatOwnerBytes(tempBytes),
+    temp_files_display: formatOwnerCount(tempFiles, 'files'),
+    avg_temp_file_display: formatOwnerBytes(avgFile),
+    temp_growth_mb_per_min_display: rates.per_min,
+    temp_growth_mb_per_hour_display: rates.per_hour,
+    wal_bytes_display: formatOwnerBytes(readNestedNumber(current, ['wal', 'wal_bytes'])),
+    wal_growth_display: walRates.per_min,
+    work_items_inserts_delta_display: hasPair ? formatOwnerCount(workInserts, 'inserts') : null,
+    work_items_updates_delta_display: hasPair ? formatOwnerCount(workUpdates, 'updates') : null,
+    translation_keys_inserts_delta_display: hasPair ? formatOwnerCount(translationInserts, 'inserts') : null,
+    translation_keys_updates_delta_display: hasPair ? formatOwnerCount(translationUpdates, 'updates') : null,
+    sample_window_ms: elapsedMs,
+    growth_available: Boolean(hasPair && rates.per_min),
+    growth_unavailable_reason: rates.per_min
+      ? null
+      : growthReason ?? 'Temp bytes are unavailable or were reset between samples.',
+  };
+}
+
+export function sanitizeOwnerSlowQuery(row: unknown): Record<string, unknown> | null {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const source = row as Record<string, unknown>;
+  const queryid = source.queryid == null ? null : String(source.queryid);
+  const calls = asNonNegativeNumber(source.calls);
+  const meanMs = asNonNegativeNumber(source.mean_ms);
+  const totalMs = asNonNegativeNumber(source.total_ms);
+  const tempRead = asNonNegativeNumber(source.temp_blks_read);
+  const tempWritten = asNonNegativeNumber(source.temp_blks_written);
+  const sharedRead = asNonNegativeNumber(source.shared_blks_read);
+  return {
+    queryid,
+    calls,
+    mean_ms: meanMs,
+    total_ms: totalMs,
+    temp_blks_read: tempRead,
+    temp_blks_written: tempWritten,
+    shared_blks_read: sharedRead,
+    queryid_display: queryid,
+    calls_display: formatOwnerCount(calls, 'calls'),
+    mean_display: formatOwnerDurationMs(meanMs),
+    total_display: formatOwnerDurationMs(totalMs),
+    temp_blks_read_display: formatOwnerCount(tempRead, 'temp_blks_read'),
+    temp_blks_written_display: formatOwnerCount(tempWritten, 'temp_blks_written'),
+    shared_blks_read_display: formatOwnerCount(sharedRead, 'shared_blks_read'),
+  };
+}
+
 export function percentileFromHistogram(histogram: Histogram, percentile: 50 | 95 | 99): PercentileResult {
   const minSamples = minSamplesForPercentile(percentile);
   if (histogram.count <= 0) {

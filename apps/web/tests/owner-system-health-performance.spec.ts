@@ -26,6 +26,14 @@ test('owner performance panel shows unavailable instead of invented zeros', () =
   assert.match(page, /db_calls_p50_display/);
   assert.match(page, /P50 time/);
   assert.match(page, /Observed times/);
+  assert.match(page, /temp_growth_mb_per_min_display/);
+  assert.match(page, /temp_bytes_display/);
+  assert.match(page, /queryid_display/);
+  assert.match(page, /postgresSessions/);
+  assert.match(page, /cpu_pct_display/);
+  assert.match(page, /growth_unavailable_reason/);
+  assert.doesNotMatch(page, /row\.query\b/);
+  assert.doesNotMatch(page, /temp_bytes \?\? 0/);
 });
 
 test('owner health aggregate does not sample disk IO inside the user request', () => {

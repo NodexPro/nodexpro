@@ -160,6 +160,10 @@ test('Income and expense editors open from tab.block_modals and use compact Node
   assert.match(accountingSrc, /nx-income-source-row/);
   assert.match(accountingCss, /nx-co-software-access-row/);
   assert.match(accountingCss, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(
+    accountingCss,
+    /nx-income-source-row[\s\S]{0,220}nx-expense-source-row \{[\s\S]{0,120}display:\s*grid;[\s\S]{0,80}grid-template-columns:\s*minmax\(0,\s*1fr\)\s*112px;/,
+  );
   assert.match(accountingCss, /nx-income-source-row__amount[\s\S]*max-width:\s*112px/);
   assert.match(accountingCss, /overflow-x:\s*hidden/);
   assert.match(accountingCss, /box-sizing:\s*border-box/);

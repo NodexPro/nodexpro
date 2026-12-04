@@ -18,10 +18,13 @@ import {
   clampSampleRate,
   diskIoSampleIsDue,
   emptyHistogram,
+  asNonNegativeNumber,
+  buildOwnerDiskIoMonitoring,
   formatOwnerCount,
   formatOwnerDurationMs,
   formatOwnerPercentileDisplay,
   nextDiskIoBackoffMs,
+  sanitizeOwnerSlowQuery,
   observeHistogram,
   percentileFromExactValues,
   percentileFromHistogram,
@@ -93,6 +96,7 @@ const eventLoop = monitorEventLoopDelay({ resolution: 20 });
 let samplerTimer: ReturnType<typeof setInterval> | null = null;
 let diskIoCache: { at: number; facts: Record<string, unknown> | null; status: SourceStatus; reason: string } | null =
   null;
+let diskIoPrevious: { at: number; facts: Record<string, unknown> } | null = null;
 let diskIoLoader: (() => Promise<DiskIoLoadResult>) | null = null;
 let diskIoInFlight = false;
 let diskIoFailures = 0;
@@ -306,6 +310,9 @@ export async function refreshDiskIoFacts(force: boolean): Promise<void> {
     if (result.ok) {
       diskIoFailures = 0;
       diskIoNextAt = Date.now() + DISK_IO_SUCCESS_INTERVAL_MS;
+      if (diskIoCache?.status === 'included' && diskIoCache.facts) {
+        diskIoPrevious = { at: diskIoCache.at, facts: diskIoCache.facts };
+      }
       diskIoCache = {
         at: Date.now(),
         facts: result.facts,
@@ -348,6 +355,7 @@ export function resetPerformanceObservabilityForTests(): void {
   failedRequests = 0;
   windowStartedAt = Date.now();
   diskIoCache = null;
+  diskIoPrevious = null;
   diskIoInFlight = false;
   diskIoFailures = 0;
   diskIoNextAt = 0;
@@ -477,9 +485,40 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
   });
 
   const disk = diskIoCache;
+  const statementsAvailable = Boolean(
+    disk?.facts && (disk.facts as { statements_available?: boolean }).statements_available,
+  );
+  const statementsReason =
+    typeof (disk?.facts as { statements_reason?: unknown } | null | undefined)?.statements_reason === 'string'
+      ? String((disk?.facts as { statements_reason?: string }).statements_reason)
+      : null;
   const slowQueries = Array.isArray(disk?.facts?.slow_queries)
     ? (disk!.facts!.slow_queries as unknown[])
+        .map((row) => sanitizeOwnerSlowQuery(row))
+        .filter((row): row is Record<string, unknown> => Boolean(row))
+        .map((row) => ({
+          ...row,
+          stats_reset_display:
+            typeof disk?.facts?.stats_reset === 'string' ? disk.facts.stats_reset : null,
+        }))
     : [];
+  const connectionsRaw =
+    disk?.facts?.connections && typeof disk.facts.connections === 'object'
+      ? (disk.facts.connections as Record<string, unknown>)
+      : null;
+  const connections =
+    connectionsRaw && connectionsRaw.available !== false && asNonNegativeNumber(connectionsRaw.total) != null
+      ? connectionsRaw
+      : null;
+  const database = (disk?.facts?.database && typeof disk.facts.database === 'object'
+    ? (disk.facts.database as Record<string, unknown>)
+    : null);
+  const monitoring = buildOwnerDiskIoMonitoring({
+    currentFacts: disk?.facts ?? null,
+    previousFacts: diskIoPrevious?.facts ?? null,
+    currentAtMs: disk?.at ?? null,
+    previousAtMs: diskIoPrevious?.at ?? null,
+  });
 
   return {
     section_key: 'performance_infrastructure',
@@ -517,27 +556,55 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
       },
       {
         source_key: 'pg_stat_statements',
-        status: disk?.facts && (disk.facts as { statements_available?: boolean }).statements_available
-          ? 'included'
-          : 'blocked',
-        reason:
-          disk?.facts && (disk.facts as { statements_available?: boolean }).statements_available
+        status: !disk?.facts
+          ? 'not_included'
+          : statementsAvailable
+            ? 'included'
+            : 'blocked',
+        reason: !disk?.facts
+          ? 'Waiting for first independent Disk IO sample.'
+          : statementsAvailable
             ? 'queryid and IO stats only. Query text is not collected.'
-            : 'pg_stat_statements is unavailable or not granted on this plan.',
+            : statementsReason ?? 'pg_stat_statements is unavailable or not readable by service_role on this plan.',
+      },
+      {
+        source_key: 'postgres_sessions',
+        status: connections ? 'included' : disk?.status === 'included' ? 'blocked' : 'not_included',
+        reason: connections
+          ? 'pg_stat_activity counts only. Query text is not collected.'
+          : 'PostgreSQL session counts are not in the current Disk IO sample.',
+      },
+      {
+        source_key: 'postgres_locks',
+        status: connections ? 'included' : disk?.status === 'included' ? 'blocked' : 'not_included',
+        reason: connections
+          ? 'Lock wait and blocking session counts only. No lock details or SQL text.'
+          : 'Lock counts are not in the current Disk IO sample.',
+      },
+      {
+        source_key: 'render_region_plan',
+        ...source('blocked', 'Render region and plan are provider-dashboard facts, not exposed by this API process.'),
       },
     ],
     process: {
       uptime_s: Math.round(uptime()),
+      uptime_display: formatOwnerDurationMs(uptime() * 1000),
       rss_mb: Math.round(mem.rss / 1048576),
       heap_used_mb: Math.round(mem.heapUsed / 1048576),
       heap_total_mb: Math.round(mem.heapTotal / 1048576),
       cpu_pct: processCpuPct,
+      cpu_pct_display: processCpuPct == null ? null : `${processCpuPct} %`,
       event_loop_lag_ms: eventLoopMs == null ? null : Math.round(eventLoopMs * 100) / 100,
+      event_loop_lag_display: eventLoopMs == null ? null : formatOwnerDurationMs(eventLoopMs),
       active_requests: activeRequests,
       completed_requests: completedRequests,
       error_rate: rateFromCounts(failedRequests, completedRequests),
+      error_rate_display:
+        rateFromCounts(failedRequests, completedRequests) == null
+          ? null
+          : `${Math.round((rateFromCounts(failedRequests, completedRequests) ?? 0) * 10000) / 100} %`,
       cpu_source: 'node_process',
-      render_cpu_ram: { status: 'blocked', reason: 'Render metrics API not connected.' },
+      render_cpu_ram: { status: 'blocked', reason: 'Render CPU/RAM/restart metrics API is not connected.' },
     },
     operations,
     slowest_operations: operations.slice(0, 8),
@@ -547,9 +614,34 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
       reason: disk?.reason ?? 'Waiting for first independent sample.',
       last_updated_at: disk ? new Date(disk.at).toISOString() : null,
       facts: disk?.facts ?? null,
+      monitoring,
+      postgres_sessions: connections
+        ? {
+            total_display: formatOwnerCount(asNonNegativeNumber(connections.total), 'sessions'),
+            active_display: formatOwnerCount(asNonNegativeNumber(connections.active), 'active'),
+            idle_display: formatOwnerCount(asNonNegativeNumber(connections.idle), 'idle'),
+            idle_in_transaction_display: formatOwnerCount(
+              asNonNegativeNumber(connections.idle_in_transaction),
+              'idle_in_transaction',
+            ),
+            waiting_on_lock_display: formatOwnerCount(
+              asNonNegativeNumber(connections.waiting_on_lock),
+              'waiting_on_lock',
+            ),
+            blocked_sessions_display: formatOwnerCount(asNonNegativeNumber(connections.blocked_sessions), 'blocked'),
+            blocking_sessions_display: formatOwnerCount(asNonNegativeNumber(connections.blocking_sessions), 'blocking'),
+            long_running_active_30s_display: formatOwnerCount(
+              asNonNegativeNumber(connections.long_running_active_30s),
+              'active_over_30s',
+            ),
+            max_connections_display: formatOwnerCount(asNonNegativeNumber(connections.max_connections), 'max'),
+            deadlocks_display: formatOwnerCount(asNonNegativeNumber(database?.deadlocks), 'deadlocks'),
+            conflicts_display: formatOwnerCount(asNonNegativeNumber(database?.conflicts), 'conflicts'),
+          }
+        : null,
       provider_budget: {
         status: 'blocked',
-        reason: 'Supabase Disk IO budget is not queryable from the database API.',
+        reason: 'Supabase Disk IO budget is a dashboard metric for the FREE NANO plan and is not queryable via SQL.',
       },
     },
     slow_queries: slowQueries,

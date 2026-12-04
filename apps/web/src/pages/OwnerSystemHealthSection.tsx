@@ -135,6 +135,8 @@ export function OwnerSystemHealthSection() {
   const workEngineTables = asRows<UnknownRecord>(diskFacts?.work_engine_tables);
   const databaseFacts = (diskFacts?.database ?? {}) as UnknownRecord;
   const walFacts = (diskFacts?.wal ?? {}) as UnknownRecord;
+  const monitoring = (diskIo.monitoring ?? {}) as UnknownRecord;
+  const postgresSessions = (diskIo.postgres_sessions ?? {}) as UnknownRecord;
 
   return (
     <div className="nx-owner-modules">
@@ -290,14 +292,27 @@ export function OwnerSystemHealthSection() {
                 <td>{measured(processInfo.rss_mb)}</td>
                 <td>Heap used MB</td>
                 <td>{measured(processInfo.heap_used_mb)}</td>
+                <td>Heap total MB</td>
+                <td>{measured(processInfo.heap_total_mb)}</td>
+                <td>CPU</td>
+                <td>{measured(processInfo.cpu_pct_display ?? processInfo.cpu_pct)}</td>
+              </tr>
+              <tr>
                 <td>Event loop lag</td>
-                <td>
-                  {typeof processInfo.event_loop_lag_ms === 'number'
-                    ? `${processInfo.event_loop_lag_ms} ms`
-                    : 'unavailable'}
-                </td>
+                <td>{measured(processInfo.event_loop_lag_display ?? processInfo.event_loop_lag_ms)}</td>
+                <td>Uptime</td>
+                <td>{measured(processInfo.uptime_display ?? processInfo.uptime_s)}</td>
                 <td>Active requests</td>
                 <td>{measured(processInfo.active_requests)}</td>
+                <td>Error rate</td>
+                <td>{measured(processInfo.error_rate_display ?? processInfo.error_rate)}</td>
+              </tr>
+              <tr>
+                <td>Render CPU/RAM</td>
+                <td colSpan={7}>
+                  {measured((asRecord(processInfo.render_cpu_ram)?.status))} —{' '}
+                  {measured((asRecord(processInfo.render_cpu_ram)?.reason))}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -456,14 +471,47 @@ export function OwnerSystemHealthSection() {
           <table className="nx-owner-sheet">
             <tbody>
               <tr>
+                <td>Last measurement</td>
+                <td>{measured(monitoring.measured_at_display ?? diskIo.last_updated_at)}</td>
                 <td>stats_reset</td>
-                <td>{measured(diskFacts?.stats_reset)}</td>
-                <td>WAL bytes</td>
-                <td>
-                  {walFacts.available === true ? measured(walFacts.wal_bytes) : 'unavailable'}
-                </td>
+                <td>{measured(monitoring.stats_reset_display ?? diskFacts?.stats_reset)}</td>
                 <td>Temp bytes</td>
-                <td>{measured(databaseFacts.temp_bytes)}</td>
+                <td>{measured(monitoring.temp_bytes_display)}</td>
+              </tr>
+              <tr>
+                <td>Temp files</td>
+                <td>{measured(monitoring.temp_files_display)}</td>
+                <td>Average temp file</td>
+                <td>{measured(monitoring.avg_temp_file_display)}</td>
+                <td>Temp growth</td>
+                <td>
+                  {measured(monitoring.temp_growth_mb_per_min_display)} ·{' '}
+                  {measured(monitoring.temp_growth_mb_per_hour_display)}
+                </td>
+              </tr>
+              <tr>
+                <td>WAL</td>
+                <td>
+                  {walFacts.available === true
+                    ? measured(monitoring.wal_bytes_display)
+                    : 'unavailable'}
+                </td>
+                <td>WAL growth</td>
+                <td>{measured(monitoring.wal_growth_display)}</td>
+                <td>Growth window</td>
+                <td>
+                  {monitoring.growth_available
+                    ? measured(monitoring.sample_window_ms)
+                    : measured(monitoring.growth_unavailable_reason)}
+                </td>
+              </tr>
+              <tr>
+                <td>Work items inserts Δ</td>
+                <td>{measured(monitoring.work_items_inserts_delta_display)}</td>
+                <td>Work items updates Δ</td>
+                <td>{measured(monitoring.work_items_updates_delta_display)}</td>
+                <td>Translation keys updates Δ</td>
+                <td>{measured(monitoring.translation_keys_updates_delta_display)}</td>
               </tr>
               <tr>
                 <td>tup_inserted</td>
@@ -472,6 +520,41 @@ export function OwnerSystemHealthSection() {
                 <td>{measured(databaseFacts.tup_updated)}</td>
                 <td>tup_deleted</td>
                 <td>{measured(databaseFacts.tup_deleted)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <h2>PostgreSQL sessions</h2>
+          <table className="nx-owner-sheet">
+            <tbody>
+              <tr>
+                <td>Total</td>
+                <td>{measured(postgresSessions.total_display)}</td>
+                <td>Active</td>
+                <td>{measured(postgresSessions.active_display)}</td>
+                <td>Idle</td>
+                <td>{measured(postgresSessions.idle_display)}</td>
+                <td>Idle in transaction</td>
+                <td>{measured(postgresSessions.idle_in_transaction_display)}</td>
+              </tr>
+              <tr>
+                <td>Waiting on lock</td>
+                <td>{measured(postgresSessions.waiting_on_lock_display)}</td>
+                <td>Blocked</td>
+                <td>{measured(postgresSessions.blocked_sessions_display)}</td>
+                <td>Blocking</td>
+                <td>{measured(postgresSessions.blocking_sessions_display)}</td>
+                <td>Active over 30s</td>
+                <td>{measured(postgresSessions.long_running_active_30s_display)}</td>
+              </tr>
+              <tr>
+                <td>Max connections</td>
+                <td>{measured(postgresSessions.max_connections_display)}</td>
+                <td>Deadlocks</td>
+                <td>{measured(postgresSessions.deadlocks_display)}</td>
+                <td>Conflicts</td>
+                <td>{measured(postgresSessions.conflicts_display)}</td>
+                <td>Completed requests</td>
+                <td>{measured(processInfo.completed_requests)}</td>
               </tr>
             </tbody>
           </table>
@@ -534,17 +617,25 @@ export function OwnerSystemHealthSection() {
               <tr>
                 <th>Query id</th>
                 <th>Calls</th>
-                <th>Mean ms</th>
-                <th>Blocks read</th>
+                <th>Mean time</th>
+                <th>Total time</th>
+                <th>Temp read</th>
+                <th>Temp written</th>
+                <th>Shared read</th>
+                <th>stats_reset</th>
               </tr>
             </thead>
             <tbody>
               {slowQueries.map((row, index) => (
                 <tr key={index}>
-                  <td>{measured(row.queryid)}</td>
-                  <td>{measured(row.calls)}</td>
-                  <td>{measured(row.mean_ms)}</td>
-                  <td>{measured(row.shared_blks_read)}</td>
+                  <td>{measured(row.queryid_display ?? row.queryid)}</td>
+                  <td>{measured(row.calls_display ?? row.calls)}</td>
+                  <td>{measured(row.mean_display)}</td>
+                  <td>{measured(row.total_display)}</td>
+                  <td>{measured(row.temp_blks_read_display)}</td>
+                  <td>{measured(row.temp_blks_written_display)}</td>
+                  <td>{measured(row.shared_blks_read_display)}</td>
+                  <td>{measured(row.stats_reset_display)}</td>
                 </tr>
               ))}
             </tbody>

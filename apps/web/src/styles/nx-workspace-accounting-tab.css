@@ -631,10 +631,9 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-ca
 
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .nx-income-source-row,
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .nx-expense-source-row {
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
   align-items: center;
-  justify-content: flex-start;
   gap: 8px;
   min-width: 0;
   width: 100%;
@@ -647,15 +646,15 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-ca
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .nx-income-source-row__amount,
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .nx-expense-source-row > .nx-expense-value-with-suffix {
-  flex: 0 0 112px;
   width: 112px;
   max-width: 112px;
   min-width: 0;
+  justify-self: stretch;
   box-sizing: border-box;
 }
 
