@@ -64,6 +64,8 @@ export function shouldPrecheckAutoExtend(input: {
   return input.operational_period_key >= from;
 }
 
+const PERIOD_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 /** Latest earlier period key among candidates strictly before target. */
 export function latestEarlierPeriodKey(
   targetPeriodKey: string,
@@ -74,6 +76,50 @@ export function latestEarlierPeriodKey(
     if (key < targetPeriodKey && (best === null || key > best)) best = key;
   }
   return best;
+}
+
+export type PeriodValueRow = PeriodTypedValue & { operational_period_key: string };
+
+function asPeriodTypedValue(value: PeriodTypedValue): PeriodTypedValue {
+  return {
+    value_text: value.value_text,
+    value_number: value.value_number,
+    value_date: value.value_date,
+    value_bool: value.value_bool,
+  };
+}
+
+/**
+ * Read-time value for one client/column/tab.
+ * Exact period row wins (including an all-null explicit clear).
+ * Auto-extend inherits the latest earlier meaningful value from the start period
+ * forward until the next explicit change. Does not write copies.
+ */
+export function inheritCustomColumnPeriodValue(input: {
+  selectedPeriodKey: string;
+  autoExtendToFuture: boolean;
+  autoExtendFromPeriodKey: string | null;
+  rows: ReadonlyArray<PeriodValueRow>;
+}): PeriodTypedValue | null {
+  const selected = String(input.selectedPeriodKey ?? '').trim();
+  if (!PERIOD_KEY_RE.test(selected)) return null;
+  const byPeriod = new Map<string, PeriodTypedValue>();
+  for (const row of input.rows) {
+    const key = String(row.operational_period_key ?? '').trim();
+    if (!PERIOD_KEY_RE.test(key)) continue;
+    byPeriod.set(key, row);
+  }
+  const exact = byPeriod.get(selected);
+  if (exact) return asPeriodTypedValue(exact);
+  if (!input.autoExtendToFuture) return null;
+  const from = String(input.autoExtendFromPeriodKey ?? '').trim();
+  if (!PERIOD_KEY_RE.test(from) || selected < from) return null;
+  const earlier = [...byPeriod.keys()].filter((key) => key >= from && key < selected);
+  const latest = latestEarlierPeriodKey(selected, earlier);
+  if (!latest) return null;
+  const source = byPeriod.get(latest);
+  if (!source || !isMeaningfulTypedValue(source)) return null;
+  return asPeriodTypedValue(source);
 }
 
 export type EligibleUserColumnForPeriodSetup = {
@@ -143,8 +189,6 @@ export function mapEligibleColumnsForPeriodSetupDialog(input: {
     }),
   }));
 }
-
-const PERIOD_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** First operational month the custom column may appear. Hard floor — never show earlier tabs. */
 export function customColumnStartPeriodKey(column: {

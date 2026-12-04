@@ -2370,7 +2370,7 @@ test('reporting dashboard wiring stays presentation-owned: payroll workflow, tax
   assert.match(registryService, /loadCapitalDeclarationKpiInstances/);
   assert.match(registryService, /taxByClient:/);
   assert.doesNotMatch(dashboardService, /\.eq\('is_active', true\)/);
-  assert.match(dashboardService, /vatReportingCanonicalAliases/);
+  assert.match(dashboardService, /reportingCanonicalAliasesForEvidence/);
   assert.match(dashboardService, /is_active: row\.is_active/);
   assert.doesNotMatch(dashboardService, /\.insert\(/);
   assert.doesNotMatch(dashboardService, /\.upsert\(/);
@@ -2378,7 +2378,7 @@ test('reporting dashboard wiring stays presentation-owned: payroll workflow, tax
     join(dir, '../../src/domains/client-operations/client-operations-filing-evidence.service.ts'),
     'utf8',
   );
-  assert.match(evidenceService, /vatObligationPeriodKeysForOperationalPeriod/);
+  assert.match(evidenceService, /resolveVatReportingPeriodIdentity/);
   assert.doesNotMatch(evidenceService, /obligationPeriodKey !== expected/);
   const obligationsCore = readFileSync(
     join(dir, '../../src/domains/client-operations/client-obligations-tasks-core.service.ts'),

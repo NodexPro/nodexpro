@@ -13,6 +13,7 @@ import {
   loadTaxObligationPaymentFactsForClients,
 } from '../accounting-base/accounting-base-tax-obligation-payment.service.js';
 import { evidenceForCanonical, type FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
+import { reportingCanonicalAliasesForEvidence } from './client-operations-reporting-period-identity.pure.js';
 import { canonicalVatFromBusinessType } from './vat-divuach.js';
 import {
   paymentClassificationIsOutstanding,
@@ -35,7 +36,6 @@ import {
   resolveVatCalendarLookupPeriodKey,
   resolveVatCalendarObligationKey,
   pickVatObligationFactForFrequency,
-  vatReportingCanonicalAliases,
   payrollWorkflowCountsAsSubmitted,
   payrollWorkflowIsNotRelevant,
   nationalInsuranceDeductionsPeriodicSubmitted,
@@ -52,6 +52,7 @@ import type { PeriodApplicabilitySnapshotRow } from './client-operations-operati
 import {
   buildClientObligationsRegistryOrFilter,
   expandOperationalPeriodKeysForObligationLoad,
+  shouldKeepObligationFactForRegistryDashboard,
 } from './client-operations-registry-load.pure.js';
 import { incomeTaxDeductionsObligationCoversOperationalPeriod } from './client-operations-income-tax-deductions-handling.pure.js';
 
@@ -165,6 +166,7 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
   assertQueryError(niResult.error, 'Failed to load NI deductions period facts');
 
   const factsByClient = new Map<string, ClientOperationsReportingFilingFact[]>();
+  const loadPeriodKeys = new Set(obligationMonthKeys);
   for (const row of (factsResult.data ?? []) as Array<{
     id: string;
     client_id: string;
@@ -175,6 +177,16 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
     last_reported_at: string | null;
     is_active: boolean | null;
   }>) {
+    if (
+      !shouldKeepObligationFactForRegistryDashboard({
+        obligation_type: row.obligation_type,
+        period_key: String(row.period_key),
+        status: row.status,
+        monthPeriodKeys: loadPeriodKeys,
+      })
+    ) {
+      continue;
+    }
     const list = factsByClient.get(row.client_id) ?? [];
     list.push({
       obligation_id: row.id,
@@ -356,19 +368,55 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
   const annualFact = input.facts.find((f) => f.obligation_type === 'annual_report') ?? null;
   const annualDue = annualFact?.due_date ?? null;
 
-  const vatCanonicalIds = (canonicalId: string) =>
-    vatReportingCanonicalAliases({
-      canonicalId,
-      vatFrequency: canonicalVat.vat_frequency,
-      vatType: canonicalVat.vat_type,
-      operationalPeriodKey: input.selectedPeriodKey,
-    });
+  const aliasesForCell = (
+    kind: ReturnType<typeof buildReportingCellInputFromFacts>['kind'],
+    canonicalId: string,
+  ) => {
+    const obligationPeriodKey = canonicalId.includes('::')
+      ? canonicalId.slice(canonicalId.indexOf('::') + 2)
+      : null;
+    if (kind === 'vat') {
+      return reportingCanonicalAliasesForEvidence({
+        kind: 'vat',
+        canonicalId,
+        operationalPeriodKey: input.selectedPeriodKey,
+        vatFrequency: canonicalVat.vat_frequency,
+        vatType: canonicalVat.vat_type,
+        obligationPeriodKey,
+      });
+    }
+    if (kind === 'income_tax_advance') {
+      return reportingCanonicalAliasesForEvidence({
+        kind: 'income_tax_advance',
+        canonicalId,
+        operationalPeriodKey: input.selectedPeriodKey,
+        obligationPeriodKey,
+      });
+    }
+    if (kind === 'income_tax_deductions') {
+      return reportingCanonicalAliasesForEvidence({
+        kind: 'income_tax_deductions',
+        canonicalId,
+        operationalPeriodKey: input.selectedPeriodKey,
+        obligationPeriodKey,
+      });
+    }
+    if (kind === 'annual') {
+      return reportingCanonicalAliasesForEvidence({
+        kind: 'annual',
+        canonicalId,
+        operationalPeriodKey: input.selectedPeriodKey,
+        obligationPeriodKey,
+      });
+    }
+    return [canonicalId];
+  };
   const withPayment = (
     cellInput: ReturnType<typeof buildReportingCellInputFromFacts>,
   ): ReturnType<typeof buildReportingCellInputFromFacts> => {
     const payment = paymentFactForCanonical(
       input.paymentFacts,
-      cellInput.kind === 'vat' ? vatCanonicalIds(cellInput.canonical_id) : cellInput.canonical_id,
+      aliasesForCell(cellInput.kind, cellInput.canonical_id),
     );
     return {
       ...cellInput,
@@ -456,7 +504,7 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
     ...cell,
     evidence: evidenceForCanonical(
       input.evidenceRows ?? [],
-      cell.kind === 'vat' ? vatCanonicalIds(cell.canonical_id) : cell.canonical_id,
+      aliasesForCell(cell.kind, cell.canonical_id),
     ),
   }));
   const reporting: ClientOperationsReportingRowPresentation = buildReportingRowPresentation(cellsWithEvidence, input.today);

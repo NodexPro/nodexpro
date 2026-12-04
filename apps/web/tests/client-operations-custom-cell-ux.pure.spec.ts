@@ -53,6 +53,8 @@ test('4-5: editor fills entire custom cell; no nested input chrome', () => {
   assert.match(cssSource, /\.nx-co-sheet__custom-cell-input\s*\{[^}]*width:\s*100%/s);
   assert.match(cssSource, /\.nx-co-sheet__custom-cell-input\s*\{[^}]*height:\s*100%/s);
   assert.match(cssSource, /\.nx-co-sheet__table td\.is-editing-custom/);
+  assert.match(cssSource, /\.nx-co-sheet__table td\.is-focused\s*\{[^}]*outline:\s*1px solid var\(--nx-co-brand\)/s);
+  assert.doesNotMatch(cssSource, /\.nx-co-sheet__table td\.is-focused\s*\{[^}]*outline:\s*2px solid/s);
   assert.doesNotMatch(cssSource, /\.nx-co-sheet__custom-cell-input[^{]*\{[^}]*border:\s*1px solid/s);
 });
 

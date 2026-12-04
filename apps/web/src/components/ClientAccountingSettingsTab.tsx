@@ -955,46 +955,52 @@ export function ClientAccountingSettingsTab({
   const renderAccountingTextOrSecretField = (f: FieldSchema, disabled: boolean, withKey: boolean): ReactNode => {
     const isSecure = f.type === 'secure_text' || isClientSoftwareSecretKey(f.key);
     const isUsername = isClientSoftwareUsernameKey(f.key);
+    if (isSecure) {
+      return (
+        <div className="client-field client-field-full nx-co-software-secret-field" key={withKey ? f.key : undefined}>
+          <div className="client-field-label">{fieldLbl(f)}</div>
+          <ClientSoftwareCredentialField
+            kind="secret"
+            clientId={clientId}
+            fieldKey={f.key}
+            draftValue={(draft[f.key] as string | null | undefined) ?? ''}
+            secretSaved={Boolean(f.secret_saved)}
+            disabled={disabled}
+            maxLength={f.max_length}
+            revealedValue={revealedSecretValues[f.key] ?? null}
+            revealBusy={Boolean(revealSecretBusy[f.key])}
+            onDraft={(next) =>
+              setDraft((d) => {
+                const nextDraft = { ...d, [f.key]: next };
+                delete nextDraft[clientSoftwareSecretClearKey(f.key)];
+                return nextDraft;
+              })
+            }
+            onReveal={() => void revealStoredSecret(f.key)}
+            onHideReveal={() =>
+              setRevealedSecretValues((s) => {
+                const next = { ...s };
+                delete next[f.key];
+                return next;
+              })
+            }
+            onCopy={(value) => void copySecretValue(value)}
+            onClear={() =>
+              setDraft((d) => ({
+                ...d,
+                [f.key]: '',
+                [clientSoftwareSecretClearKey(f.key)]: true,
+              }))
+            }
+          />
+        </div>
+      );
+    }
     return (
       <div className="client-field" key={withKey ? f.key : undefined}>
         <div className="client-field-label">{fieldLbl(f)}</div>
         <div className="client-field-box">
-          {isSecure ? (
-            <ClientSoftwareCredentialField
-              kind="secret"
-              clientId={clientId}
-              fieldKey={f.key}
-              draftValue={(draft[f.key] as string | null | undefined) ?? ''}
-              secretSaved={Boolean(f.secret_saved)}
-              disabled={disabled}
-              maxLength={f.max_length}
-              revealedValue={revealedSecretValues[f.key] ?? null}
-              revealBusy={Boolean(revealSecretBusy[f.key])}
-              onDraft={(next) =>
-                setDraft((d) => {
-                  const nextDraft = { ...d, [f.key]: next };
-                  delete nextDraft[clientSoftwareSecretClearKey(f.key)];
-                  return nextDraft;
-                })
-              }
-              onReveal={() => void revealStoredSecret(f.key)}
-              onHideReveal={() =>
-                setRevealedSecretValues((s) => {
-                  const next = { ...s };
-                  delete next[f.key];
-                  return next;
-                })
-              }
-              onCopy={(value) => void copySecretValue(value)}
-              onClear={() =>
-                setDraft((d) => ({
-                  ...d,
-                  [f.key]: '',
-                  [clientSoftwareSecretClearKey(f.key)]: true,
-                }))
-              }
-            />
-          ) : isUsername ? (
+          {isUsername ? (
             <ClientSoftwareCredentialField
               kind="username"
               clientId={clientId}
@@ -1842,9 +1848,9 @@ export function ClientAccountingSettingsTab({
                           <div className="client-field-label">{fieldLbl(f)}</div>
                           <div style={{ display: 'grid', gap: 8 }}>
                             {(value as Array<any>).map((it, idx) => (
-                              <div key={`${it.source_code}-${idx}`} style={{ display: 'grid', gap: 8 }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 8, alignItems: 'center' }}>
-                                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                              <div key={`${it.source_code}-${idx}`} className="nx-income-source-block">
+                                <div className="nx-income-source-row">
+                                  <label className="nx-income-source-row__label">
                                     <input
                                       type="checkbox"
                                       checked={Boolean(it.selected)}
@@ -1900,120 +1906,126 @@ export function ClientAccountingSettingsTab({
                                       </span>
                                     ) : null}
                                   </label>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    step="any"
-                                    disabled={disabled || !it.selected}
-                                    value={it.monthly_amount ?? ''}
-                                    placeholder={t('clientOperations.accounting.amount')}
-                                    onChange={(e) => {
-                                      const next = [...(value as Array<any>)];
-                                      next[idx] = {
-                                        ...next[idx],
-                                        monthly_amount: e.target.value === '' ? null : Number(e.target.value),
-                                      };
-                                      setDraft((d) => ({ ...d, [f.key]: next }));
-                                    }}
-                                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                  />
+                                  <div className="client-field-box nx-income-source-row__amount">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      step="any"
+                                      disabled={disabled || !it.selected}
+                                      value={it.monthly_amount ?? ''}
+                                      placeholder={t('clientOperations.accounting.amount')}
+                                      onChange={(e) => {
+                                        const next = [...(value as Array<any>)];
+                                        next[idx] = {
+                                          ...next[idx],
+                                          monthly_amount: e.target.value === '' ? null : Number(e.target.value),
+                                        };
+                                        setDraft((d) => ({ ...d, [f.key]: next }));
+                                      }}
+                                    />
+                                  </div>
                                 </div>
 
                                 {it.source_code === 'business' && it.selected ? (
-                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                    <select
-                                      dir={editorDir}
-                                      disabled={disabled}
-                                      value={it.additional_business_type ?? ''}
-                                      onChange={(e) => {
-                                        const next = [...(value as Array<any>)];
-                                        next[idx] = {
-                                          ...next[idx],
-                                          additional_business_type: e.target.value || null,
-                                        };
-                                        setDraft((d) => ({ ...d, [f.key]: next }));
-                                      }}
-                                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                    >
-                                      <option value="">{t('clientOperations.accounting.chooseAdditionalBusiness')}</option>
-                                      {Array.isArray(it.additional_business_type_options)
-                                        ? it.additional_business_type_options.map((o: any) => (
-                                            <option key={String(o.value)} value={String(o.value)}>
-                                              {String(o.label)}
-                                            </option>
-                                          ))
-                                        : null}
-                                    </select>
-                                    <input
-                                      type="text"
-                                      disabled={disabled}
-                                      value={it.additional_business_tax_id ?? ''}
-                                      placeholder={t('clientOperations.accounting.businessId')}
-                                      onChange={(e) => {
-                                        const next = [...(value as Array<any>)];
-                                        next[idx] = {
-                                          ...next[idx],
-                                          additional_business_tax_id: e.target.value,
-                                        };
-                                        setDraft((d) => ({ ...d, [f.key]: next }));
-                                      }}
-                                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                    />
+                                  <div className="nx-income-source-extras">
+                                    <div className="client-field-box">
+                                      <select
+                                        dir={editorDir}
+                                        disabled={disabled}
+                                        value={it.additional_business_type ?? ''}
+                                        onChange={(e) => {
+                                          const next = [...(value as Array<any>)];
+                                          next[idx] = {
+                                            ...next[idx],
+                                            additional_business_type: e.target.value || null,
+                                          };
+                                          setDraft((d) => ({ ...d, [f.key]: next }));
+                                        }}
+                                      >
+                                        <option value="">{t('clientOperations.accounting.chooseAdditionalBusiness')}</option>
+                                        {Array.isArray(it.additional_business_type_options)
+                                          ? it.additional_business_type_options.map((o: any) => (
+                                              <option key={String(o.value)} value={String(o.value)}>
+                                                {String(o.label)}
+                                              </option>
+                                            ))
+                                          : null}
+                                      </select>
+                                    </div>
+                                    <div className="client-field-box">
+                                      <input
+                                        type="text"
+                                        disabled={disabled}
+                                        value={it.additional_business_tax_id ?? ''}
+                                        placeholder={t('clientOperations.accounting.businessId')}
+                                        onChange={(e) => {
+                                          const next = [...(value as Array<any>)];
+                                          next[idx] = {
+                                            ...next[idx],
+                                            additional_business_tax_id: e.target.value,
+                                          };
+                                          setDraft((d) => ({ ...d, [f.key]: next }));
+                                        }}
+                                      />
+                                    </div>
                                   </div>
                                 ) : null}
 
                                 {it.source_code === 'salary' && it.selected ? (
-                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                    <input
-                                      type="text"
-                                      disabled={disabled}
-                                      value={it.workplace_name ?? ''}
-                                      placeholder={t('clientOperations.accounting.workplace')}
-                                      onChange={(e) => {
-                                        const next = [...(value as Array<any>)];
-                                        next[idx] = {
-                                          ...next[idx],
-                                          workplace_name: e.target.value,
-                                        };
-                                        setDraft((d) => ({ ...d, [f.key]: next }));
-                                      }}
-                                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                    />
-                                    <input
-                                      type="text"
-                                      disabled={disabled}
-                                      value={it.employment_scope ?? ''}
-                                      placeholder={t('clientOperations.accounting.jobScope')}
-                                      onChange={(e) => {
-                                        const next = [...(value as Array<any>)];
-                                        next[idx] = {
-                                          ...next[idx],
-                                          employment_scope: e.target.value,
-                                        };
-                                        setDraft((d) => ({ ...d, [f.key]: next }));
-                                      }}
-                                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                    />
+                                  <div className="nx-income-source-extras">
+                                    <div className="client-field-box">
+                                      <input
+                                        type="text"
+                                        disabled={disabled}
+                                        value={it.workplace_name ?? ''}
+                                        placeholder={t('clientOperations.accounting.workplace')}
+                                        onChange={(e) => {
+                                          const next = [...(value as Array<any>)];
+                                          next[idx] = {
+                                            ...next[idx],
+                                            workplace_name: e.target.value,
+                                          };
+                                          setDraft((d) => ({ ...d, [f.key]: next }));
+                                        }}
+                                      />
+                                    </div>
+                                    <div className="client-field-box">
+                                      <input
+                                        type="text"
+                                        disabled={disabled}
+                                        value={it.employment_scope ?? ''}
+                                        placeholder={t('clientOperations.accounting.jobScope')}
+                                        onChange={(e) => {
+                                          const next = [...(value as Array<any>)];
+                                          next[idx] = {
+                                            ...next[idx],
+                                            employment_scope: e.target.value,
+                                          };
+                                          setDraft((d) => ({ ...d, [f.key]: next }));
+                                        }}
+                                      />
+                                    </div>
                                   </div>
                                 ) : null}
 
                                 {(it.source_code === 'allowance' || it.source_code === 'other') && it.selected ? (
-                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
-                                    <input
-                                      type="text"
-                                      disabled={disabled}
-                                      value={it.source_details ?? ''}
-                                      placeholder={t('clientOperations.accounting.whichIncome')}
-                                      onChange={(e) => {
-                                        const next = [...(value as Array<any>)];
-                                        next[idx] = {
-                                          ...next[idx],
-                                          source_details: e.target.value,
-                                        };
-                                        setDraft((d) => ({ ...d, [f.key]: next }));
-                                      }}
-                                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #dbe3ee' }}
-                                    />
+                                  <div className="nx-income-source-extras">
+                                    <div className="client-field-box">
+                                      <input
+                                        type="text"
+                                        disabled={disabled}
+                                        value={it.source_details ?? ''}
+                                        placeholder={t('clientOperations.accounting.whichIncome')}
+                                        onChange={(e) => {
+                                          const next = [...(value as Array<any>)];
+                                          next[idx] = {
+                                            ...next[idx],
+                                            source_details: e.target.value,
+                                          };
+                                          setDraft((d) => ({ ...d, [f.key]: next }));
+                                        }}
+                                      />
+                                    </div>
                                   </div>
                                 ) : null}
                               </div>

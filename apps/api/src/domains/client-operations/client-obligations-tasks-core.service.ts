@@ -3534,7 +3534,7 @@ function mapVatPeriodFileRpcResult(
 ): FilePeriodVatObligationResult {
   const row = (data ?? {}) as Record<string, unknown>;
   const obligationId = String(row.obligation_id ?? '').trim();
-  if (!obligationId) throw badRequest('cannot create VAT obligation for this period');
+  if (!obligationId) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
   return {
     obligation_id: obligationId,
     period_key: String(row.period_key ?? fallbackPeriodKey),
@@ -3634,7 +3634,7 @@ async function fileClientOperationsPeriodExemptDeclaration(
   }
   const taxYear = osekPaturDeclarationTaxYear(input.operationalPeriodKey);
   if (taxYear == null) {
-    throw badRequest('cannot create VAT obligation for this period');
+    throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
   }
   const periodKey = String(taxYear);
   const now = input.now ?? new Date();
@@ -3669,7 +3669,7 @@ async function fileClientOperationsPeriodExemptDeclaration(
       row.obligation_type === 'exempt_declaration' ||
       row.obligation_type === 'osek_patur_declaration' ||
       (row.obligation_type === 'vat_report' && aliasKeys.includes(row.period_key));
-    if (!allowedType) throw badRequest('cannot create VAT obligation for this period');
+    if (!allowedType) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
     if (isFilingSubmittedStatus(row.status)) {
       return {
         obligation_id: row.id,
@@ -3881,7 +3881,7 @@ async function fileClientOperationsPeriodExemptDeclaration(
     throw new AppError(500, insertError.message ?? 'client_obligations insert failed', 'SUPABASE_ERROR');
   }
   const obligationId = inserted ? String((inserted as { id: string }).id) : '';
-  if (!obligationId) throw badRequest('cannot create VAT obligation for this period');
+  if (!obligationId) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
   await writeAudit({
     organizationId: orgId,
     actorUserId: ctx.user.id,
@@ -3944,7 +3944,7 @@ export async function fileClientOperationsPeriodVatObligation(
     return fileClientOperationsPeriodExemptDeclaration(ctx, input);
   }
   if (String(tax.vat_type ?? '') !== 'yes') {
-    throw badRequest('cannot create VAT obligation for this period');
+    throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
   }
   const vatFrequency = String(tax.vat_frequency ?? '');
   const identity = vatFilingPeriodIdentityForOperationalPeriod({
@@ -3952,7 +3952,7 @@ export async function fileClientOperationsPeriodVatObligation(
     operational_period_key: input.operationalPeriodKey,
     vat_type: tax.vat_type,
   });
-  if (!identity) throw badRequest('cannot create VAT obligation for this period');
+  if (!identity) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
 
   const calendarLookup = resolveVatCalendarLookupPeriodKey({
     vat_frequency: vatFrequency,
@@ -4054,7 +4054,7 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
     frequency: (tax.income_tax_advance_frequency as string | null) ?? null,
     operational_period_key: input.operationalPeriodKey,
   });
-  if (!identity) throw badRequest('cannot create income-tax advance obligation for this period');
+  if (!identity) throw badRequest('cannot create income-tax advance obligation for this period', 'ITA_PERIOD_NOT_FILEABLE');
 
   const due = await resolveOfficialFilingDueDateIso({
     organizationId: orgId,

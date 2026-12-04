@@ -135,22 +135,25 @@ function periodFileRpcBusinessError(
 } | null {
   const text = String(message ?? '');
   if (text.includes(`${prefix}_PAYMENT_ALREADY_CONFIRMED`)) {
-    return { httpMessage: 'payment already confirmed', code: 'BAD_REQUEST' };
+    return { httpMessage: 'payment already confirmed', code: 'PAYMENT_ALREADY_CONFIRMED' };
   }
   if (text.includes(`${prefix}_NOT_FOUND`)) {
-    return { httpMessage: 'obligation not found', code: 'BAD_REQUEST' };
+    return { httpMessage: 'obligation not found', code: 'OBLIGATION_NOT_FOUND' };
   }
   if (text.includes(`${prefix}_PERIOD_MISMATCH`)) {
-    return { httpMessage: 'obligation does not match the selected reporting period', code: 'BAD_REQUEST' };
+    return { httpMessage: 'obligation does not match the selected reporting period', code: 'OBLIGATION_PERIOD_MISMATCH' };
   }
   if (text.includes(`${prefix}_NOT_READY`)) {
-    return { httpMessage: 'obligation is not ready to report', code: 'BAD_REQUEST' };
+    return { httpMessage: 'obligation is not ready to report', code: 'OBLIGATION_NOT_READY' };
   }
   if (text.includes(`${prefix}_PAY_REQUIRES_CLASSIFICATION`)) {
-    return { httpMessage: 'payment_classification required', code: 'BAD_REQUEST' };
+    return { httpMessage: 'payment_classification required', code: 'PAYMENT_CLASSIFICATION_REQUIRED' };
   }
   if (text.includes(`${prefix}_INVALID_ARGS`)) {
-    return { httpMessage: invalidArgsMessage, code: 'BAD_REQUEST' };
+    return {
+      httpMessage: invalidArgsMessage,
+      code: prefix === 'VAT_FILE' ? 'VAT_PERIOD_NOT_FILEABLE' : 'ITA_PERIOD_NOT_FILEABLE',
+    };
   }
   return null;
 }

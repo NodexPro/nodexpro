@@ -333,7 +333,7 @@ async function resolveVatObligationForRegistryFiling(input: {
     operationalPeriodKey: input.operationalPeriodKey,
   });
   if (!ensured.obligation_id) {
-    throw badRequest('cannot create VAT obligation for this period');
+    throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
   }
   const { data: created, error: createdError } = await supabaseAdmin
     .from('client_obligations')

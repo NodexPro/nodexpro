@@ -19,10 +19,8 @@ import {
   osekPaturDeclarationTaxYear,
   resolveIncomeTaxDeductionsFileNumberPresent,
 } from './client-operations-operational-period.pure.js';
-import {
-  formatReportingPeriodDisplayLabel,
-  vatObligationPeriodKeysForOperationalPeriod,
-} from './client-operations-reporting-dashboard.pure.js';
+import { formatReportingPeriodDisplayLabel } from './client-operations-reporting-dashboard.pure.js';
+import { resolveVatReportingPeriodIdentity } from './client-operations-reporting-period-identity.pure.js';
 import { canonicalVatFromBusinessType } from './vat-divuach.js';
 import type { FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
 
@@ -66,18 +64,19 @@ export async function assertSelectedTabMatchesObligation(input: {
   if (input.obligationType === 'exempt_declaration' || input.obligationType === 'osek_patur_declaration') {
     const taxYear = osekPaturDeclarationTaxYear(input.operationalPeriodKey);
     if (taxYear == null || input.obligationPeriodKey !== String(taxYear)) {
-      throw badRequest('obligation does not match the selected reporting period');
+      throw badRequest('obligation does not match the selected reporting period', 'OBLIGATION_PERIOD_MISMATCH');
     }
     return;
   }
   if (input.obligationType === 'vat_report') {
-    const allowed = vatObligationPeriodKeysForOperationalPeriod(
-      canonicalVat.vat_frequency,
-      input.operationalPeriodKey,
-      canonicalVat.vat_type,
-    );
-    if (!allowed.includes(input.obligationPeriodKey)) {
-      throw badRequest('obligation does not match the selected reporting period');
+    const identity = resolveVatReportingPeriodIdentity({
+      operationalPeriodKey: input.operationalPeriodKey,
+      vatFrequency: canonicalVat.vat_frequency,
+      vatType: canonicalVat.vat_type,
+      obligationPeriodKey: input.obligationPeriodKey,
+    });
+    if (!identity?.alias_period_keys.includes(input.obligationPeriodKey)) {
+      throw badRequest('obligation does not match the selected reporting period', 'OBLIGATION_PERIOD_MISMATCH');
     }
     return;
   }
@@ -89,7 +88,7 @@ export async function assertSelectedTabMatchesObligation(input: {
         input.operationalPeriodKey,
       )
     ) {
-      throw badRequest('obligation does not match the selected reporting period');
+      throw badRequest('obligation does not match the selected reporting period', 'OBLIGATION_PERIOD_MISMATCH');
     }
   }
 }
@@ -105,7 +104,7 @@ async function attachNiDeductionsFilingEvidence(
   body: { file_base64?: unknown; file_name?: unknown; mime_type?: unknown },
 ): Promise<void> {
   if (!MONTH_PERIOD_RE.test(operationalPeriodKey)) {
-    throw badRequest('obligation does not match the selected reporting period');
+    throw badRequest('obligation does not match the selected reporting period', 'OBLIGATION_PERIOD_MISMATCH');
   }
   const { data: tax } = await supabaseAdmin
     .from('client_tax_settings')
@@ -192,7 +191,7 @@ async function attachIncomeTaxDeductionsFilingEvidence(
   body: { file_base64?: unknown; file_name?: unknown; mime_type?: unknown },
 ): Promise<void> {
   if (!MONTH_PERIOD_RE.test(operationalPeriodKey)) {
-    throw badRequest('obligation does not match the selected reporting period');
+    throw badRequest('obligation does not match the selected reporting period', 'OBLIGATION_PERIOD_MISMATCH');
   }
   const { data: tax } = await supabaseAdmin
     .from('client_tax_settings')
@@ -433,8 +432,10 @@ export async function loadClientOperationsFilingEvidenceByClient(input: {
   }>) {
     if (row.evidence_kind !== 'filing' && row.evidence_kind !== 'payment') continue;
     const canonicalId = String(row.obligation_canonical_id ?? '').trim();
-    const periodKey = String(row.reporting_period_key ?? '').trim();
-    if (!canonicalId || !periodKey) continue;
+    const periodKey =
+      String(row.reporting_period_key ?? '').trim() ||
+      (canonicalId.includes('::') ? canonicalId.slice(canonicalId.indexOf('::') + 2).trim() : '');
+    if (!canonicalId) continue;
     const asset = row.file_assets;
     const fileName = Array.isArray(asset) ? asset[0]?.file_name ?? null : asset?.file_name ?? null;
     const list = out.get(row.client_id) ?? [];

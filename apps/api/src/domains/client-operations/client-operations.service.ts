@@ -1757,7 +1757,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           orgId,
           selectedPeriodKey,
           matchingClientIds,
-          visibleCustomColumns.map((c) => c.id),
+          visibleCustomColumns,
         ),
         loadIncomeTaxDeductionsPeriodReported({
           organizationId: orgId,

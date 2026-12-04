@@ -2545,7 +2545,11 @@
           "alreadyCompleted": "Filing and payment were already recorded.",
           "payRequiresFiling": "Record the filing before marking payment.",
           "notReady": "This obligation cannot be filed in its current status.",
-          "noPermission": "You do not have permission to change this filing."
+          "noPermission": "You do not have permission to change this filing.",
+          "periodMismatch": "This filing belongs to a different period than the one selected.",
+          "periodNotFileable": "This period cannot be filed.",
+          "obligationNotFound": "The obligation was not found for the selected period.",
+          "paymentAlreadyConfirmed": "Payment was already confirmed for this obligation."
         },
         "annualCapital": {
           "annualTitle": "Annual report filing",

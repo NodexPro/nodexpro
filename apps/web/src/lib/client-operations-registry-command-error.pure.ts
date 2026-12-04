@@ -7,6 +7,13 @@ const REGISTRY_COMMAND_ERROR_KEYS: Record<string, string> = {
   CLIENT_OPERATIONS_INCOME_TAX_DEDUCTIONS_NOT_DUE: 'clientOperations.registry.errors.incomeTaxDeductionsNotDue',
   OBLIGATION_FILING_NOT_RECORDED: 'clientOperations.registry.reporting.filing.notConfirmed',
   AGGREGATE_NOT_APPLIED: 'clientOperations.registry.errors.aggregateNotApplied',
+  OBLIGATION_PERIOD_MISMATCH: 'clientOperations.registry.reporting.filing.periodMismatch',
+  VAT_PERIOD_NOT_FILEABLE: 'clientOperations.registry.reporting.filing.periodNotFileable',
+  ITA_PERIOD_NOT_FILEABLE: 'clientOperations.registry.reporting.filing.periodNotFileable',
+  OBLIGATION_NOT_READY: 'clientOperations.registry.reporting.filing.notReady',
+  OBLIGATION_NOT_FOUND: 'clientOperations.registry.reporting.filing.obligationNotFound',
+  PAYMENT_ALREADY_CONFIRMED: 'clientOperations.registry.reporting.filing.paymentAlreadyConfirmed',
+  PAYMENT_CLASSIFICATION_REQUIRED: 'clientOperations.registry.reporting.filing.payRequiresFiling',
   ANNUAL_OTHER_TAX_YEAR_CONFIRM_REQUIRED:
     'clientOperations.registry.reporting.annualCapital.confirmOtherYear',
   ANNUAL_CAPITAL_FILING_MIGRATION_PENDING:
@@ -29,6 +36,15 @@ const LEGACY_MESSAGE_KEYS: Record<string, string> = {
   'obligation filing was not recorded': 'clientOperations.registry.reporting.filing.notConfirmed',
   'registry aggregate was not applied to the selected period':
     'clientOperations.registry.errors.aggregateNotApplied',
+  'cannot create VAT obligation for this period':
+    'clientOperations.registry.reporting.filing.periodNotFileable',
+  'cannot create income-tax advance obligation for this period':
+    'clientOperations.registry.reporting.filing.periodNotFileable',
+  'obligation does not match the selected reporting period':
+    'clientOperations.registry.reporting.filing.periodMismatch',
+  'obligation is not ready to report': 'clientOperations.registry.reporting.filing.notReady',
+  'obligation not found': 'clientOperations.registry.reporting.filing.obligationNotFound',
+  'payment already confirmed': 'clientOperations.registry.reporting.filing.paymentAlreadyConfirmed',
 };
 
 export function resolveClientOperationsRegistryCommandErrorKey(input: {

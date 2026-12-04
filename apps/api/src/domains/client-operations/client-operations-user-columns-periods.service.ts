@@ -12,12 +12,14 @@ import {
 } from './client-operations-registry-presentation.pure.js';
 import {
   customColumnStartPeriodKey,
+  inheritCustomColumnPeriodValue,
   isCustomColumnVisibleInPeriod,
   isMeaningfulTypedValue,
   latestEarlierPeriodKey,
   mapEligibleColumnsForPeriodSetupDialog,
   periodsOnOrAfterStart,
   type PeriodTypedValue,
+  type PeriodValueRow,
 } from './client-operations-user-columns-periods.pure.js';
 import { loadUserColumnsPeriodFactsRpc } from './client-operations-tab-facts.rpc.js';
 
@@ -118,23 +120,55 @@ export async function loadPeriodCustomColumnValues(
   orgId: string,
   operationalPeriodKey: string,
   clientIds: string[],
-  columnIds: string[],
+  columns: Array<{
+    id: string;
+    auto_extend_to_future?: boolean;
+    auto_extend_from_period_key?: string | null;
+  }>,
 ): Promise<Map<string, PeriodTypedValue>> {
+  const columnIds = [...new Set(columns.map((column) => column.id).filter(Boolean))];
   if (!clientIds.length || !columnIds.length) return new Map();
-  const { data, error } = await supabaseAdmin
+  const fromKeys = columns
+    .filter((column) => column.auto_extend_to_future)
+    .map((column) => String(column.auto_extend_from_period_key ?? '').trim())
+    .filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key));
+  const minFrom = fromKeys.length
+    ? fromKeys.reduce((earliest, key) => (key < earliest ? key : earliest))
+    : operationalPeriodKey;
+  let query = supabaseAdmin
     .from('client_operations_registry_custom_column_period_values')
-    .select('client_id, column_id, value_text, value_number, value_date, value_bool')
+    .select('client_id, column_id, operational_period_key, value_text, value_number, value_date, value_bool')
     .eq('organization_id', orgId)
-    .eq('operational_period_key', operationalPeriodKey)
     .in('client_id', clientIds)
-    .in('column_id', columnIds);
+    .in('column_id', columnIds)
+    .lte('operational_period_key', operationalPeriodKey);
+  if (minFrom <= operationalPeriodKey) {
+    query = query.gte('operational_period_key', minFrom);
+  } else {
+    query = query.eq('operational_period_key', operationalPeriodKey);
+  }
+  const { data, error } = await query;
   assertQueryError(error, 'Failed to load period custom column values');
-  return new Map(
-    ((data ?? []) as Array<PeriodTypedValue & { client_id: string; column_id: string }>).map((value) => [
-      `${value.client_id}:${value.column_id}`,
-      value,
-    ]),
-  );
+  const rowsByClientColumn = new Map<string, PeriodValueRow[]>();
+  for (const row of (data ?? []) as Array<PeriodValueRow & { client_id: string; column_id: string }>) {
+    const mapKey = `${row.client_id}:${row.column_id}`;
+    const list = rowsByClientColumn.get(mapKey) ?? [];
+    list.push(row);
+    rowsByClientColumn.set(mapKey, list);
+  }
+  const out = new Map<string, PeriodTypedValue>();
+  for (const column of columns) {
+    for (const clientId of clientIds) {
+      const inherited = inheritCustomColumnPeriodValue({
+        selectedPeriodKey: operationalPeriodKey,
+        autoExtendToFuture: Boolean(column.auto_extend_to_future),
+        autoExtendFromPeriodKey: column.auto_extend_from_period_key ?? null,
+        rows: rowsByClientColumn.get(`${clientId}:${column.id}`) ?? [],
+      });
+      if (inherited) out.set(`${clientId}:${column.id}`, inherited);
+    }
+  }
+  return out;
 }
 
 async function loadLegacyValuesForColumn(

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   formatUserCustomCellDisplayHe,
+  inheritCustomColumnPeriodValue,
   isCustomColumnVisibleInPeriod,
   isMeaningfulTypedValue,
   latestEarlierPeriodKey,
@@ -83,12 +84,85 @@ test('excel UX — whole-cell editor + gear isolation', () => {
 
 test('7-12 — period values + visibility without silent value carry-forward', () => {
   assert.doesNotMatch(periodsService, /carryForwardColumnIntoPeriod/);
+  assert.match(periodsService, /inheritCustomColumnPeriodValue/);
   assert.match(periodsService, /client_operations_registry_custom_column_period_values/);
   assert.match(periodsService, /ensureVisibilityRowForPeriod/);
   assert.match(periodsService, /toRemove/);
   assert.match(periodsService, /\.delete\(/);
   assert.doesNotMatch(periodsService, /period_values[\s\S]{0,80}\.delete\(/);
   assert.equal(latestEarlierPeriodKey('2026-11', ['2026-09', '2026-10', '2026-12']), '2026-10');
+});
+
+test('auto-extend inherits cell values until the next explicit change', () => {
+  const november = {
+    operational_period_key: '2026-11',
+    value_text: '11111',
+    value_number: null,
+    value_date: null,
+    value_bool: null,
+  };
+  const inherited = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2026-12',
+    autoExtendToFuture: true,
+    autoExtendFromPeriodKey: '2026-11',
+    rows: [november],
+  });
+  assert.equal(inherited?.value_text, '11111');
+  const laterChange = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2026-12',
+    autoExtendToFuture: true,
+    autoExtendFromPeriodKey: '2026-11',
+    rows: [
+      november,
+      {
+        operational_period_key: '2026-12',
+        value_text: 'ттест',
+        value_number: null,
+        value_date: null,
+        value_bool: null,
+      },
+    ],
+  });
+  assert.equal(laterChange?.value_text, 'ттест');
+  const novemberUnchanged = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2026-11',
+    autoExtendToFuture: true,
+    autoExtendFromPeriodKey: '2026-11',
+    rows: [
+      november,
+      {
+        operational_period_key: '2026-12',
+        value_text: 'ттест',
+        value_number: null,
+        value_date: null,
+        value_bool: null,
+      },
+    ],
+  });
+  assert.equal(novemberUnchanged?.value_text, '11111');
+  const clearedThenLater = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2027-01',
+    autoExtendToFuture: true,
+    autoExtendFromPeriodKey: '2026-11',
+    rows: [
+      november,
+      {
+        operational_period_key: '2026-12',
+        value_text: null,
+        value_number: null,
+        value_date: null,
+        value_bool: null,
+      },
+    ],
+  });
+  assert.equal(clearedThenLater, null);
+  const noExtend = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2026-12',
+    autoExtendToFuture: false,
+    autoExtendFromPeriodKey: '2026-11',
+    rows: [november],
+  });
+  assert.equal(noExtend, null);
 });
 
 test('13-17 — new-period eligibility + precheck + הכל', () => {

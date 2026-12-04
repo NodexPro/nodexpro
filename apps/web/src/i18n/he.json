@@ -2545,7 +2545,11 @@
           "alreadyCompleted": "הדיווח והתשלום כבר נרשמו.",
           "payRequiresFiling": "יש לרשום דיווח לפני סימון תשלום.",
           "notReady": "לא ניתן לדווח על חבות זו במצבה הנוכחי.",
-          "noPermission": "אין הרשאה לשנות דיווח זה."
+          "noPermission": "אין הרשאה לשנות דיווח זה.",
+          "periodMismatch": "הדיווח שייך לתקופה אחרת מהנבחרת.",
+          "periodNotFileable": "לא ניתן לפתוח דיווח לתקופה זו.",
+          "obligationNotFound": "החבות לא נמצאה לתקופה שנבחרה.",
+          "paymentAlreadyConfirmed": "התשלום כבר אושר לחבות זו."
         },
         "annualCapital": {
           "annualTitle": "הגשת דוח שנתי",

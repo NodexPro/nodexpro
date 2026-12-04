@@ -1284,6 +1284,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [filingModal, setFilingModal] = useState<{
     row: ClientOperationsRegistryRow;
     columnKey: string;
+    operationalPeriodKey: string | null;
   } | null>(null);
   const [filingEvidenceKind, setFilingEvidenceKind] = useState<'filing' | 'payment'>('filing');
   const filingEvidenceInputRef = useRef<HTMLInputElement | null>(null);
@@ -2673,6 +2674,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   manualRowsRef.current = manualRows;
   const viewedPeriodKeyRef = useRef<string | null>(null);
   viewedPeriodKeyRef.current = query?.operational_period_key ?? period?.selected_period_key ?? null;
+
+  useEffect(() => {
+    setFilingModal(null);
+    setFilingFeedback(null);
+    setEvidenceFeedback(null);
+  }, [query?.operational_period_key]);
 
   const applyAggregateReconciled = useCallback(
     (data: unknown) => {
@@ -4100,7 +4107,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (!detail?.openable) return;
     setFilingFeedback(null);
     setEvidenceFeedback(null);
-    setFilingModal({ row, columnKey });
+    setFilingModal({
+      row,
+      columnKey,
+      operationalPeriodKey: query?.operational_period_key ?? period?.selected_period_key ?? null,
+    });
   };
   const readEvidenceFile = (file: File) =>
     new Promise<string>((resolve, reject) => {
@@ -4127,6 +4138,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           ? detail.can_report_and_pay
           : detail.can_mark_paid;
     if (!allowed) return;
+    const boundPeriod = filingModal.operationalPeriodKey;
+    const livePeriod = query?.operational_period_key ?? period?.selected_period_key ?? null;
+    if (!boundPeriod || livePeriod !== boundPeriod) {
+      setFilingModal(null);
+      return;
+    }
     const clientId = liveRow.client_id;
     const columnKey = filingModal.columnKey;
     const markKey = `${clientId}:reporting:${columnKey}`;
@@ -4137,15 +4154,14 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setFilingActionPending(true);
     setFilingFeedback(null);
     setCommandError('');
-    const period = query?.operational_period_key ?? null;
     const body = buildFilingActionCommandBody({
       action,
       clientId,
       columnKey,
       obligationId: reportingCell?.obligation_id ?? null,
       canonicalId: reportingCell?.canonical_id,
-      operationalPeriodKey: period,
-      query,
+      operationalPeriodKey: boundPeriod,
+      query: { ...(query ?? {}), operational_period_key: boundPeriod },
     });
     try {
       const aggregate = await onRegistryCommand(body, { requireApplied: true });
@@ -4202,6 +4218,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const liveRow = rows.find((row) => row.client_id === filingModal.row.client_id) ?? filingModal.row;
     const reportingCell = liveRow.reporting?.cells?.[filingModal.columnKey];
     if (!reportingCell?.obligation_id) return;
+    const boundPeriod = filingModal.operationalPeriodKey;
+    const livePeriod = query?.operational_period_key ?? period?.selected_period_key ?? null;
+    if (!boundPeriod || livePeriod !== boundPeriod) {
+      setFilingModal(null);
+      return;
+    }
     const files = Array.from(list);
     evidenceLockRef.current = true;
     setEvidencePending(true);
@@ -4215,7 +4237,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           client_id: liveRow.client_id,
           obligation_id: reportingCell.obligation_id,
           evidence_kind: filingEvidenceKind,
-          operational_period_key: query?.operational_period_key ?? null,
+          operational_period_key: boundPeriod,
           file_base64: base64,
           file_name: file.name,
           mime_type: file.type || null,

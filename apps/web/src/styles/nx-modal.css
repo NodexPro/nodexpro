@@ -1343,9 +1343,14 @@
 .nx-accounting-editor-modal .nx-expense-value-input {
   flex: 1;
   min-width: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid #dbe3ee;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(54, 169, 198, 0.58);
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
+  color: #ffffff;
   text-align: right;
   font: inherit;
 }
@@ -1356,7 +1361,7 @@
   text-align: center;
   font-weight: 700;
   font-size: 15px;
-  color: #64748b;
+  color: rgba(183, 217, 255, 0.92);
   line-height: 1;
 }
 

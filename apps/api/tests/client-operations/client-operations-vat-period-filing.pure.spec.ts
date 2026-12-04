@@ -133,5 +133,8 @@ test('VAT file RPC missing and business errors map without inventing dates', () 
     vatPeriodFileRpcBusinessError('VAT_FILE_PERIOD_MISMATCH')?.httpMessage,
     'obligation does not match the selected reporting period',
   );
+  assert.equal(vatPeriodFileRpcBusinessError('VAT_FILE_PERIOD_MISMATCH')?.code, 'OBLIGATION_PERIOD_MISMATCH');
+  assert.equal(vatPeriodFileRpcBusinessError('VAT_FILE_NOT_READY')?.code, 'OBLIGATION_NOT_READY');
+  assert.equal(vatPeriodFileRpcBusinessError('VAT_FILE_INVALID_ARGS')?.code, 'VAT_PERIOD_NOT_FILEABLE');
   assert.equal(vatPeriodFileRpcBusinessError('other') , null);
 });

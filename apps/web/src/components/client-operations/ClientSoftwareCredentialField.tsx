@@ -167,128 +167,120 @@ function SecretField(props: SecretProps) {
   });
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr auto auto',
-        gap: 8,
-        width: '100%',
-        alignItems: 'center',
-      }}
-    >
-      {mountInput ? (
-        <input
-          ref={inputRef}
-          className="nx-co-software-credential-input"
-          type="text"
-          name={clientSoftwareCredentialInputName({ clientId: props.clientId, fieldKey: props.fieldKey })}
-          autoComplete={clientSoftwareCredentialAutoComplete('secret')}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          data-lpignore="true"
-          data-1p-ignore="true"
-          data-bwignore="true"
-          data-form-type="other"
-          autoFocus
-          value={props.draftValue}
-          disabled={props.disabled}
-          maxLength={props.maxLength}
-          placeholder={t('clientOperations.accounting.enterSoftwarePassword')}
-          onKeyDown={markExplicit}
-          onPaste={markExplicit}
-          onCut={markExplicit}
-          onBeforeInput={markExplicit}
-          onAnimationStart={(e) => {
-            if (!isWebkitAutofillAnimationName(e.animationName)) return;
-            const el = inputRef.current;
-            if (el) el.value = props.draftValue;
-          }}
-          onChange={(e) => {
-            if (!acceptCredentialDomEvent(e, hadRecentExplicitGesture)) {
-              e.target.value = props.draftValue;
+    <div className="nx-co-software-secret">
+      <div className="client-field-box nx-co-software-secret__value">
+        {mountInput ? (
+          <input
+            ref={inputRef}
+            className="nx-co-software-credential-input"
+            type="text"
+            name={clientSoftwareCredentialInputName({ clientId: props.clientId, fieldKey: props.fieldKey })}
+            autoComplete={clientSoftwareCredentialAutoComplete('secret')}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            autoFocus
+            value={props.draftValue}
+            disabled={props.disabled}
+            maxLength={props.maxLength}
+            placeholder={t('clientOperations.accounting.enterSoftwarePassword')}
+            onKeyDown={markExplicit}
+            onPaste={markExplicit}
+            onCut={markExplicit}
+            onBeforeInput={markExplicit}
+            onAnimationStart={(e) => {
+              if (!isWebkitAutofillAnimationName(e.animationName)) return;
+              const el = inputRef.current;
+              if (el) el.value = props.draftValue;
+            }}
+            onChange={(e) => {
+              if (!acceptCredentialDomEvent(e, hadRecentExplicitGesture)) {
+                e.target.value = props.draftValue;
+                return;
+              }
+              props.onDraft(e.target.value);
+            }}
+            style={{ ...inputStyle, WebkitTextSecurity: 'disc' } as CSSProperties}
+          />
+        ) : (
+          <span className="nx-co-software-secret-status">
+            {shown
+              ? display
+              : props.secretSaved
+                ? t('clientOperations.accounting.passwordSaved')
+                : ''}
+          </span>
+        )}
+      </div>
+      <div className="nx-co-software-secret__actions">
+        <button
+          type="button"
+          className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+          disabled={props.disabled || props.revealBusy || (!props.secretSaved && !props.draftValue)}
+          title={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
+          aria-label={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
+          onClick={() => {
+            if (shown) {
+              props.onHideReveal();
               return;
             }
-            props.onDraft(e.target.value);
+            if (props.draftValue) {
+              props.onHideReveal();
+              return;
+            }
+            props.onReveal();
           }}
-          style={{ ...inputStyle, WebkitTextSecurity: 'disc' } as CSSProperties}
-        />
-      ) : (
-        <span className="nx-co-software-secret-status">
-          {shown
-            ? display
-            : props.secretSaved
-              ? t('clientOperations.accounting.passwordSaved')
-              : ''}
-        </span>
-      )}
-      <button
-        type="button"
-        className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-        disabled={props.disabled || props.revealBusy || (!props.secretSaved && !props.draftValue)}
-        title={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-        aria-label={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-        style={{ minWidth: 36, paddingInline: 10 }}
-        onClick={() => {
-          if (shown) {
-            props.onHideReveal();
-            return;
-          }
-          if (props.draftValue) {
-            props.onHideReveal();
-            return;
-          }
-          props.onReveal();
-        }}
-      >
-        {shown ? '🙈' : '👁'}
-      </button>
-      <button
-        type="button"
-        className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-        disabled={props.disabled || !canCopy}
-        title={t('clientOperations.accounting.copyPassword')}
-        aria-label={t('clientOperations.accounting.copyPassword')}
-        style={{ minWidth: 44, paddingInline: 10 }}
-        onClick={() => {
-          const value = display;
-          if (!value) return;
-          props.onCopy(value);
-        }}
-      >
-        {t('clientOperations.copy')}
-      </button>
-      {!replaceOpen ? (
+        >
+          {shown ? '🙈' : '👁'}
+        </button>
         <button
           type="button"
           className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-          disabled={props.disabled}
-          style={{ gridColumn: '1 / -1' }}
+          disabled={props.disabled || !canCopy}
+          title={t('clientOperations.accounting.copyPassword')}
+          aria-label={t('clientOperations.accounting.copyPassword')}
           onClick={() => {
-            setReplaceOpen(true);
-            props.onHideReveal();
-            props.onDraft('');
+            const value = display;
+            if (!value) return;
+            props.onCopy(value);
           }}
         >
-          {t('clientOperations.accounting.setSoftwarePassword')}
+          {t('clientOperations.copy')}
         </button>
-      ) : null}
-      {props.secretSaved && !replaceOpen ? (
-        <button
-          type="button"
-          className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-          disabled={props.disabled}
-          style={{ gridColumn: '1 / -1' }}
-          onClick={() => {
-            setReplaceOpen(false);
-            props.onHideReveal();
-            props.onDraft('');
-            props.onClear();
-          }}
-        >
-          {t('clientOperations.accounting.clearSoftwarePassword')}
-        </button>
-      ) : null}
+        {!replaceOpen ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+            disabled={props.disabled}
+            onClick={() => {
+              setReplaceOpen(true);
+              props.onHideReveal();
+              props.onDraft('');
+            }}
+          >
+            {t('clientOperations.accounting.setSoftwarePassword')}
+          </button>
+        ) : null}
+        {props.secretSaved && !replaceOpen ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+            disabled={props.disabled}
+            onClick={() => {
+              setReplaceOpen(false);
+              props.onHideReveal();
+              props.onDraft('');
+              props.onClear();
+            }}
+          >
+            {t('clientOperations.accounting.clearSoftwarePassword')}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

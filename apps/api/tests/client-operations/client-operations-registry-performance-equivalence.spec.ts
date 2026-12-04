@@ -135,7 +135,7 @@ test('obligation keep: year types, selected months, unsubmitted; drop filed old 
       status: 'reported',
       monthPeriodKeys: months,
     }),
-    true,
+    false,
   );
   assert.equal(isFilingSubmittedStatus('reported'), true);
   const orFilter = buildClientObligationsRegistryOrFilter([...months]);
@@ -143,6 +143,43 @@ test('obligation keep: year types, selected months, unsubmitted; drop filed old 
   assert.match(orFilter, /annual_report/);
   assert.match(orFilter, /exempt_declaration/);
   assert.match(orFilter, /status\.not\.in\./);
+});
+
+test('obligation load includes submitted VAT pair and ITD range period keys', () => {
+  const october = expandOperationalPeriodKeysForObligationLoad(['2026-10']);
+  assert.ok(october.includes('2026-09-10'));
+  assert.ok(october.includes('2026-10'));
+  const orFilter = buildClientObligationsRegistryOrFilter(october);
+  assert.match(orFilter, /2026-09-10/);
+  assert.equal(
+    shouldKeepObligationFactForRegistryDashboard({
+      obligation_type: 'vat_report',
+      period_key: '2026-09-10',
+      status: 'reported',
+      monthPeriodKeys: new Set(october),
+    }),
+    true,
+  );
+  const june = expandOperationalPeriodKeysForObligationLoad(['2026-06']);
+  assert.ok(june.includes('2026-01_2026-06'));
+  assert.equal(
+    shouldKeepObligationFactForRegistryDashboard({
+      obligation_type: 'income_tax_deductions',
+      period_key: '2026-01_2026-06',
+      status: 'reported',
+      monthPeriodKeys: new Set(june),
+    }),
+    true,
+  );
+  assert.equal(
+    shouldKeepObligationFactForRegistryDashboard({
+      obligation_type: 'vat_report',
+      period_key: '2026-01-02',
+      status: 'reported',
+      monthPeriodKeys: new Set(october),
+    }),
+    false,
+  );
 });
 
 test('registry materialization is live; Staff workspace is resolved per request', () => {
