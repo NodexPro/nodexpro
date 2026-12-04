@@ -162,7 +162,7 @@ test('17-18 tenant isolation + RBAC unchanged for notes', () => {
 });
 
 test('VAT legal deadline ownership — Owner Reporting Calendar resolver', () => {
-  assert.match(service, /resolveVatDueDisplayByClientForRegistry/);
+  assert.match(service, /vatDueDisplayHeFromCalendarDueMap/);
   assert.doesNotMatch(service, /computeVatDueRegistryDisplayHe/);
   assert.doesNotMatch(service, /recomputeClientObligationsAndTasks/);
 });

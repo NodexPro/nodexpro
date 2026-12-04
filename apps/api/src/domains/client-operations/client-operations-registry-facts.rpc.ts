@@ -1,9 +1,15 @@
 /**
  * Tenant-scoped registry facts RPC. Raw rows only — TypeScript still builds the aggregate.
- * Missing RPC (migration 239 not applied) falls back to the existing PostgREST loaders.
+ * If PostgREST reports the function missing (PGRST202), fall back to existing loaders.
+ * Production already has migration 239; fallback is only for local/unmigrated databases.
  */
 import { supabaseAdmin } from '../../db/client.js';
-import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
+import { jsonByteLength } from '../../shared/observability.js';
+import { recordRpcOutcome } from '../../shared/performance-observability.js';
+import {
+  isSupabaseMissingRpcError,
+  isSupabasePermissionDeniedError,
+} from '../../shared/supabase-errors.js';
 import { isValidClientOperationsManualCellStatus } from './client-operations-cell-manual-status.pure.js';
 import type { ClientOperationsManualCellStatus } from './client-operations-cell-manual-status.pure.js';
 import type {
@@ -239,7 +245,16 @@ export async function loadClientOperationsRegistryFactsRpc(input: {
   payrollPeriodKey: string;
   clientIds: string[] | null;
 }): Promise<ClientOperationsRegistryFactsBundle | null> {
-  if (factsRpcDisabled) return null;
+  if (factsRpcDisabled) {
+    recordRpcOutcome({
+      name: CLIENT_OPERATIONS_REGISTRY_FACTS_RPC,
+      result: 'fallback',
+      reason: 'rpc_disabled',
+      duration_ms: 0,
+      payload_bytes: null,
+    });
+    return null;
+  }
   if (input.clientIds && input.clientIds.length === 0) {
     return mapClientOperationsRegistryFactsJson({
       clients: [],
@@ -253,18 +268,51 @@ export async function loadClientOperationsRegistryFactsRpc(input: {
       ni_month_settings: [],
     });
   }
+  const started = performance.now();
   const { data, error } = await supabaseAdmin.rpc(CLIENT_OPERATIONS_REGISTRY_FACTS_RPC, {
     p_organization_id: input.organizationId,
     p_period_key: input.periodKey,
     p_payroll_period_key: input.payrollPeriodKey,
     p_client_ids: input.clientIds,
   });
+  const duration_ms = performance.now() - started;
   if (error) {
+    if (isSupabasePermissionDeniedError(error)) {
+      recordRpcOutcome({
+        name: CLIENT_OPERATIONS_REGISTRY_FACTS_RPC,
+        result: 'error',
+        reason: 'permission_denied',
+        duration_ms,
+        payload_bytes: null,
+      });
+      throw new Error(error.message || 'Failed to load client operations registry facts');
+    }
     if (isSupabaseMissingRpcError(error, CLIENT_OPERATIONS_REGISTRY_FACTS_RPC)) {
       factsRpcDisabled = true;
+      recordRpcOutcome({
+        name: CLIENT_OPERATIONS_REGISTRY_FACTS_RPC,
+        result: 'fallback',
+        reason: 'missing_rpc',
+        duration_ms,
+        payload_bytes: null,
+      });
       return null;
     }
+    recordRpcOutcome({
+      name: CLIENT_OPERATIONS_REGISTRY_FACTS_RPC,
+      result: 'error',
+      reason: 'rpc_error',
+      duration_ms,
+      payload_bytes: null,
+    });
     throw new Error(error.message || 'Failed to load client operations registry facts');
   }
+  recordRpcOutcome({
+    name: CLIENT_OPERATIONS_REGISTRY_FACTS_RPC,
+    result: 'success',
+    reason: null,
+    duration_ms,
+    payload_bytes: data == null ? 0 : jsonByteLength(data),
+  });
   return mapClientOperationsRegistryFactsJson(data);
 }

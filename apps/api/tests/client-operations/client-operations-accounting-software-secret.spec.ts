@@ -31,6 +31,11 @@ test('reveal is a separate POST, audited without the secret value, Cache-Control
   assert.match(routes, /accounting-settings\/reveal-software-secret/);
   assert.match(routes, /Cache-Control', 'no-store/);
   assert.match(accounting, /export async function revealAccountingSoftwareSecret/);
+  assert.match(accounting, /\.select\(spec\.column\)/);
+  assert.doesNotMatch(
+    accounting,
+    /revealAccountingSoftwareSecret[\s\S]{0,900}loadAccountingParent/,
+  );
   assert.match(accounting, /ACCOUNTING_SOFTWARE_SECRET_REVEALED/);
   assert.match(accounting, /payload: \{ client_id: clientId, block_key: spec\.block, field_key:/);
   assert.doesNotMatch(accounting, /payload: \{[\s\S]{0,120}value:/);

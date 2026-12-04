@@ -6,7 +6,6 @@
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import {
   formatFilingDueDateDisplay,
-  isFilingDueDateAfterReportingPeriodEnd,
   isVatReportingPeriodApplicable,
   resolveVatObligationKeyFromClientTaxSettings,
   type ReportingDueDateResolution,
@@ -22,9 +21,12 @@ import {
   resolveVatOperationalCalendarLookupPeriodKey,
   resolveVatOperationalReportingPeriodKey,
 } from './client-operations-client-quick-profile.pure.js';
-import { vatPeriodIdentityForSelectedPeriod } from './client-operations-reporting-due.pure.js';
+import {
+  vatDueDisplayHeFromCalendarDueMap,
+  vatPeriodIdentityForSelectedPeriod,
+} from './client-operations-reporting-due.pure.js';
 
-export { vatPeriodIdentityForSelectedPeriod };
+export { vatDueDisplayHeFromCalendarDueMap, vatPeriodIdentityForSelectedPeriod };
 
 export const REPORTING_DUE_NOT_CONFIGURED_STATUS = 'not_configured' as const;
 export const REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE = QUICK_PROFILE_EMPTY_DISPLAY;
@@ -134,12 +136,7 @@ export async function resolveVatDueDisplayByClientForRegistry(input: {
     .toUpperCase();
 
   const lookups: Array<{ obligation_key: string; reporting_period_key: string }> = [];
-  const perClient: Array<{
-    clientId: string;
-    obligationKey: string;
-    lookupKey: string;
-    identityKey: string;
-  }> = [];
+  const seenLookups = new Set<string>();
 
   for (const c of input.clients) {
     const identity = vatPeriodIdentityForSelectedPeriod(c.vat_frequency, input.selectedPeriodKey);
@@ -147,29 +144,24 @@ export async function resolveVatDueDisplayByClientForRegistry(input: {
       vat_type: c.vat_type,
       vat_due_type: c.vat_due_type,
     });
-    if (!identity || !obligationKey) {
-      out.set(c.clientId, REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE);
-      continue;
-    }
+    if (!identity || !obligationKey) continue;
     if (
       !isVatReportingPeriodApplicable({
         vat_frequency: c.vat_frequency,
         reporting_period_key: identity,
       })
     ) {
-      out.set(c.clientId, REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE);
       continue;
     }
     const lookupKey = resolveVatOperationalCalendarLookupPeriodKey({
       vat_frequency: c.vat_frequency,
       period_identity_key: identity,
     });
-    if (!lookupKey) {
-      out.set(c.clientId, REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE);
-      continue;
-    }
+    if (!lookupKey) continue;
+    const mapKey = calendarLookupMapKey(obligationKey, lookupKey);
+    if (seenLookups.has(mapKey)) continue;
+    seenLookups.add(mapKey);
     lookups.push({ obligation_key: obligationKey, reporting_period_key: lookupKey });
-    perClient.push({ clientId: c.clientId, obligationKey, lookupKey, identityKey: identity });
   }
 
   const resolved = lookups.length
@@ -180,17 +172,23 @@ export async function resolveVatDueDisplayByClientForRegistry(input: {
       })
     : new Map<string, ReportingDueDateResolution>();
 
-  for (const c of perClient) {
-    const candidate = resolved.get(calendarLookupMapKey(c.obligationKey, c.lookupKey));
-    if (
-      candidate?.resolved &&
-      !isFilingDueDateAfterReportingPeriodEnd(candidate.filing_due_date, c.lookupKey)
-    ) {
-      out.set(c.clientId, REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE);
-      continue;
+  const calendarDueByKey = new Map<string, string>();
+  for (const [key, resolution] of resolved) {
+    if (resolution.resolved && resolution.filing_due_date) {
+      calendarDueByKey.set(key, resolution.filing_due_date.slice(0, 10));
     }
-    const display = displayHeFromReportingDueResolution(candidate);
-    out.set(c.clientId, display ?? REPORTING_DUE_NOT_CONFIGURED_DISPLAY_HE);
+  }
+  for (const c of input.clients) {
+    out.set(
+      c.clientId,
+      vatDueDisplayHeFromCalendarDueMap({
+        selectedPeriodKey: input.selectedPeriodKey,
+        vat_type: c.vat_type,
+        vat_due_type: c.vat_due_type,
+        vat_frequency: c.vat_frequency,
+        calendarDueByKey,
+      }),
+    );
   }
 
   return out;

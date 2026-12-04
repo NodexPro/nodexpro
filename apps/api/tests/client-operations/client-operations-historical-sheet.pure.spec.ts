@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildAvailablePeriodSheets,
+  buildWorkStartDataProtection,
   buildHistoricalSheetColumns,
   parseHistoricalSheetMutations,
   parseTsvGrid,
@@ -49,6 +50,29 @@ test('office starting 10.26 gets 12 first-year identities: 9 historical + 3 work
     periodKey: '2026-10',
     workStartPeriodKey: '2026-10',
   }), 'working');
+});
+
+test('work-start contradiction keeps working tabs and hides the table banner', () => {
+  assert.equal(
+    resolveClientOperationsPeriodSheetKind({
+      periodKey: '2026-09',
+      workStartPeriodKey: '2026-10',
+      protectedWorkingPeriodKeys: ['2026-09'],
+    }),
+    'working',
+  );
+  const protection = buildWorkStartDataProtection({
+    workStartPeriodKey: '2026-10',
+    protectedWorkingPeriodKeys: ['2026-09'],
+  });
+  assert.deepEqual(protection?.contradiction_period_keys, ['2026-09']);
+  assert.equal(protection?.banner_visible, false);
+  const view = read('../../../web/src/components/client-operations/ClientOperationsRegistryView.tsx');
+  assert.match(view, /banner_visible === true/);
+  assert.doesNotMatch(
+    view,
+    /work_start_data_protection\?\.contradiction_period_keys\?\.length \?/,
+  );
 });
 
 test('office starting 01.26 gets 12 working tabs', () => {

@@ -1368,6 +1368,13 @@
 /* Accounting editor modal: body не растягивается на всю высоту — כפתורי שמירה/סגירה לא «שוחים» למטה */
 .nx-accounting-editor-modal .nx-modal-body {
   flex: 0 1 auto;
+  overflow-y: visible;
+}
+
+.nx-modal.nx-accounting-editor-modal {
+  height: auto;
+  max-height: min(90vh, max-content);
+  overflow: hidden;
 }
 
 .nx-accounting-editor-modal select,

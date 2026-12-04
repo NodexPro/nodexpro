@@ -16,6 +16,12 @@ import {
   sessionAccessTokenNeedsRefresh,
 } from '../lib/session-auth-failure.pure';
 import { abortError, parseHttpJsonText } from '../lib/parse-http-json.pure';
+import {
+  beginFrontendApiRequest,
+  consumePendingFePerfHeader,
+  finishFrontendApiRequest,
+} from '../lib/performance-observability';
+import { CORRELATION_HEADER, FE_PERF_HEADER } from '../lib/performance-observability.pure';
 
 const API_URL = resolvePublicApiBaseUrl(import.meta.env.VITE_API_URL, import.meta.env.PROD);
 
@@ -77,11 +83,11 @@ async function refreshAccessToken(): Promise<'session' | 'none' | 'transient'> {
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const token = await getToken();
   const orgId = getBackendActiveOrganizationId();
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
   // /auth/session and /auth/me send a membership-checked header so this tab's
   // aggregate matches the selected office. MFA verify / logout / owner / portal
   // stay outside office org context.
@@ -89,11 +95,43 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
     headers['X-Organization-Id'] = orgId;
   }
   const isClientOperations = path.includes('/client-operations');
-  return fetch(`${API_URL}${path}`, {
-    ...options,
-    cache: isClientOperations ? 'no-store' : options.cache,
-    headers,
-  });
+  const method = String(options.method ?? 'GET').toUpperCase();
+  const measure = beginFrontendApiRequest({ method, path });
+  headers[CORRELATION_HEADER] = measure.correlationId;
+  const piggyback = consumePendingFePerfHeader();
+  if (piggyback) headers[FE_PERF_HEADER] = piggyback;
+  try {
+    const response = await fetch(`${API_URL}${path}`, {
+      ...options,
+      cache: isClientOperations ? 'no-store' : options.cache,
+      headers,
+    });
+    finishFrontendApiRequest({
+      inflightKey: measure.inflightKey,
+      operationKey: measure.operationKey,
+      correlationId: measure.correlationId,
+      startedAt: measure.startedAt,
+      actionToSendMs: measure.actionToSendMs,
+      duplicate: measure.duplicate,
+      cancelled: false,
+      applyMs: null,
+      serverTiming: response.headers.get('Server-Timing'),
+    });
+    return response;
+  } catch (error) {
+    finishFrontendApiRequest({
+      inflightKey: measure.inflightKey,
+      operationKey: measure.operationKey,
+      correlationId: measure.correlationId,
+      startedAt: measure.startedAt,
+      actionToSendMs: measure.actionToSendMs,
+      duplicate: measure.duplicate,
+      cancelled: error instanceof Error && error.name === 'AbortError',
+      applyMs: null,
+      serverTiming: null,
+    });
+    throw error;
+  }
 }
 
 /** DocFlow client portal: no Core Bearer token, no org header; optional `X-Client-Portal-Session`. */

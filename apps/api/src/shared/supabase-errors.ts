@@ -88,6 +88,20 @@ export function isSupabaseMissingTableError(
   return false;
 }
 
+/** Permission / RLS / GRANT failures. Must never trigger RPC fallback. */
+export function isSupabasePermissionDeniedError(error: SupabaseErrorLike | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '');
+  const message = supabaseErrorMessage(error).toLowerCase();
+  return (
+    code === '42501' ||
+    code === 'PGRST301' ||
+    message.includes('permission denied') ||
+    message.includes('row-level security') ||
+    message.includes('jwt expired')
+  );
+}
+
 /** PostgREST: RPC not in schema cache. Postgres: undefined_function. */
 export function isSupabaseMissingRpcError(
   error: SupabaseErrorLike | null | undefined,

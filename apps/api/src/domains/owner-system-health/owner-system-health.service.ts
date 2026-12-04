@@ -5,6 +5,10 @@
 import type { RequestContext } from '../../shared/context.js';
 import { assertPlatformOwner } from '../../shared/platform-owner.js';
 import {
+  buildOwnerPerformanceInfrastructureSlice,
+  refreshDiskIoFacts,
+} from '../../shared/performance-observability.js';
+import {
   buildOwnerSystemHealthAggregate as shapeOwnerSystemHealthAggregate,
   type CustomerHealthFilters,
 } from './owner-system-health.pure.js';
@@ -16,8 +20,10 @@ export async function buildOwnerSystemHealthAggregate(
 ) {
   assertPlatformOwner(ctx);
   const lastCheckedAt = new Date().toISOString();
-  const { platformHealthRows, customerHealthRows, legacyRows, sourceNotes } =
-    await loadOwnerSystemHealthData(lastCheckedAt);
+  const [{ platformHealthRows, customerHealthRows, legacyRows, sourceNotes }] = await Promise.all([
+    loadOwnerSystemHealthData(lastCheckedAt),
+    refreshDiskIoFacts(false).catch(() => undefined),
+  ]);
   return shapeOwnerSystemHealthAggregate({
     legacyRows,
     lastCheckedAt,
@@ -25,5 +31,6 @@ export async function buildOwnerSystemHealthAggregate(
     platformHealthRows,
     customerHealthRows,
     customerFilters,
+    performanceInfrastructure: buildOwnerPerformanceInfrastructureSlice(new Date(lastCheckedAt)),
   });
 }

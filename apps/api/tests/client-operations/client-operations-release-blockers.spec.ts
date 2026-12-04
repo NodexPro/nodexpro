@@ -50,7 +50,8 @@ test('night pass and obligation commands still recompute', () => {
 test('Owner Calendar is the only VAT/advance/deductions due-date source', () => {
   assert.match(dueService, /resolveReportingDueDatesBatch/);
   assert.match(dueService, /resolveClientVatReportingDueDate/);
-  assert.match(caseService, /resolveVatDueDisplayByClientForRegistry/);
+  assert.match(caseService, /vatDueDisplayHeFromCalendarDueMap/);
+  assert.match(dueService, /vatDueDisplayHeFromCalendarDueMap/);
   assert.match(taxSettings, /resolveVatFilingDueDateFromCalendar/);
   assert.match(obligations, /resolveOfficialFilingDueDateIso/);
   assert.equal(

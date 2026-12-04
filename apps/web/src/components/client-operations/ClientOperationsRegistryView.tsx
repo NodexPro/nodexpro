@@ -1055,6 +1055,7 @@ export type ClientOperationsRegistryViewProps = {
     work_start_data_protection?: {
       contradiction_period_keys: string[];
       message_key: string;
+      banner_visible?: boolean;
     } | null;
     work_year?: ClientOperationsWorkYearChrome;
   } | null;
@@ -7767,7 +7768,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }`}
         >
           {loading ? <p className="nx-co-sheet__loading nx-co-sheet__loading--inline">{t('clientOperations.loadingPeriod')}</p> : null}
-          {period?.work_start_data_protection?.contradiction_period_keys?.length ? (
+          {period?.work_start_data_protection?.banner_visible === true ? (
             <p className="nx-co-sheet__historical-banner" role="status">
               {t('clientOperations.periods.workStartContradiction')}
             </p>

@@ -18,6 +18,7 @@ import {
   CommunicationPoliciesToolbar,
   OperationalReminderWorkflowWizard,
 } from './operational-reminder-owner-forms';
+import { OwnerSystemHealthSection } from './OwnerSystemHealthSection';
 
 function isForbidden(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
@@ -161,12 +162,14 @@ function findDraftVersionIdForTemplate(
 }
 
 export function PlatformOwnerLegalControl() {
+  const [searchParams] = useSearchParams();
+  if (searchParams.get('section') === 'system') return <OwnerSystemHealthSection />;
+  return <PlatformOwnerLegalControlMain />;
+}
+
+function PlatformOwnerLegalControlMain() {
   const auth = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  // Owner shell deep-links may include ?section=system|clients|invoice_document_builder.
-  // Query reserved for nav parity; existing Legal Control content remains on this page.
-  void searchParams.get("section");
 
   const [loading, setLoading] = useState(true);
   const [accessDenied, setAccessDenied] = useState(false);

@@ -290,7 +290,13 @@ const realRpc = (
   if (name === 'list_client_operations_protected_working_period_keys') {
     return { data: [], error: null };
   }
-  return { data: null, error: { message: 'rpc unavailable in test fake' } };
+  return {
+    data: null,
+    error: {
+      code: 'PGRST202',
+      message: 'Could not find the function in the schema cache',
+    },
+  };
 };
 test.after(() => {
   (supabaseAdmin as unknown as { from: unknown }).from = realFrom;

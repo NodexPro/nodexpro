@@ -163,6 +163,7 @@ type RegistryAggregate = {
     work_start_data_protection?: {
       contradiction_period_keys: string[];
       message_key: string;
+      banner_visible?: boolean;
     } | null;
     work_year?: {
       selected_year: number;

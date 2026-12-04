@@ -155,7 +155,12 @@ test('Income and expense editors open from tab.block_modals and use compact Node
   assert.match(accountingCss, /caret-color:\s*#ffffff/);
   assert.match(accountingCss, /-webkit-autofill/);
   assert.match(accountingCss, /input::placeholder[\s\S]*rgba\(183,\s*217,\s*255,\s*0\.72\)/);
+  assert.match(accountingSrc, /nx-income-source-list/);
+  assert.match(accountingSrc, /nx-expense-source-list/);
   assert.match(accountingSrc, /nx-income-source-row/);
+  assert.match(accountingCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*140px/);
+  assert.match(accountingCss, /padding:\s*0 14px/);
+  assert.match(accountingCss, /nx-co-software-secret \{[\s\S]*flex-wrap:\s*nowrap/);
   assert.match(accountingSrc, /save_accounting_income_block/);
   assert.match(accountingSrc, /save_accounting_expense_management_block/);
 });

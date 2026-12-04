@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { supabaseAdmin } from '../db/client.js';
 import { forbidden, unauthorized } from '../shared/errors.js';
 import { explicitOrgHeaderDecision } from '../domains/auth/explicit-org-header.pure.js';
-import { timedFetch } from '../shared/request-timing.js';
+import { recordRequestStageTimings, timedFetch } from '../shared/request-timing.js';
 import type { AppUser, OrgMembership, RequestContext } from '../shared/context.js';
 import { ensureAppUser } from '../domains/auth/auth.service.js';
 import { loadOrgMembershipForUser, resolveStoredOrSingleAutoOrgContext } from '../domains/auth/active-organization.service.js';
@@ -34,12 +34,15 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
 
   // Live GoTrue check every request. A process-local getUser TTL would keep a revoked
   // access token authorized until expiry of that window — logout/revocation must fail closed.
+  const authStarted = performance.now();
   const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser(token);
+  recordRequestStageTimings({ auth: performance.now() - authStarted });
   if (error || !authUser) {
     next(unauthorized('Invalid or expired token'));
     return;
   }
 
+  const sessionStarted = performance.now();
   let appUserRow = (
     await supabaseAdmin
       .from('users')
@@ -67,6 +70,7 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
   }
 
   // Re-read users.status every request. A valid JWT must not keep a suspended/deleted account authorized.
+  recordRequestStageTimings({ session: performance.now() - sessionStarted });
   if (!isAppUserStatusActive(appUserRow.status)) {
     next(unauthorized(APP_USER_NOT_ACTIVE_MESSAGE, APP_USER_NOT_ACTIVE_CODE));
     return;
@@ -145,7 +149,9 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
         )
       : Promise.resolve(false);
 
+  const membershipStarted = performance.now();
   const [orgResult, trustedDevice] = await Promise.all([orgPromise, trustedDevicePromise]);
+  recordRequestStageTimings({ membership: performance.now() - membershipStarted });
   if (!orgResult.ok) {
     next(forbidden('Not a member of this organization'));
     return;

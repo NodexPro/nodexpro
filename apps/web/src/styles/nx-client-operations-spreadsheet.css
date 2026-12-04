@@ -169,7 +169,8 @@
   appearance: none;
   height: 30px;
   min-height: 30px;
-  padding: 4px 28px 4px 8px;
+  padding-block: 4px;
+  padding-inline: 14px 28px;
   border: 1px solid rgba(54, 169, 198, 0.58);
   border-radius: 6px;
   background-color: transparent;
@@ -914,24 +915,38 @@
   background-image: linear-gradient(rgba(18, 55, 86, 0.12), rgba(18, 55, 86, 0.12));
 }
 
+.nx-co-sheet__table td:hover {
+  outline: none;
+  box-shadow: none;
+}
+
 .nx-co-sheet__table td.is-focused {
-  outline: 1px solid var(--nx-co-brand);
-  outline-offset: -1px;
+  outline: none;
+  box-shadow: none;
+  border-color: var(--nx-co-brand);
   z-index: 3;
   position: relative;
 }
 
+.nx-co-sheet__table td.is-focused:hover {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--nx-co-brand);
+}
+
 .nx-co-sheet__table td.is-editing-custom {
-  outline: 1px solid var(--nx-co-brand);
-  outline-offset: -1px;
+  outline: none;
+  box-shadow: none;
+  border-color: var(--nx-co-brand);
   z-index: 2;
   position: relative;
 }
 
 .nx-co-sheet__table td.is-editing-custom.is-focused,
 .nx-co-sheet__table td.is-editing-custom.is-format-selected {
-  outline: 1px solid var(--nx-co-brand);
-  outline-offset: -1px;
+  outline: none;
+  box-shadow: none;
+  border-color: var(--nx-co-brand);
 }
 
 /* Manual rows: cell grid is the only visual boundary — no nested form-control chrome. */
@@ -2249,15 +2264,17 @@ button.nx-co-sheet__ni-clip:disabled {
 }
 
 .nx-co-sheet__historical .nx-co-sheet__table td.is-focused {
-  outline: 1px solid var(--nx-co-brand);
-  outline-offset: -1px;
+  outline: none;
   box-shadow: none;
+  border-color: var(--nx-co-brand);
   z-index: 3;
   position: relative;
 }
 
 .nx-co-sheet__historical .nx-co-sheet__table td.is-focused.is-format-selected {
+  outline: none;
   box-shadow: none;
+  border-color: var(--nx-co-brand);
 }
 
 .nx-co-sheet__historical .nx-co-sheet__historical-input,

@@ -1,10 +1,16 @@
 /**
  * Tenant-scoped Client Operations tab facts RPCs.
  * Raw rows only — TypeScript still builds aggregates and domain meaning.
- * Missing RPC (migration 240 not applied) falls back to existing PostgREST loaders.
+ * If PostgREST reports a function missing (PGRST202), fall back to existing loaders.
+ * Production already has migration 240; fallback is only for local/unmigrated databases.
  */
 import { supabaseAdmin } from '../../db/client.js';
-import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
+import { jsonByteLength } from '../../shared/observability.js';
+import { recordRpcOutcome } from '../../shared/performance-observability.js';
+import {
+  isSupabaseMissingRpcError,
+  isSupabasePermissionDeniedError,
+} from '../../shared/supabase-errors.js';
 
 export const CLIENT_OPERATIONS_ACCOUNTING_WORKSPACE_FACTS_RPC = 'client_operations_accounting_workspace_facts';
 export const CLIENT_OPERATIONS_PAYROLL_TAB_FACTS_RPC = 'client_operations_payroll_tab_facts';
@@ -36,15 +42,57 @@ async function rpcJson(
   name: string,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null | undefined> {
-  if (rpcDisabled.has(name)) return undefined;
+  if (rpcDisabled.has(name)) {
+    recordRpcOutcome({
+      name,
+      result: 'fallback',
+      reason: 'rpc_disabled',
+      duration_ms: 0,
+      payload_bytes: null,
+    });
+    return undefined;
+  }
+  const started = performance.now();
   const { data, error } = await supabaseAdmin.rpc(name, args);
+  const duration_ms = performance.now() - started;
   if (error) {
+    if (isSupabasePermissionDeniedError(error)) {
+      recordRpcOutcome({
+        name,
+        result: 'error',
+        reason: 'permission_denied',
+        duration_ms,
+        payload_bytes: null,
+      });
+      throw new Error(error.message || `Failed to load ${name}`);
+    }
     if (isSupabaseMissingRpcError(error, name)) {
       rpcDisabled.add(name);
+      recordRpcOutcome({
+        name,
+        result: 'fallback',
+        reason: 'missing_rpc',
+        duration_ms,
+        payload_bytes: null,
+      });
       return undefined;
     }
+    recordRpcOutcome({
+      name,
+      result: 'error',
+      reason: 'rpc_error',
+      duration_ms,
+      payload_bytes: null,
+    });
     throw new Error(error.message || `Failed to load ${name}`);
   }
+  recordRpcOutcome({
+    name,
+    result: 'success',
+    reason: null,
+    duration_ms,
+    payload_bytes: data == null ? 0 : jsonByteLength(data),
+  });
   if (data == null) return null;
   return asObject(data) ?? {};
 }

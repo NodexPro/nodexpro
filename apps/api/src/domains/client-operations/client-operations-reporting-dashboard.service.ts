@@ -9,6 +9,7 @@ import { AppError } from '../../shared/errors.js';
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import { resolveReportingDueDatesBatch } from '../country-pack/reporting-calendar-resolver.service.js';
 import { REPORTING_OBLIGATION_KEYS } from '../country-pack/reporting-calendar.pure.js';
+import { expandVatCalendarLookupPeriodKeys } from './client-operations-reporting-due.pure.js';
 import {
   loadTaxObligationPaymentFactsForClients,
 } from '../accounting-base/accounting-base-tax-obligation-payment.service.js';
@@ -108,7 +109,7 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
     ]),
   ].sort();
   const calendarLookups: Array<{ obligation_key: string; reporting_period_key: string }> = [];
-  for (const periodKey of periodKeys) {
+  for (const periodKey of expandVatCalendarLookupPeriodKeys(periodKeys)) {
     for (const obligationKey of REPORTING_OBLIGATION_KEYS) {
       calendarLookups.push({ obligation_key: obligationKey, reporting_period_key: periodKey });
     }

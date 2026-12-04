@@ -173,9 +173,11 @@ test('command refresh rebuilds a live aggregate instead of splicing a cache entr
   assert.doesNotMatch(service, /clientOperationsRegistryMaterializationCache\.peek/);
 });
 
-test('VAT due starts before phase 2 await', () => {
+test('VAT due display reuses dashboard calendar facts after phase 2', () => {
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
-  const vat = service.indexOf('vatDuePromise = settled(resolveVatDueDisplayByClientForRegistry');
   const phase2 = service.indexOf("markStage('phase2_presentation_loads'");
-  assert.ok(vat > 0 && phase2 > vat);
+  const vat = service.indexOf('vatDueDisplayHeFromCalendarDueMap({');
+  assert.ok(phase2 > 0 && vat > phase2);
+  assert.doesNotMatch(service, /resolveVatDueDisplayByClientForRegistry/);
+  assert.doesNotMatch(service, /vatDuePromise/);
 });

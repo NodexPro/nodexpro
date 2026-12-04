@@ -997,7 +997,7 @@ export function ClientAccountingSettingsTab({
       );
     }
     return (
-      <div className="client-field" key={withKey ? f.key : undefined}>
+      <div className={`client-field${isUsername ? ' nx-co-software-username-field' : ''}`} key={withKey ? f.key : undefined}>
         <div className="client-field-label">{fieldLbl(f)}</div>
         <div className="client-field-box">
           {isUsername ? (
@@ -1763,13 +1763,13 @@ export function ClientAccountingSettingsTab({
                       return (
                         <div className="client-field client-field-full" key={f.key}>
                           <div className="client-field-label">{fieldLbl(f)}</div>
-                          <div style={{ display: 'grid', gap: 8 }}>
+                          <div className="nx-expense-source-list">
                             {(value as Array<any>).map((it, idx) => {
                               const isAmount = it.value_kind === 'amount';
                               return (
                                 <div
                                   key={`${it.expense_type_code}-${idx}`}
-                                  style={{ display: 'grid', gridTemplateColumns: '1fr minmax(150px, 220px)', gap: 8, alignItems: 'center' }}
+                                  className="nx-expense-source-row"
                                 >
                                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                                     <input
@@ -1846,7 +1846,7 @@ export function ClientAccountingSettingsTab({
                       return (
                         <div className="client-field client-field-full" key={f.key}>
                           <div className="client-field-label">{fieldLbl(f)}</div>
-                          <div style={{ display: 'grid', gap: 8 }}>
+                          <div className="nx-income-source-list">
                             {(value as Array<any>).map((it, idx) => (
                               <div key={`${it.source_code}-${idx}`} className="nx-income-source-block">
                                 <div className="nx-income-source-row">

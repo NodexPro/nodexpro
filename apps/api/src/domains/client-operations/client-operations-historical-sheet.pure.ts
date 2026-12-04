@@ -58,6 +58,8 @@ export type ClientOperationsHistoricalSheetMutation =
 export type ClientOperationsWorkStartDataProtection = {
   contradiction_period_keys: string[];
   message_key: 'clientOperations.periods.workStartContradiction';
+  /** Period keys stay working tabs; the table banner is not shown. */
+  banner_visible: false;
 };
 
 /**
@@ -102,6 +104,7 @@ export function buildWorkStartDataProtection(input: {
   return {
     contradiction_period_keys: keys,
     message_key: 'clientOperations.periods.workStartContradiction',
+    banner_visible: false,
   };
 }
 

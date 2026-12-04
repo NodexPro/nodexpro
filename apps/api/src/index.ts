@@ -57,6 +57,12 @@ import {
 } from './domains/income/income-document-pdf-browser.service.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
 import { requestTimingMiddleware } from './shared/request-timing.js';
+import {
+  configurePerformanceObservability,
+  setDiskIoFactsLoader,
+  startPerformanceObservabilityRuntime,
+} from './shared/performance-observability.js';
+import { loadDiskIoFacts } from './shared/performance-disk-io.read.js';
 import { supabaseAdmin } from './db/client.js';
 import { ensureDbIpLiteDatabase, writeDbIpLiteProvisioningReadme } from './shared/geoip-dbip.service.js';
 import { securityContainmentMiddleware } from './shared/security-containment.service.js';
@@ -163,8 +169,15 @@ const localDevOriginAllowlist = [
 const isLocalDevOrigin = (origin: string) =>
   localDevOriginAllowlist.includes(origin) || origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:');
 const isAllowedOrigin = (origin: string) => (corsAllowedOrigins.length ? corsAllowedOrigins.includes(origin) : isLocalDevOrigin(origin));
+configurePerformanceObservability({
+  enabled: config.performanceObservabilityEnabled,
+  sampleRate: config.performanceTraceSampleRate,
+});
+setDiskIoFactsLoader(loadDiskIoFacts);
+
 const corsOptions: cors.CorsOptions = {
   credentials: corsAllowCredentials,
+  exposedHeaders: ['Server-Timing', 'X-Correlation-Id'],
   origin: (origin, cb) => {
     // Non-browser requests have no Origin header.
     if (!origin) return cb(null, true);
@@ -327,4 +340,5 @@ app.listen(config.port, () => {
     });
   logModuleLoaded();
   startLegacyHttpObservationRetentionScheduler();
+  startPerformanceObservabilityRuntime();
 });

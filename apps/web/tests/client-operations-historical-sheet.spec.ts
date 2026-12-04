@@ -122,7 +122,10 @@ test('historical focused cell uses a single 1px program border without nested in
     join(dir, '../src/components/client-operations/ClientOperationsHistoricalSheetGrid.tsx'),
     'utf8',
   );
-  assert.match(css, /\.nx-co-sheet__historical \.nx-co-sheet__table td\.is-focused \{[\s\S]*outline:\s*1px solid var\(--nx-co-brand\)/);
+  assert.match(css, /\.nx-co-sheet__historical \.nx-co-sheet__table td\.is-focused \{[^}]*outline:\s*none/);
+  assert.match(css, /\.nx-co-sheet__historical \.nx-co-sheet__table td\.is-focused \{[^}]*border-color:\s*var\(--nx-co-brand\)/);
+  assert.match(css, /\.nx-co-sheet__historical \.nx-co-sheet__table td\.is-focused \{[^}]*box-shadow:\s*none/);
+  assert.doesNotMatch(css, /\.nx-co-sheet__historical \.nx-co-sheet__table td\.is-focused \{[^}]*outline:\s*1px solid/);
   assert.match(css, /\.nx-co-sheet__historical \.nx-co-sheet__historical-input:focus[\s\S]*outline:\s*0 !important/);
   assert.match(grid, /event\.currentTarget\.select\(\)/);
   assert.match(grid, /event\.key === 'Delete' \|\| event\.key === 'Backspace'/);

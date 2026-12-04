@@ -205,7 +205,9 @@ test('the filing modal stays open and success depends on the refreshed aggregate
   assert.match(action, /filingAggregateConfirmsAction/);
   assert.match(action, /obligationId: reportingCell\?\.obligation_id \?\? null/);
   assert.match(action, /filing\.notConfirmed/);
-  assert.doesNotMatch(action, /setFilingModal\(null\)/);
+  assert.match(action, /livePeriod !== boundPeriod/);
+  const afterPeriodGuard = action.slice(action.indexOf('const clientId'));
+  assert.doesNotMatch(afterPeriodGuard, /setFilingModal\(null\)/);
   assert.match(view, /data-testid="client-operations-filing-result"/);
   assert.match(view, /nx-co-filing-details/);
   assert.match(view, /nx-co-filing-actions/);

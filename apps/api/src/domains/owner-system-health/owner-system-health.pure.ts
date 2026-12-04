@@ -191,6 +191,7 @@ export type OwnerSystemHealthAggregate = {
   rows: SystemHealthRow[];
   sections: SystemHealthSection[];
   source_notes: SystemHealthSourceNote[];
+  performance_infrastructure: Record<string, unknown>;
 };
 
 export type SystemHealthIssueDictionaryEntry = {
@@ -647,6 +648,7 @@ export function buildOwnerSystemHealthAggregate(params: {
   customerHealthRows: CustomerHealthRow[];
   legacyRows: SystemHealthRow[];
   customerFilters?: Partial<CustomerHealthFilters> | null;
+  performanceInfrastructure?: Record<string, unknown> | null;
 }): OwnerSystemHealthAggregate {
   const degradedPlatform = params.platformHealthRows.filter(
     (row) => row.status === 'degraded' || row.status === 'critical',
@@ -704,5 +706,12 @@ export function buildOwnerSystemHealthAggregate(params: {
     rows: params.legacyRows,
     sections: [...sectionMap.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     source_notes: sourceNotes,
+    performance_infrastructure: params.performanceInfrastructure ?? {
+      section_key: 'performance_infrastructure',
+      section_label: 'Performance & Infrastructure',
+      instrumentation_enabled: false,
+      operations: [],
+      sources: [],
+    },
   };
 }

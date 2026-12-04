@@ -18,6 +18,10 @@ export const config = {
   edgeProtectionVerified: String(process.env.EDGE_PROTECTION_VERIFIED ?? '').trim().toLowerCase() === 'true',
   // Privacy-safe counters for seven legacy PATCH/PUT routes. Set "false" to disable writes.
   legacyHttpObserveEnabled: String(process.env.LEGACY_HTTP_OBSERVE ?? 'true').trim().toLowerCase() !== 'false',
+  // Technical performance histograms in API RAM. Default on. Set "false" to disable sampling.
+  performanceObservabilityEnabled:
+    String(process.env.PERFORMANCE_OBSERVABILITY ?? 'true').trim().toLowerCase() !== 'false',
+  performanceTraceSampleRate: Number(process.env.PERFORMANCE_TRACE_SAMPLE_RATE ?? '0.05'),
   documentScanner: {
     clamdHost: process.env.CLAMD_HOST?.trim() || null,
     clamdPort: Number.parseInt(process.env.CLAMD_PORT ?? '3310', 10),

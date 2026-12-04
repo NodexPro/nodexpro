@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../../db/client.js';
+import { recordRequestOperationMeta } from '../../shared/request-timing.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
 import { parseIsoDateOnly } from '../../shared/business-time.js';
@@ -47,7 +48,7 @@ import {
   type ClientOperationsClientsNeedingSetup,
 } from './client-operations-reporting-setup-gaps.pure.js';
 import { computeVatRegistryColumnDisplayHe } from './vat-divuach.js';
-import { resolveVatDueDisplayByClientForRegistry } from './client-operations-reporting-due.service.js';
+import { vatDueDisplayHeFromCalendarDueMap } from './client-operations-reporting-due.pure.js';
 import {
   applyRegistryQueryToRows,
   buildCustomColumnsCapability,
@@ -808,6 +809,7 @@ export async function listClientOperationsRegistry(
     [],
   );
   const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
+  recordRequestOperationMeta({ historical: isHistoricalSheet, write: false });
   const reporting_dashboard = isHistoricalSheet
     ? buildReportingDashboard({
         rows: [],
@@ -1721,19 +1723,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     protectedWorkingPeriodKeys: sharedInputs.protectedWorkingPeriodKeys,
   });
 
-  // VAT due display depends only on tax settings + period — overlap it with phase 2.
-  const vatDueMs = Date.now();
-  const vatDuePromise = settled(resolveVatDueDisplayByClientForRegistry({
-    organizationId: orgId,
-    selectedPeriodKey,
-    clients: [...taxByClient.entries()].map(([clientId, tax]) => ({
-      clientId,
-      vat_type: tax.vat_type,
-      vat_due_type: tax.vat_due_type,
-      vat_frequency: tax.vat_frequency,
-    })),
-  }));
-
   // Phase 2 — presentation-only set-based loads for matching clients (or all when unfiltered).
   const phase2Ms = Date.now();
   const [
@@ -1747,8 +1736,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     earliestNiDeductionsApplicableByClient,
     reportingDashboardLoad,
     capitalKpiInstances,
-    annualSubmissionFacts,
-    capitalSubmissionFacts,
+    annualAndCapitalSubmissionFacts,
     filingEvidenceByClient,
   ] = matchingClientIds.length
     ? await Promise.all([
@@ -1803,12 +1791,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         loadAnnualSubmissionFactsForClients({
           organizationId: orgId,
           clientIds: matchingClientIds,
-          tabScope: 'annual_report',
-        }),
-        loadAnnualSubmissionFactsForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-          tabScope: 'capital_declaration',
         }),
         loadClientOperationsFilingEvidenceByClient({
           organizationId: orgId,
@@ -1833,11 +1815,29 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         }),
         [] as Awaited<ReturnType<typeof loadCapitalDeclarationKpiInstances>>,
         [] as Awaited<ReturnType<typeof loadAnnualSubmissionFactsForClients>>,
-        [] as Awaited<ReturnType<typeof loadAnnualSubmissionFactsForClients>>,
         new Map() as Awaited<ReturnType<typeof loadClientOperationsFilingEvidenceByClient>>,
       ];
   markStage('phase2_presentation_loads', phase2Ms);
-  const vatDueDisplayByClient = await vatDuePromise;
+  const annualSubmissionFacts = annualAndCapitalSubmissionFacts.filter(
+    (row) => row.tab_scope !== 'capital_declaration',
+  );
+  const capitalSubmissionFacts = annualAndCapitalSubmissionFacts.filter(
+    (row) => row.tab_scope === 'capital_declaration',
+  );
+  const vatDueMs = Date.now();
+  const vatDueDisplayByClient = new Map<string, string | null>();
+  for (const [clientId, tax] of taxByClient) {
+    vatDueDisplayByClient.set(
+      clientId,
+      vatDueDisplayHeFromCalendarDueMap({
+        selectedPeriodKey,
+        vat_type: tax.vat_type,
+        vat_due_type: tax.vat_due_type,
+        vat_frequency: tax.vat_frequency,
+        calendarDueByKey: reportingDashboardLoad.calendarDueByKey,
+      }),
+    );
+  }
   markStage('vat_due_display', vatDueMs);
 
   const annualSubmissionsByClientId = new Map<string, typeof annualSubmissionFacts>();

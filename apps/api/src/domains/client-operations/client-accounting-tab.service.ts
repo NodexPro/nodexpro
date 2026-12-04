@@ -665,9 +665,17 @@ export async function revealAccountingSoftwareSecret(
   if (!spec) throw badRequest('Invalid software secret field');
   if (!canEditBlock(ctx, spec.block)) throw forbidden('Insufficient permission');
   assertClientDataEncryptionConfigured();
-  const parent = await loadAccountingParent(orgId, clientId);
-  if (!parent) throw forbidden('Accounting settings not found');
-  const enc = toStrOrNull(parent[spec.column]);
+  const { data: secretRow, error: secretErr } = await supabaseAdmin
+    .from('client_accounting_settings')
+    .select(spec.column)
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+  if (secretErr) {
+    throw new AppError(500, secretErr.message ?? 'client_accounting_settings read failed', 'SUPABASE_ERROR');
+  }
+  if (!secretRow) throw forbidden('Accounting settings not found');
+  const enc = toStrOrNull((secretRow as unknown as Record<string, unknown>)[spec.column]);
   if (!enc) throw badRequest('No software secret on file');
   const raw = decryptJson<{ password?: unknown }>(enc);
   const value = typeof raw.password === 'string' ? raw.password : '';

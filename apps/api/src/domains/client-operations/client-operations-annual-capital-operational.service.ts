@@ -545,25 +545,27 @@ export async function loadCapitalDeclarationInstancesForClients(input: {
 export async function loadAnnualSubmissionFactsForClients(input: {
   organizationId: string;
   clientIds: string[];
-  tabScope: 'annual_report' | 'capital_declaration';
+  tabScope?: 'annual_report' | 'capital_declaration';
 }): Promise<AnnualSubmissionFactRow[]> {
   if (!input.clientIds.length) return [];
-  let { data, error } = await supabaseAdmin
+  let query = supabaseAdmin
     .from('client_annual_submission_rows')
     .select('id, client_id, tax_year, submitted_on, created_at, tab_scope, capital_declaration_instance_id')
     .eq('organization_id', input.organizationId)
-    .eq('tab_scope', input.tabScope)
     .in('client_id', input.clientIds)
     .order('created_at', { ascending: true });
+  if (input.tabScope) query = query.eq('tab_scope', input.tabScope);
+  let { data, error } = await query;
   let submissionRows = data as Array<Record<string, unknown>> | null;
   if (error && isSupabaseMissingColumnError(error, 'capital_declaration_instance_id')) {
-    const retry = await supabaseAdmin
+    let retryQuery = supabaseAdmin
       .from('client_annual_submission_rows')
       .select('id, client_id, tax_year, submitted_on, created_at, tab_scope')
       .eq('organization_id', input.organizationId)
-      .eq('tab_scope', input.tabScope)
       .in('client_id', input.clientIds)
       .order('created_at', { ascending: true });
+    if (input.tabScope) retryQuery = retryQuery.eq('tab_scope', input.tabScope);
+    const retry = await retryQuery;
     submissionRows = retry.data as Array<Record<string, unknown>> | null;
     error = retry.error;
   }
@@ -574,7 +576,7 @@ export async function loadAnnualSubmissionFactsForClients(input: {
     tax_year: Number(row.tax_year),
     submitted_on: String(row.submitted_on).slice(0, 10),
     created_at: row.created_at ? String(row.created_at) : null,
-    tab_scope: row.tab_scope ?? input.tabScope,
+    tab_scope: row.tab_scope ?? input.tabScope ?? 'annual_report',
     capital_declaration_instance_id: row.capital_declaration_instance_id
       ? String(row.capital_declaration_instance_id)
       : null,
