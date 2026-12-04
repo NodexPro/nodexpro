@@ -3,6 +3,7 @@
  */
 import { loadCustomerHealthRows } from './owner-system-health.customer-health.read.js';
 import { buildSchedulerSourceNote, loadPlatformHealthRows, } from './owner-system-health.platform-health.read.js';
+import { loadSharedFailureFacts, pingDatabase } from './owner-system-health.shared-read.js';
 export async function loadOwnerSystemHealthData(lastCheckedAt) {
     const sourceNotes = [
         {
@@ -47,9 +48,11 @@ export async function loadOwnerSystemHealthData(lastCheckedAt) {
             reason: 'SMTP disconnected detected from owner_email_provider_configs.is_configured.',
         },
     ];
+    const pingP = pingDatabase();
+    const sharedP = loadSharedFailureFacts();
     const [{ rows: platformHealthRows, legacyRows }, customerHealthRows] = await Promise.all([
-        loadPlatformHealthRows(lastCheckedAt),
-        loadCustomerHealthRows(),
+        loadPlatformHealthRows(lastCheckedAt, pingP, sharedP),
+        loadCustomerHealthRows(sharedP),
     ]);
     return {
         platformHealthRows,

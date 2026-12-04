@@ -1,9 +1,25 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
-const BUCKET = 'client-files';
+import { requireGuardedUpload } from '../../shared/file-content-guard.js';
+import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
+import { CO_UI, documentFolderLabelKey } from './client-operations-ui-labels.pure.js';
+import { formatReportingPeriodDisplayLabel } from './client-operations-reporting-dashboard.pure.js';
+import { CLIENT_DOCUMENT_STORAGE_BUCKET, FILING_EVIDENCE_FOLDER_SYSTEM_KEY, clientDocumentDeliveryPresentation, clientDocumentStorageReadOrder, } from './client-operations-filing-evidence.pure.js';
+import { beginAttempt, finalizeAttempt, listAttempts, sendEmail } from '../delivery/index.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
+import { assertCanAccessClientFromContext } from './organization-client-access.js';
+const BUCKET = CLIENT_DOCUMENT_STORAGE_BUCKET;
 const MAX_B64 = 12_000_000;
 const MAX_FILE = 8_000_000;
+const PREVIOUS_SYSTEM_FOLDER_NAMES = {
+    ni_deductions_filings: ['דיווחי ב״ל', 'דיווחי ב"ל', 'דיווחי ביטוח לאומי'],
+};
+function isKnownPreviousSystemFolderName(systemKey, nameHe) {
+    if (!systemKey || !nameHe)
+        return false;
+    return (PREVIOUS_SYSTEM_FOLDER_NAMES[systemKey] ?? []).includes(nameHe);
+}
 /** Default folders — server-only source of truth; stable system_key. */
 export const CLIENT_DOCUMENT_DEFAULT_FOLDERS = [
     { system_key: 'opening_dossier', name_he: 'פתיחת תיק', sort_order: 10 },
@@ -15,6 +31,9 @@ export const CLIENT_DOCUMENT_DEFAULT_FOLDERS = [
     { system_key: 'assessments', name_he: 'שומות', sort_order: 70 },
     { system_key: 'payroll', name_he: 'שכר', sort_order: 80 },
     { system_key: 'case_closure', name_he: 'סגירת תיק', sort_order: 90 },
+    { system_key: 'vat_filings', name_he: 'דיווח מע״מ', sort_order: 100 },
+    { system_key: 'income_tax_advance_filings', name_he: 'דיווח מקדמות', sort_order: 110 },
+    { system_key: 'ni_deductions_filings', name_he: 'דיווחים מ"ה וב"ל ניכויים', sort_order: 120 },
 ];
 function assertOrg(ctx) {
     const orgId = ctx.organizationId;
@@ -32,6 +51,8 @@ function canEditDocumentsTab(ctx) {
     return hasPerm(ctx, 'client_documents_tab.edit') || hasPerm(ctx, 'client_operations.edit');
 }
 async function ensureClientInOrg(orgId, clientId) {
+    if (isCurrentAuthorizedClient(orgId, clientId))
+        return;
     const { data } = await supabaseAdmin
         .from('clients')
         .select('id')
@@ -76,17 +97,48 @@ async function ensureDocumentProfile(orgId, clientId) {
         throw new AppError(500, error?.message ?? 'client_document_profiles insert failed', 'SUPABASE_ERROR');
     return { read_model_version: Number(ins.read_model_version ?? 1) };
 }
-/** Idempotent: insert missing system folders only (no duplicates). One round-trip via upsert. */
+/** Profile + canonical system folders. Idempotent; tenant-scoped; never called from GET. */
+export async function seedStandardClientDocumentFolders(orgId, clientId) {
+    await ensureDocumentProfile(orgId, clientId);
+    await ensureClientDocumentFolders(orgId, clientId);
+}
+/** Idempotent: insert only system folders that are still missing. Never renames or reorders existing rows. */
 export async function ensureClientDocumentFolders(orgId, clientId) {
-    const rows = CLIENT_DOCUMENT_DEFAULT_FOLDERS.map((t) => ({
+    const canonicalKeys = CLIENT_DOCUMENT_DEFAULT_FOLDERS.map((folder) => folder.system_key);
+    const { data: existing, error: existingError } = await supabaseAdmin
+        .from('client_document_folders')
+        .select('id, system_key, archived_at')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .in('system_key', canonicalKeys);
+    if (existingError)
+        throw new AppError(500, existingError.message ?? 'folder lookup failed', 'SUPABASE_ERROR');
+    const rows = (existing ?? []);
+    const present = new Set(rows.map((row) => row.system_key).filter((key) => Boolean(key)));
+    const archivedIds = rows.filter((row) => row.archived_at && row.system_key).map((row) => row.id);
+    if (archivedIds.length) {
+        const { error: unarchiveError } = await supabaseAdmin
+            .from('client_document_folders')
+            .update({ archived_at: null })
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .in('id', archivedIds);
+        if (unarchiveError) {
+            throw new AppError(500, unarchiveError.message ?? 'canonical folder unarchive failed', 'SUPABASE_ERROR');
+        }
+    }
+    const missing = CLIENT_DOCUMENT_DEFAULT_FOLDERS.filter((folder) => !present.has(folder.system_key));
+    if (missing.length === 0)
+        return;
+    const insertRows = missing.map((folder) => ({
         organization_id: orgId,
         client_id: clientId,
-        system_key: t.system_key,
-        name_he: t.name_he,
-        sort_order: t.sort_order,
+        system_key: folder.system_key,
+        name_he: folder.name_he,
+        sort_order: folder.sort_order,
         archived_at: null,
     }));
-    const { error } = await supabaseAdmin.from('client_document_folders').upsert(rows, {
+    const { error } = await supabaseAdmin.from('client_document_folders').upsert(insertRows, {
         onConflict: 'organization_id,client_id,system_key',
         ignoreDuplicates: true,
     });
@@ -105,13 +157,14 @@ async function assertExpectedVersion(orgId, clientId, expected) {
         throw conflict('הנתונים עודכנו; רענן ונסה שוב');
     }
 }
-async function bumpReadModelVersion(orgId, clientId, expected, userId) {
+async function bumpReadModelVersion(orgId, clientId, expected, userId, extra) {
     const { data: updated, error } = await supabaseAdmin
         .from('client_document_profiles')
         .update({
         read_model_version: expected + 1,
         updated_at: new Date().toISOString(),
         updated_by: userId,
+        ...(extra ?? {}),
     })
         .eq('organization_id', orgId)
         .eq('client_id', clientId)
@@ -152,53 +205,110 @@ export async function getClientDocumentsTabReadModel(ctx, clientId, options) {
     if (!canViewDocumentsTab(ctx))
         return null;
     await ensureClientInOrg(orgId, clientId);
-    await ensureDocumentProfile(orgId, clientId);
-    if (!options?.skipEnsureDefaultFolders) {
-        await ensureClientDocumentFolders(orgId, clientId);
+    if (options?.readOnly) {
+        // GET / case refresh: never insert profiles or folders.
     }
-    const { data: prof } = await supabaseAdmin
-        .from('client_document_profiles')
-        .select('read_model_version, open_folder_id')
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .single();
+    else {
+        await ensureDocumentProfile(orgId, clientId);
+        if (!options?.skipEnsureDefaultFolders) {
+            await ensureClientDocumentFolders(orgId, clientId);
+        }
+    }
+    const [{ data: prof }, { data: folderRows }] = await Promise.all([
+        supabaseAdmin
+            .from('client_document_profiles')
+            .select('read_model_version, open_folder_id')
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .maybeSingle(),
+        supabaseAdmin
+            .from('client_document_folders')
+            .select('id, system_key, name_he, sort_order, updated_at, archived_at')
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .is('archived_at', null)
+            .order('sort_order', { ascending: true })
+            .order('id', { ascending: true }),
+    ]);
+    if (options?.readOnly && !prof) {
+        const canEdit = canEditDocumentsTab(ctx);
+        return {
+            tab_key: 'client_documents',
+            read_model_version: 1,
+            permissions: { can_view: true, can_edit: canEdit },
+            ui: {
+                tab_title_he: 'מסמכים',
+                tab_title_key: CO_UI.documents.tabTitle,
+                add_folder_label_he: 'הוסף תיקייה',
+                add_folder_label_key: CO_UI.documents.addFolder,
+                add_document_label_he: 'הוסף מסמך',
+                add_document_label_key: CO_UI.documents.addDocument,
+                empty_folders_state_he: 'אין תיקיות',
+                empty_folders_state_key: CO_UI.documents.emptyFolders,
+                empty_documents_state_he: 'אין מסמכים בתיקייה',
+                empty_documents_state_key: CO_UI.documents.emptyDocuments,
+            },
+            folders_grid: { columns_per_row: 3, folders: [] },
+            open_folder: null,
+            file_open_path_template: `/m/client-operations/clients/{clientId}/documents/files/{fileAssetId}/open`,
+        };
+    }
+    if (!prof)
+        throw forbidden('Client not found');
     const read_model_version = Number(prof?.read_model_version ?? 1);
     let openFolderId = prof?.open_folder_id ?? null;
     const canEdit = canEditDocumentsTab(ctx);
-    const { data: folderRows } = await supabaseAdmin
-        .from('client_document_folders')
-        .select('id, system_key, name_he, sort_order, updated_at, archived_at')
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .is('archived_at', null)
-        .order('sort_order', { ascending: true })
-        .order('id', { ascending: true });
     const folders = (folderRows ?? []);
     const folderIds = folders.map((f) => f.id);
     const activeFolderIdSet = new Set(folderIds);
     if (openFolderId && !activeFolderIdSet.has(openFolderId)) {
         openFolderId = null;
     }
+    const openFolderMeta = openFolderId ? folders.find((f) => f.id === openFolderId) ?? null : null;
+    const filingFolder = Boolean(openFolderMeta?.system_key &&
+        Object.values(FILING_EVIDENCE_FOLDER_SYSTEM_KEY).includes(openFolderMeta.system_key));
+    const [docAggResult, openDocsResult, deliveryAttempts] = await Promise.all([
+        folderIds.length > 0
+            ? supabaseAdmin
+                .from('client_documents')
+                .select('folder_id, updated_at')
+                .eq('organization_id', orgId)
+                .eq('client_id', clientId)
+                .is('deleted_at', null)
+                .in('folder_id', folderIds)
+            : Promise.resolve({ data: [] }),
+        openFolderMeta
+            ? supabaseAdmin
+                .from('client_documents')
+                .select('id, file_asset_id, display_label_he, created_at, evidence_kind, reporting_period_key, file_assets(file_name)')
+                .eq('organization_id', orgId)
+                .eq('client_id', clientId)
+                .eq('folder_id', openFolderMeta.id)
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false })
+            : Promise.resolve(null),
+        filingFolder
+            ? listAttempts({
+                organizationId: orgId,
+                representedClientId: clientId,
+                sourceModule: 'client-operations',
+                sourceEntityType: 'client_document',
+                channel: 'email',
+                limit: 200,
+            }).catch(() => [])
+            : Promise.resolve([]),
+    ]);
     const counts = new Map();
     for (const fid of folderIds)
         counts.set(fid, { n: 0, lastDoc: null });
-    if (folderIds.length > 0) {
-        const { data: docAgg } = await supabaseAdmin
-            .from('client_documents')
-            .select('folder_id, updated_at')
-            .eq('organization_id', orgId)
-            .eq('client_id', clientId)
-            .is('deleted_at', null)
-            .in('folder_id', folderIds);
-        for (const r of (docAgg ?? [])) {
-            const cur = counts.get(r.folder_id);
-            if (!cur)
-                continue;
-            cur.n += 1;
-            const ts = new Date(r.updated_at).getTime();
-            if (!cur.lastDoc || ts > new Date(cur.lastDoc).getTime())
-                cur.lastDoc = r.updated_at;
-        }
+    for (const r of (docAggResult.data ?? [])) {
+        const cur = counts.get(r.folder_id);
+        if (!cur)
+            continue;
+        cur.n += 1;
+        const ts = new Date(r.updated_at).getTime();
+        if (!cur.lastDoc || ts > new Date(cur.lastDoc).getTime())
+            cur.lastDoc = r.updated_at;
     }
     const folderCards = folders.map((f, idx) => {
         const agg = counts.get(f.id) ?? { n: 0, lastDoc: null };
@@ -207,9 +317,16 @@ export async function getClientDocumentsTabReadModel(ctx, clientId, options) {
         const lastIso = docTs >= folderTs && agg.lastDoc ? agg.lastDoc : f.updated_at || null;
         const is_system = Boolean(f.system_key);
         const canArchive = canEdit && !is_system && agg.n === 0;
+        const defaultName = CLIENT_DOCUMENT_DEFAULT_FOLDERS.find((d) => d.system_key === f.system_key)?.name_he;
+        const renamed = Boolean(f.system_key &&
+            defaultName &&
+            f.name_he !== defaultName &&
+            !isKnownPreviousSystemFolderName(f.system_key, f.name_he));
         return {
             folder_id: f.id,
             name_he: f.name_he,
+            name_key: renamed ? undefined : documentFolderLabelKey(f.system_key),
+            system_key: f.system_key,
             document_count: agg.n,
             last_updated_at: lastIso,
             last_updated_display_he: formatDateTimeHe(lastIso),
@@ -223,20 +340,32 @@ export async function getClientDocumentsTabReadModel(ctx, clientId, options) {
         };
     });
     let open_folder = null;
-    if (openFolderId) {
-        const folderMeta = folders.find((f) => f.id === openFolderId);
-        if (folderMeta) {
-            const { data: docRows } = await supabaseAdmin
-                .from('client_documents')
-                .select('id, file_asset_id, display_label_he, created_at, file_assets(file_name)')
-                .eq('organization_id', orgId)
-                .eq('client_id', clientId)
-                .eq('folder_id', openFolderId)
-                .is('deleted_at', null)
-                .order('created_at', { ascending: false });
-            const documents = (docRows ?? []).map((d) => {
+    if (openFolderMeta) {
+        const folderMeta = openFolderMeta;
+        {
+            const extended = openDocsResult;
+            const base = extended?.error
+                ? await supabaseAdmin
+                    .from('client_documents')
+                    .select('id, file_asset_id, display_label_he, created_at, file_assets(file_name)')
+                    .eq('organization_id', orgId)
+                    .eq('client_id', clientId)
+                    .eq('folder_id', openFolderMeta.id)
+                    .is('deleted_at', null)
+                    .order('created_at', { ascending: false })
+                : extended;
+            const docRows = base?.data;
+            const deliveryByDocument = new Map();
+            for (const attempt of deliveryAttempts) {
+                if (!deliveryByDocument.has(attempt.sourceEntityId)) {
+                    deliveryByDocument.set(attempt.sourceEntityId, attempt.result);
+                }
+            }
+            const mapped = (docRows ?? []).map((d) => {
                 const fa = d.file_assets;
                 const fn = Array.isArray(fa) ? fa[0]?.file_name : fa?.file_name;
+                const evidenceKind = d.evidence_kind === 'filing' || d.evidence_kind === 'payment' ? d.evidence_kind : null;
+                const periodKey = d.reporting_period_key ? String(d.reporting_period_key) : null;
                 return {
                     document_id: d.id,
                     file_asset_id: d.file_asset_id ?? null,
@@ -244,16 +373,47 @@ export async function getClientDocumentsTabReadModel(ctx, clientId, options) {
                     display_label_he: d.display_label_he,
                     uploaded_display_he: formatDateTimeHe(d.created_at),
                     file_open_allowed: Boolean(d.file_asset_id),
+                    evidence_kind: evidenceKind,
+                    evidence_kind_key: evidenceKind === 'payment'
+                        ? CO_UI.reporting.filing.evidencePayment
+                        : evidenceKind === 'filing'
+                            ? CO_UI.reporting.filing.evidenceFiling
+                            : null,
+                    reporting_period_key: periodKey,
+                    reporting_period_display: periodKey ? formatReportingPeriodDisplayLabel(periodKey) : null,
+                    delivery: {
+                        result: deliveryByDocument.get(d.id) ?? null,
+                        ...clientDocumentDeliveryPresentation(deliveryByDocument.get(d.id) ?? null),
+                    },
                     actions: {
                         can_view: canViewDocumentsTab(ctx) && Boolean(d.file_asset_id),
                         can_delete: canEdit,
+                        can_send: canEdit && Boolean(d.file_asset_id),
                     },
                 };
             });
+            const periodKeys = [...new Set(mapped.map((d) => d.reporting_period_key).filter((k) => Boolean(k)))].sort();
+            const selectedPeriod = periodKeys.length ? periodKeys[periodKeys.length - 1] : null;
+            const documents = mapped;
+            const defaultOpenName = CLIENT_DOCUMENT_DEFAULT_FOLDERS.find((d) => d.system_key === folderMeta.system_key)?.name_he;
+            const openRenamed = Boolean(folderMeta.system_key &&
+                defaultOpenName &&
+                folderMeta.name_he !== defaultOpenName &&
+                !isKnownPreviousSystemFolderName(folderMeta.system_key, folderMeta.name_he));
             open_folder = {
-                folder_id: openFolderId,
+                folder_id: openFolderMeta.id,
                 folder_name_he: folderMeta.name_he,
+                folder_name_key: openRenamed ? undefined : documentFolderLabelKey(folderMeta.system_key),
                 documents,
+                period_navigation: filingFolder
+                    ? {
+                        selected_period_key: selectedPeriod,
+                        periods: periodKeys.map((period_key) => ({
+                            period_key,
+                            display_label: formatReportingPeriodDisplayLabel(period_key),
+                        })),
+                    }
+                    : null,
             };
         }
     }
@@ -263,10 +423,15 @@ export async function getClientDocumentsTabReadModel(ctx, clientId, options) {
         permissions: { can_view: true, can_edit: canEdit },
         ui: {
             tab_title_he: 'מסמכים',
+            tab_title_key: CO_UI.documents.tabTitle,
             add_folder_label_he: 'הוסף תיקייה',
+            add_folder_label_key: CO_UI.documents.addFolder,
             add_document_label_he: 'הוסף מסמך',
+            add_document_label_key: CO_UI.documents.addDocument,
             empty_folders_state_he: 'אין תיקיות',
+            empty_folders_state_key: CO_UI.documents.emptyFolders,
             empty_documents_state_he: 'אין מסמכים בתיקייה',
+            empty_documents_state_key: CO_UI.documents.emptyDocuments,
         },
         folders_grid: { columns_per_row: 3, folders: folderCards },
         open_folder,
@@ -301,20 +466,32 @@ export async function assertClientDocumentFileOpenAllowed(orgId, clientId, fileA
 }
 const SIGNED_URL_SEC = 120;
 export async function getClientDocumentFileOpenUrl(ctx, orgId, clientId, fileAssetId) {
+    if (!isCurrentAuthorizedClient(orgId, clientId)) {
+        await assertCanAccessClientFromContext(ctx, clientId);
+    }
     await assertClientDocumentFileOpenAllowed(orgId, clientId, fileAssetId);
     const { data: fileAsset, error } = await supabaseAdmin
         .from('file_assets')
-        .select('storage_key, organization_id')
+        .select('storage_key, storage_bucket, organization_id, scan_status')
         .eq('id', fileAssetId)
         .single();
     if (error || !fileAsset || fileAsset.organization_id !== orgId) {
         throw forbidden('File not found');
     }
-    const { data: signed, error: se } = await supabaseAdmin.storage
-        .from(BUCKET)
-        .createSignedUrl(fileAsset.storage_key, SIGNED_URL_SEC);
-    if (se || !signed?.signedUrl)
-        throw new AppError(500, se?.message ?? 'signed url failed', 'SUPABASE_ERROR');
+    const assetRow = fileAsset;
+    assertFileAssetDownloadable(assetRow.scan_status);
+    let signedUrl = null;
+    for (const bucket of clientDocumentStorageReadOrder(assetRow.storage_bucket)) {
+        const { data: signed, error: se } = await supabaseAdmin.storage
+            .from(bucket)
+            .createSignedUrl(assetRow.storage_key, SIGNED_URL_SEC);
+        if (!se && signed?.signedUrl) {
+            signedUrl = signed.signedUrl;
+            break;
+        }
+    }
+    if (!signedUrl)
+        throw badRequest('document file is not available', 'document_file_unavailable');
     await writeAudit({
         organizationId: orgId,
         actorUserId: ctx.user.id,
@@ -324,7 +501,7 @@ export async function getClientDocumentFileOpenUrl(ctx, orgId, clientId, fileAss
         action: AUDIT_ACTIONS.FILE_OPENED,
         payload: { client_id: clientId, file_asset_id: fileAssetId },
     });
-    return { url: signed.signedUrl };
+    return { url: signedUrl };
 }
 let documentsBucketEnsured = false;
 async function ensureDocumentsBucket() {
@@ -350,11 +527,15 @@ export async function uploadClientWorkspaceDocument(ctx, orgId, clientId, body) 
         throw forbidden('Client not found');
     await ensureDocumentsBucket();
     const buf = Buffer.from(b64, 'base64');
-    if (buf.length > MAX_FILE)
-        throw badRequest('File too large');
+    const guarded = await requireGuardedUpload({
+        buf,
+        fileName,
+        claimedMime: body.mime_type,
+        maxBytes: MAX_FILE,
+    });
     const storageKey = `${orgId}/client-documents/${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const { error: upErr } = await supabaseAdmin.storage.from(BUCKET).upload(storageKey, buf, {
-        contentType: body.mime_type ?? 'application/octet-stream',
+        contentType: guarded.mime,
         upsert: false,
     });
     if (upErr)
@@ -364,12 +545,14 @@ export async function uploadClientWorkspaceDocument(ctx, orgId, clientId, body) 
         .insert({
         organization_id: orgId,
         storage_provider: 'supabase',
+        storage_bucket: BUCKET,
         storage_key: storageKey,
-        file_name: fileName,
-        mime_type: body.mime_type ?? null,
+        file_name: guarded.fileName,
+        mime_type: guarded.mime,
         file_size: buf.length,
         uploaded_by: ctx.user.id,
         access_level: 'organization',
+        scan_status: guarded.scanStatus,
     })
         .select('id, file_name')
         .single();
@@ -417,6 +600,9 @@ export async function executeClientDocumentsTabCommand(ctx, clientId, body) {
     const orgId = assertOrg(ctx);
     if (!canEditDocumentsTab(ctx))
         throw forbidden('Insufficient permission');
+    if (!isCurrentAuthorizedClient(orgId, clientId)) {
+        await assertCanAccessClientFromContext(ctx, clientId);
+    }
     await ensureClientInOrg(orgId, clientId);
     await ensureDocumentProfile(orgId, clientId);
     await ensureClientDocumentFolders(orgId, clientId);
@@ -428,6 +614,7 @@ export async function executeClientDocumentsTabCommand(ctx, clientId, body) {
     await assertExpectedVersion(orgId, clientId, expected);
     const payload = asObj(body.payload);
     const cmd = body.type;
+    let profilePatch = null;
     switch (cmd) {
         case 'initialize_client_document_folders': {
             await ensureClientDocumentFolders(orgId, clientId);
@@ -512,8 +699,18 @@ export async function executeClientDocumentsTabCommand(ctx, clientId, body) {
         }
         case 'upload_client_document': {
             const folderId = String(payload.folder_id ?? '');
-            const fileAssetId = String(payload.file_asset_id ?? '');
-            if (!folderId || !fileAssetId)
+            let fileAssetId = String(payload.file_asset_id ?? '');
+            if (!folderId)
+                throw badRequest('folder_id וקובץ נדרשים');
+            if (!fileAssetId && typeof payload.file_base64 === 'string' && payload.file_base64.length > 0) {
+                const uploaded = await uploadClientWorkspaceDocument(ctx, orgId, clientId, {
+                    file_base64: payload.file_base64,
+                    file_name: typeof payload.file_name === 'string' ? payload.file_name : '',
+                    mime_type: typeof payload.mime_type === 'string' ? payload.mime_type : null,
+                });
+                fileAssetId = uploaded.file_asset_id;
+            }
+            if (!fileAssetId)
                 throw badRequest('folder_id וקובץ נדרשים');
             const folder = await fetchFolder(orgId, clientId, folderId);
             if (!folder || folder.archived_at)
@@ -560,6 +757,123 @@ export async function executeClientDocumentsTabCommand(ctx, clientId, body) {
             await auditDocuments(ctx, orgId, clientId, cmd, { document_id: documentId });
             break;
         }
+        case 'send_client_document_to_client': {
+            const documentId = String(payload.document_id ?? '');
+            if (!documentId)
+                throw badRequest('document_id נדרש');
+            const { data: doc } = await supabaseAdmin
+                .from('client_documents')
+                .select('id, file_asset_id')
+                .eq('id', documentId)
+                .eq('organization_id', orgId)
+                .eq('client_id', clientId)
+                .is('deleted_at', null)
+                .maybeSingle();
+            if (!doc)
+                throw badRequest('מסמך לא נמצא');
+            const fileAssetId = String(doc.file_asset_id ?? '');
+            if (!fileAssetId)
+                throw badRequest('מסמך לא נמצא');
+            const { data: client } = await supabaseAdmin
+                .from('clients')
+                .select('email, display_name')
+                .eq('organization_id', orgId)
+                .eq('id', clientId)
+                .maybeSingle();
+            const email = String(client?.email ?? '').trim();
+            if (!email)
+                throw badRequest('client email is required', 'missing_client_email');
+            const { data: asset, error: assetError } = await supabaseAdmin
+                .from('file_assets')
+                .select('id, organization_id, storage_bucket, storage_key, file_name, mime_type, scan_status')
+                .eq('id', fileAssetId)
+                .eq('organization_id', orgId)
+                .maybeSingle();
+            if (assetError || !asset)
+                throw forbidden('File not found');
+            const fileAsset = asset;
+            const storageKey = String(fileAsset.storage_key ?? '');
+            if (!storageKey.startsWith(`${orgId}/client-documents/${clientId}/`)) {
+                throw forbidden('File not linked to this client documents workspace');
+            }
+            assertFileAssetDownloadable(fileAsset.scan_status);
+            let fileData = null;
+            let bucket = BUCKET;
+            for (const candidate of clientDocumentStorageReadOrder(fileAsset.storage_bucket)) {
+                const downloaded = await supabaseAdmin.storage.from(candidate).download(storageKey);
+                if (!downloaded.error && downloaded.data) {
+                    fileData = downloaded.data;
+                    bucket = candidate;
+                    break;
+                }
+            }
+            if (!fileData)
+                throw badRequest('document file is not available', 'document_file_unavailable');
+            const contentBase64 = Buffer.from(await fileData.arrayBuffer()).toString('base64');
+            const fileName = fileAsset.file_name?.trim() || 'document';
+            const english = ctx.user.uiLanguage === 'en';
+            const subject = english ? 'Document from the office' : 'מסמך מהמשרד';
+            const text = english
+                ? `A document is attached: ${fileName}`
+                : `מצורף מסמך: ${fileName}`;
+            const html = english
+                ? `<p>A document is attached: ${fileName}</p>`
+                : `<div dir="rtl"><p>מצורף מסמך: ${fileName}</p></div>`;
+            const attempt = await beginAttempt({
+                organizationId: orgId,
+                representedClientId: clientId,
+                sourceModule: 'client-operations',
+                sourceEntityType: 'client_document',
+                sourceEntityId: documentId,
+                channel: 'email',
+                recipientEmail: email,
+                senderSnapshotJson: { module: 'client-operations' },
+                messageSnapshotJson: { subject, text },
+                attachmentRefsJson: [
+                    {
+                        asset_id: fileAssetId,
+                        storage_ref: `${bucket}/${storageKey}`,
+                        filename: fileName,
+                        content_type: fileAsset.mime_type,
+                    },
+                ],
+                idempotencyKey: `client-document:${documentId}:${crypto.randomUUID()}`,
+                sentByUserId: ctx.user.id,
+            });
+            const sendResult = await sendEmail({
+                organizationId: orgId,
+                to: email,
+                subject,
+                body_text: text,
+                body_html: html,
+                attachments: [
+                    {
+                        filename: fileName,
+                        content_type: fileAsset.mime_type,
+                        content_base64: contentBase64,
+                    },
+                ],
+            });
+            const finalized = await finalizeAttempt({
+                attemptId: attempt.id,
+                organizationId: orgId,
+                result: sendResult.status,
+                failureReason: sendResult.failure_reason,
+                providerMessageId: sendResult.provider_message_id,
+            });
+            await auditDocuments(ctx, orgId, clientId, cmd, {
+                document_id: documentId,
+                file_asset_id: fileAssetId,
+                delivery_attempt_id: finalized.id,
+                delivery_channel: 'email',
+                recipient_email: email,
+                provider_message_id: finalized.providerMessageId,
+                provider_confirmed: false,
+                delivery_result: finalized.result,
+                failure_reason: finalized.failureReason,
+            });
+            break;
+        }
         case 'open_client_document_folder': {
             const raw = payload.folder_id;
             const folderId = raw == null || raw === '' ? null : String(raw);
@@ -568,17 +882,11 @@ export async function executeClientDocumentsTabCommand(ctx, clientId, body) {
                 if (!folder || folder.archived_at)
                     throw badRequest('תיקייה לא נמצאה');
             }
-            const { error } = await supabaseAdmin
-                .from('client_document_profiles')
-                .update({ open_folder_id: folderId, updated_at: new Date().toISOString(), updated_by: ctx.user.id })
-                .eq('organization_id', orgId)
-                .eq('client_id', clientId);
-            if (error)
-                throw new AppError(500, error.message ?? 'open folder failed', 'SUPABASE_ERROR');
+            profilePatch = { open_folder_id: folderId };
             break;
         }
         default:
             throw badRequest('סוג פקודה לא מוכר');
     }
-    await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id);
+    await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, profilePatch);
 }

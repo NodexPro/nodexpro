@@ -16,7 +16,8 @@
  *      — if active exists, the event is recorded against it and an audit
  *      transition is appended (no duplicate work_item);
  *   4. links the event row to the work_item it created or reused;
- *   5. writes audit rows for received / duplicate / created / reused outcomes.
+ *   5. writes audit rows for first receive / created / reused / error outcomes.
+ *      Routine duplicates do not write AUDIT_ACTIONS.WORK_EVENT_DUPLICATE_SKIPPED.
  *
  * Stage 3B (new): the workflow contract (module_key, work_type, initial
  * work_state) is decided by the explicit allowlist mapper in
@@ -232,6 +233,33 @@ function ensureRecord(v) {
         ? v
         : {};
 }
+/** Canonical intake idempotency_key: source_entity_id|event_type|period_key. */
+export function workEngineIntakeDedupKey(sourceEntityId, eventType, periodKey) {
+    return `${sourceEntityId}|${eventType}|${periodKey ?? ''}`;
+}
+const EXISTING_DEDUP_KEY_CHUNK = 200;
+/** One batched lookup per chunk — not one SELECT per event. */
+export async function loadExistingWorkEventDedupKeys(orgId, sourceModule, keys) {
+    const found = new Set();
+    const unique = [...new Set(keys.map((key) => String(key ?? '').trim()).filter(Boolean))];
+    for (let i = 0; i < unique.length; i += EXISTING_DEDUP_KEY_CHUNK) {
+        const chunk = unique.slice(i, i + EXISTING_DEDUP_KEY_CHUNK);
+        const { data, error } = await supabaseAdmin
+            .from('work_events')
+            .select('idempotency_key')
+            .eq('org_id', orgId)
+            .eq('source_module', sourceModule)
+            .in('idempotency_key', chunk);
+        if (error)
+            throw error;
+        for (const row of data ?? []) {
+            const key = String(row.idempotency_key ?? '').trim();
+            if (key)
+                found.add(key);
+        }
+    }
+    return found;
+}
 /**
  * Shared body of intake_work_event validation once `org_id` is resolved and
  * (for office) membership asserted elsewhere.
@@ -297,7 +325,7 @@ function parseIntakeWorkEventEnvelope(orgId, raw) {
     // Missing period_key is encoded as the literal empty string so the unique
     // index (org_id, source_module, idempotency_key) still distinguishes
     // "periodless" events from period-scoped ones.
-    const dedupKey = `${sourceEntityId}|${eventType}|${periodKey ?? ''}`;
+    const dedupKey = workEngineIntakeDedupKey(sourceEntityId, eventType, periodKey);
     return {
         event_id: eventId,
         org_id: orgId,
@@ -433,8 +461,15 @@ async function insertIntakeEventRow(v, workItemId, processingOutcome) {
     })
         .select('id')
         .single();
-    if (insertResp.error)
+    if (insertResp.error) {
+        const code = insertResp.error.code;
+        if (code === '23505') {
+            const existing = await findExistingIntakeEvent(v.org_id, v.event_id, v.source_module, v.dedup_key);
+            if (existing)
+                return existing.id;
+        }
         throw insertResp.error;
+    }
     return String(insertResp.data.id);
 }
 async function insertIntakeTransition(args) {
@@ -501,14 +536,9 @@ export async function intakeWorkEvent(caller, payloadInput) {
         event_type: v.event_type,
     });
     const actorUserId = caller.kind === 'office_request' ? caller.ctx.user.id : caller.auditActorUserId;
-    // Always audit "received" first so duplicate/failure paths still leave a trail.
-    await auditIntake(v, actorUserId, AUDIT_ACTIONS.WORK_EVENT_RECEIVED, null, null, {
-        emitted_by_type: v.emitted_by_type,
-    });
     // ---- Step 1: event-level idempotency ----
     const existing = await findExistingIntakeEvent(v.org_id, v.event_id, v.source_module, v.dedup_key);
     if (existing) {
-        await auditIntake(v, actorUserId, AUDIT_ACTIONS.WORK_EVENT_DUPLICATE_SKIPPED, existing.work_item_id, existing.id, { duplicate_of_work_event_id: existing.id });
         return {
             intake_result: 'duplicate_event',
             work_event_id: existing.id,
@@ -517,6 +547,9 @@ export async function intakeWorkEvent(caller, payloadInput) {
             dedup_key: v.dedup_key,
         };
     }
+    await auditIntake(v, actorUserId, AUDIT_ACTIONS.WORK_EVENT_RECEIVED, null, null, {
+        emitted_by_type: v.emitted_by_type,
+    });
     // ---- Step 1b: Income document-sent facts (INV-1 P9) ----
     // Audit-only mapping for these event types; Work Engine completes linked
     // recurring_document_send_followup work items without creating new ones.

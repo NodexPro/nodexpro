@@ -107,6 +107,14 @@ export async function loadWorkEventFailureGroups() {
     }
     return [...groups.values()];
 }
+export async function loadSharedFailureFacts() {
+    const [deliveryGroups, pdfByOrg, workEventGroups] = await Promise.all([
+        loadDeliveryFailureGroups(),
+        loadIncomePdfFailuresByOrg(),
+        loadWorkEventFailureGroups(),
+    ]);
+    return { deliveryGroups, pdfByOrg, workEventGroups };
+}
 export async function loadUnsupportedEventVersionByOrg() {
     const { data, error } = await supabaseAdmin
         .from('work_events')

@@ -2,7 +2,7 @@
  * Platform owner — platform health component rows.
  */
 import { buildSystemHealthRowId, resolveSystemHealthIssue, } from './owner-system-health.pure.js';
-import { loadDeliveryFailureGroups, loadIncomePdfFailuresByOrg, loadWorkEventFailureGroups, pingDatabase, } from './owner-system-health.shared-read.js';
+import { loadSharedFailureFacts, pingDatabase, } from './owner-system-health.shared-read.js';
 function componentRow(params) {
     return {
         id: buildSystemHealthRowId(['platform_health', params.component_key]),
@@ -22,8 +22,8 @@ export function buildSchedulerSourceNote() {
         reason: 'No platform-wide persisted scheduler run/status table exists yet.',
     };
 }
-export async function loadPlatformHealthRows(lastCheckedAt) {
-    const dbPing = await pingDatabase();
+export async function loadPlatformHealthRows(lastCheckedAt, pingP, sharedP) {
+    const dbPing = await (pingP ?? pingDatabase());
     const rows = [];
     const legacyRows = [];
     rows.push(componentRow({
@@ -82,11 +82,7 @@ export async function loadPlatformHealthRows(lastCheckedAt) {
         last_check_at: lastCheckedAt,
         severity: 'info',
     }));
-    const [deliveryGroups, pdfByOrg, workEventGroups] = await Promise.all([
-        loadDeliveryFailureGroups(),
-        loadIncomePdfFailuresByOrg(),
-        loadWorkEventFailureGroups(),
-    ]);
+    const { deliveryGroups, pdfByOrg, workEventGroups } = await (sharedP ?? loadSharedFailureFacts());
     const deliveryCount = deliveryGroups.reduce((sum, g) => sum + g.count, 0);
     const deliveryLastSeen = deliveryGroups.reduce((max, g) => {
         if (!g.last_seen_at)

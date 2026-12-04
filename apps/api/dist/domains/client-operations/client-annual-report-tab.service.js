@@ -1,7 +1,31 @@
 import { supabaseAdmin } from '../../db/client.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
+import { isSupabaseMissingColumnError, isSupabaseMissingTableError, isSupabaseUniqueViolation, PUBLIC_DATABASE_ERROR_MESSAGE, } from '../../shared/supabase-errors.js';
+import { requireGuardedUpload } from '../../shared/file-content-guard.js';
+import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
 import { syncAnnualScopeMaterialWorkEvent } from './client-operations-work-engine-bridge.js';
+import { applyAnnualDocumentClientListSelection, buildAnnualClientDocumentListSection, generateAnnualClientDocumentListPdf, sendAnnualClientDocumentListViaDocflow, sendAnnualClientDocumentListViaEmail, setAnnualDocumentClientListInclusion, supportsAnnualClientListColumns, } from './client-annual-client-document-list.service.js';
+import { defaultIncludeInClientList } from './client-annual-client-document-list.pure.js';
+import { logClientOperationsTiming } from './client-operations-command-timing.js';
+import { ANNUAL_CONTROL_STATUS_LABEL_KEY, ANNUAL_DOC_STATUS_LABEL_KEY, ANNUAL_DOCUMENT_DESCRIPTION_KEY, ANNUAL_DOCUMENT_LABEL_KEY, ANNUAL_SUBMISSION_STATUS_LABEL_KEY, ANNUAL_TAB_TITLE_KEY, } from './client-operations-ui-labels.pure.js';
+import { annualFilingSubmittedOnByYear, annualReadinessFromCounts, annualTabViewTaxYears, buildAnnualCatalogRowId, buildAnnualFilingYearBoard, buildAnnualFilingYearItem, buildAnnualOlderTaxYearOptions, buildAnnualYearPresentationFlags, applyCapitalDocumentControlPresentation, buildCapitalHistoryEntries, buildCapitalWorkingControlState, checklistFileIdsForFilingYear, computeCapitalDocumentRowPresentation, currentUtcOperationalPeriodKey, fileTypeLabelFromMeta, isoDateOnly, mergeRequiredCatalogRows, parseAnnualCatalogRowId, parseAnnualWorkingTaxYear, isProvenAnnualTaxYear, provenYearScopedChecklistFiles, resolveCurrentAnnualTaxYear, resolveWorkingTaxYear, uniqueLinkedFileIds, workingDocumentRowsForTaxYear, } from './client-annual-report-tab.pure.js';
+import { buildAnnualYearFolders, buildCapitalRequirementFolders, linkedFileKindLabelKey, } from './client-operations-annual-capital-operational.pure.js';
+const ANNUAL_DOC_COLUMN_HEADER_KEYS = [
+    'clientOperations.annual.received',
+    'clientOperations.annual.documentNameCol',
+    'clientOperations.annual.fileCol',
+    'clientOperations.annual.statusCol',
+    'clientOperations.annual.rowNote',
+];
+const ANNUAL_SUB_COLUMN_HEADER_KEYS = [
+    'clientOperations.annual.taxYear',
+    'clientOperations.annual.submissionDate',
+    'clientOperations.annual.status',
+    null,
+    null,
+];
 const BUCKET = 'client-files';
 const MAX_B64 = 12_000_000;
 const MAX_FILE = 8_000_000;
@@ -129,6 +153,7 @@ const CAPITAL_DECLARATION_SYSTEM_DOCUMENT_TEMPLATES = [
         required: true,
     },
 ];
+;
 function assertOrg(ctx) {
     const orgId = ctx.organizationId;
     if (!orgId)
@@ -169,28 +194,63 @@ function attachLegacyScopeMarker(note, scope, scoped) {
     return `${LEGACY_SCOPE_MARKER[scope]}${payload}`.trim();
 }
 let annualScopeSupportCache = null;
+let annualScopeSupportPending = null;
 async function supportsAnnualScopeColumns() {
     if (annualScopeSupportCache != null)
         return annualScopeSupportCache;
-    try {
-        const { data, error } = await supabaseAdmin
-            .from('information_schema.columns')
-            .select('column_name')
-            .eq('table_schema', 'public')
-            .eq('table_name', 'client_annual_report_profiles')
-            .eq('column_name', 'tab_scope')
-            .maybeSingle();
-        if (error) {
-            annualScopeSupportCache = false;
-            return false;
-        }
-        annualScopeSupportCache = Boolean(data);
-        return annualScopeSupportCache;
+    if (!annualScopeSupportPending) {
+        annualScopeSupportPending = (async () => {
+            const { error } = await supabaseAdmin.from('client_annual_report_profiles').select('tab_scope').limit(0);
+            if (isSupabaseMissingColumnError(error, 'tab_scope')) {
+                annualScopeSupportCache = false;
+                return false;
+            }
+            annualScopeSupportCache = true;
+            return true;
+        })();
     }
-    catch {
-        annualScopeSupportCache = false;
-        return false;
+    return annualScopeSupportPending;
+}
+let annualTaxYearSupportCache = null;
+let annualTaxYearSupportPending = null;
+async function supportsAnnualDocumentTaxYearColumns() {
+    if (annualTaxYearSupportCache != null)
+        return annualTaxYearSupportCache;
+    if (!annualTaxYearSupportPending) {
+        annualTaxYearSupportPending = (async () => {
+            const { error } = await supabaseAdmin.from('client_annual_document_rows').select('tax_year').limit(0);
+            if (isSupabaseMissingColumnError(error, 'tax_year')) {
+                annualTaxYearSupportCache = false;
+                return false;
+            }
+            annualTaxYearSupportCache = true;
+            return true;
+        })();
     }
+    return annualTaxYearSupportPending;
+}
+export { checklistFileIdsForFilingYear, supportsAnnualDocumentTaxYearColumns };
+function annualDbError(context, error) {
+    console.error('[annual-report]', context, error?.message ?? 'unknown');
+    return new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'SUPABASE_ERROR');
+}
+async function loadAnnualProfile(orgId, clientId, scope, scoped) {
+    let existingQuery = supabaseAdmin
+        .from('client_annual_report_profiles')
+        .select('id, read_model_version')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId);
+    if (scoped)
+        existingQuery = existingQuery.eq('tab_scope', scope);
+    const { data: existing, error } = await existingQuery.maybeSingle();
+    if (error)
+        throw annualDbError('annual profile read failed', error);
+    if (!existing)
+        return null;
+    return {
+        id: String(existing.id),
+        read_model_version: Number(existing.read_model_version ?? 1),
+    };
 }
 function systemTemplatesForScope(scope) {
     if (scope === 'capital_declaration')
@@ -204,6 +264,8 @@ function systemTemplatesForScope(scope) {
     }));
 }
 async function ensureClientInOrg(orgId, clientId) {
+    if (isCurrentAuthorizedClient(orgId, clientId))
+        return;
     const { data } = await supabaseAdmin
         .from('clients')
         .select('id')
@@ -239,15 +301,232 @@ function formatDateTimeHe(iso) {
 function computeDocumentRowPresentation(received, fileAssetId) {
     const hasFile = Boolean(fileAssetId);
     if (received && hasFile) {
-        return { status: 'completed', status_label_he: 'הושלם', row_style: 'success' };
+        return {
+            status: 'completed',
+            status_label_he: 'הושלם',
+            status_label_key: ANNUAL_DOC_STATUS_LABEL_KEY.completed,
+            row_style: 'success',
+            receipt_hint_key: null,
+        };
     }
     if (received && !hasFile) {
-        return { status: 'checked_only', status_label_he: 'סומן — חסר קובץ', row_style: 'warning' };
+        return {
+            status: 'checked_only',
+            status_label_he: 'סומן — חסר קובץ',
+            status_label_key: ANNUAL_DOC_STATUS_LABEL_KEY.checked_only,
+            row_style: 'warning',
+            receipt_hint_key: null,
+        };
     }
     if (!received && hasFile) {
-        return { status: 'attached_only', status_label_he: 'קובץ מצורף — לא סומן כהתקבל', row_style: 'warning' };
+        return {
+            status: 'attached_only',
+            status_label_he: 'קובץ מצורף — לא סומן כהתקבל',
+            status_label_key: ANNUAL_DOC_STATUS_LABEL_KEY.attached_only,
+            row_style: 'neutral',
+            receipt_hint_key: 'clientOperations.annual.fileAttachedNotMarked',
+        };
     }
-    return { status: 'missing', status_label_he: 'חסר', row_style: 'neutral' };
+    return {
+        status: 'missing',
+        status_label_he: 'חסר',
+        status_label_key: ANNUAL_DOC_STATUS_LABEL_KEY.missing,
+        row_style: 'neutral',
+        receipt_hint_key: null,
+    };
+}
+function annualDocumentNameKey(sourceType, systemKey) {
+    if (sourceType === 'custom' || !systemKey)
+        return undefined;
+    return ANNUAL_DOCUMENT_LABEL_KEY[systemKey];
+}
+function toAnnualDocumentRowDto(raw, fileMetaById, canEdit, scope = 'annual_report') {
+    const capitalPres = scope === 'capital_declaration'
+        ? computeCapitalDocumentRowPresentation(Boolean(raw.received), raw.file_asset_id)
+        : null;
+    const pres = capitalPres ?? computeDocumentRowPresentation(Boolean(raw.received), raw.file_asset_id);
+    const fid = raw.file_asset_id ? String(raw.file_asset_id) : null;
+    return {
+        row_id: String(raw.id),
+        source_type: raw.source_type === 'custom' ? 'custom' : 'system',
+        system_key: raw.system_key ? String(raw.system_key) : null,
+        code: raw.system_key ? String(raw.system_key) : null,
+        label_he: String(raw.document_name_he ?? ''),
+        description_he: raw.description_he ?? null,
+        description_key: raw.system_key ? ANNUAL_DOCUMENT_DESCRIPTION_KEY[String(raw.system_key)] : undefined,
+        required: Boolean(raw.required ?? raw.source_type !== 'custom'),
+        document_name_he: String(raw.document_name_he ?? ''),
+        document_name_key: annualDocumentNameKey(raw.source_type === 'custom' ? 'custom' : 'system', raw.system_key),
+        received: Boolean(raw.received),
+        row_note: raw.row_note ?? null,
+        status: pres.status,
+        status_label_he: pres.status_label_he,
+        status_label_key: pres.status_label_key,
+        row_style: pres.row_style,
+        receipt_mark: capitalPres?.receipt_mark ?? 'none',
+        receipt_hint_key: capitalPres?.receipt_hint_key ?? pres.receipt_hint_key ?? null,
+        show_missing_badge: capitalPres?.show_missing_badge ?? false,
+        file: {
+            state: fid ? 'attached' : 'none',
+            file_asset_id: fid,
+            file_name: fid ? fileMetaById.get(fid)?.file_name ?? null : null,
+        },
+        actions: {
+            can_toggle_received: canEdit,
+            can_attach_file: canEdit,
+            can_remove_file: canEdit && Boolean(fid),
+            can_edit_row_note: canEdit,
+            can_rename_document: canEdit && raw.source_type === 'custom',
+            can_remove_row: canEdit && raw.source_type === 'custom',
+        },
+    };
+}
+function projectCatalogDocumentRow(input) {
+    const capitalMissing = input.scope === 'capital_declaration' ? computeCapitalDocumentRowPresentation(false, null) : null;
+    const missing = capitalMissing ?? computeDocumentRowPresentation(false, null);
+    return {
+        row_id: buildAnnualCatalogRowId({
+            scope: input.scope,
+            systemKey: input.template.system_key,
+            taxYear: input.taxYear ?? null,
+        }),
+        source_type: 'system',
+        system_key: input.template.system_key,
+        code: input.template.system_key,
+        label_he: input.template.document_name_he,
+        description_he: input.template.description_he,
+        description_key: ANNUAL_DOCUMENT_DESCRIPTION_KEY[input.template.system_key],
+        required: input.template.required,
+        document_name_he: input.template.document_name_he,
+        document_name_key: annualDocumentNameKey('system', input.template.system_key),
+        received: false,
+        row_note: null,
+        status: missing.status,
+        status_label_he: missing.status_label_he,
+        status_label_key: missing.status_label_key,
+        row_style: missing.row_style,
+        receipt_mark: capitalMissing?.receipt_mark ?? 'none',
+        receipt_hint_key: capitalMissing?.receipt_hint_key ?? missing.receipt_hint_key ?? null,
+        show_missing_badge: capitalMissing?.show_missing_badge ?? false,
+        file: { state: 'none', file_asset_id: null, file_name: null },
+        actions: {
+            can_toggle_received: input.canEdit,
+            can_attach_file: input.canEdit,
+            can_remove_file: false,
+            can_edit_row_note: input.canEdit,
+            can_rename_document: false,
+            can_remove_row: false,
+        },
+    };
+}
+function mergeScopeCatalogRows(input) {
+    return mergeRequiredCatalogRows({
+        templates: systemTemplatesForScope(input.scope),
+        persisted: input.persisted,
+        projectMissing: (systemKey) => {
+            const template = systemTemplatesForScope(input.scope).find((row) => row.system_key === systemKey);
+            if (!template) {
+                return projectCatalogDocumentRow({
+                    scope: input.scope,
+                    template: { system_key: systemKey, document_name_he: systemKey, description_he: null, required: true },
+                    canEdit: input.canEdit,
+                    taxYear: input.taxYear,
+                });
+            }
+            return projectCatalogDocumentRow({
+                scope: input.scope,
+                template,
+                canEdit: input.canEdit,
+                taxYear: input.taxYear,
+            });
+        },
+    });
+}
+function scopeAnnualDocumentRows(rows, scope, scoped) {
+    const allowedSystemKeys = new Set(systemTemplatesForScope(scope).map((t) => t.system_key));
+    return scoped
+        ? rows
+        : rows.filter((r) => (r.source_type === 'custom' ? true : Boolean(r.system_key && allowedSystemKeys.has(r.system_key))));
+}
+function buildAnnualDocumentsTable(scope, rows, canEdit, updatedDisplayHe) {
+    return {
+        card_title_he: scope === 'capital_declaration' ? 'רשימת מסמכים להצהרת הון' : 'רשימת מסמכים לדוח שנתי',
+        card_title_key: scope === 'capital_declaration' ? 'clientOperations.annual.capitalDocumentsList' : 'clientOperations.annual.documentsList',
+        empty_state_key: 'clientOperations.annual.emptyDocuments',
+        column_headers_he: ['התקבל', 'שם מסמך', 'קובץ', 'סטטוס', 'הערת שורה'],
+        column_header_keys: ANNUAL_DOC_COLUMN_HEADER_KEYS,
+        empty_state_he: 'אין שורות מסמכים',
+        add_custom_label_he: 'הוסף מסמך',
+        add_custom_label_key: 'clientOperations.annual.addDocument',
+        add_custom_enabled: canEdit,
+        summary: {
+            total_label_he: 'סה״כ מסמכים',
+            total_count: rows.length,
+            received_label_he: 'התקבלו',
+            received_count: rows.filter((r) => r.received).length,
+            missing_label_he: 'חסרים',
+            missing_count: rows.filter((r) => r.status === 'missing').length,
+            updated_label_he: 'עודכן לאחרונה',
+            updated_display_he: updatedDisplayHe,
+        },
+        rows,
+    };
+}
+function buildAnnualYearView(input) {
+    const yearCanEdit = input.canEdit && !input.flags.filed;
+    const rows = input.rows.map((row) => ({
+        ...row,
+        actions: {
+            can_toggle_received: yearCanEdit && row.actions.can_toggle_received,
+            can_attach_file: yearCanEdit && row.actions.can_attach_file,
+            can_remove_file: yearCanEdit && row.actions.can_remove_file,
+            can_edit_row_note: yearCanEdit && row.actions.can_edit_row_note,
+            can_rename_document: yearCanEdit && row.actions.can_rename_document,
+            can_remove_row: yearCanEdit && row.actions.can_remove_row,
+        },
+    }));
+    const control = buildAnnualControlState(rows, input.serverNow);
+    return {
+        tax_year: input.board.tax_year,
+        is_current: input.board.is_current,
+        is_working: input.board.is_working,
+        can_select: input.flags.can_select,
+        filing_status: input.board.filing_status,
+        filing_tone: input.flags.filing_tone,
+        document_readiness: control.status,
+        status: control.status,
+        missing_documents: control.missing_documents,
+        completion_percent: control.completion_percent,
+        deadline_info: control.deadline_info,
+        visibility: {
+            show_working_checklist: input.flags.show_working_checklist,
+            show_missing_as_active_problem: input.flags.show_missing_as_active_problem,
+            show_filed_confirmation: input.flags.show_filed_confirmation,
+            show_document_readiness: input.flags.show_document_readiness,
+            show_deadline: input.flags.show_deadline,
+            show_documents_year_heading: input.flags.show_documents_year_heading,
+        },
+        documents_year_heading: input.flags.show_documents_year_heading
+            ? {
+                visible: true,
+                label_key: input.flags.documents_year_heading_label_key,
+                tax_year: input.flags.tax_year,
+            }
+            : null,
+        filed_confirmation: input.flags.show_filed_confirmation
+            ? {
+                label_key: input.flags.filed_confirmation_label_key,
+                submitted_on: input.flags.submitted_on,
+                archive_folder_key: input.flags.archive_folder_key,
+                open_archive_label_key: input.flags.open_archive_label_key,
+            }
+            : null,
+        documents_table: buildAnnualDocumentsTable(input.scope, rows, yearCanEdit, input.updatedDisplayHe),
+        allowed_actions: {
+            can_select: input.flags.can_select,
+            can_edit_checklist: yearCanEdit,
+        },
+    };
 }
 function submissionStatusLabelHe(code) {
     const c = String(code ?? '').trim();
@@ -267,7 +546,7 @@ function calendarDaysDiffUtc(fromYmd, toYmd) {
     const b = new Date(`${toYmd}T12:00:00.000Z`).getTime();
     return Math.round((b - a) / 86_400_000);
 }
-/** Default deadline: May 31 UTC (year from server clock). */
+/** TEMPORARY_COUNTRY_PACK_PENDING: May 31 UTC from server clock until Country Pack owns the legal due date. */
 function buildAnnualDeadlineInfo(serverNow) {
     const year = serverNow.getUTCFullYear();
     const due_date = `${year}-05-31`;
@@ -281,22 +560,38 @@ function buildAnnualControlState(rows, serverNow) {
     const total_required = rows.length;
     const completed_count = rows.filter((r) => r.status === 'completed').length;
     const missing_documents = rows.filter((r) => r.status !== 'completed').map((r) => r.document_name_he);
-    const completion_percent = total_required === 0 ? 100 : Math.round((completed_count / total_required) * 100);
+    const readiness = annualReadinessFromCounts({ total: total_required, completed: completed_count });
+    const completion_percent = readiness.completion_percent;
     const deadline_info = buildAnnualDeadlineInfo(serverNow);
-    const all_complete = total_required === 0 || completed_count === total_required;
+    const all_complete = readiness.all_complete;
     const has_missing = !all_complete;
     let status;
     let risk_label_he;
     if (!has_missing) {
-        status = { code: 'ready', label_he: 'מוכן להגשה', color: 'green' };
+        status = {
+            code: 'ready',
+            label_he: 'מוכן להגשה',
+            label_key: ANNUAL_CONTROL_STATUS_LABEL_KEY.ready,
+            color: 'green',
+        };
         risk_label_he = 'ללא סיכון';
     }
     else if (deadline_info.is_overdue || deadline_info.days_left <= 7) {
-        status = { code: 'attention', label_he: 'נדרש טיפול דחוף', color: 'red' };
+        status = {
+            code: 'attention',
+            label_he: 'נדרש טיפול דחוף',
+            label_key: ANNUAL_CONTROL_STATUS_LABEL_KEY.attention,
+            color: 'red',
+        };
         risk_label_he = 'סיכון גבוה';
     }
     else {
-        status = { code: 'missing_docs', label_he: 'חסרים מסמכים', color: 'yellow' };
+        status = {
+            code: 'missing_docs',
+            label_he: 'חסרים מסמכים',
+            label_key: ANNUAL_CONTROL_STATUS_LABEL_KEY.missing_docs,
+            color: 'yellow',
+        };
         risk_label_he = 'סיכון בינוני';
     }
     return {
@@ -304,41 +599,62 @@ function buildAnnualControlState(rows, serverNow) {
         missing_documents,
         completion_percent,
         deadline_info,
-        risk_indicator: { label_he: risk_label_he },
+        risk_indicator: {
+            label_he: risk_label_he,
+            label_key: risk_label_he === 'ללא סיכון'
+                ? 'clientOperations.annual.riskNone'
+                : risk_label_he === 'סיכון גבוה'
+                    ? 'clientOperations.annual.riskHigh'
+                    : 'clientOperations.annual.riskMedium',
+        },
         missing_documents_section_title_he: 'חסרים מסמכים',
     };
 }
-function buildCapitalFallbackReadModel(canEdit) {
-    const rows = CAPITAL_DECLARATION_SYSTEM_DOCUMENT_TEMPLATES.map((t) => ({
-        row_id: `capital-fallback-${t.system_key}`,
-        source_type: 'system',
-        system_key: t.system_key,
-        code: t.system_key,
-        label_he: t.document_name_he,
-        description_he: t.description_he,
-        required: t.required,
-        document_name_he: t.document_name_he,
-        received: false,
-        row_note: null,
-        status: 'missing',
-        status_label_he: 'חסר',
-        row_style: 'neutral',
-        file: { state: 'none', file_asset_id: null, file_name: null },
-        actions: {
-            can_toggle_received: false,
-            can_attach_file: false,
-            can_remove_file: false,
-            can_edit_row_note: false,
-            can_rename_document: false,
-            can_remove_row: false,
+function capitalWorkingControlFromFolders(rows, folders, today = new Date()) {
+    const openFolder = folders.find((folder) => folder.status === 'open') ?? null;
+    const lastFiled = [...folders]
+        .filter((folder) => folder.filed)
+        .sort((a, b) => b.sequence_no - a.sequence_no)[0] ?? null;
+    return buildCapitalWorkingControlState({
+        assignedDueDate: openFolder?.operational_target_date ?? null,
+        todayYmd: today.toISOString().slice(0, 10),
+        rows,
+        lastFiledSubmittedOn: lastFiled?.submitted_on ?? null,
+    });
+}
+function withCapitalControlRows(rows, control) {
+    return applyCapitalDocumentControlPresentation(rows, control.phase === 'assigned_open');
+}
+function buildCapitalWorkspacePanels(input) {
+    return {
+        working_panel: {
+            title_key: 'clientOperations.annual.readyForNewCapital',
+            date_field_label_key: 'clientOperations.annual.assignCapitalDueDate',
+            assigned_due_date: input.control.assigned_due_date,
+            can_assign_due_date: input.canEdit,
+            operational_period_key: currentUtcOperationalPeriodKey(),
         },
-    }));
-    const control = buildAnnualControlState(rows, new Date());
+        history_panel: {
+            title_key: 'clientOperations.annual.capitalHistory',
+            empty_state_key: 'clientOperations.annual.capitalHistoryEmpty',
+            entries: buildCapitalHistoryEntries(input.folders),
+        },
+    };
+}
+function buildCapitalFallbackReadModel(canEdit, folders = []) {
+    const rawRows = mergeScopeCatalogRows({
+        scope: 'capital_declaration',
+        persisted: [],
+        canEdit,
+    });
+    const control = capitalWorkingControlFromFolders(rawRows, folders);
+    const rows = withCapitalControlRows(rawRows, control);
     return {
         tab_key: 'capital_declaration',
         tab_title_he: 'הצהרת הון',
+        title_key: ANNUAL_TAB_TITLE_KEY.capital_declaration,
         read_model_version: 1,
-        permissions: { can_view: true, can_edit: canEdit && false },
+        permissions: { can_view: true, can_edit: canEdit },
         status: control.status,
         missing_documents: control.missing_documents,
         completion_percent: control.completion_percent,
@@ -346,10 +662,11 @@ function buildCapitalFallbackReadModel(canEdit) {
         control_block: {
             days_left_caption_he: 'ימים נותרו להגשה',
             progress_caption_he: 'התקבלו / סה״כ מסמכים',
-            progress_received_total_he: '0 / 12',
+            progress_received_total_he: `${rows.filter((row) => row.received).length} / ${rows.length}`,
         },
         risk_indicator: control.risk_indicator,
-        missing_documents_section_title_he: control.missing_documents_section_title_he,
+        missing_documents_section_title_he: 'חסרים מסמכים',
+        missing_documents_section_title_key: 'clientOperations.annual.missingDocuments',
         status_card_title_he: 'סטטוס הצהרת הון',
         meta: {
             updated_last_label_he: 'עודכן לאחרונה:',
@@ -357,20 +674,26 @@ function buildCapitalFallbackReadModel(canEdit) {
             updated_by_label_he: 'מאת:',
             updated_by_display_he: '—',
         },
-        visibility: { show_documents: true, show_submissions: true, show_notes: true },
+        visibility: control.visibility,
+        assigned_due_date: control.assigned_due_date,
+        actual_submitted_on: control.actual_submitted_on,
+        filed_confirmation: control.filed_confirmation,
         documents_table: {
             card_title_he: 'רשימת מסמכים להצהרת הון',
             column_headers_he: ['התקבל', 'שם מסמך', 'קובץ', 'סטטוס', 'הערת שורה'],
+            column_header_keys: ANNUAL_DOC_COLUMN_HEADER_KEYS,
             empty_state_he: 'אין שורות מסמכים',
+            empty_state_key: 'clientOperations.annual.emptyDocuments',
             add_custom_label_he: 'הוסף מסמך',
-            add_custom_enabled: false,
+            add_custom_label_key: 'clientOperations.annual.addDocument',
+            add_custom_enabled: canEdit,
             summary: {
                 total_label_he: 'סה״כ מסמכים',
                 total_count: rows.length,
                 received_label_he: 'התקבלו',
                 received_count: 0,
                 missing_label_he: 'חסרים',
-                missing_count: rows.length,
+                missing_count: rows.filter((row) => row.show_missing_badge).length,
                 updated_label_he: 'עודכן לאחרונה',
                 updated_display_he: '—',
             },
@@ -379,24 +702,398 @@ function buildCapitalFallbackReadModel(canEdit) {
         submissions_table: {
             card_title_he: 'תאריכי הגשת דוחות שנתיים קודמים',
             column_headers_he: ['שנת מס', 'תאריך הגשה', 'סטטוס', 'דוח', 'פעולות'],
+            column_header_keys: ANNUAL_SUB_COLUMN_HEADER_KEYS,
             empty_state_he: 'אין רשומות',
+            empty_state_key: 'clientOperations.annual.emptyRecords',
             add_row_label_he: 'הוסף תאריך הגשה',
-            add_row_enabled: false,
+            add_row_label_key: 'clientOperations.annual.addSubmissionDate',
+            add_row_enabled: canEdit,
             rows: [],
         },
         notes_card: {
             card_title_he: 'הערות',
+            card_title_key: 'clientOperations.annual.notesCard',
             notes: null,
             placeholder_he: 'הערות כלליות להצהרת הון…',
+            placeholder_key: 'clientOperations.annual.capitalNotesPlaceholder',
             save_label_he: 'שמירת הערות',
-            edit_enabled: false,
+            save_label_key: 'clientOperations.annual.saveNotes',
+            edit_enabled: canEdit,
         },
         workspace_actions: [
-            { action_key: 'upload_document', label_he: 'הוסף מסמך', enabled: false },
-            { action_key: 'copy_previous', label_he: 'העתק הצהרת הון קודמת', enabled: false },
+            { action_key: 'upload_document', label_he: 'הוסף מסמך', label_key: 'clientOperations.annual.addDocument', enabled: canEdit },
+            { action_key: 'copy_previous', label_he: 'העתק הצהרת הון קודמת', label_key: 'clientOperations.annual.copyPreviousCapital', enabled: false },
         ],
         file_open_path_template: `/m/client-operations/clients/{clientId}/annual/files/{fileAssetId}/open`,
+        current_tax_year: resolveCurrentAnnualTaxYear(),
+        working_tax_year: resolveCurrentAnnualTaxYear(),
+        document_readiness: control.status,
+        filing_status: control.filing_status,
+        filing_years: [],
+        older_tax_years: [],
+        older_tax_year_select: {
+            visible: false,
+            can_select: false,
+            label_key: 'clientOperations.annual.olderTaxYear',
+            placeholder_key: 'clientOperations.annual.selectOlderTaxYear',
+        },
+        documents_year_heading_label_key: 'clientOperations.annual.documentsForTaxYear',
+        year_views: [],
+        year_folders: [],
+        capital_folders: folders,
+        capital_workspace: buildCapitalWorkspacePanels({ control, folders, canEdit }),
     };
+}
+function buildAnnualFallbackReadModel(canEdit) {
+    const currentTaxYear = resolveCurrentAnnualTaxYear();
+    const filing_years = buildAnnualFilingYearBoard({
+        currentTaxYear,
+        workingTaxYear: currentTaxYear,
+        canEdit,
+        submissions: [],
+    });
+    const older_tax_years = buildAnnualOlderTaxYearOptions({
+        currentTaxYear,
+        workingTaxYear: currentTaxYear,
+        canEdit,
+        boardYears: filing_years.map((row) => row.tax_year),
+    });
+    const serverNow = new Date();
+    const year_views = filing_years.flatMap((board) => {
+        const flags = buildAnnualYearPresentationFlags({
+            tax_year: board.tax_year,
+            filed: board.filed,
+            submitted_on: board.submitted_on,
+            canEdit,
+        });
+        if (!flags)
+            return [];
+        const rows = mergeScopeCatalogRows({
+            scope: 'annual_report',
+            persisted: [],
+            canEdit: canEdit && !flags.filed,
+            taxYear: board.tax_year,
+        });
+        return [
+            buildAnnualYearView({
+                board,
+                flags,
+                rows,
+                scope: 'annual_report',
+                canEdit,
+                updatedDisplayHe: '—',
+                serverNow,
+            }),
+        ];
+    });
+    const workingView = year_views.find((view) => view.is_working) ?? year_views[0] ?? null;
+    const workingRows = workingView?.documents_table.rows ?? mergeScopeCatalogRows({
+        scope: 'annual_report',
+        persisted: [],
+        canEdit,
+        taxYear: currentTaxYear,
+    });
+    const control = workingView
+        ? {
+            status: workingView.status,
+            missing_documents: workingView.missing_documents,
+            completion_percent: workingView.completion_percent,
+            deadline_info: workingView.deadline_info,
+            risk_indicator: {
+                label_he: workingView.status.color === 'green' ? 'ללא סיכון' : workingView.status.color === 'red' ? 'סיכון גבוה' : 'סיכון בינוני',
+                label_key: workingView.status.color === 'green'
+                    ? 'clientOperations.annual.riskNone'
+                    : workingView.status.color === 'red'
+                        ? 'clientOperations.annual.riskHigh'
+                        : 'clientOperations.annual.riskMedium',
+            },
+            missing_documents_section_title_he: 'חסרים מסמכים',
+        }
+        : buildAnnualControlState(workingRows, serverNow);
+    return {
+        tab_key: 'annual_report',
+        tab_title_he: 'דוח שנתי',
+        title_key: ANNUAL_TAB_TITLE_KEY.annual_report,
+        read_model_version: 1,
+        permissions: { can_view: true, can_edit: canEdit },
+        status: control.status,
+        missing_documents: control.missing_documents,
+        completion_percent: control.completion_percent,
+        deadline_info: control.deadline_info,
+        control_block: {
+            days_left_caption_he: 'ימים נותרו להגשה',
+            progress_caption_he: 'התקבלו / סה״כ מסמכים',
+            progress_received_total_he: `0 / ${workingRows.length}`,
+        },
+        risk_indicator: control.risk_indicator,
+        missing_documents_section_title_he: control.missing_documents_section_title_he,
+        missing_documents_section_title_key: 'clientOperations.annual.missingDocuments',
+        status_card_title_he: 'סטטוס דוח שנתי',
+        status_card_title_key: 'clientOperations.annual.statusCard',
+        meta: {
+            updated_last_label_he: 'עודכן לאחרונה:',
+            updated_last_display_he: '—',
+            updated_by_label_he: 'מאת:',
+            updated_by_display_he: '—',
+        },
+        visibility: { show_documents: true, show_submissions: true, show_notes: true },
+        documents_table: buildAnnualDocumentsTable('annual_report', workingRows, canEdit, '—'),
+        submissions_table: {
+            card_title_he: 'תאריכי הגשת דוחות שנתיים קודמים',
+            column_headers_he: ['שנת מס', 'תאריך הגשה', 'סטטוס', 'דוח', 'פעולות'],
+            column_header_keys: ANNUAL_SUB_COLUMN_HEADER_KEYS,
+            empty_state_he: 'אין רשומות',
+            empty_state_key: 'clientOperations.annual.emptyRecords',
+            add_row_label_he: 'הוסף תאריך הגשה',
+            add_row_label_key: 'clientOperations.annual.addSubmissionDate',
+            add_row_enabled: canEdit,
+            rows: [],
+        },
+        notes_card: {
+            card_title_he: 'הערות',
+            card_title_key: 'clientOperations.annual.notesCard',
+            notes: null,
+            placeholder_he: 'הערות כלליות לדוח השנתי…',
+            placeholder_key: 'clientOperations.annual.notesPlaceholder',
+            save_label_he: 'שמירת הערות',
+            save_label_key: 'clientOperations.annual.saveNotes',
+            edit_enabled: canEdit,
+        },
+        workspace_actions: [
+            { action_key: 'upload_document', label_he: 'הוסף מסמך', label_key: 'clientOperations.annual.addDocument', enabled: canEdit },
+        ],
+        file_open_path_template: `/m/client-operations/clients/{clientId}/annual/files/{fileAssetId}/open`,
+        current_tax_year: currentTaxYear,
+        working_tax_year: currentTaxYear,
+        document_readiness: control.status,
+        filing_status: workingView?.filing_status ?? {
+            filed: false,
+            code: 'not_filed',
+            label_key: 'clientOperations.annual.notFiledStatus',
+            submitted_on: null,
+        },
+        filing_years,
+        older_tax_years,
+        older_tax_year_select: {
+            visible: older_tax_years.length > 0,
+            can_select: canEdit && older_tax_years.some((row) => row.can_select),
+            label_key: 'clientOperations.annual.olderTaxYear',
+            placeholder_key: 'clientOperations.annual.selectOlderTaxYear',
+        },
+        documents_year_heading_label_key: 'clientOperations.annual.documentsForTaxYear',
+        year_views,
+        year_folders: [],
+        capital_folders: [],
+    };
+}
+function asTabLinkedFile(input) {
+    const canOpen = true;
+    return {
+        file_asset_id: input.file_asset_id,
+        file_name: input.file_name,
+        source_kind: input.source_kind,
+        source_kind_label_key: linkedFileKindLabelKey(input.source_kind),
+        can_open: canOpen,
+        uploaded_on: isoDateOnly(input.uploaded_on ?? null),
+        type_label: fileTypeLabelFromMeta({ file_name: input.file_name, mime_type: input.mime_type ?? null }),
+        actions: { can_open: canOpen, can_preview: canOpen },
+    };
+}
+function fileMetaByIdFromAssets(assets) {
+    const out = new Map();
+    for (const asset of assets ?? []) {
+        out.set(String(asset.id), {
+            file_name: asset.file_name ?? null,
+            mime_type: asset.mime_type ?? null,
+            created_at: asset.created_at ?? null,
+        });
+    }
+    return out;
+}
+async function loadSubmissionLinkedFiles(input) {
+    const out = new Map();
+    if (!input.submissionIds.length)
+        return out;
+    const { data, error } = await supabaseAdmin
+        .from('client_annual_submission_files')
+        .select('submission_id, file_asset_id, source_kind')
+        .eq('organization_id', input.orgId)
+        .eq('client_id', input.clientId)
+        .in('submission_id', input.submissionIds);
+    if (error && (isSupabaseMissingTableError(error) || /client_annual_submission_files/i.test(error.message ?? ''))) {
+        return out;
+    }
+    if (error)
+        throw annualDbError('Failed to load submission files', error);
+    const extraIds = [
+        ...new Set((data ?? [])
+            .map((row) => String(row.file_asset_id))
+            .filter((id) => id && !input.fileMetaById.has(id))),
+    ];
+    if (extraIds.length) {
+        const { data: assets } = await supabaseAdmin
+            .from('file_assets')
+            .select('id, file_name, mime_type, created_at')
+            .eq('organization_id', input.orgId)
+            .in('id', extraIds);
+        for (const [id, meta] of fileMetaByIdFromAssets(assets)) {
+            input.fileMetaById.set(id, meta);
+        }
+    }
+    for (const raw of data ?? []) {
+        const row = raw;
+        const submissionId = String(row.submission_id);
+        const fileAssetId = String(row.file_asset_id);
+        const kind = row.source_kind === 'form_1301' || row.source_kind === 'additional' || row.source_kind === 'checklist'
+            ? row.source_kind
+            : 'additional';
+        const list = out.get(submissionId) ?? [];
+        if (list.some((file) => file.file_asset_id === fileAssetId))
+            continue;
+        const meta = input.fileMetaById.get(fileAssetId);
+        list.push(asTabLinkedFile({
+            file_asset_id: fileAssetId,
+            file_name: meta?.file_name ?? null,
+            source_kind: kind,
+            mime_type: meta?.mime_type ?? null,
+            uploaded_on: meta?.created_at ?? null,
+        }));
+        out.set(submissionId, list);
+    }
+    return out;
+}
+async function loadCapitalFolderInstances(input) {
+    let { data, error } = await supabaseAdmin
+        .from('client_capital_declaration_instances')
+        .select('id, sequence_no, status, operational_target_date, opened_at')
+        .eq('organization_id', input.orgId)
+        .eq('client_id', input.clientId)
+        .in('status', ['open', 'completed'])
+        .order('sequence_no', { ascending: true })
+        .order('id', { ascending: true });
+    if (error && isSupabaseMissingColumnError(error, 'sequence_no')) {
+        const retry = await supabaseAdmin
+            .from('client_capital_declaration_instances')
+            .select('id, status, operational_target_date, opened_at')
+            .eq('organization_id', input.orgId)
+            .eq('client_id', input.clientId)
+            .in('status', ['open', 'completed'])
+            .order('opened_at', { ascending: true })
+            .order('id', { ascending: true });
+        if (retry.error)
+            throw annualDbError('Failed to load capital declaration folders', retry.error);
+        return (retry.data ?? []).map((row, index) => ({
+            id: String(row.id),
+            sequence_no: index + 1,
+            status: String(row.status),
+            operational_target_date: row.operational_target_date ? String(row.operational_target_date).slice(0, 10) : null,
+        }));
+    }
+    if (error)
+        throw annualDbError('Failed to load capital declaration folders', error);
+    return (data ?? []).map((row) => ({
+        id: String(row.id),
+        sequence_no: Number(row.sequence_no ?? 0) || 1,
+        status: String(row.status),
+        operational_target_date: row.operational_target_date ? String(row.operational_target_date).slice(0, 10) : null,
+    }));
+}
+/** GET-safe: existing instances only. Does not seed a profile or create instances. */
+async function loadCapitalRequirementFoldersForClient(input) {
+    const instances = await loadCapitalFolderInstances(input);
+    if (instances.length === 0)
+        return [];
+    const submittedOnByInstance = new Map();
+    const filesByInstance = new Map();
+    const { data: capSubs, error: capSubErr } = await supabaseAdmin
+        .from('client_annual_submission_rows')
+        .select('id, capital_declaration_instance_id, submitted_on, file_asset_id')
+        .eq('organization_id', input.orgId)
+        .eq('client_id', input.clientId)
+        .eq('tab_scope', 'capital_declaration');
+    if (!(capSubErr && isSupabaseMissingColumnError(capSubErr, 'capital_declaration_instance_id'))) {
+        if (capSubErr)
+            throw annualDbError('Failed to load capital submission links', capSubErr);
+        const fileMetaById = new Map();
+        const submissionIds = [];
+        const instanceBySubmission = new Map();
+        for (const raw of capSubs ?? []) {
+            const row = raw;
+            const instanceId = row.capital_declaration_instance_id ? String(row.capital_declaration_instance_id) : '';
+            if (!instanceId)
+                continue;
+            const submissionId = String(row.id);
+            if (row.submitted_on && !submittedOnByInstance.has(instanceId)) {
+                submittedOnByInstance.set(instanceId, String(row.submitted_on).slice(0, 10));
+            }
+            submissionIds.push(submissionId);
+            instanceBySubmission.set(submissionId, instanceId);
+            if (row.file_asset_id) {
+                const list = filesByInstance.get(instanceId) ?? [];
+                list.push(asTabLinkedFile({
+                    file_asset_id: String(row.file_asset_id),
+                    file_name: null,
+                    source_kind: 'additional',
+                }));
+                filesByInstance.set(instanceId, list);
+            }
+        }
+        const linked = await loadSubmissionLinkedFiles({
+            orgId: input.orgId,
+            clientId: input.clientId,
+            submissionIds,
+            fileMetaById,
+        });
+        for (const [submissionId, files] of linked) {
+            const instanceId = instanceBySubmission.get(submissionId);
+            if (!instanceId)
+                continue;
+            const list = filesByInstance.get(instanceId) ?? [];
+            for (const file of files) {
+                if (list.some((existing) => existing.file_asset_id === file.file_asset_id))
+                    continue;
+                list.push(file);
+            }
+            filesByInstance.set(instanceId, list);
+        }
+        const extraIds = [
+            ...new Set([...filesByInstance.values()].flatMap((files) => files.filter((file) => !file.file_name).map((file) => file.file_asset_id))),
+        ];
+        if (extraIds.length) {
+            const { data: assets } = await supabaseAdmin
+                .from('file_assets')
+                .select('id, file_name, mime_type, created_at')
+                .eq('organization_id', input.orgId)
+                .in('id', extraIds);
+            for (const [id, meta] of fileMetaByIdFromAssets(assets)) {
+                fileMetaById.set(id, meta);
+            }
+            for (const [instanceId, files] of filesByInstance) {
+                filesByInstance.set(instanceId, files.map((file) => {
+                    const meta = fileMetaById.get(file.file_asset_id);
+                    if (!meta)
+                        return file;
+                    return asTabLinkedFile({
+                        file_asset_id: file.file_asset_id,
+                        file_name: meta.file_name,
+                        source_kind: file.source_kind,
+                        mime_type: meta.mime_type,
+                        uploaded_on: meta.created_at,
+                    });
+                }));
+            }
+        }
+    }
+    return buildCapitalRequirementFolders({
+        instances: instances.map((row) => ({
+            id: row.id,
+            sequence_no: row.sequence_no,
+            status: row.status,
+            operational_target_date: row.operational_target_date,
+            submitted_on: submittedOnByInstance.get(row.id) ?? null,
+            files: filesByInstance.get(row.id) ?? [],
+        })),
+    });
 }
 let annualBucketEnsured = false;
 async function ensureAnnualBucket() {
@@ -432,12 +1129,19 @@ async function ensureProfile(orgId, clientId, scope) {
     })
         .select('id, read_model_version')
         .single();
+    if (error && isSupabaseUniqueViolation(error)) {
+        const raced = await loadAnnualProfile(orgId, clientId, scope, scoped);
+        if (raced)
+            return raced;
+    }
     if (error || !ins)
-        throw new AppError(500, error?.message ?? 'annual profile insert failed', 'SUPABASE_ERROR');
+        throw annualDbError('annual profile insert failed', error);
     return { id: String(ins.id), read_model_version: Number(ins.read_model_version ?? 1) };
 }
-async function ensureSystemDocumentRows(orgId, clientId, scope) {
+async function ensureSystemDocumentRows(orgId, clientId, scope, options) {
     const scoped = await supportsAnnualScopeColumns();
+    const yearColumnSupported = options?.yearColumnSupported ?? (await supportsAnnualDocumentTaxYearColumns());
+    const yearScoped = Boolean(yearColumnSupported && scope === 'annual_report' && Number.isInteger(options?.workingTaxYear));
     const templates = systemTemplatesForScope(scope);
     let existingQ = supabaseAdmin
         .from('client_annual_document_rows')
@@ -447,6 +1151,8 @@ async function ensureSystemDocumentRows(orgId, clientId, scope) {
         .eq('source_type', 'system');
     if (scoped)
         existingQ = existingQ.eq('tab_scope', scope);
+    if (yearScoped)
+        existingQ = existingQ.eq('tax_year', options.workingTaxYear);
     const { data: existingRows, error: readErr } = await existingQ;
     if (readErr)
         throw new AppError(500, readErr.message ?? 'annual system rows read failed', 'SUPABASE_ERROR');
@@ -456,22 +1162,52 @@ async function ensureSystemDocumentRows(orgId, clientId, scope) {
     const missing = templates.filter((t) => !existingKeys.has(t.system_key));
     if (!missing.length)
         return;
+    const listCols = await supportsAnnualClientListColumns();
     const rows = missing.map((t) => ({
         organization_id: orgId,
         client_id: clientId,
         ...(scoped ? { tab_scope: scope } : {}),
+        ...(yearScoped ? { tax_year: options.workingTaxYear } : {}),
         source_type: 'system',
         system_key: t.system_key,
         document_name_he: t.document_name_he,
         ...(scoped ? { description_he: t.description_he, required: t.required } : {}),
+        ...(listCols
+            ? {
+                include_in_client_list: defaultIncludeInClientList({
+                    sourceType: 'system',
+                    tabScope: scope,
+                    required: t.required,
+                }),
+            }
+            : {}),
         sort_order: t.sort_order,
         received: false,
         row_note: null,
         file_asset_id: null,
     }));
     const { error: insertErr } = await supabaseAdmin.from('client_annual_document_rows').insert(rows);
+    if (insertErr && isSupabaseUniqueViolation(insertErr))
+        return;
     if (insertErr)
-        throw new AppError(500, insertErr.message ?? 'annual system rows insert failed', 'SUPABASE_ERROR');
+        throw annualDbError('annual system rows insert failed', insertErr);
+}
+async function loadProfileWorkingTaxYear(orgId, clientId, scope, scoped, yearColumnSupported) {
+    if (!yearColumnSupported)
+        return null;
+    let q = supabaseAdmin
+        .from('client_annual_report_profiles')
+        .select('working_tax_year')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId);
+    if (scoped)
+        q = q.eq('tab_scope', scope);
+    const { data, error } = await q.maybeSingle();
+    if (error && isSupabaseMissingColumnError(error, 'working_tax_year'))
+        return null;
+    if (error)
+        throw annualDbError('annual working tax year read failed', error);
+    return parseAnnualWorkingTaxYear(data?.working_tax_year);
 }
 async function assertExpectedVersion(orgId, clientId, expected, scope) {
     const scoped = await supportsAnnualScopeColumns();
@@ -482,8 +1218,12 @@ async function assertExpectedVersion(orgId, clientId, expected, scope) {
         .eq('client_id', clientId);
     if (scoped)
         q = q.eq('tab_scope', scope);
-    const { data: row } = await q.single();
-    const cur = Number(row?.read_model_version ?? 1);
+    const { data: row, error } = await q.maybeSingle();
+    if (error)
+        throw annualDbError('annual version read failed', error);
+    if (!row)
+        throw conflict('הנתונים עודכנו; רענן ונסה שוב');
+    const cur = Number(row.read_model_version ?? 1);
     if (!Number.isFinite(expected) || expected !== cur) {
         throw conflict('הנתונים עודכנו; רענן ונסה שוב');
     }
@@ -504,7 +1244,7 @@ async function bumpReadModelVersion(orgId, clientId, expected, userId, scope) {
         q = q.eq('tab_scope', scope);
     const { data: updated, error } = await q.select('id');
     if (error)
-        throw new AppError(500, error.message ?? 'version bump failed', 'SUPABASE_ERROR');
+        throw annualDbError('version bump failed', error);
     if (!updated?.length)
         throw conflict('הנתונים עודכנו; רענן ונסה שוב');
 }
@@ -525,26 +1265,40 @@ async function auditAnnual(ctx, orgId, clientId, command, payload) {
         },
     });
 }
-export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
+/** GET is read-only: catalog rows are projected, never inserted. */
+export async function getAnnualTabReadModel(ctx, clientId, scopeInput, options) {
     const orgId = assertOrg(ctx);
     const scope = parseAnnualTabScope(scopeInput);
-    const scoped = await supportsAnnualScopeColumns();
+    const [scoped, yearColumnSupported] = await Promise.all([
+        supportsAnnualScopeColumns(),
+        supportsAnnualDocumentTaxYearColumns(),
+    ]);
     if (!canViewAnnualTab(ctx))
         return null;
-    await ensureClientInOrg(orgId, clientId);
-    const prof = await ensureProfile(orgId, clientId, scope);
-    await ensureSystemDocumentRows(orgId, clientId, scope);
+    if (!options?.skipClientCheck) {
+        await ensureClientInOrg(orgId, clientId);
+    }
+    const canEditEarly = canEditAnnualTab(ctx);
+    const currentTaxYear = resolveCurrentAnnualTaxYear();
+    let prof = null;
+    if (!options?.readOnly) {
+        prof = await ensureProfile(orgId, clientId, scope);
+        const profileWorkingTaxYear = await loadProfileWorkingTaxYear(orgId, clientId, scope, scoped, yearColumnSupported);
+        const seedWorkingTaxYear = resolveWorkingTaxYear({ profileWorkingTaxYear, currentTaxYear });
+        await ensureSystemDocumentRows(orgId, clientId, scope, {
+            workingTaxYear: seedWorkingTaxYear,
+            yearColumnSupported,
+        });
+    }
     let profileQ = supabaseAdmin
         .from('client_annual_report_profiles')
-        .select('notes, read_model_version, updated_at, updated_by')
+        .select(yearColumnSupported
+        ? 'id, notes, read_model_version, updated_at, updated_by, working_tax_year'
+        : 'id, notes, read_model_version, updated_at, updated_by')
         .eq('organization_id', orgId)
         .eq('client_id', clientId);
     if (scoped)
         profileQ = profileQ.eq('tab_scope', scope);
-    const { data: profileRow } = await profileQ.single();
-    const p = profileRow;
-    const userLabels = await loadUserLabels([p?.updated_by ?? ''].filter(Boolean));
-    const canEdit = canEditAnnualTab(ctx);
     let docQ = supabaseAdmin
         .from('client_annual_document_rows')
         .select('*')
@@ -552,7 +1306,6 @@ export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
         .eq('client_id', clientId);
     if (scoped)
         docQ = docQ.eq('tab_scope', scope);
-    const { data: docRows } = await docQ.order('sort_order', { ascending: true }).order('id', { ascending: true });
     let subQ = supabaseAdmin
         .from('client_annual_submission_rows')
         .select('id, tax_year, submitted_on, status, note, sort_order, file_asset_id')
@@ -560,54 +1313,60 @@ export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
         .eq('client_id', clientId);
     if (scoped)
         subQ = subQ.eq('tab_scope', scope);
-    const { data: subRows } = await subQ.order('sort_order', { ascending: true }).order('tax_year', { ascending: false });
-    const fileIds = [
-        ...new Set([...(docRows ?? []), ...(subRows ?? [])].map((r) => r.file_asset_id).filter(Boolean)),
-    ];
-    const fileNameById = new Map();
-    if (fileIds.length > 0) {
-        const { data: assets } = await supabaseAdmin.from('file_assets').select('id, file_name').eq('organization_id', orgId).in('id', fileIds);
-        for (const a of (assets ?? [])) {
-            fileNameById.set(a.id, a.file_name ?? '');
+    const [{ data: profileRow }, { data: docRows }, { data: subRows }] = await Promise.all([
+        options?.readOnly ? profileQ.maybeSingle() : profileQ.single(),
+        docQ.order('sort_order', { ascending: true }).order('id', { ascending: true }),
+        subQ.order('sort_order', { ascending: true }).order('tax_year', { ascending: false }),
+    ]);
+    const p = profileRow;
+    if (!p) {
+        if (options?.readOnly) {
+            if (scope === 'capital_declaration') {
+                const folders = await loadCapitalRequirementFoldersForClient({ orgId, clientId });
+                return buildCapitalFallbackReadModel(canEditEarly, folders);
+            }
+            return buildAnnualFallbackReadModel(canEditEarly);
         }
+        throw annualDbError('annual profile read failed', { message: 'annual profile missing after ensure' });
     }
-    const rows = (docRows ?? []).map((raw) => {
-        const r = raw;
-        const pres = computeDocumentRowPresentation(Boolean(r.received), r.file_asset_id);
-        const fid = r.file_asset_id ? String(r.file_asset_id) : null;
-        return {
-            row_id: String(r.id),
-            source_type: r.source_type === 'custom' ? 'custom' : 'system',
-            system_key: r.system_key ? String(r.system_key) : null,
-            code: r.system_key ? String(r.system_key) : null,
-            label_he: String(r.document_name_he ?? ''),
-            description_he: r.description_he ?? null,
-            required: Boolean(r.required ?? r.source_type !== 'custom'),
-            document_name_he: String(r.document_name_he ?? ''),
-            received: Boolean(r.received),
-            row_note: r.row_note ?? null,
-            status: pres.status,
-            status_label_he: pres.status_label_he,
-            row_style: pres.row_style,
-            file: {
-                state: fid ? 'attached' : 'none',
-                file_asset_id: fid,
-                file_name: fid ? fileNameById.get(fid) ?? null : null,
-            },
-            actions: {
-                can_toggle_received: canEdit,
-                can_attach_file: canEdit,
-                can_remove_file: canEdit && Boolean(fid),
-                can_edit_row_note: canEdit,
-                can_rename_document: canEdit && r.source_type === 'custom',
-                can_remove_row: canEdit && r.source_type === 'custom',
-            },
+    if (!prof) {
+        prof = {
+            id: String(p.id ?? ''),
+            read_model_version: Number(p.read_model_version ?? 1),
         };
+    }
+    const workingTaxYear = resolveWorkingTaxYear({
+        profileWorkingTaxYear: yearColumnSupported ? parseAnnualWorkingTaxYear(p.working_tax_year) : null,
+        currentTaxYear,
     });
-    const allowedSystemKeys = new Set(systemTemplatesForScope(scope).map((t) => t.system_key));
-    const scopedRows = scoped
-        ? rows
-        : rows.filter((r) => (r.source_type === 'custom' ? true : Boolean(r.system_key && allowedSystemKeys.has(r.system_key))));
+    const canEdit = canEditAnnualTab(ctx);
+    const workingDocRows = workingDocumentRowsForTaxYear((docRows ?? []), { yearColumnSupported, workingTaxYear, tabScope: scope });
+    const fileIds = [
+        ...new Set([...workingDocRows, ...(docRows ?? []), ...(subRows ?? [])]
+            .map((r) => r.file_asset_id)
+            .filter(Boolean)),
+    ];
+    const fileMetaById = new Map();
+    const [userLabels, fileAssetsResult] = await Promise.all([
+        loadUserLabels([p?.updated_by ?? ''].filter(Boolean)),
+        fileIds.length > 0
+            ? supabaseAdmin
+                .from('file_assets')
+                .select('id, file_name, mime_type, created_at')
+                .eq('organization_id', orgId)
+                .in('id', fileIds)
+            : Promise.resolve({ data: [] }),
+    ]);
+    for (const [id, meta] of fileMetaByIdFromAssets((fileAssetsResult.data ?? []))) {
+        fileMetaById.set(id, meta);
+    }
+    const rows = workingDocRows.map((raw) => toAnnualDocumentRowDto(raw, fileMetaById, canEdit, scope));
+    const scopedRows = mergeScopeCatalogRows({
+        scope,
+        persisted: scopeAnnualDocumentRows(rows, scope, scoped),
+        canEdit,
+        taxYear: scope === 'annual_report' ? workingTaxYear : null,
+    });
     const scopedSubRows = (subRows ?? []).filter((raw) => {
         if (scoped)
             return true;
@@ -626,24 +1385,186 @@ export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
             submitted_on: String(s.submitted_on).slice(0, 10),
             status: st,
             status_label_he: submissionStatusLabelHe(st),
+            status_label_key: ANNUAL_SUBMISSION_STATUS_LABEL_KEY[st],
             note: stripLegacyScopeMarker(s.note ?? null),
             file: {
                 state: fid ? 'attached' : 'none',
                 file_asset_id: fid,
-                file_name: fid ? fileNameById.get(fid) ?? null : null,
+                file_name: fid ? fileMetaById.get(fid)?.file_name ?? null : null,
             },
             actions: { can_edit: canEdit, can_remove: canEdit, can_attach_file: canEdit, can_open_file: Boolean(fid) },
         };
     });
+    const linkedFilesBySubmission = await loadSubmissionLinkedFiles({
+        orgId,
+        clientId,
+        submissionIds: submissions.map((row) => row.submission_id),
+        fileMetaById,
+    });
+    const filesForSubmission = (row) => {
+        const files = [];
+        if (row.file.file_asset_id) {
+            const meta = fileMetaById.get(row.file.file_asset_id);
+            files.push(asTabLinkedFile({
+                file_asset_id: row.file.file_asset_id,
+                file_name: row.file.file_name,
+                source_kind: 'additional',
+                mime_type: meta?.mime_type ?? null,
+                uploaded_on: meta?.created_at ?? null,
+            }));
+        }
+        for (const file of linkedFilesBySubmission.get(row.submission_id) ?? []) {
+            if (files.some((existing) => existing.file_asset_id === file.file_asset_id))
+                continue;
+            files.push(file);
+        }
+        return files;
+    };
+    const submissionYears = submissions.map((row) => ({ tax_year: row.tax_year, submitted_on: row.submitted_on }));
+    const filing_years = scope === 'annual_report'
+        ? buildAnnualFilingYearBoard({
+            currentTaxYear,
+            workingTaxYear,
+            canEdit,
+            submissions: submissionYears,
+        })
+        : [];
+    const knownDocumentYears = (docRows ?? [])
+        .map((row) => row.tax_year)
+        .filter(isProvenAnnualTaxYear)
+        .map((tax_year) => ({ tax_year, submitted_on: null }));
+    const older_tax_years = scope === 'annual_report'
+        ? buildAnnualOlderTaxYearOptions({
+            currentTaxYear,
+            workingTaxYear,
+            canEdit,
+            boardYears: filing_years.map((row) => row.tax_year),
+            knownYears: [...submissionYears, ...knownDocumentYears],
+        })
+        : [];
+    const updatedDisplayHe = p?.updated_at ? formatDateTimeHe(p.updated_at) : '—';
+    const filedOnByYear = annualFilingSubmittedOnByYear(submissionYears);
+    const year_views = scope === 'annual_report'
+        ? annualTabViewTaxYears({
+            boardYears: filing_years.map((row) => row.tax_year),
+            olderYears: older_tax_years.map((row) => row.tax_year),
+            workingTaxYear,
+        }).flatMap((taxYear) => {
+            const board = filing_years.find((row) => row.tax_year === taxYear) ??
+                buildAnnualFilingYearItem({
+                    tax_year: taxYear,
+                    currentTaxYear,
+                    workingTaxYear,
+                    canEdit,
+                    submitted_on: filedOnByYear.get(taxYear) ?? null,
+                });
+            if (!board)
+                return [];
+            const flags = buildAnnualYearPresentationFlags({
+                tax_year: board.tax_year,
+                filed: board.filed,
+                submitted_on: board.submitted_on,
+                canEdit,
+            });
+            if (!flags)
+                return [];
+            const yearRaw = workingDocumentRowsForTaxYear((docRows ?? []), { yearColumnSupported, workingTaxYear: board.tax_year, tabScope: scope });
+            const yearRows = mergeScopeCatalogRows({
+                scope,
+                persisted: scopeAnnualDocumentRows(yearRaw.map((raw) => toAnnualDocumentRowDto(raw, fileMetaById, canEdit && !flags.filed, scope)), scope, scoped),
+                canEdit: canEdit && !flags.filed,
+                taxYear: board.tax_year,
+            });
+            return [
+                buildAnnualYearView({
+                    board,
+                    flags,
+                    rows: yearRows,
+                    scope,
+                    canEdit,
+                    updatedDisplayHe,
+                    serverNow: new Date(),
+                }),
+            ];
+        })
+        : [];
+    const workingYearBoard = filing_years.find((row) => row.tax_year === workingTaxYear) ?? null;
+    const latestSubmitted = [...submissions]
+        .filter((row) => row.submitted_on)
+        .sort((a, b) => String(b.submitted_on).localeCompare(String(a.submitted_on)))[0] ?? null;
+    let filing_status = scope === 'annual_report'
+        ? workingYearBoard?.filing_status ?? {
+            filed: false,
+            code: 'not_filed',
+            label_key: 'clientOperations.annual.notFiledStatus',
+            submitted_on: null,
+        }
+        : {
+            filed: Boolean(latestSubmitted),
+            code: latestSubmitted ? 'filed' : 'not_filed',
+            label_key: latestSubmitted ? 'clientOperations.annual.filedStatus' : 'clientOperations.annual.notFiledStatus',
+            submitted_on: latestSubmitted?.submitted_on ?? null,
+        };
+    const yearScopedChecklistByYear = new Map();
+    if (yearColumnSupported && scope === 'annual_report') {
+        const proven = (docRows ?? []);
+        const years = [...new Set(proven.map((row) => row.tax_year).filter(isProvenAnnualTaxYear))];
+        for (const taxYear of years) {
+            const files = uniqueLinkedFileIds(provenYearScopedChecklistFiles(proven, taxYear).flatMap((row) => {
+                const id = String(row.file_asset_id ?? '');
+                if (!id)
+                    return [];
+                const meta = fileMetaById.get(id);
+                return [
+                    asTabLinkedFile({
+                        file_asset_id: id,
+                        file_name: meta?.file_name ?? null,
+                        source_kind: 'checklist',
+                        mime_type: meta?.mime_type ?? null,
+                        uploaded_on: meta?.created_at ?? null,
+                    }),
+                ];
+            }));
+            if (files.length)
+                yearScopedChecklistByYear.set(taxYear, files);
+        }
+    }
+    const year_folders = scope === 'annual_report'
+        ? buildAnnualYearFolders({
+            submissions: submissions.map((row) => ({
+                submission_id: row.submission_id,
+                tax_year: row.tax_year,
+                submitted_on: row.submitted_on,
+                files: uniqueLinkedFileIds([
+                    ...filesForSubmission(row),
+                    ...(yearScopedChecklistByYear.get(row.tax_year) ?? []),
+                ]),
+            })),
+        })
+        : [];
+    const capital_folders = scope === 'capital_declaration' ? await loadCapitalRequirementFoldersForClient({ orgId, clientId }) : [];
     const serverNow = new Date();
-    const control = buildAnnualControlState(scopedRows, serverNow);
+    const capitalWorking = scope === 'capital_declaration' ? capitalWorkingControlFromFolders(scopedRows, capital_folders, serverNow) : null;
+    const documentRows = capitalWorking ? withCapitalControlRows(scopedRows, capitalWorking) : scopedRows;
+    const control = capitalWorking
+        ? {
+            status: capitalWorking.status,
+            missing_documents: capitalWorking.missing_documents,
+            completion_percent: capitalWorking.completion_percent,
+            deadline_info: capitalWorking.deadline_info,
+            risk_indicator: capitalWorking.risk_indicator,
+            missing_documents_section_title_he: 'חסרים מסמכים',
+        }
+        : buildAnnualControlState(scopedRows, serverNow);
+    if (capitalWorking)
+        filing_status = capitalWorking.filing_status;
     const summary = {
-        total_label_he: 'סה��כ מסמכים',
-        total_count: scopedRows.length,
+        total_label_he: 'סה״כ מסמכים',
+        total_count: documentRows.length,
         received_label_he: 'התקבלו',
-        received_count: scopedRows.filter((r) => r.received).length,
+        received_count: documentRows.filter((r) => r.received).length,
         missing_label_he: 'חסרים',
-        missing_count: scopedRows.filter((r) => r.status === 'missing').length,
+        missing_count: documentRows.filter((r) => capitalWorking ? Boolean(r.show_missing_badge) : r.status === 'missing').length,
         updated_label_he: 'עודכן לאחרונה',
         updated_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
     };
@@ -656,6 +1577,7 @@ export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
     return {
         tab_key: scope,
         tab_title_he: scope === 'capital_declaration' ? 'הצהרת הון' : 'דוח שנתי',
+        title_key: ANNUAL_TAB_TITLE_KEY[scope],
         read_model_version: Number(p?.read_model_version ?? prof.read_model_version ?? 1),
         permissions: { can_view: true, can_edit: canEdit },
         status: control.status,
@@ -665,54 +1587,96 @@ export async function getAnnualTabReadModel(ctx, clientId, scopeInput) {
         control_block,
         risk_indicator: control.risk_indicator,
         missing_documents_section_title_he: control.missing_documents_section_title_he,
+        missing_documents_section_title_key: 'clientOperations.annual.missingDocuments',
         status_card_title_he: scope === 'capital_declaration' ? 'סטטוס הצהרת הון' : 'סטטוס דוח שנתי',
+        status_card_title_key: scope === 'capital_declaration' ? 'clientOperations.annual.capitalStatusCard' : 'clientOperations.annual.statusCard',
         meta: {
             updated_last_label_he: 'עודכן לאחרונה:',
             updated_last_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
             updated_by_label_he: 'מאת:',
             updated_by_display_he: p?.updated_by ? userLabels.get(p.updated_by) ?? '—' : '—',
         },
-        visibility: { show_documents: true, show_submissions: true, show_notes: true },
+        visibility: capitalWorking?.visibility ?? { show_documents: true, show_submissions: true, show_notes: true },
+        assigned_due_date: capitalWorking?.assigned_due_date ?? null,
+        actual_submitted_on: capitalWorking?.actual_submitted_on ?? null,
+        filed_confirmation: capitalWorking?.filed_confirmation ?? null,
         documents_table: {
             card_title_he: scope === 'capital_declaration' ? 'רשימת מסמכים להצהרת הון' : 'רשימת מסמכים לדוח שנתי',
+            card_title_key: scope === 'capital_declaration' ? 'clientOperations.annual.capitalDocumentsList' : 'clientOperations.annual.documentsList',
+            empty_state_key: 'clientOperations.annual.emptyDocuments',
             column_headers_he: ['התקבל', 'שם מסמך', 'קובץ', 'סטטוס', 'הערת שורה'],
+            column_header_keys: ANNUAL_DOC_COLUMN_HEADER_KEYS,
             empty_state_he: 'אין שורות מסמכים',
             add_custom_label_he: 'הוסף מסמך',
+            add_custom_label_key: 'clientOperations.annual.addDocument',
             add_custom_enabled: canEdit,
-            summary: {
-                total_label_he: 'סה״כ מסמכים',
-                total_count: scopedRows.length,
-                received_label_he: 'התקבלו',
-                received_count: scopedRows.filter((r) => r.received).length,
-                missing_label_he: 'חסרים',
-                missing_count: scopedRows.filter((r) => r.status === 'missing').length,
-                updated_label_he: 'עודכן לאחרונה',
-                updated_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
-            },
-            rows: scopedRows,
+            summary,
+            rows: documentRows,
         },
         submissions_table: {
             card_title_he: scope === 'capital_declaration' ? 'תאריכי הגשת הצהרות הון קודמות' : 'תאריכי הגשת דוחות שנתיים קודמים',
+            card_title_key: scope === 'capital_declaration'
+                ? 'clientOperations.annual.capitalSubmissionsCard'
+                : 'clientOperations.annual.submissionsCard',
+            empty_state_key: 'clientOperations.annual.emptyRecords',
             column_headers_he: ['שנת מס', 'תאריך הגשה', 'סטטוס', 'דוח', 'פעולות'],
+            column_header_keys: ANNUAL_SUB_COLUMN_HEADER_KEYS,
             empty_state_he: 'אין רשומות',
             add_row_label_he: 'הוסף תאריך הגשה',
+            add_row_label_key: 'clientOperations.annual.addSubmissionDate',
             add_row_enabled: canEdit,
             rows: submissions,
         },
         notes_card: {
             card_title_he: 'הערות',
+            card_title_key: 'clientOperations.annual.notesCard',
             notes: p?.notes ?? null,
             placeholder_he: scope === 'capital_declaration' ? 'הערות כלליות להצהרת הון…' : 'הערות כלליות לדוח השנתי…',
+            placeholder_key: scope === 'capital_declaration'
+                ? 'clientOperations.annual.capitalNotesPlaceholder'
+                : 'clientOperations.annual.notesPlaceholder',
             save_label_he: 'שמירת הערות',
+            save_label_key: 'clientOperations.annual.saveNotes',
             edit_enabled: canEdit,
         },
         workspace_actions: scope === 'capital_declaration'
             ? [
-                { action_key: 'upload_document', label_he: 'הוסף מסמך', enabled: canEdit },
-                { action_key: 'copy_previous', label_he: 'העתק הצהרת הון קודמת', enabled: canEdit && hasPreviousDeclarationFile },
+                { action_key: 'upload_document', label_he: 'הוסף מסמך', label_key: 'clientOperations.annual.addDocument', enabled: canEdit },
+                {
+                    action_key: 'copy_previous',
+                    label_he: 'העתק הצהרת הון קודמת',
+                    label_key: 'clientOperations.annual.copyPreviousCapital',
+                    enabled: canEdit && hasPreviousDeclarationFile,
+                },
             ]
-            : [{ action_key: 'upload_document', label_he: 'הוסף מסמך', enabled: canEdit }],
+            : [{ action_key: 'upload_document', label_he: 'הוסף מסמך', label_key: 'clientOperations.annual.addDocument', enabled: canEdit }],
         file_open_path_template: `/m/client-operations/clients/{clientId}/annual/files/{fileAssetId}/open`,
+        current_tax_year: currentTaxYear,
+        working_tax_year: workingTaxYear,
+        document_readiness: control.status,
+        filing_status,
+        filing_years,
+        older_tax_years,
+        older_tax_year_select: {
+            visible: older_tax_years.length > 0,
+            can_select: canEdit && older_tax_years.some((row) => row.can_select),
+            label_key: 'clientOperations.annual.olderTaxYear',
+            placeholder_key: 'clientOperations.annual.selectOlderTaxYear',
+        },
+        documents_year_heading_label_key: 'clientOperations.annual.documentsForTaxYear',
+        year_views,
+        year_folders,
+        capital_folders,
+        capital_workspace: scope === 'capital_declaration' && capitalWorking
+            ? buildCapitalWorkspacePanels({ control: capitalWorking, folders: capital_folders, canEdit })
+            : undefined,
+        client_document_list: await buildAnnualClientDocumentListSection({
+            orgId,
+            clientId,
+            scope,
+            canEdit,
+            documentRows: workingDocRows,
+        }),
     };
 }
 async function fetchDocumentRow(orgId, clientId, rowId, scope) {
@@ -727,6 +1691,47 @@ async function fetchDocumentRow(orgId, clientId, rowId, scope) {
         q = q.eq('tab_scope', scope);
     const { data } = await q.maybeSingle();
     return data ?? null;
+}
+async function resolveWritableAnnualDocumentRowId(input) {
+    const rowId = String(input.rowId ?? '').trim();
+    if (!rowId)
+        throw badRequest('row_id נדרש');
+    const catalog = parseAnnualCatalogRowId(rowId);
+    if (!catalog)
+        return rowId;
+    if (catalog.scope !== input.scope)
+        throw badRequest('שורה לא נמצאה');
+    const taxYear = catalog.taxYear ?? input.workingTaxYear;
+    const scoped = await supportsAnnualScopeColumns();
+    const lookup = async () => {
+        let q = supabaseAdmin
+            .from('client_annual_document_rows')
+            .select('id')
+            .eq('organization_id', input.orgId)
+            .eq('client_id', input.clientId)
+            .eq('source_type', 'system')
+            .eq('system_key', catalog.systemKey);
+        if (scoped)
+            q = q.eq('tab_scope', input.scope);
+        if (input.yearColumnSupported && input.scope === 'annual_report' && isProvenAnnualTaxYear(catalog.taxYear)) {
+            q = q.eq('tax_year', catalog.taxYear);
+        }
+        const { data, error } = await q.maybeSingle();
+        if (error)
+            throw annualDbError('catalog row resolve failed', error);
+        return data ? String(data.id) : '';
+    };
+    const existingId = await lookup();
+    if (existingId)
+        return existingId;
+    await ensureSystemDocumentRows(input.orgId, input.clientId, input.scope, {
+        workingTaxYear: taxYear,
+        yearColumnSupported: input.yearColumnSupported,
+    });
+    const seededId = await lookup();
+    if (!seededId)
+        throw badRequest('שורה לא נמצאה');
+    return seededId;
 }
 export async function assertAnnualReportFileOpenAllowed(orgId, clientId, fileAssetId, scope = 'annual_report') {
     const scoped = await supportsAnnualScopeColumns();
@@ -755,6 +1760,20 @@ export async function assertAnnualReportFileOpenAllowed(orgId, clientId, fileAss
         subQ = subQ.like('note', `${LEGACY_SCOPE_MARKER.capital_declaration}%`);
     const { data: linkedSubmission } = await subQ.maybeSingle();
     if (linkedSubmission)
+        return;
+    const { data: linkedFilingFile, error: linkedFilingError } = await supabaseAdmin
+        .from('client_annual_submission_files')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .eq('file_asset_id', fileAssetId)
+        .limit(1)
+        .maybeSingle();
+    if (linkedFilingError &&
+        !(isSupabaseMissingTableError(linkedFilingError) || /client_annual_submission_files/i.test(linkedFilingError.message ?? ''))) {
+        throw annualDbError('Failed to authorize submission file', linkedFilingError);
+    }
+    if (linkedFilingFile)
         return;
     const { data: fileAsset, error } = await supabaseAdmin
         .from('file_assets')
@@ -811,32 +1830,37 @@ export async function uploadAnnualReportDocument(ctx, orgId, clientId, body) {
         throw forbidden('Client not found');
     await ensureAnnualBucket();
     const buf = Buffer.from(b64, 'base64');
-    if (buf.length > MAX_FILE)
-        throw badRequest('File too large');
+    const guarded = await requireGuardedUpload({
+        buf,
+        fileName,
+        claimedMime: body.mime_type,
+        maxBytes: MAX_FILE,
+    });
     const storageScope = scope === 'capital_declaration' ? 'capital-declaration' : 'annual-report';
     const storageKey = `${orgId}/${storageScope}/${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const { error: upErr } = await supabaseAdmin.storage.from(BUCKET).upload(storageKey, buf, {
-        contentType: body.mime_type ?? 'application/octet-stream',
+        contentType: guarded.mime,
         upsert: false,
     });
     if (upErr)
-        throw new AppError(500, upErr.message ?? 'upload failed', 'SUPABASE_ERROR');
+        throw annualDbError('upload failed', upErr);
     const { data: asset, error: faErr } = await supabaseAdmin
         .from('file_assets')
         .insert({
         organization_id: orgId,
         storage_provider: 'supabase',
         storage_key: storageKey,
-        file_name: fileName,
-        mime_type: body.mime_type ?? null,
+        file_name: guarded.fileName,
+        mime_type: guarded.mime,
         file_size: buf.length,
         uploaded_by: ctx.user.id,
         access_level: 'organization',
+        scan_status: guarded.scanStatus,
     })
         .select('id, file_name')
         .single();
     if (faErr || !asset)
-        throw new AppError(500, faErr?.message ?? 'file_assets insert failed', 'SUPABASE_ERROR');
+        throw annualDbError('file_assets insert failed', faErr);
     await writeAudit({
         organizationId: orgId,
         actorUserId: ctx.user.id,
@@ -853,18 +1877,19 @@ export async function getAnnualReportDocumentFileOpenUrl(ctx, orgId, clientId, f
     await assertAnnualReportFileOpenAllowed(orgId, clientId, fileAssetId, scope);
     const { data: fileAsset, error } = await supabaseAdmin
         .from('file_assets')
-        .select('storage_key, organization_id')
+        .select('storage_key, organization_id, scan_status')
         .eq('id', fileAssetId)
         .single();
     if (error || !fileAsset || fileAsset.organization_id !== orgId) {
         throw forbidden('File not found');
     }
+    assertFileAssetDownloadable(fileAsset.scan_status);
     await ensureAnnualBucket();
     const { data: signed, error: se } = await supabaseAdmin.storage
         .from(BUCKET)
         .createSignedUrl(fileAsset.storage_key, SIGNED_URL_SEC);
     if (se || !signed?.signedUrl)
-        throw new AppError(500, se?.message ?? 'signed url failed', 'SUPABASE_ERROR');
+        throw annualDbError('signed url failed', se);
     await writeAudit({
         organizationId: orgId,
         actorUserId: ctx.user.id,
@@ -876,51 +1901,99 @@ export async function getAnnualReportDocumentFileOpenUrl(ctx, orgId, clientId, f
     });
     return { url: signed.signedUrl };
 }
+async function annualHasMissingDocuments(orgId, clientId, scope) {
+    const scoped = await supportsAnnualScopeColumns();
+    let q = supabaseAdmin
+        .from('client_annual_document_rows')
+        .select('received, file_asset_id')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId);
+    if (scoped)
+        q = q.eq('tab_scope', scope);
+    const { data, error } = await q;
+    if (error)
+        return true;
+    const rows = (data ?? []);
+    if (!rows.length)
+        return true;
+    return rows.some((row) => !row.received || !row.file_asset_id);
+}
 export async function executeAnnualTabCommand(ctx, clientId, body) {
+    const started = Date.now();
+    const stage_timings = {};
+    const mark = (name, from) => {
+        stage_timings[name] = Date.now() - from;
+    };
     const orgId = assertOrg(ctx);
     const scope = parseAnnualTabScope(body?.tab_scope);
-    const scoped = await supportsAnnualScopeColumns();
+    const bootMs = Date.now();
+    const [scoped, yearColumnSupported] = await Promise.all([
+        supportsAnnualScopeColumns(),
+        supportsAnnualDocumentTaxYearColumns(),
+    ]);
     if (!canEditAnnualTab(ctx))
         throw forbidden('Insufficient permission');
     await ensureClientInOrg(orgId, clientId);
     await ensureProfile(orgId, clientId, scope);
-    await ensureSystemDocumentRows(orgId, clientId, scope);
+    const currentTaxYear = resolveCurrentAnnualTaxYear();
+    const workingTaxYear = resolveWorkingTaxYear({
+        profileWorkingTaxYear: await loadProfileWorkingTaxYear(orgId, clientId, scope, scoped, yearColumnSupported),
+        currentTaxYear,
+    });
+    mark('pre_command_db', bootMs);
     if (body == null || typeof body.type !== 'string')
         throw badRequest('פקודה לא תקינה');
     const expected = Number(body.expected_version);
     if (!Number.isFinite(expected))
         throw badRequest('גרסה לא תקינה');
+    const versionMs = Date.now();
     await assertExpectedVersion(orgId, clientId, expected, scope);
+    mark('assert_expected_version', versionMs);
     const payload = asObj(body.payload);
     const cmd = body.type;
+    const resolveRowId = (rowId) => resolveWritableAnnualDocumentRowId({
+        orgId,
+        clientId,
+        rowId,
+        scope,
+        workingTaxYear,
+        yearColumnSupported,
+    });
     switch (cmd) {
         case 'add_annual_document_row': {
             const name = String(payload.document_name_he ?? '').trim();
             if (!name)
                 throw badRequest('שם מסמך נדרש');
             const sortOrder = payload.sort_order != null ? Number(payload.sort_order) : 9990;
+            const payloadYear = parseAnnualWorkingTaxYear(payload.tax_year);
+            const rowTaxYear = payloadYear ?? workingTaxYear;
+            if (payloadYear != null) {
+                await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: payloadYear, yearColumnSupported });
+            }
             const { error } = await supabaseAdmin.from('client_annual_document_rows').insert({
                 organization_id: orgId,
                 client_id: clientId,
                 ...(scoped ? { tab_scope: scope } : {}),
+                ...(yearColumnSupported && scope === 'annual_report' ? { tax_year: rowTaxYear } : {}),
                 source_type: 'custom',
                 system_key: null,
                 document_name_he: name,
                 ...(scoped ? { description_he: null, required: false } : {}),
+                ...((await supportsAnnualClientListColumns())
+                    ? { include_in_client_list: defaultIncludeInClientList({ sourceType: 'custom', tabScope: scope }) }
+                    : {}),
                 sort_order: Number.isFinite(sortOrder) ? sortOrder : 9990,
                 received: false,
                 row_note: null,
                 file_asset_id: null,
             });
             if (error)
-                throw new AppError(500, error.message ?? 'insert failed', 'SUPABASE_ERROR');
+                throw annualDbError('insert failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { document_name_he: name });
             break;
         }
         case 'update_annual_document_row': {
-            const rowId = String(payload.row_id ?? '');
-            if (!rowId)
-                throw badRequest('row_id נדרש');
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
             const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
             if (!row)
                 throw badRequest('שורה לא נמצאה');
@@ -943,6 +2016,9 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 if (Number.isFinite(so))
                     patch.sort_order = so;
             }
+            if (payload.include_in_client_list !== undefined && (await supportsAnnualClientListColumns())) {
+                patch.include_in_client_list = Boolean(payload.include_in_client_list);
+            }
             if (Object.keys(patch).length === 0)
                 throw badRequest('אין שדות לעדכון');
             const { error } = await supabaseAdmin
@@ -953,14 +2029,12 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'update failed', 'SUPABASE_ERROR');
+                throw annualDbError('update failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, keys: Object.keys(patch) });
             break;
         }
         case 'remove_annual_document_row': {
-            const rowId = String(payload.row_id ?? '');
-            if (!rowId)
-                throw badRequest('row_id נדרש');
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
             const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
             if (!row)
                 throw badRequest('שורה לא נמצאה');
@@ -974,14 +2048,12 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'delete failed', 'SUPABASE_ERROR');
+                throw annualDbError('delete failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId });
             break;
         }
         case 'toggle_annual_document_received': {
-            const rowId = String(payload.row_id ?? '');
-            if (!rowId)
-                throw badRequest('row_id נדרש');
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
             const received = payload.received === true || payload.received === 'yes' || payload.received === 'כן';
             const { error } = await supabaseAdmin
                 .from('client_annual_document_rows')
@@ -991,14 +2063,14 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'update failed', 'SUPABASE_ERROR');
+                throw annualDbError('update failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, received });
             break;
         }
         case 'attach_annual_document_file': {
-            const rowId = String(payload.row_id ?? '');
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
             const fileAssetId = String(payload.file_asset_id ?? '');
-            if (!rowId || !fileAssetId)
+            if (!fileAssetId)
                 throw badRequest('row_id וקובץ נדרשים');
             await assertAnnualReportFileOpenAllowed(orgId, clientId, fileAssetId, scope);
             const { error } = await supabaseAdmin
@@ -1009,14 +2081,12 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'attach failed', 'SUPABASE_ERROR');
+                throw annualDbError('attach failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, file_asset_id: fileAssetId });
             break;
         }
         case 'remove_annual_document_file': {
-            const rowId = String(payload.row_id ?? '');
-            if (!rowId)
-                throw badRequest('row_id נדרש');
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
             const { error } = await supabaseAdmin
                 .from('client_annual_document_rows')
                 .update({ file_asset_id: null })
@@ -1025,7 +2095,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'remove file failed', 'SUPABASE_ERROR');
+                throw annualDbError('remove file failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId });
             break;
         }
@@ -1050,7 +2120,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 sort_order: 0,
             });
             if (error)
-                throw new AppError(500, error.message ?? 'insert submission failed', 'SUPABASE_ERROR');
+                throw annualDbError('insert submission failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, submitted_on: submittedOn });
             break;
         }
@@ -1087,7 +2157,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'update submission failed', 'SUPABASE_ERROR');
+                throw annualDbError('update submission failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId, keys: Object.keys(patch) });
             break;
         }
@@ -1103,7 +2173,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'delete submission failed', 'SUPABASE_ERROR');
+                throw annualDbError('delete submission failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId });
             break;
         }
@@ -1124,7 +2194,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'attach submission file failed', 'SUPABASE_ERROR');
+                throw annualDbError('attach submission file failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId, file_asset_id: fileAssetId });
             break;
         }
@@ -1137,7 +2207,7 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
                 .eq('client_id', clientId)
                 .match(scoped ? { tab_scope: scope } : {});
             if (error)
-                throw new AppError(500, error.message ?? 'notes update failed', 'SUPABASE_ERROR');
+                throw annualDbError('notes update failed', error);
             await auditAnnual(ctx, orgId, clientId, cmd, { notes_len: notes?.length ?? 0 });
             break;
         }
@@ -1190,15 +2260,157 @@ export async function executeAnnualTabCommand(ctx, clientId, body) {
             await auditAnnual(ctx, orgId, clientId, cmd, { from_submission_id: prev.id, target_row_id: targetRowId });
             break;
         }
+        case 'set_capital_declaration_operational_target_date': {
+            if (scope !== 'capital_declaration')
+                throw badRequest('פקודה זו זמינה רק בהצהרת הון');
+            const { setCapitalDeclarationOperationalTargetDate } = await import('./client-operations-annual-capital-operational.service.js');
+            const periodKey = String(payload.operational_period_key ?? '').trim() || currentUtcOperationalPeriodKey();
+            await setCapitalDeclarationOperationalTargetDate({
+                ctx,
+                clientId,
+                operationalPeriodKey: periodKey,
+                operationalTargetDate: payload.operational_target_date,
+            });
+            await auditAnnual(ctx, orgId, clientId, cmd, {
+                operational_period_key: periodKey,
+                operational_target_date: payload.operational_target_date ?? null,
+            });
+            break;
+        }
+        case 'set_annual_document_client_list_inclusion': {
+            const rowId = await resolveRowId(String(payload.row_id ?? ''));
+            await setAnnualDocumentClientListInclusion({
+                orgId,
+                clientId,
+                rowId,
+                include: Boolean(payload.include_in_client_list),
+            });
+            await auditAnnual(ctx, orgId, clientId, cmd, {
+                row_id: rowId,
+                include_in_client_list: Boolean(payload.include_in_client_list),
+            });
+            break;
+        }
+        case 'generate_client_document_list_pdf': {
+            let listDocQ = supabaseAdmin
+                .from('client_annual_document_rows')
+                .select('*')
+                .eq('organization_id', orgId)
+                .eq('client_id', clientId);
+            if (scoped)
+                listDocQ = listDocQ.eq('tab_scope', scope);
+            const { data: listDocRows, error: listDocErr } = await listDocQ;
+            if (listDocErr)
+                throw annualDbError('client document list read failed', listDocErr);
+            const listWorkingRows = workingDocumentRowsForTaxYear((listDocRows ?? []), { yearColumnSupported, workingTaxYear, tabScope: scope });
+            const selectedRowIds = Array.isArray(payload.selected_row_ids)
+                ? payload.selected_row_ids.map((id) => String(id ?? '').trim()).filter(Boolean)
+                : null;
+            const workingIds = listWorkingRows.map((row) => String(row.id ?? '')).filter(Boolean);
+            if (selectedRowIds) {
+                await applyAnnualDocumentClientListSelection({
+                    orgId,
+                    clientId,
+                    rowIds: workingIds,
+                    selectedRowIds,
+                });
+            }
+            await generateAnnualClientDocumentListPdf({
+                ctx,
+                orgId,
+                clientId,
+                scope,
+                documentRows: listWorkingRows,
+                workingTaxYear,
+                assignedDueDate: scope === 'capital_declaration' ? String(payload.declaration_date ?? '').trim() || null : null,
+                selectedRowIds,
+            });
+            await auditAnnual(ctx, orgId, clientId, cmd, {
+                tab_scope: scope,
+                working_tax_year: workingTaxYear,
+                selected_count: selectedRowIds?.length ?? null,
+            });
+            break;
+        }
+        case 'send_client_document_list_via_docflow': {
+            await sendAnnualClientDocumentListViaDocflow({
+                ctx,
+                orgId,
+                clientId,
+                scope,
+                threadId: String(payload.thread_id ?? ''),
+                sendId: payload.send_id != null ? String(payload.send_id) : null,
+            });
+            await auditAnnual(ctx, orgId, clientId, cmd, { thread_id: String(payload.thread_id ?? ''), tab_scope: scope });
+            break;
+        }
+        case 'send_client_document_list_via_email': {
+            await sendAnnualClientDocumentListViaEmail({
+                ctx,
+                orgId,
+                clientId,
+                scope,
+                sendId: payload.send_id != null ? String(payload.send_id) : null,
+            });
+            await auditAnnual(ctx, orgId, clientId, cmd, { tab_scope: scope, channel: 'email' });
+            break;
+        }
+        case 'select_annual_working_tax_year': {
+            if (scope !== 'annual_report')
+                throw badRequest('פקודה זו זמינה רק בדוח שנתי');
+            const taxYear = parseAnnualWorkingTaxYear(payload.tax_year);
+            if (taxYear == null)
+                throw badRequest('שנת מס לא תקינה');
+            if (!yearColumnSupported) {
+                await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: false });
+                break;
+            }
+            const { error } = await supabaseAdmin
+                .from('client_annual_report_profiles')
+                .update({ working_tax_year: taxYear })
+                .eq('organization_id', orgId)
+                .eq('client_id', clientId)
+                .match(scoped ? { tab_scope: scope } : {});
+            if (error)
+                throw annualDbError('working tax year update failed', error);
+            await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: taxYear, yearColumnSupported });
+            await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: true });
+            break;
+        }
         default:
             throw badRequest('סוג פקודה לא מוכר');
     }
+    const bumpMs = Date.now();
     await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
+    mark('bump_version', bumpMs);
+    const skipRegistryInvalidate = cmd === 'set_annual_document_client_list_inclusion' ||
+        cmd === 'generate_client_document_list_pdf' ||
+        cmd === 'send_client_document_list_via_docflow' ||
+        cmd === 'send_client_document_list_via_email';
     const orgIdCtx = ctx.organizationId;
-    if (orgIdCtx) {
-        const refreshed = await getAnnualTabReadModel(ctx, clientId, scope);
-        const hasMissingDocs = Boolean(refreshed &&
-            (refreshed.status.code === 'missing_docs' || refreshed.missing_documents.length > 0));
-        await syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
+    let workEngineSync = null;
+    if (orgIdCtx && !skipRegistryInvalidate) {
+        workEngineSync = (async () => {
+            const missingMs = Date.now();
+            const hasMissingDocs = await annualHasMissingDocuments(orgId, clientId, scope);
+            mark('missing_docs_flag', missingMs);
+            await syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
+        })().catch((err) => {
+            // eslint-disable-next-line no-console
+            console.warn('[annual_tab → work_engine] sync failed', {
+                organization_id: orgId,
+                client_id: clientId,
+                command: cmd,
+                error: err?.message ?? String(err),
+            });
+        });
     }
+    logClientOperationsTiming({
+        event: 'annual_tab_named_command',
+        command: cmd,
+        duration_ms: Date.now() - started,
+        stage_timings,
+        organization_id: orgId,
+    });
+    return { workEngineSync };
 }

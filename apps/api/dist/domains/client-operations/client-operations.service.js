@@ -1,6 +1,8 @@
 import { supabaseAdmin } from '../../db/client.js';
+import { recordRequestOperationMeta } from '../../shared/request-timing.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import { PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
+import { parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { buildNotesCellDisplayHe, listOperationalNoteTypes, loadNotesAggregatesByClient } from './client-operations-notes.service.js';
 import { computeNationalInsuranceDeductionsRegistryDisplayHe, getClientTaxSettings, syncVatPaturForOsekPaturBusinessType, } from './client-tax-settings.service.js';
@@ -17,7 +19,7 @@ import { getClientObligationsTabReadModel, getClientTasksTabReadModel, } from '.
 import { formatNationalInsuranceRegistryDisplayHe } from './national-insurance-registry.js';
 import { buildClientNeedingSetup, buildClientsNeedingSetupAggregate, clientReportingSetupGaps, } from './client-operations-reporting-setup-gaps.pure.js';
 import { computeVatRegistryColumnDisplayHe } from './vat-divuach.js';
-import { resolveVatDueDisplayByClientForRegistry } from './client-operations-reporting-due.service.js';
+import { vatDueDisplayHeFromCalendarDueMap } from './client-operations-reporting-due.pure.js';
 import { applyRegistryQueryToRows, buildCustomColumnsCapability, buildClientOperationsToolbarCapabilities, buildRegistryRowCells, buildRegistryRowCellLabelKeys, CLIENT_OPERATIONS_REGISTRY_COLUMNS, clampClientOperationsCustomColumnWidth, formatAssignedFileEmployeesDisplay, formatIncomeTaxAdvanceRegistryFrequencyDisplayHe, planClientOperationsUserSlotKeysToCreate, resolvePcnRegistryCell, } from './client-operations-registry-presentation.pure.js';
 import { buildUserColumnsPeriodAggregateExtras, loadActiveCustomColumnsExtended, loadPeriodCustomColumnValues, } from './client-operations-user-columns-periods.service.js';
 import { mergeUserCustomCellsIntoRowPeriodAware } from './client-operations-user-columns-periods.pure.js';
@@ -28,25 +30,27 @@ import { loadClientOperationsUserSheetLayoutForUser, loadOrganizationClientsAdde
 import { listKnownOperationalPeriodKeys, loadPeriodApplicabilitySnapshots, loadPeriodMaterialFacts, loadIncomeTaxDeductionsPeriodReported, loadPayrollPeriodWorkflowState, resolveRegistryOperationalPeriodKey, } from './client-operations-operational-period.service.js';
 import { buildClientOperationsWorkYearChrome, previousIncompletePeriodKeys, yearTabPeriodKeysForSelectedPeriod, } from './client-operations-work-year.pure.js';
 import { loadOfficeWorkStartPeriodKey } from './client-operations-work-year.service.js';
+import { buildAvailablePeriodSheets, buildHistoricalSheetColumns, buildWorkStartDataProtection, emptyHistoricalSheetAggregate, resolveClientOperationsPeriodSheetKind, } from './client-operations-historical-sheet.pure.js';
+import { listProtectedWorkingPeriodKeys, loadClientOperationsHistoricalSheet, } from './client-operations-historical-sheet.service.js';
 import { buildAvailableOperationalPeriods, buildIncomeTaxDeductionsRegistryCell, buildMaterialCells, clientExistsInOperationalPeriod, mapOperationalPeriodKeyToPayrollPeriodKey, resolveDefaultOperationalPeriodKey, resolveIncomeTaxAdvanceMaterialForPeriod, resolveMaterialBroughtForPeriod, resolvePayrollMaterialForPeriod, resolveRegistryObligationSemantics, shouldIncludeArchivedClientInOperationalPeriodRegistry, shouldEmitOperationalPeriodRegistryRow, } from './client-operations-operational-period.pure.js';
 import { formatOperationalDateDisplayHe, resolveAnnualReportTaxYearForOperationalPeriod, } from './client-operations-annual-capital-operational.pure.js';
 import { loadAnnualDateRevisionsForClients, loadAnnualReportYearInstancesForClients, loadAnnualSubmissionFactsForClients, loadAnnualSubmissionFilesForSubmissions, loadCapitalDeclarationKpiInstances, loadCapitalDeclarationInstancesForClients, projectAnnualReportCells, projectCapitalDeclarationCells, } from './client-operations-annual-capital-operational.service.js';
 import { buildManualRowsPeriodSetupForAggregate, loadManualRowValuesBySlotColumnForRegistryAggregate, } from './client-operations-manual-rows.service.js';
 import { loadUserPeriodDataCopySourcePeriods } from './client-operations-user-period-data-copy.service.js';
-import { buildClientOperationsRegistryMaterializationCacheKey, clientOperationsRegistryMaterializationCache, } from './client-operations-registry-materialization-cache.js';
-import { ensureMutatedClientsInRegistryRows, runExclusiveByKey, spliceClientRowIntoRegistryMaterialization, } from './client-operations-registry-incremental.pure.js';
-import { manualRowWorkspaceKeyForScope, manualWorkspaceCacheKey, materializeClientOperationsManualRows, } from './client-operations-manual-rows.pure.js';
+import { ensureMutatedClientsInRegistryRows } from './client-operations-registry-incremental.pure.js';
+import { manualRowWorkspaceKeyForScope, materializeClientOperationsManualRows, } from './client-operations-manual-rows.pure.js';
 import { applyClientOperationsRegistryBusinessFilters, buildClientOperationsRegistryFiltersContract, buildClientOperationsRegistryRowFilterFacets, isAnyClientOperationsBusinessFilterActive, normalizeClientOperationsRegistryBusinessFilterQuery, overlayClientOperationsRegistryFilterActive, } from './client-operations-registry-filters.pure.js';
-import { businessYmd } from '../../shared/business-time.js';
 import { logAggregatePayloadBreakdown } from '../../shared/aggregate-payload-metrics.js';
+import { recordRequestStageTimings } from '../../shared/request-timing.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
+import { enterAuthorizedClient, isCurrentAuthorizedClient, } from './client-operations-authorized-client.js';
 import { assertUserIsActiveHandlerEligible, listActiveHandlerEligibleMembers, loadMemberDisplayNamesByUserIds, } from '../memberships/organization-membership-access.js';
 import { assertCanAccessClientFromContext, canManageClientHandlerAssignment, roleHasOfficeClientAccess, } from './organization-client-access.js';
 import { resolveClientOperationsWorkspaceScopeFromContext, workspaceAggregateContract, } from './client-operations-workspace.service.js';
-import { invalidateClientOperationsRegistryMaterializationCache } from './client-operations-registry-materialization-cache.js';
 import { buildNiDeductionsRegistryCellForClient, loadEarliestNiDeductionsApplicablePeriodKeysForClients, loadNiDeductions126CycleFactsForClients, loadNiDeductionsPeriodFlagsForClients, } from './client-operations-ni-deductions-registry.service.js';
 import { attachReportingPresentationToRegistryRow, buildPreviousPeriodFactsFromLoad, loadClientOperationsReportingDashboardInputs, outstandingPaymentPeriodFactsFromLoad, } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
+import { loadClientOperationsRegistryFactsRpc } from './client-operations-registry-facts.rpc.js';
 import { buildReportingDashboard, isClientOperationsReportingFilterId, resolveAnnualReportKpiFact, resolveCapitalDeclarationKpiFact, } from './client-operations-reporting-dashboard.pure.js';
 const PROFILE_SELECT = [
     'client_id',
@@ -79,6 +83,12 @@ function buildRegistryAllowedActions(ctx) {
         actions.push('client_operations.edit');
         actions.push('open_client_operations_work_year');
         actions.push('set_client_operations_office_work_start');
+        actions.push('complete_client_operations_incomplete_work_years');
+        actions.push('save_client_operations_historical_sheet');
+        actions.push('undo_client_operations_historical_sheet');
+        if (roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+            actions.push('confirm_client_operations_legacy_work_start');
+        }
     }
     // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
     // existing workspace modal; it does not invent a second create command.
@@ -114,6 +124,31 @@ function buildRegistryColumnsForAggregate(input) {
         })),
     ];
 }
+function decorateRegistryPeriod(input) {
+    const sheets = buildAvailablePeriodSheets({
+        periodKeys: input.availablePeriods,
+        workStartPeriodKey: input.workStartPeriodKey,
+        protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+    });
+    const selected_sheet_kind = sheets.find((sheet) => sheet.operational_period_key === input.selectedPeriodKey)?.sheet_kind ??
+        resolveClientOperationsPeriodSheetKind({
+            periodKey: input.selectedPeriodKey,
+            workStartPeriodKey: input.workStartPeriodKey,
+            protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+        });
+    return {
+        selected_period_key: input.selectedPeriodKey,
+        default_period_key: input.defaultPeriodKey,
+        available_periods: input.availablePeriods,
+        available_period_sheets: sheets,
+        selected_sheet_kind,
+        work_start_data_protection: buildWorkStartDataProtection({
+            workStartPeriodKey: input.workStartPeriodKey,
+            protectedWorkingPeriodKeys: input.protectedWorkingPeriodKeys,
+        }),
+        work_year: input.workYear,
+    };
+}
 async function loadHandlerDisplayNamesByUserIds(_orgId, userIds) {
     // Attribution display for current/historical handlers — includes revoked users.
     return loadMemberDisplayNamesByUserIds(userIds);
@@ -147,13 +182,15 @@ function registryQueryEcho(query, selectedPeriodKey) {
 }
 async function loadGrantedFileAssigneesByClient(organizationId, clientIds) {
     const map = new Map();
-    if (!clientIds.length)
+    if (clientIds && !clientIds.length)
         return map;
-    const { data, error } = await supabaseAdmin
+    let query = supabaseAdmin
         .from('organization_member_client_grants')
         .select('client_id, user_id')
-        .eq('organization_id', organizationId)
-        .in('client_id', [...clientIds]);
+        .eq('organization_id', organizationId);
+    if (clientIds)
+        query = query.in('client_id', [...clientIds]);
+    const { data, error } = await query;
     if (error)
         throw new Error(error.message ?? 'Failed to load client file assignments');
     for (const row of data ?? []) {
@@ -168,9 +205,9 @@ async function loadGrantedFileAssigneesByClient(organizationId, clientIds) {
     }
     return map;
 }
-export async function listClientOperationsRegistry(ctx, query = {}, options) {
+export async function listClientOperationsRegistry(ctx, query = {}) {
     const aggregateStartMs = Date.now();
-    // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace BEFORE any cache lookup.
+    // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace before live materialization.
     const orgId = assertOrg(ctx);
     const { workspace, materializationAccess } = await resolveClientOperationsWorkspaceScopeFromContext(ctx, {
         workspace_scope: query.workspace_scope,
@@ -197,15 +234,9 @@ export async function listClientOperationsRegistry(ctx, query = {}, options) {
     const canEditRegistry = ctx.membership?.permissions?.includes('client_operations.edit') === true;
     const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
     const anyBusinessFilter = isAnyClientOperationsBusinessFilterActive(filterActive);
-    const legalAsOfDay = businessYmd(new Date());
-    // PRE-SEARCH materialization: expensive; keyed by every dimension that changes base rows (never q/sort).
-    // GET /registry and Work Engine clients-tab pass materializationCache: true.
-    // accessScopeKey = workspace projection (OFFICE / ASSIGNED:<subject>). canEditRegistry separates
-    // viewer action capability so Owner editability cannot leak into Staff view-only caches.
-    const incrementalClientIds = (options?.onlyClientIds ?? [])
-        .map((id) => String(id ?? '').trim())
-        .filter(Boolean);
-    const buildMaterialization = (clientIds, reuseSharedFrom) => buildClientOperationsRegistryPreSearchMaterialization({
+    // Live PRE-SEARCH materialization on every request. Business data is never cached.
+    // Auth / org / RBAC / Stage 3 ACL / Stage 4 workspace already resolved above.
+    const materialization = await buildClientOperationsRegistryPreSearchMaterialization({
         orgId,
         accessScope: materializationAccess,
         manualWorkspace,
@@ -214,48 +245,7 @@ export async function listClientOperationsRegistry(ctx, query = {}, options) {
         canEditRegistry,
         filterActive,
         anyBusinessFilter,
-        onlyClientIds: clientIds,
-        reuseSharedFrom,
     });
-    let materialization;
-    let materializationSource;
-    const cacheKey = buildClientOperationsRegistryMaterializationCacheKey({
-        organizationId: orgId,
-        accessScopeKey: materializationAccess.access_scope_key,
-        manualWorkspaceKey: manualWorkspaceCacheKey(manualWorkspace),
-        selectedPeriodKey,
-        defaultPeriodKey,
-        legalAsOfDay,
-        canEditRegistry,
-    });
-    if (options?.materializationCache === true && incrementalClientIds.length) {
-        const incrementalResolved = await runExclusiveByKey(cacheKey, async () => {
-            const peeked = clientOperationsRegistryMaterializationCache.peek(cacheKey);
-            if (!peeked) {
-                return clientOperationsRegistryMaterializationCache.getOrBuild(cacheKey, () => buildMaterialization());
-            }
-            const rebuilt = await buildMaterialization(incrementalClientIds, peeked);
-            const latest = clientOperationsRegistryMaterializationCache.peek(cacheKey);
-            if (!latest) {
-                // Structural invalidate raced the rebuild — do not write the stale snapshot back.
-                return clientOperationsRegistryMaterializationCache.getOrBuild(cacheKey, () => buildMaterialization());
-            }
-            const next = incrementalClientIds.reduce((acc, clientId) => spliceClientRowIntoRegistryMaterialization(acc, rebuilt, clientId), latest);
-            clientOperationsRegistryMaterializationCache.set(cacheKey, next);
-            return { value: next, source: 'incremental' };
-        });
-        materialization = incrementalResolved.value;
-        materializationSource = incrementalResolved.source;
-    }
-    else if (options?.materializationCache === true) {
-        const resolved = await clientOperationsRegistryMaterializationCache.getOrBuild(cacheKey, () => buildMaterialization());
-        materialization = resolved.value;
-        materializationSource = resolved.source;
-    }
-    else {
-        materialization = await buildMaterialization();
-        materializationSource = 'bypass';
-    }
     // Request-scoped search / sort / business filters on canonical pre-search rows.
     const searchMs = Date.now();
     const q = (query.q ?? '').trim() || null;
@@ -271,18 +261,29 @@ export async function listClientOperationsRegistry(ctx, query = {}, options) {
         sort_dir,
         filter_reporting_kpi,
         operational_period_key: selectedPeriodKey,
-    }), filteredCanonicalRows, incrementalClientIds);
-    const reporting_dashboard = buildReportingDashboard({
-        rows: filteredCanonicalRows,
-        previous_periods: materialization.reporting_previous_periods,
-        sort_by,
-        kpi_filter: filter_reporting_kpi,
-        selected_period_key: selectedPeriodKey,
-        outstanding_period_facts: materialization.reporting_outstanding_payment_periods ?? [],
-    });
+    }), filteredCanonicalRows, []);
+    const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
+    recordRequestOperationMeta({ historical: isHistoricalSheet, write: false });
+    const reporting_dashboard = isHistoricalSheet
+        ? buildReportingDashboard({
+            rows: [],
+            previous_periods: { incomplete_count: 0, overdue_count: 0, periods: [] },
+            sort_by,
+            kpi_filter: null,
+            selected_period_key: selectedPeriodKey,
+            outstanding_period_facts: [],
+        })
+        : buildReportingDashboard({
+            rows: filteredCanonicalRows,
+            previous_periods: materialization.reporting_previous_periods,
+            sort_by,
+            kpi_filter: filter_reporting_kpi,
+            selected_period_key: selectedPeriodKey,
+            outstanding_period_facts: materialization.reporting_outstanding_payment_periods ?? [],
+        });
     // Manual rows: same pipeline as buildManualRowsForRegistryAggregate — values loaded pre-search,
     // `materializeClientOperationsManualRows` applies searchQ per request.
-    const manual_rows = anyBusinessFilter
+    const manual_rows = isHistoricalSheet || anyBusinessFilter
         ? []
         : materializeClientOperationsManualRows({
             columnKeys: materialization.columns.map((c) => c.key),
@@ -290,14 +291,28 @@ export async function listClientOperationsRegistry(ctx, query = {}, options) {
             searchQ: q,
         });
     const searchAndSortMs = Date.now() - searchMs;
-    // Personal formatting is request-scoped (user + period). Never store it in the
-    // shared pre-search materialization cache — that cache is not user-keyed.
+    // Personal formatting is request-scoped (user + period) and never shared across users.
     const [user_cell_formatting, userSheetLayout, clientsAddedGeneration] = await personalFormattingPromise;
     const response = {
         title_he: 'תפעול לקוחות',
-        period: materialization.period,
+        period: {
+            ...materialization.period,
+            work_year: materialization.period.work_year
+                ? {
+                    ...materialization.period.work_year,
+                    can_confirm_legacy_work_start: roleHasOfficeClientAccess(ctx.membership?.roleCode),
+                }
+                : materialization.period.work_year,
+        },
+        historical_sheet: isHistoricalSheet
+            ? materialization.historical_sheet ??
+                emptyHistoricalSheetAggregate({
+                    operationalPeriodKey: selectedPeriodKey,
+                    canEdit: canEditRegistry,
+                })
+            : null,
         user_period_data_copy_source_periods: materialization.user_period_data_copy_source_periods,
-        rows,
+        rows: isHistoricalSheet ? [] : rows,
         manual_rows,
         columns: materialization.columns,
         note_types: materialization.note_types,
@@ -325,38 +340,35 @@ export async function listClientOperationsRegistry(ctx, query = {}, options) {
         user_system_column_widths: userSheetLayout.system_column_widths,
         clients_needing_setup: buildClientsNeedingSetupAggregate(materialization.clients_needing_setup ?? [], clientsAddedGeneration, userSheetLayout.setup_warning_dismissed_clients_added_token),
     };
-    const reusedMaterialization = materializationSource === 'hit' || materializationSource === 'coalesced';
+    const stage_timings = {
+        ...materialization.stage_timings,
+        search_sort_manual_rows: searchAndSortMs,
+    };
+    recordRequestStageTimings({ ...stage_timings, aggregate: Date.now() - aggregateStartMs });
+    logClientOperationsTiming({
+        event: 'client_operations_registry_aggregate',
+        duration_ms: Date.now() - aggregateStartMs,
+        stage_timings,
+        organization_id: orgId,
+        http_status: 200,
+    });
     logAggregatePayloadBreakdown('client_operations_registry_aggregate', response, {
         organization_id: orgId,
         duration_ms: Date.now() - aggregateStartMs,
-        stage_timings: {
-            ...(reusedMaterialization ? {} : materialization.stage_timings),
-            materialization_cache_hit: reusedMaterialization ? 1 : 0,
-            search_sort_manual_rows: searchAndSortMs,
-        },
+        stage_timings,
     });
     return response;
 }
 /**
- * Command refresh: full aggregate, but a single-client write rematerializes only that client
- * and splices it into the peeked pre-search rows. Structural writes drop the org cache and rebuild.
- * Auth / RBAC / Stage 3 ACL still run on this request before any cache peek.
+ * Command refresh: full live aggregate. Auth / RBAC / Stage 3 ACL run inside the list.
  */
-export async function refreshClientOperationsRegistryAfterMutation(ctx, query, options) {
-    const mutatedClientId = String(options?.mutatedClientId ?? '').trim();
-    if (mutatedClientId) {
-        return listClientOperationsRegistry(ctx, query, {
-            materializationCache: true,
-            onlyClientIds: [mutatedClientId],
-        });
-    }
-    invalidateClientOperationsRegistryMaterializationCache(ctx.organizationId);
-    return listClientOperationsRegistry(ctx, query, { materializationCache: true });
+export async function refreshClientOperationsRegistryAfterMutation(ctx, query, _options) {
+    return listClientOperationsRegistry(ctx, query);
 }
 /**
  * Expensive PRE-SEARCH aggregate build (tenant-scoped, period-resolved, business-filtered rows).
  * Pure read of business truth; never applies `q` / sort. Called directly by commands / other read
- * models, and through the short-TTL materialization cache by GET /registry.
+ * models, and by GET /registry (live, no materialization cache).
  */
 async function buildClientOperationsRegistryPreSearchMaterialization(input) {
     const { orgId, accessScope, manualWorkspace, selectedPeriodKey, defaultPeriodKey, canEditRegistry, filterActive, anyBusinessFilter, onlyClientIds, reuseSharedFrom, } = input;
@@ -390,9 +402,9 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
         ? {
             noteTypes: reuseSharedFrom.note_types,
             period: {
+                ...reuseSharedFrom.period,
                 selected_period_key: selectedPeriodKey,
                 default_period_key: defaultPeriodKey,
-                available_periods: reuseSharedFrom.period.available_periods,
                 work_year: reuseSharedFrom.period.work_year ??
                     buildClientOperationsWorkYearChrome({
                         knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
@@ -402,6 +414,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                         persistedPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
                     }),
             },
+            historicalSheet: reuseSharedFrom.historical_sheet,
+            protectedWorkingPeriodKeys: reuseSharedFrom.protected_working_period_keys ?? [],
             knownPeriodKeys: reuseSharedFrom.known_period_keys ?? reuseSharedFrom.period.available_periods,
             userPeriodDataCopySourcePeriods: reuseSharedFrom.user_period_data_copy_source_periods,
             filtersContract: reuseSharedFrom.filters,
@@ -465,15 +479,19 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
     const officeWorkStartPromise = reuseChrome
         ? Promise.resolve(reuseChrome.period.work_year?.work_start_period_key ?? null)
         : settled(timed('office_work_start', bootMs, loadOfficeWorkStartPeriodKey(orgId)));
+    const protectedWorkingKeysPromise = reuseChrome
+        ? Promise.resolve(reuseChrome.protectedWorkingPeriodKeys)
+        : settled(timed('protected_working_periods', bootMs, listProtectedWorkingPeriodKeys(orgId)));
     const sharedInputsPromise = reuseChrome
         ? Promise.resolve(reuseChrome)
         : settled((async () => {
-            const [[noteTypesResult, customColumns, persistedPeriodKeys, userPeriodDataCopySourcePeriods, handlerFilterOptions], userColumnsPeriodExtras, manualRowsPeriodSetup, manualRowValuesBySlotColumn, workStartPeriodKey,] = await Promise.all([
+            const [[noteTypesResult, customColumns, persistedPeriodKeys, userPeriodDataCopySourcePeriods, handlerFilterOptions], userColumnsPeriodExtras, manualRowsPeriodSetup, manualRowValuesBySlotColumn, workStartPeriodKey, protectedWorkingPeriodKeys,] = await Promise.all([
                 bootPromise,
                 userColumnsExtrasPromise,
                 manualRowsPeriodSetupPromise,
                 manualRowValuesPromise,
                 officeWorkStartPromise,
+                protectedWorkingKeysPromise,
             ]);
             const noteTypes = noteTypesResult.types;
             const workYearDraft = buildClientOperationsWorkYearChrome({
@@ -496,17 +514,27 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 defaultPeriodKey,
                 workStartPeriodKey,
             });
-            const period = {
-                selected_period_key: selectedPeriodKey,
-                default_period_key: defaultPeriodKey,
-                available_periods: work_year.needs_work_start
-                    ? []
-                    : yearTabPeriodKeysForSelectedPeriod({
-                        knownPeriodKeys,
-                        selectedPeriodKey,
-                    }),
-                work_year,
-            };
+            const availablePeriods = work_year.needs_work_start
+                ? []
+                : yearTabPeriodKeysForSelectedPeriod({
+                    knownPeriodKeys,
+                    selectedPeriodKey,
+                });
+            const period = decorateRegistryPeriod({
+                selectedPeriodKey,
+                defaultPeriodKey,
+                availablePeriods,
+                workYear: work_year,
+                workStartPeriodKey,
+                protectedWorkingPeriodKeys,
+            });
+            const historicalSheet = period.selected_sheet_kind === 'historical'
+                ? await loadClientOperationsHistoricalSheet({
+                    organizationId: orgId,
+                    operationalPeriodKey: selectedPeriodKey,
+                    canEdit: canEditRegistry,
+                })
+                : null;
             // Static definitions are cheap; handler options already loaded once for this request.
             const filtersContract = buildClientOperationsRegistryFiltersContract({
                 active: filterActive,
@@ -526,15 +554,32 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                     ? 'הגעת למגבלת 10 עמודות מותאמות אישית'
                     : null,
             });
-            const columns = buildRegistryColumnsForAggregate({
+            const workingColumns = buildRegistryColumnsForAggregate({
                 visibleCustomColumns,
                 canEdit: canEditRegistry,
                 visibilityByColumn: userColumnsPeriodExtras.visibilityByColumn,
                 columnsNeedingLegacyBaseline: userColumnsPeriodExtras.columns_needing_legacy_baseline,
             });
+            const columns = period.selected_sheet_kind === 'historical'
+                ? buildHistoricalSheetColumns().map((column) => ({
+                    key: column.key,
+                    label: column.label,
+                    label_key: column.label_key,
+                    cell_kind: 'text',
+                    value_field: null,
+                    visible: column.visible,
+                    system: true,
+                    editable: true,
+                    freeze_default: column.freeze_default,
+                    align: column.align,
+                    default_width_px: column.default_width_px,
+                }))
+                : workingColumns;
             return {
                 noteTypes,
                 period,
+                historicalSheet,
+                protectedWorkingPeriodKeys,
                 knownPeriodKeys,
                 userPeriodDataCopySourcePeriods,
                 filtersContract,
@@ -544,8 +589,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 customColumnsCapability,
                 toolbarCapabilities,
                 columns,
-                manualRowsPeriodSetup,
-                manualRowValuesBySlotColumn,
+                manualRowsPeriodSetup: period.selected_sheet_kind === 'historical' ? null : manualRowsPeriodSetup,
+                manualRowValuesBySlotColumn: period.selected_sheet_kind === 'historical' ? null : manualRowValuesBySlotColumn,
             };
         })());
     const emptyPreviousPeriods = {
@@ -555,6 +600,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
     };
     const finishMaterialization = (shared, builtRows, reportingPreviousPeriods = emptyPreviousPeriods, reportingOutstandingPaymentPeriods = [], clientsNeedingSetup = []) => ({
         period: shared.period,
+        historical_sheet: shared.historicalSheet ?? null,
+        protected_working_period_keys: shared.protectedWorkingPeriodKeys ?? [],
         known_period_keys: shared.knownPeriodKeys,
         user_period_data_copy_source_periods: shared.userPeriodDataCopySourcePeriods,
         built_rows: builtRows,
@@ -575,6 +622,19 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
         materialized_at_ms: Date.now(),
         clients_needing_setup: clientsNeedingSetup,
     });
+    const [workStartPeriodKeyForKind, protectedWorkingPeriodKeysForKind] = await Promise.all([
+        officeWorkStartPromise,
+        protectedWorkingKeysPromise,
+    ]);
+    if (resolveClientOperationsPeriodSheetKind({
+        periodKey: selectedPeriodKey,
+        workStartPeriodKey: workStartPeriodKeyForKind,
+        protectedWorkingPeriodKeys: protectedWorkingPeriodKeysForKind,
+    }) === 'historical') {
+        const shared = await sharedInputsPromise;
+        markStage('historical_sheet_skip_clients', bootMs);
+        return finishMaterialization(shared, []);
+    }
     if (emptyAssignedScope) {
         const shared = await sharedInputsPromise;
         markStage('assigned_scope_empty', bootMs);
@@ -601,91 +661,34 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
     }
     const annualReportTaxYear = resolveAnnualReportTaxYearForOperationalPeriod(selectedPeriodKey);
     const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
+    const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
     const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
-    const phase1EarlyPromise = phase1EarlyIds
-        ? Promise.all([
-            supabaseAdmin
-                .from('client_operational_profiles')
-                .select(PROFILE_SELECT)
-                .eq('organization_id', orgId)
-                .in('client_id', phase1EarlyIds),
-            supabaseAdmin
-                .from('client_tax_settings')
-                .select('client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency')
-                .eq('organization_id', orgId)
-                .in('client_id', phase1EarlyIds),
-            loadPeriodApplicabilitySnapshots({
-                organizationId: orgId,
-                operationalPeriodKey: selectedPeriodKey,
-                clientIds: phase1EarlyIds,
-            }),
-            loadPeriodMaterialFacts({
-                organizationId: orgId,
-                operationalPeriodKey: selectedPeriodKey,
-                clientIds: phase1EarlyIds,
-            }),
-            loadPayrollPeriodWorkflowState({
-                organizationId: orgId,
-                payrollPeriodKey,
-                clientIds: phase1EarlyIds,
-            }),
-            loadManualCellStatusesForPeriod({
-                organizationId: orgId,
-                operationalPeriodKey: selectedPeriodKey,
-                clientIds: phase1EarlyIds,
-            }),
-            loadGrantedFileAssigneesByClient(orgId, phase1EarlyIds),
-        ])
-        : null;
-    const niMonthSettingsEarlyPromise = phase1EarlyIds
-        ? loadSelfEmployedNiMonthSettings({
-            organizationId: orgId,
-            clientIds: phase1EarlyIds,
-            throughPeriodKey: selectedPeriodKey,
-        })
-        : null;
-    const activeClientsResult = await timed('active_clients', setupMs, activeClientsQuery);
-    const { data: activeClients } = activeClientsResult;
-    const activeSafe = (activeClients ?? []).filter((c) => shouldIncludeArchivedClientInOperationalPeriodRegistry({
-        is_current_or_default_period: selectedPeriodKey === defaultPeriodKey,
-        is_archived: Boolean(c.is_archived),
-        has_frozen_period_membership: false,
-    }));
-    // Active registry is live non-archived clients only. Frozen period membership stays in the
-    // database for history and does not re-attach archived clients to current or previous months.
-    let safeClients = activeSafe;
-    // Created-after-period protection.
-    safeClients = safeClients.filter((c) => clientExistsInOperationalPeriod({
-        client_created_at: c.created_at,
-        operational_period_key: selectedPeriodKey,
-    }));
-    if (safeClients.length === 0) {
-        // Empty-client org still exposes five backend-owned manual slots (values may be empty),
-        // unless a business filter is active (manual rows cannot match client business filters).
-        return finishMaterialization(await sharedInputsPromise, [], emptyPreviousPeriods, [], []);
-    }
-    const clientIds = safeClients.map((c) => c.id);
-    const niMonthSettingsPromise = niMonthSettingsEarlyPromise
-        ?? loadSelfEmployedNiMonthSettings({
-            organizationId: orgId,
-            clientIds,
-            throughPeriodKey: selectedPeriodKey,
-        });
-    // Phase 1 — set-based inputs required to compute row filter facets (all clients).
-    const phase1Ms = Date.now();
-    const [{ data: profiles }, { data: taxSettingsRows }, existingSnapshots, materialFacts, payrollWorkflowByClient, manualStatusesByClientColumn, grantedAssigneesByClient,] = phase1EarlyPromise
-        ? await phase1EarlyPromise
-        : await Promise.all([
-            supabaseAdmin
-                .from('client_operational_profiles')
-                .select(PROFILE_SELECT)
-                .eq('organization_id', orgId)
-                .in('client_id', clientIds),
-            supabaseAdmin
-                .from('client_tax_settings')
-                .select('client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency')
-                .eq('organization_id', orgId)
-                .in('client_id', clientIds),
+    const rpcFacts = await loadClientOperationsRegistryFactsRpc({
+        organizationId: orgId,
+        periodKey: selectedPeriodKey,
+        payrollPeriodKey,
+        clientIds: officeWidePhase1 ? null : phase1EarlyIds,
+    });
+    if (rpcFacts)
+        markStage('registry_facts_rpc', setupMs);
+    else
+        markStage('registry_facts_rpc_fallback', setupMs);
+    const startPhase1FacetInputs = (clientIds) => {
+        let profilesQuery = supabaseAdmin
+            .from('client_operational_profiles')
+            .select(PROFILE_SELECT)
+            .eq('organization_id', orgId);
+        let taxQuery = supabaseAdmin
+            .from('client_tax_settings')
+            .select('client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling')
+            .eq('organization_id', orgId);
+        if (clientIds) {
+            profilesQuery = profilesQuery.in('client_id', clientIds);
+            taxQuery = taxQuery.in('client_id', clientIds);
+        }
+        return Promise.all([
+            profilesQuery,
+            taxQuery,
             loadPeriodApplicabilitySnapshots({
                 organizationId: orgId,
                 operationalPeriodKey: selectedPeriodKey,
@@ -708,6 +711,62 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
             }),
             loadGrantedFileAssigneesByClient(orgId, clientIds),
         ]);
+    };
+    const phase1EarlyPromise = rpcFacts || !(officeWidePhase1 || phase1EarlyIds)
+        ? null
+        : startPhase1FacetInputs(phase1EarlyIds);
+    const niMonthSettingsEarlyPromise = rpcFacts || !(officeWidePhase1 || phase1EarlyIds)
+        ? null
+        : loadSelfEmployedNiMonthSettings({
+            organizationId: orgId,
+            clientIds: phase1EarlyIds,
+            throughPeriodKey: selectedPeriodKey,
+        });
+    const activeClients = rpcFacts
+        ? rpcFacts.clients
+        : (await timed('active_clients', setupMs, activeClientsQuery)).data;
+    const activeSafe = (activeClients ?? []).filter((c) => shouldIncludeArchivedClientInOperationalPeriodRegistry({
+        is_current_or_default_period: selectedPeriodKey === defaultPeriodKey,
+        is_archived: Boolean(c.is_archived),
+        has_frozen_period_membership: false,
+    }));
+    // Active registry is live non-archived clients only. Frozen period membership stays in the
+    // database for history and does not re-attach archived clients to current or previous months.
+    let safeClients = activeSafe;
+    // Created-after-period protection.
+    safeClients = safeClients.filter((c) => clientExistsInOperationalPeriod({
+        client_created_at: c.created_at,
+        operational_period_key: selectedPeriodKey,
+    }));
+    if (safeClients.length === 0) {
+        // Empty-client org still exposes five backend-owned manual slots (values may be empty),
+        // unless a business filter is active (manual rows cannot match client business filters).
+        return finishMaterialization(await sharedInputsPromise, [], emptyPreviousPeriods, [], []);
+    }
+    const clientIds = safeClients.map((c) => c.id);
+    const niMonthSettingsPromise = rpcFacts
+        ? Promise.resolve(rpcFacts.niMonthSettingsByClient)
+        : (niMonthSettingsEarlyPromise
+            ?? loadSelfEmployedNiMonthSettings({
+                organizationId: orgId,
+                clientIds,
+                throughPeriodKey: selectedPeriodKey,
+            }));
+    // Phase 1 — set-based inputs required to compute row filter facets (all clients).
+    const phase1Ms = Date.now();
+    const [{ data: profiles }, { data: taxSettingsRows }, existingSnapshots, materialFacts, payrollWorkflowByClient, manualStatusesByClientColumn, grantedAssigneesByClient,] = rpcFacts
+        ? [
+            { data: rpcFacts.profiles },
+            { data: rpcFacts.taxSettingsRows },
+            rpcFacts.snapshots,
+            rpcFacts.materialFacts,
+            rpcFacts.payrollWorkflowByClient,
+            rpcFacts.manualStatusesByClientColumn,
+            rpcFacts.grantedAssigneesByClient,
+        ]
+        : phase1EarlyPromise
+            ? await phase1EarlyPromise
+            : await startPhase1FacetInputs(clientIds);
     markStage('phase1_facet_inputs', phase1Ms);
     const profilesByClientId = new Map();
     for (const p of (profiles ?? [])) {
@@ -728,6 +787,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
             income_tax_deductions_enabled: Boolean(t.income_tax_deductions_enabled),
             income_tax_deductions_file_number: t.income_tax_deductions_file_number,
             income_tax_deductions_frequency: t.income_tax_deductions_frequency,
+            income_tax_deductions_handling: t.income_tax_deductions_handling ?? null,
         });
     }
     const niMonthSettingsByClient = await niMonthSettingsPromise;
@@ -801,6 +861,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
                 income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
                 income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
+                income_tax_deductions_handling: tax?.income_tax_deductions_handling ?? null,
                 national_insurance_type: tax?.national_insurance_type ?? null,
                 national_insurance_monthly_amount: tax?.national_insurance_monthly_amount ?? null,
                 national_insurance_deductions_file_number: tax?.national_insurance_deductions_file_number ?? null,
@@ -915,25 +976,15 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
     const previousPeriodKeys = previousIncompletePeriodKeys({
         knownPeriodKeys: sharedInputs.knownPeriodKeys,
         selectedPeriodKey,
+        workStartPeriodKey: sharedInputs.period.work_year.work_start_period_key,
+        protectedWorkingPeriodKeys: sharedInputs.protectedWorkingPeriodKeys,
     });
-    // VAT due display depends only on tax settings + period — overlap it with phase 2.
-    const vatDueMs = Date.now();
-    const vatDuePromise = settled(resolveVatDueDisplayByClientForRegistry({
-        organizationId: orgId,
-        selectedPeriodKey,
-        clients: [...taxByClient.entries()].map(([clientId, tax]) => ({
-            clientId,
-            vat_type: tax.vat_type,
-            vat_due_type: tax.vat_due_type,
-            vat_frequency: tax.vat_frequency,
-        })),
-    }));
     // Phase 2 — presentation-only set-based loads for matching clients (or all when unfiltered).
     const phase2Ms = Date.now();
-    const [notesByClient, customValuesByClientAndColumn, incomeTaxDeductionsReportedByClient, annualReportInstancesByClient, capitalInstancesByClient, niDeductionsPeriodFlagsByClient, niDeductions126FactsByClient, earliestNiDeductionsApplicableByClient, reportingDashboardLoad, capitalKpiInstances, annualSubmissionFacts, capitalSubmissionFacts, filingEvidenceByClient,] = matchingClientIds.length
+    const [notesByClient, customValuesByClientAndColumn, incomeTaxDeductionsReportedByClient, annualReportInstancesByClient, capitalInstancesByClient, niDeductionsPeriodFlagsByClient, niDeductions126FactsByClient, earliestNiDeductionsApplicableByClient, reportingDashboardLoad, capitalKpiInstances, annualAndCapitalSubmissionFacts, filingEvidenceByClient,] = matchingClientIds.length
         ? await Promise.all([
             loadNotesAggregatesByClient(orgId, matchingClientIds),
-            loadPeriodCustomColumnValues(orgId, selectedPeriodKey, matchingClientIds, visibleCustomColumns.map((c) => c.id)),
+            loadPeriodCustomColumnValues(orgId, selectedPeriodKey, matchingClientIds, visibleCustomColumns),
             loadIncomeTaxDeductionsPeriodReported({
                 organizationId: orgId,
                 operationalPeriodKey: selectedPeriodKey,
@@ -969,6 +1020,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 clientIds: matchingClientIds,
                 selectedPeriodKey,
                 previousPeriodKeys,
+                knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
             }),
             loadCapitalDeclarationKpiInstances({
                 organizationId: orgId,
@@ -977,12 +1029,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
             loadAnnualSubmissionFactsForClients({
                 organizationId: orgId,
                 clientIds: matchingClientIds,
-                tabScope: 'annual_report',
-            }),
-            loadAnnualSubmissionFactsForClients({
-                organizationId: orgId,
-                clientIds: matchingClientIds,
-                tabScope: 'capital_declaration',
             }),
             loadClientOperationsFilingEvidenceByClient({
                 organizationId: orgId,
@@ -1003,14 +1049,26 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 clientIds: [],
                 selectedPeriodKey,
                 previousPeriodKeys: [],
+                knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
             }),
-            [],
             [],
             [],
             new Map(),
         ];
     markStage('phase2_presentation_loads', phase2Ms);
-    const vatDueDisplayByClient = await vatDuePromise;
+    const annualSubmissionFacts = annualAndCapitalSubmissionFacts.filter((row) => row.tab_scope !== 'capital_declaration');
+    const capitalSubmissionFacts = annualAndCapitalSubmissionFacts.filter((row) => row.tab_scope === 'capital_declaration');
+    const vatDueMs = Date.now();
+    const vatDueDisplayByClient = new Map();
+    for (const [clientId, tax] of taxByClient) {
+        vatDueDisplayByClient.set(clientId, vatDueDisplayHeFromCalendarDueMap({
+            selectedPeriodKey,
+            vat_type: tax.vat_type,
+            vat_due_type: tax.vat_due_type,
+            vat_frequency: tax.vat_frequency,
+            calendarDueByKey: reportingDashboardLoad.calendarDueByKey,
+        }));
+    }
     markStage('vat_due_display', vatDueMs);
     const annualSubmissionsByClientId = new Map();
     const annualSubmissionsByClient = new Set();
@@ -1112,6 +1170,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
                 income_tax_deductions_enabled: tax.income_tax_deductions_enabled,
                 income_tax_deductions_file_number: tax.income_tax_deductions_file_number,
                 income_tax_deductions_frequency: tax.income_tax_deductions_frequency,
+                income_tax_deductions_handling: tax.income_tax_deductions_handling,
             }, incomeDedProfile)
             : computeNationalInsuranceDeductionsRegistryDisplayHe(null, incomeDedProfile);
         const { hasPayroll, vatApplicable, advanceDue, niConfigured, niDeductionsConfigured, materialBroughtCell, incomeTaxAdvanceCell, payrollCell, } = seed;
@@ -1200,6 +1259,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input) {
             configured: seed.incomeTaxDeductionsConfigured,
             due: seed.incomeTaxDeductionsDue,
             completed: incomeTaxDeductionsReportedByClient.get(c.id) ?? false,
+            handling: seed.obligation.income_tax_deductions.handling,
         });
         const pcn_cell = resolvePcnRegistryCell({
             vat_due_type: tax?.vat_due_type ?? null,
@@ -1378,11 +1438,24 @@ export async function getClientOperationsCase(ctx, clientId, options) {
         }
     };
     const orgId = assertOrg(ctx);
-    await assertCanAccessClientFromContext(ctx, clientId);
-    const [{ data: client, error: clientErr }, { data: primaryContact }, { data: profile }] = await timed('first_db_client_contact_profile', Promise.all([
+    if (isCurrentAuthorizedClient(orgId, clientId)) {
+        stage_timings.acl = 0;
+    }
+    else {
+        await timed('acl', assertCanAccessClientFromContext(ctx, clientId));
+        enterAuthorizedClient(orgId, clientId);
+    }
+    const chartView = options?.feesPriceChartView ?? 'last_15';
+    const historyOpen = options?.historyOpenSection ?? null;
+    // GET case is strictly read-only: no recompute, no folder/profile seeding.
+    // Recompute stays on named commands and the night pass. Command refresh
+    // also uses this read path so it cannot mutate again.
+    // Core client row, handler options, and every tab start together — none of the tab
+    // readers need the first_db result to query (they filter by org+client themselves).
+    const firstDbP = timed('first_db_client_contact_profile', Promise.all([
         supabaseAdmin
             .from('clients')
-            .select('id, display_name, tax_id, status, email, phone, address, city, notes, created_at, ended_at')
+            .select('id, display_name, tax_id, status, email, phone, address, city, notes, treatment_started_on, business_opened_on, ended_at')
             .eq('organization_id', orgId)
             .eq('id', clientId)
             .single(),
@@ -1393,8 +1466,41 @@ export async function getClientOperationsCase(ctx, clientId, options) {
             .eq('client_id', clientId)
             .eq('is_primary', true)
             .maybeSingle(),
-        supabaseAdmin.from('client_operational_profiles').select(PROFILE_SELECT).eq('organization_id', orgId).eq('client_id', clientId).maybeSingle(),
+        supabaseAdmin
+            .from('client_operational_profiles')
+            .select(PROFILE_SELECT)
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .maybeSingle(),
     ]));
+    const handlerNamesP = firstDbP.then(([, , profileRow]) => {
+        const handlerId = profileRow.data?.assigned_handler_user_id ?? null;
+        return handlerId
+            ? loadMemberDisplayNamesByUserIds([handlerId])
+            : Promise.resolve(new Map());
+    });
+    const [[{ data: client, error: clientErr }, { data: primaryContact }, { data: profile }], handlerDisplayMap, handlerEligible, [tax_settings, accounting, accounting_settings_tab, fees_tab, payroll_tab, annual_tab, capital_declaration_tab, client_documents_tab, client_history_tab, docflowVisible,], client_obligations_tab, client_tasks_tab,] = await Promise.all([
+        firstDbP,
+        handlerNamesP,
+        timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId)),
+        Promise.all([
+            timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
+            timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
+            timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true })),
+            timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true })),
+            timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true })),
+            timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true })),
+            timed('tab_capital', getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true })),
+            timed('tab_documents', getClientDocumentsTabReadModel(ctx, clientId, {
+                readOnly: true,
+                skipEnsureDefaultFolders: true,
+            })),
+            timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen)),
+            timed('module_docflow', orgHasActiveModule(orgId, 'docflow')),
+        ]),
+        timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId)),
+        timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId)),
+    ]);
     if (clientErr) {
         if (clientErr.code === 'PGRST116' || !client)
             throw forbidden('Client not found');
@@ -1403,45 +1509,14 @@ export async function getClientOperationsCase(ctx, clientId, options) {
     }
     if (!client)
         throw forbidden('Client not found');
-    let assignedHandlerFullName = null;
     const handlerId = profile?.assigned_handler_user_id ?? null;
-    const [handlerDisplayMap, handlerEligible] = await Promise.all([
-        handlerId ? loadMemberDisplayNamesByUserIds([handlerId]) : Promise.resolve(new Map()),
-        listActiveHandlerEligibleMembers(orgId),
-    ]);
-    if (handlerId) {
-        assignedHandlerFullName = handlerDisplayMap.get(handlerId) ?? null;
-    }
+    const assignedHandlerFullName = handlerId ? handlerDisplayMap.get(handlerId) ?? null : null;
     const handler_user_options = handlerEligible.map((m) => ({
         user_id: m.user_id,
         email: m.email,
         display_name: m.display_name,
     }));
-    const chartView = options?.feesPriceChartView ?? 'last_15';
-    const historyOpen = options?.historyOpenSection ?? null;
-    // GET case is strictly read-only: no recompute, no folder/profile seeding.
-    // Recompute stays on named commands and the night pass. Command refresh
-    // also uses this read path so it cannot mutate again.
-    const independentP = Promise.all([
-        timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
-        timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
-        timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId)),
-        timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView)),
-        timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true })),
-        timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true })),
-        timed('tab_capital', getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true })),
-        timed('tab_documents', getClientDocumentsTabReadModel(ctx, clientId, {
-            readOnly: true,
-            skipEnsureDefaultFolders: true,
-        })),
-        timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen)),
-        timed('module_docflow', orgHasActiveModule(orgId, 'docflow')),
-    ]);
-    const [[tax_settings, accounting, accounting_settings_tab, fees_tab, payroll_tab, annual_tab, capital_declaration_tab, client_documents_tab, client_history_tab, docflowVisible,], client_obligations_tab, client_tasks_tab,] = await Promise.all([
-        independentP,
-        timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId)),
-        timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId)),
-    ]);
+    recordRequestStageTimings({ ...stage_timings, aggregate: Date.now() - caseStarted });
     logClientOperationsTiming({
         event: 'client_operations_case_aggregate',
         duration_ms: Date.now() - caseStarted,
@@ -1454,7 +1529,8 @@ export async function getClientOperationsCase(ctx, clientId, options) {
             client_name: client.display_name,
             tax_id: client.tax_id,
             status: client.status ?? null,
-            started_at: client.created_at ?? null,
+            started_at: client.treatment_started_on ?? null,
+            business_opened_on: client.business_opened_on ?? null,
             ended_at: client.ended_at ?? null,
             email: client.email ?? null,
             phone: client.phone ?? null,
@@ -1504,13 +1580,21 @@ export async function getClientOperationsCase(ctx, clientId, options) {
         docflow_tab: { visible: docflowVisible },
     };
 }
+const MODULE_ID_TTL_MS = 30_000;
+const moduleIdByCodeCache = new Map();
 async function orgHasActiveModule(orgId, moduleCode) {
-    const { data: mod } = await supabaseAdmin
-        .from('modules')
-        .select('id')
-        .eq('code', moduleCode)
-        .maybeSingle();
-    const moduleId = typeof mod?.id === 'string' ? mod.id : '';
+    const cached = moduleIdByCodeCache.get(moduleCode);
+    let moduleId = cached && cached.expiresAtMs > Date.now() ? cached.id : '';
+    if (!moduleId) {
+        const { data: mod } = await supabaseAdmin
+            .from('modules')
+            .select('id')
+            .eq('code', moduleCode)
+            .maybeSingle();
+        moduleId = typeof mod?.id === 'string' ? mod.id : '';
+        if (moduleId)
+            moduleIdByCodeCache.set(moduleCode, { id: moduleId, expiresAtMs: Date.now() + MODULE_ID_TTL_MS });
+    }
     if (!moduleId)
         return false;
     const { data: row } = await supabaseAdmin
@@ -1576,6 +1660,16 @@ function parseEndedAtDate(dateValue) {
     const iso = new Date(`${s}T00:00:00.000Z`).toISOString();
     return iso;
 }
+function resolveOptionalIsoDateOnly(value, existing, field) {
+    if (value === undefined)
+        return existing ?? null;
+    if (value === null || (typeof value === 'string' && !value.trim()))
+        return null;
+    const parsed = parseIsoDateOnly(value);
+    if (!parsed)
+        throw badRequest(`Invalid ${field}`);
+    return parsed;
+}
 /**
  * Save only the "פרטי לקוח" first-tab fields (clients + client_operational_profiles + primary client contact).
  * Backend owns all validations and uniqueness rules.
@@ -1583,7 +1677,10 @@ function parseEndedAtDate(dateValue) {
  */
 export async function updateClientOperationsClientProfile(ctx, clientId, body) {
     const orgId = assertOrg(ctx);
-    await assertCanAccessClientFromContext(ctx, clientId);
+    if (!isCurrentAuthorizedClient(orgId, clientId)) {
+        await assertCanAccessClientFromContext(ctx, clientId);
+        enterAuthorizedClient(orgId, clientId);
+    }
     const clientName = String(body.client_name ?? '').trim();
     const taxId = String(body.government_id ?? '').trim();
     const businessType = String(body.business_type ?? '').trim();
@@ -1598,20 +1695,22 @@ export async function updateClientOperationsClientProfile(ctx, clientId, body) {
         throw badRequest('Invalid business type');
     if (!status || !ALLOWED_CLIENT_STATUSES.has(status))
         throw badRequest('Invalid client status');
-    const { data: existingClient } = await supabaseAdmin
-        .from('clients')
-        .select('id, display_name, tax_id, status, email, phone, address, city, created_at, ended_at')
-        .eq('organization_id', orgId)
-        .eq('id', clientId)
-        .maybeSingle();
+    const [{ data: existingClient }, { data: existingProfile }] = await Promise.all([
+        supabaseAdmin
+            .from('clients')
+            .select('id, display_name, tax_id, status, email, phone, address, city, ended_at, treatment_started_on, business_opened_on')
+            .eq('organization_id', orgId)
+            .eq('id', clientId)
+            .maybeSingle(),
+        supabaseAdmin
+            .from('client_operational_profiles')
+            .select('assigned_handler_user_id, business_type')
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .maybeSingle(),
+    ]);
     if (!existingClient)
         throw forbidden('Client not found');
-    const { data: existingProfile } = await supabaseAdmin
-        .from('client_operational_profiles')
-        .select('assigned_handler_user_id, business_type')
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .maybeSingle();
     // Enforce uniqueness of tax_id (government_id) within org.
     if (taxId !== existingClient.tax_id) {
         const { data: dup } = await supabaseAdmin
@@ -1631,6 +1730,7 @@ export async function updateClientOperationsClientProfile(ctx, clientId, body) {
         throw badRequest('Client must have at least one contact method: phone or email.');
     }
     const endedAt = body.ended_at !== undefined ? parseEndedAtDate(body.ended_at) : (existingClient.ended_at ?? null);
+    const treatmentStartedOn = resolveOptionalIsoDateOnly(body.treatment_started_on, existingClient.treatment_started_on ?? null, 'treatment_started_on');
     // Privilege escalation guard: Staff/Viewer cannot change responsible handler via update_profile.
     const previousHandler = existingProfile?.assigned_handler_user_id ?? null;
     let assigned_handler_user_id = previousHandler;
@@ -1669,6 +1769,7 @@ export async function updateClientOperationsClientProfile(ctx, clientId, body) {
         address: parsedAddress.street,
         city: parsedAddress.city,
         ended_at: endedAt,
+        treatment_started_on: treatmentStartedOn,
     })
         .eq('organization_id', orgId)
         .eq('id', clientId)
@@ -1742,6 +1843,10 @@ export async function updateClientOperationsClientProfile(ctx, clientId, body) {
         changes.phone = { before: existingClient.phone, after: newPhone };
     if ((existingClient.ended_at ?? null) !== endedAt)
         changes.ended_at = { before: existingClient.ended_at, after: endedAt };
+    const prevTreatment = existingClient.treatment_started_on ?? null;
+    if ((prevTreatment ?? null) !== treatmentStartedOn) {
+        changes.treatment_started_on = { before: prevTreatment, after: treatmentStartedOn };
+    }
     if ((existingClient.address ?? null) !== parsedAddress.street || (existingClient.city ?? null) !== parsedAddress.city) {
         changes.address = { before: { street: existingClient.address, city: existingClient.city }, after: parsedAddress };
     }
@@ -1772,7 +1877,6 @@ export async function updateClientOperationsClientProfile(ctx, clientId, body) {
             payload: { client_id: clientId, changes },
         });
     }
-    return getClientOperationsCase(ctx, clientId);
 }
 async function upsertAssignedHandler(params) {
     const { data: existing } = await supabaseAdmin
@@ -1871,7 +1975,6 @@ export async function assignClientHandler(ctx, params) {
             },
         });
     }
-    invalidateClientOperationsRegistryMaterializationCache(orgId);
     return getClientOperationsCase(ctx, clientId);
 }
 /**
@@ -1939,7 +2042,6 @@ export async function bulkAssignClientHandler(ctx, params) {
             changes: details.filter((d) => d.before !== d.after),
         },
     });
-    invalidateClientOperationsRegistryMaterializationCache(orgId);
     return {
         organization_id: orgId,
         assigned_handler_user_id: handlerId,

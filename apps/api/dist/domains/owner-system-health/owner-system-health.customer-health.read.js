@@ -3,9 +3,9 @@
  */
 import { supabaseAdmin } from '../../db/client.js';
 import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
-import { filterSessionEnabledModuleCodes, isSessionEnabledModuleEntitlementStatus, resolveEntitlement, } from '../modules/entitlement.service.js';
+import { isSessionEnabledModuleEntitlementStatus, resolveEntitlementsForOrganization, } from '../modules/entitlement.service.js';
 import { buildCustomerHealthActions, buildCustomerHealthNextStep, buildLastActivityLabel, buildMonthlyValueLabel, buildSeverityDisplay, buildSystemHealthRowId, resolveCustomerContact, resolveSystemHealthIssue, } from './owner-system-health.pure.js';
-import { CUSTOMER_HEALTH_ORG_LIMIT, HIGH_VOLUME_EMAIL_FAILURE_THRESHOLD, loadDeliveryFailureGroups, loadEmailFailureCountByOrg, loadIncomePdfFailuresByOrg, loadUnsupportedEventVersionByOrg, loadWorkEventFailureGroups, } from './owner-system-health.shared-read.js';
+import { CUSTOMER_HEALTH_ORG_LIMIT, HIGH_VOLUME_EMAIL_FAILURE_THRESHOLD, loadEmailFailureCountByOrg, loadSharedFailureFacts, loadUnsupportedEventVersionByOrg, } from './owner-system-health.shared-read.js';
 async function loadOrgContacts(orgIds) {
     const map = new Map();
     if (!orgIds.length)
@@ -91,16 +91,31 @@ async function loadEntitlementMismatchIssues() {
         list.push({ moduleId: row.module_id, code: mod.code });
         byOrg.set(row.organization_id, list);
     }
-    const issues = [];
     const orgIds = [...byOrg.keys()].slice(0, CUSTOMER_HEALTH_ORG_LIMIT);
-    for (const organizationId of orgIds) {
-        const modules = byOrg.get(organizationId) ?? [];
-        const entitledCodes = await filterSessionEnabledModuleCodes({ organizationId, modules });
+    const allModuleIds = [
+        ...new Set(orgIds.flatMap((organizationId) => (byOrg.get(organizationId) ?? []).map((mod) => mod.moduleId))),
+    ];
+    if (!orgIds.length || !allModuleIds.length)
+        return [];
+    const { data: catalogRows, error: catalogErr } = await supabaseAdmin
+        .from('modules')
+        .select('id, is_active, is_system')
+        .in('id', allModuleIds);
+    if (catalogErr)
+        throw catalogErr;
+    const globallyActiveIds = new Set((catalogRows ?? [])
+        .filter((row) => Boolean(row.is_active))
+        .map((row) => String(row.id)));
+    const catalog = (catalogRows ?? []);
+    const perOrg = await Promise.all(orgIds.map(async (organizationId) => {
+        const modules = (byOrg.get(organizationId) ?? []).filter((mod) => globallyActiveIds.has(mod.moduleId));
+        if (!modules.length)
+            return [];
+        const entitlements = await resolveEntitlementsForOrganization(organizationId, modules.map((mod) => mod.moduleId), { modules: catalog });
+        const issues = [];
         for (const mod of modules) {
-            if (entitledCodes.has(mod.code))
-                continue;
-            const entitlement = await resolveEntitlement(organizationId, mod.moduleId);
-            if (isSessionEnabledModuleEntitlementStatus(entitlement.status))
+            const entitlement = entitlements.get(mod.moduleId);
+            if (!entitlement || isSessionEnabledModuleEntitlementStatus(entitlement.status))
                 continue;
             const issueKey = entitlement.status === 'expired' && entitlement.reason?.toLowerCase().includes('trial')
                 ? 'trial_expired'
@@ -117,8 +132,9 @@ async function loadEntitlementMismatchIssues() {
                 sample_reason: entitlement.reason ?? null,
             });
         }
-    }
-    return issues;
+        return issues;
+    }));
+    return perOrg.flat();
 }
 async function loadSmtpDisconnectedIssues(orgIdsWithEmailFailures) {
     if (!orgIdsWithEmailFailures.length)
@@ -218,15 +234,14 @@ function buildCustomerRow(params) {
         }),
     };
 }
-export async function loadCustomerHealthRows() {
-    const [entitlementIssues, deliveryGroups, pdfByOrg, workEventGroups, unsupportedByOrg, emailFailuresByOrg,] = await Promise.all([
+export async function loadCustomerHealthRows(sharedP) {
+    const [entitlementIssues, shared, unsupportedByOrg, emailFailuresByOrg] = await Promise.all([
         loadEntitlementMismatchIssues(),
-        loadDeliveryFailureGroups(),
-        loadIncomePdfFailuresByOrg(),
-        loadWorkEventFailureGroups(),
+        sharedP ?? loadSharedFailureFacts(),
         loadUnsupportedEventVersionByOrg(),
         loadEmailFailureCountByOrg(),
     ]);
+    const { deliveryGroups, pdfByOrg, workEventGroups } = shared;
     const pending = [...entitlementIssues];
     for (const group of deliveryGroups) {
         if (!group.organization_id)

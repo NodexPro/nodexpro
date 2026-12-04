@@ -1,0 +1,33 @@
+/**
+ * Independent Disk IO facts loader. Not called from office user requests.
+ */
+import { supabaseAdmin } from '../db/client.js';
+import { isSupabaseMissingRpcError, isSupabasePermissionDeniedError } from './supabase-errors.js';
+export const PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC = 'platform_observability_disk_io_facts';
+function asObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : null;
+}
+export async function loadDiskIoFacts() {
+    const { data, error } = await supabaseAdmin.rpc(PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC);
+    if (error) {
+        if (isSupabasePermissionDeniedError(error)) {
+            return { ok: false, reason: 'Permission denied for platform_observability_disk_io_facts.' };
+        }
+        if (isSupabaseMissingRpcError(error, PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC)) {
+            return {
+                ok: false,
+                reason: 'platform_observability_disk_io_facts RPC is unavailable (migration 241/242 pending).',
+            };
+        }
+        const code = typeof error.code === 'string' ? error.code : '';
+        const message = typeof error.message === 'string' ? error.message : 'Disk IO facts RPC failed.';
+        return { ok: false, reason: code ? `${code}: ${message}` : message };
+    }
+    const facts = asObject(data);
+    if (!facts) {
+        return { ok: false, reason: 'Disk IO facts RPC returned no object payload.' };
+    }
+    return { ok: true, facts };
+}
