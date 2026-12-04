@@ -438,15 +438,18 @@ export async function recomputeWorkItemSlaStatus(
     obligations.find((o) => o.status === 'active')?.due_at ??
     null;
 
-  const patch: Record<string, unknown> = { sla_status: nextStatus };
-  if (primaryDue != null) patch.due_at = primaryDue;
-
-  const { error: updErr } = await supabaseAdmin
-    .from('work_items')
-    .update(patch)
-    .eq('id', workItemId)
-    .eq('org_id', orgId);
-  if (updErr) throw updErr;
+  const currentDue = (item as { due_at?: string | null }).due_at ?? null;
+  const dueUnchanged = primaryDue == null || primaryDue === currentDue;
+  if (nextStatus !== previousStatus || !dueUnchanged) {
+    const patch: Record<string, unknown> = { sla_status: nextStatus };
+    if (primaryDue != null) patch.due_at = primaryDue;
+    const { error: updErr } = await supabaseAdmin
+      .from('work_items')
+      .update(patch)
+      .eq('id', workItemId)
+      .eq('org_id', orgId);
+    if (updErr) throw updErr;
+  }
 
   if (opts?.auditOnStatusChange && nextStatus !== previousStatus) {
     await auditSla(orgId, opts.actorUserId ?? null, workItemId, AUDIT_ACTIONS.WORK_ITEM_SLA_STATUS_RECOMPUTED, {

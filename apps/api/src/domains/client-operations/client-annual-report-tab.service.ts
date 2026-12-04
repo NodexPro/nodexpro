@@ -555,27 +555,39 @@ function attachLegacyScopeMarker(note: string | null, scope: AnnualTabScope, sco
 }
 
 let annualScopeSupportCache: boolean | null = null;
+let annualScopeSupportPending: Promise<boolean> | null = null;
 async function supportsAnnualScopeColumns(): Promise<boolean> {
   if (annualScopeSupportCache != null) return annualScopeSupportCache;
-  const { error } = await supabaseAdmin.from('client_annual_report_profiles').select('tab_scope').limit(0);
-  if (isSupabaseMissingColumnError(error, 'tab_scope')) {
-    annualScopeSupportCache = false;
-    return false;
+  if (!annualScopeSupportPending) {
+    annualScopeSupportPending = (async () => {
+      const { error } = await supabaseAdmin.from('client_annual_report_profiles').select('tab_scope').limit(0);
+      if (isSupabaseMissingColumnError(error, 'tab_scope')) {
+        annualScopeSupportCache = false;
+        return false;
+      }
+      annualScopeSupportCache = true;
+      return true;
+    })();
   }
-  annualScopeSupportCache = true;
-  return true;
+  return annualScopeSupportPending;
 }
 
 let annualTaxYearSupportCache: boolean | null = null;
+let annualTaxYearSupportPending: Promise<boolean> | null = null;
 async function supportsAnnualDocumentTaxYearColumns(): Promise<boolean> {
   if (annualTaxYearSupportCache != null) return annualTaxYearSupportCache;
-  const { error } = await supabaseAdmin.from('client_annual_document_rows').select('tax_year').limit(0);
-  if (isSupabaseMissingColumnError(error, 'tax_year')) {
-    annualTaxYearSupportCache = false;
-    return false;
+  if (!annualTaxYearSupportPending) {
+    annualTaxYearSupportPending = (async () => {
+      const { error } = await supabaseAdmin.from('client_annual_document_rows').select('tax_year').limit(0);
+      if (isSupabaseMissingColumnError(error, 'tax_year')) {
+        annualTaxYearSupportCache = false;
+        return false;
+      }
+      annualTaxYearSupportCache = true;
+      return true;
+    })();
   }
-  annualTaxYearSupportCache = true;
-  return true;
+  return annualTaxYearSupportPending;
 }
 
 export { checklistFileIdsForFilingYear, supportsAnnualDocumentTaxYearColumns };

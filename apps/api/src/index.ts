@@ -9,7 +9,6 @@ import { rolesRoutes } from './domains/roles/roles.routes.js';
 import { modulesRoutes } from './domains/modules/modules.routes.js';
 import { exampleModuleRouter } from './domains/modules/example-module.routes.js';
 import { registerExampleModuleHook } from './domains/modules/init-hooks.js';
-import * as modulesService from './domains/modules/modules.service.js';
 import { subscriptionsRoutes } from './domains/subscriptions/subscriptions.routes.js';
 import { auditRoutes } from './domains/audit/audit.routes.js';
 import { trialRoutes } from './domains/trial/trial.routes.js';
@@ -33,7 +32,6 @@ import {
   DEFAULT_LEGAL_IDENTITY_HASH_SALT,
   isUnsafeDefaultSecret,
 } from './shared/sensitive-logging.pure.js';
-import { writeAudit, AUDIT_ACTIONS } from './shared/audit-events.js';
 import { clientOperationsModuleRouter } from './domains/client-operations/client-operations.routes.js';
 import { ownerCountryPackRoutes } from './routes/owner-country-pack.routes.js';
 import { ownerPasswordRecoveryRoutes } from './routes/owner-password-recovery.routes.js';
@@ -77,21 +75,6 @@ import { isCloudflareIp, isVercelIp } from './shared/trusted-proxy.pure.js';
 
 ensureDefaultPuppeteerCacheDir();
 registerExampleModuleHook();
-
-async function logModuleLoaded(): Promise<void> {
-  try {
-    const modules = await modulesService.listModules();
-    await writeAudit({
-      organizationId: null,
-      actorUserId: null,
-      entityType: 'module',
-      action: AUDIT_ACTIONS.MODULE_LOADED,
-      payload: { moduleCount: modules.length },
-    });
-  } catch (e) {
-    console.error('[module-loader] Failed to log MODULE_LOADED:', e);
-  }
-}
 
 const app = express();
 app.set('trust proxy', (ip: string) => isPrivateOrReservedIp(ip) || isCloudflareIp(ip) || isVercelIp(ip));
@@ -338,7 +321,12 @@ app.listen(config.port, () => {
     .catch(() => {
       console.error('[api] DB-IP Lite provisioning failed; security GeoIP enrichment will fall back to Unknown.');
     });
-  logModuleLoaded();
+  console.info(
+    JSON.stringify({
+      event: 'api.boot',
+      deploy_marker: resolveApiDeployMarker(),
+    }),
+  );
   startLegacyHttpObservationRetentionScheduler();
   startPerformanceObservabilityRuntime();
 });

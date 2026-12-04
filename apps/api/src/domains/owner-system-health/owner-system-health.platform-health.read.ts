@@ -10,10 +10,9 @@ import {
   type SystemHealthSourceNote,
 } from './owner-system-health.pure.js';
 import {
-  loadDeliveryFailureGroups,
-  loadIncomePdfFailuresByOrg,
-  loadWorkEventFailureGroups,
+  loadSharedFailureFacts,
   pingDatabase,
+  type SharedFailureFacts,
 } from './owner-system-health.shared-read.js';
 
 function componentRow(params: {
@@ -45,11 +44,15 @@ export function buildSchedulerSourceNote(): SystemHealthSourceNote {
   };
 }
 
-export async function loadPlatformHealthRows(lastCheckedAt: string): Promise<{
+export async function loadPlatformHealthRows(
+  lastCheckedAt: string,
+  pingP?: Promise<{ ok: boolean }>,
+  sharedP?: Promise<SharedFailureFacts>,
+): Promise<{
   rows: PlatformHealthRow[];
   legacyRows: SystemHealthRow[];
 }> {
-  const dbPing = await pingDatabase();
+  const dbPing = await (pingP ?? pingDatabase());
   const rows: PlatformHealthRow[] = [];
   const legacyRows: SystemHealthRow[] = [];
 
@@ -121,11 +124,7 @@ export async function loadPlatformHealthRows(lastCheckedAt: string): Promise<{
     }),
   );
 
-  const [deliveryGroups, pdfByOrg, workEventGroups] = await Promise.all([
-    loadDeliveryFailureGroups(),
-    loadIncomePdfFailuresByOrg(),
-    loadWorkEventFailureGroups(),
-  ]);
+  const { deliveryGroups, pdfByOrg, workEventGroups } = await (sharedP ?? loadSharedFailureFacts());
 
   const deliveryCount = deliveryGroups.reduce((sum, g) => sum + g.count, 0);
   const deliveryLastSeen = deliveryGroups.reduce<string | null>((max, g) => {

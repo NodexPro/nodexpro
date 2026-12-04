@@ -103,3 +103,10 @@ test('credential inputs use unique names and never autocomplete current-password
   assert.match(accountingSrc, /isClientSoftwareSecretKey\(key\) && !String\(payload\[key\]/);
   assert.match(accountingSrc, /ClientSoftwareCredentialAutofillTrap/);
 });
+
+test('password reveal uses an SVG eye icon inside the password group, not an emoji', () => {
+  assert.match(credentialSrc, /function PasswordEyeIcon/);
+  assert.match(credentialSrc, /nx-co-software-secret__infield/);
+  assert.match(credentialSrc, /nx-co-software-secret__icon-btn/);
+  assert.doesNotMatch(credentialSrc, /👁|🙈/);
+});

@@ -7,18 +7,35 @@ import { isSupabaseMissingRpcError, isSupabasePermissionDeniedError } from './su
 
 export const PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC = 'platform_observability_disk_io_facts';
 
+export type DiskIoLoadResult =
+  | { ok: true; facts: Record<string, unknown> }
+  | { ok: false; reason: string };
+
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-export async function loadDiskIoFacts(): Promise<Record<string, unknown> | null> {
+export async function loadDiskIoFacts(): Promise<DiskIoLoadResult> {
   const { data, error } = await supabaseAdmin.rpc(PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC);
   if (error) {
-    if (isSupabasePermissionDeniedError(error)) return null;
-    if (isSupabaseMissingRpcError(error, PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC)) return null;
-    return null;
+    if (isSupabasePermissionDeniedError(error)) {
+      return { ok: false, reason: 'Permission denied for platform_observability_disk_io_facts.' };
+    }
+    if (isSupabaseMissingRpcError(error, PLATFORM_OBSERVABILITY_DISK_IO_FACTS_RPC)) {
+      return {
+        ok: false,
+        reason: 'platform_observability_disk_io_facts RPC is unavailable (migration 241/242 pending).',
+      };
+    }
+    const code = typeof error.code === 'string' ? error.code : '';
+    const message = typeof error.message === 'string' ? error.message : 'Disk IO facts RPC failed.';
+    return { ok: false, reason: code ? `${code}: ${message}` : message };
   }
-  return asObject(data);
+  const facts = asObject(data);
+  if (!facts) {
+    return { ok: false, reason: 'Disk IO facts RPC returned no object payload.' };
+  }
+  return { ok: true, facts };
 }

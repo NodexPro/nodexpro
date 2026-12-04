@@ -901,7 +901,7 @@ export async function listClientOperationsRegistry(
     ...materialization.stage_timings,
     search_sort_manual_rows: searchAndSortMs,
   };
-  recordRequestStageTimings(stage_timings);
+  recordRequestStageTimings({ ...stage_timings, aggregate: Date.now() - aggregateStartMs });
   logClientOperationsTiming({
     event: 'client_operations_registry_aggregate',
     duration_ms: Date.now() - aggregateStartMs,
@@ -2368,6 +2368,7 @@ export async function getClientOperationsCase(
       display_name: m.display_name,
     }),
   );
+  recordRequestStageTimings({ ...stage_timings, aggregate: Date.now() - caseStarted });
   logClientOperationsTiming({
     event: 'client_operations_case_aggregate',
     duration_ms: Date.now() - caseStarted,

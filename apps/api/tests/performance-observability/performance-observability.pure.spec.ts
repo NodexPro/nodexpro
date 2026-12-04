@@ -4,13 +4,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
+  DISK_IO_BACKOFF_MAX_MS,
   allowlistedMetricRecord,
   classifyDbCallKind,
   classifyOperationKey,
   countSequentialWaves,
+  diskIoSampleIsDue,
   emptyHistogram,
   looksLikeForbiddenTelemetry,
+  nextDiskIoBackoffMs,
   observeHistogram,
+  formatOwnerCount,
+  formatOwnerDurationMs,
+  formatOwnerPercentileDisplay,
+  percentileFromExactValues,
   percentileFromHistogram,
   sanitizeFePerfPayload,
   toRouteTemplate,
@@ -19,7 +26,9 @@ import {
   configurePerformanceObservability,
   recordPerformanceSample,
   recordRpcOutcome,
+  refreshDiskIoFacts,
   resetPerformanceObservabilityForTests,
+  setDiskIoFactsLoader,
   buildOwnerPerformanceInfrastructureSlice,
 } from '../../src/shared/performance-observability.js';
 import { isSupabasePermissionDeniedError } from '../../src/shared/supabase-errors.js';
@@ -108,6 +117,92 @@ test('P95 is not reliable with too few samples', () => {
   const p95 = percentileFromHistogram(histogram, 95);
   assert.equal(p95.reliable, false);
   assert.match(p95.reason ?? '', /50 samples/);
+  assert.equal(p95.value_ms, 50);
+});
+
+test('one sample does not interpolate wide duration buckets into split P50/P95/P99', () => {
+  let histogram = emptyHistogram();
+  histogram = observeHistogram(histogram, 40000);
+  const p50 = percentileFromHistogram(histogram, 50);
+  const p95 = percentileFromHistogram(histogram, 95);
+  const p99 = percentileFromHistogram(histogram, 99);
+  assert.equal(p50.value_ms, 40000);
+  assert.equal(p95.value_ms, 40000);
+  assert.equal(p99.value_ms, 40000);
+  assert.equal(p50.reliable, false);
+  assert.equal(p95.reliable, false);
+  assert.equal(p99.reliable, false);
+  const exact = percentileFromExactValues([40000], 95);
+  assert.equal(exact.value_ms, 40000);
+  assert.equal(exact.reliable, false);
+});
+
+test('owner duration and count displays keep units and never invent 75 from one sample', () => {
+  assert.equal(formatOwnerDurationMs(40000), '40000 ms (40 s)');
+  assert.equal(formatOwnerDurationMs(9750), '9750 ms (9.8 s)');
+  assert.equal(formatOwnerDurationMs(40), '40 ms');
+  assert.equal(formatOwnerCount(42, 'calls'), '42 calls');
+  assert.equal(formatOwnerCount(12, 'waves'), '12 waves');
+  assert.equal(
+    formatOwnerPercentileDisplay(40000, false, 'duration_ms'),
+    '40000 ms (40 s) · insufficient_samples',
+  );
+  assert.notEqual(formatOwnerCount(42, 'calls'), '75 calls');
+});
+
+test('db call and wave counts use exact samples instead of duration-bucket midpoints', () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true, sampleRate: 1 });
+  recordPerformanceSample(sample({ total_ms: 40000, db_calls: 42, db_waves: 12 }));
+  const slice = buildOwnerPerformanceInfrastructureSlice() as {
+    operations: Array<{
+      samples: number;
+      p50_ms: number | null;
+      p95_ms: number | null;
+      p99_ms: number | null;
+      p50_display: string | null;
+      p95_display: string | null;
+      p99_display: string | null;
+      p50_reliable: boolean;
+      p95_reliable: boolean;
+      db_calls_p50: number | null;
+      sequential_waves_p50: number | null;
+      db_calls_p50_display: string | null;
+      sequential_waves_p50_display: string | null;
+      db_calls_p50_reliable: boolean;
+      sequential_waves_p50_reliable: boolean;
+      observed_total_display: string[] | null;
+      latest_breakdown: {
+        db_calls: number;
+        db_waves: number;
+        total_display: string | null;
+        db_calls_display: string | null;
+        db_waves_display: string | null;
+      } | null;
+    }>;
+  };
+  const row = slice.operations[0];
+  assert.equal(row?.samples, 1);
+  assert.equal(row?.p50_ms, 40000);
+  assert.equal(row?.p95_ms, 40000);
+  assert.equal(row?.p99_ms, 40000);
+  assert.equal(row?.p50_display, '40000 ms (40 s) · insufficient_samples');
+  assert.equal(row?.p95_display, '40000 ms (40 s) · insufficient_samples');
+  assert.equal(row?.p99_display, '40000 ms (40 s) · insufficient_samples');
+  assert.equal(row?.p50_reliable, false);
+  assert.equal(row?.p95_reliable, false);
+  assert.equal(row?.db_calls_p50, 42);
+  assert.equal(row?.sequential_waves_p50, 12);
+  assert.equal(row?.db_calls_p50_display, '42 calls · insufficient_samples');
+  assert.equal(row?.sequential_waves_p50_display, '12 waves · insufficient_samples');
+  assert.equal(row?.db_calls_p50_reliable, false);
+  assert.deepEqual(row?.observed_total_display, ['40000 ms (40 s)']);
+  assert.equal(row?.latest_breakdown?.db_calls, 42);
+  assert.equal(row?.latest_breakdown?.db_waves, 12);
+  assert.equal(row?.latest_breakdown?.total_display, '40000 ms (40 s)');
+  assert.equal(row?.latest_breakdown?.db_calls_display, '42 calls');
+  assert.equal(row?.latest_breakdown?.db_waves_display, '12 waves');
+  assert.doesNotMatch(JSON.stringify(row), /"75"/);
 });
 
 test('redaction allowlist drops credentials, emails, and ids used as labels', () => {
@@ -187,6 +282,59 @@ test('tab RPC permission errors must not disable fallback in source', () => {
   assert.match(source, /isSupabasePermissionDeniedError/);
   assert.match(source, /reason: 'permission_denied'/);
   assert.doesNotMatch(source, /if \(isSupabasePermissionDeniedError\(error\)\) \{\s*rpcDisabled/);
+});
+
+test('disk IO backoff is exponential, capped, and never overlaps in-flight samples', () => {
+  assert.equal(nextDiskIoBackoffMs(1), 60_000);
+  assert.equal(nextDiskIoBackoffMs(2), 120_000);
+  assert.equal(nextDiskIoBackoffMs(3), 240_000);
+  assert.equal(nextDiskIoBackoffMs(10), DISK_IO_BACKOFF_MAX_MS);
+  assert.equal(
+    diskIoSampleIsDue({ nowMs: 10, nextAtMs: 20, inFlight: false, force: false }),
+    false,
+  );
+  assert.equal(diskIoSampleIsDue({ nowMs: 10, nextAtMs: 20, inFlight: true, force: true }), false);
+});
+
+test('failed disk IO loader does not start a second in-flight sample', async () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true });
+  let calls = 0;
+  let release: ((value: { ok: false; reason: string }) => void) | null = null;
+  setDiskIoFactsLoader(
+    () =>
+      new Promise((resolve) => {
+        calls += 1;
+        release = resolve;
+      }),
+  );
+  const first = refreshDiskIoFacts(true);
+  const second = refreshDiskIoFacts(true);
+  assert.equal(calls, 1);
+  release!({ ok: false, reason: '42703: column idx_scan does not exist' });
+  await first;
+  await second;
+  const slice = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: { status: string; facts: unknown; reason: string };
+  };
+  assert.equal(slice.disk_io.status, 'blocked');
+  assert.equal(slice.disk_io.facts, null);
+  assert.match(slice.disk_io.reason, /42703/);
+});
+
+test('migration 242 fixes idx_scan join and never returns query text', () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/242_platform_observability_disk_io_facts_pgcompat.sql'),
+    'utf8',
+  );
+  assert.match(sql, /grant execute on function public.platform_observability_disk_io_facts\(\) to service_role/i);
+  assert.match(sql, /left join pg_stat_user_indexes st/);
+  assert.match(sql, /pg_stat_wal/);
+  assert.match(sql, /stats_reset/);
+  assert.match(sql, /wal_bytes/);
+  assert.match(sql, /temp_blks_written/);
+  assert.doesNotMatch(sql, /from pg_statio_user_indexes\s+where/);
+  assert.doesNotMatch(sql, /s\.query[,\s]/);
 });
 
 test('migration 241 is service_role only and never returns query text', () => {

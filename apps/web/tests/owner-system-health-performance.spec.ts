@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+
+test('owner performance panel shows unavailable instead of invented zeros', () => {
+  const page = readFileSync(join(dir, '../src/pages/OwnerSystemHealthSection.tsx'), 'utf8');
+  assert.match(page, /function measured\(/);
+  assert.match(page, /return 'unavailable'/);
+  assert.match(page, /diskIo.status !== 'included'/);
+  assert.match(page, /Disk IO table and slow-query rows: unavailable/);
+  assert.match(page, /n_tup_ins/);
+  assert.match(page, /n_tup_upd/);
+  assert.match(page, /workEngineTables/);
+  assert.doesNotMatch(page, /wal_bytes \?\? 0/);
+  assert.doesNotMatch(page, /p95_ms \?\? 0/);
+  assert.match(page, /function measuredPercentile/);
+  assert.match(page, /insufficient_samples/);
+  assert.match(page, /latest_breakdown/);
+  assert.match(page, /db_auth_calls/);
+  assert.match(page, /db_critical_path_ms/);
+  assert.match(page, /p50_display/);
+  assert.match(page, /db_calls_p50_display/);
+  assert.match(page, /P50 time/);
+  assert.match(page, /Observed times/);
+});
+
+test('owner health aggregate does not sample disk IO inside the user request', () => {
+  const service = readFileSync(
+    join(dir, '../../api/src/domains/owner-system-health/owner-system-health.service.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(service, /refreshDiskIoFacts/);
+});

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="he">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Accounting editor layout fixture</title>
+    <link rel="stylesheet" href="../../src/styles/nx-modal.css" />
+    <link rel="stylesheet" href="../../src/styles/nx-workspace-accounting-tab.css" />
+    <style>
+      body { margin: 0; background: #0b2744; font-family: Arial, sans-serif; }
+      .wrap { padding: 16px; }
+      .nx-modal.nx-workspace-modal { position: relative; min-height: 100vh; }
+      .nx-modal-overlay { padding: 12px; }
+      .probe { color: #9fd; font-size: 12px; margin: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <div class="nx-modal nx-workspace-modal" id="host">
+      <div class="nx-modal-overlay">
+        <div class="nx-modal nx-accounting-editor-modal" dir="rtl" id="income-modal">
+          <div class="nx-modal-body">
+            <div class="client-profile-grid">
+              <div class="nx-co-software-access-row">
+                <div class="client-field"><label>תוכנה</label><div class="client-field-box">Hashavshevet</div></div>
+                <div class="client-field nx-co-software-username-field"><label>קוד משתמש</label><div class="client-field-box">user-code</div></div>
+                <div class="client-field nx-co-software-secret-field">
+                  <label>סיסמה</label>
+                  <div class="nx-co-software-secret">
+                    <div class="client-field-box nx-co-software-secret__value">
+                      <span class="nx-co-software-secret-status">••••••</span>
+                      <div class="nx-co-software-secret__infield">
+                        <button type="button" class="nx-co-software-secret__icon-btn" aria-label="show">
+                          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 5c-5 0-9.27 3.11-11 7 1.73 3.89 6 7 11 7s9.27-3.11 11-7c-1.73-3.89-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+                        </button>
+                        <button type="button" class="nx-co-software-secret__icon-btn" aria-label="copy">
+                          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v12h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="client-field"><label>לינק</label><div class="client-field-box">https://example</div></div>
+              </div>
+              <div class="nx-income-source-list">
+                <div class="nx-income-source-block">
+                  <div class="nx-income-source-row">
+                    <label class="nx-income-source-row__label">מקור הכנסה עסקית</label>
+                    <div class="client-field-box nx-income-source-row__amount"><input value="1200" /></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nx-modal-overlay">
+        <div class="nx-modal nx-accounting-editor-modal" dir="rtl" id="expense-modal">
+          <div class="nx-modal-body">
+            <div class="nx-em-modal-2col-wrap">
+              <div class="nx-co-software-access-row">
+                <div class="client-field"><label>תוכנה</label><div class="client-field-box">Priority</div></div>
+                <div class="client-field nx-co-software-username-field"><label>קוד משתמש</label><div class="client-field-box">exp-user</div></div>
+                <div class="client-field nx-co-software-secret-field">
+                  <label>סיסמה</label>
+                  <div class="nx-co-software-secret">
+                    <div class="client-field-box nx-co-software-secret__value">
+                      <span class="nx-co-software-secret-status">••••••</span>
+                      <div class="nx-co-software-secret__infield">
+                        <button type="button" class="nx-co-software-secret__icon-btn" aria-label="show-expense">
+                          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 5c-5 0-9.27 3.11-11 7 1.73 3.89 6 7 11 7s9.27-3.11 11-7c-1.73-3.89-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+                        </button>
+                        <button type="button" class="nx-co-software-secret__icon-btn" aria-label="copy-expense">
+                          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v12h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="client-field"><label>לינק</label><div class="client-field-box">https://expense.example</div></div>
+              </div>
+              <div class="nx-expense-source-list">
+                <div class="nx-expense-source-row">
+                  <label>סכום</label>
+                  <div class="nx-expense-value-with-suffix">
+                    <input class="nx-expense-value-input" value="850" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="probe" id="probe"></p>
+  </body>
+</html>

@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import { AppError, badRequest, forbidden } from '../../shared/errors.js';
+import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import { buildHistoryReportPdfBuffer } from './client-history-report-pdf.js';
 import {
@@ -790,8 +791,15 @@ export async function executeClientHistoryTabCommand(
 ): Promise<ClientHistoryOpenSectionOptions | null> {
   const orgId = assertOrg(ctx);
   if (!canViewHistoryTab(ctx)) throw forbidden('Insufficient permission');
-  const { data: c } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
-  if (!c) throw forbidden('Client not found');
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    const { data: c } = await supabaseAdmin
+      .from('clients')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('id', clientId)
+      .maybeSingle();
+    if (!c) throw forbidden('Client not found');
+  }
 
   if (!body?.type) throw badRequest('פקודה לא תקינה');
   if (body.type === 'close_history_section') {
@@ -819,7 +827,9 @@ export async function exportClientHistoryReport(
 ): Promise<ClientHistoryExportFileResult> {
   const orgId = assertOrg(ctx);
   if (!canViewHistoryTab(ctx)) throw forbidden('Insufficient permission');
-  await assertCanAccessClientFromContext(ctx, clientId);
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    await assertCanAccessClientFromContext(ctx, clientId);
+  }
 
   const fmt = body.format === 'pdf' ? 'pdf' : body.format === 'excel' ? 'excel' : null;
   if (!fmt) throw badRequest('יש לבחור פורמט דוח: pdf או excel');

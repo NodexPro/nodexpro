@@ -68,6 +68,22 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : value == null ? '—' : String(value);
 }
 
+function measured(value: unknown): string {
+  if (value == null || value === '') return 'unavailable';
+  return String(value);
+}
+
+function measuredPercentile(display: unknown, value: unknown, reliable: unknown): string {
+  if (typeof display === 'string' && display.trim()) return display;
+  if (value == null || value === '') return 'unavailable';
+  if (reliable === false) return `${value} · insufficient_samples`;
+  return String(value);
+}
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as UnknownRecord) : null;
+}
+
 export function OwnerSystemHealthSection() {
   const [subTab, setSubTab] = useState<'platform' | 'customer' | 'performance' | 'audit'>('platform');
   const [aggregate, setAggregate] = useState<SystemHealthAggregate | null>(null);
@@ -113,8 +129,12 @@ export function OwnerSystemHealthSection() {
   const budgets = asRows<UnknownRecord>(perf.budgets);
   const processInfo = (perf.process ?? {}) as UnknownRecord;
   const diskIo = (perf.disk_io ?? {}) as UnknownRecord;
+  const diskFacts = (diskIo.facts ?? null) as UnknownRecord | null;
   const slowQueries = asRows<UnknownRecord>(perf.slow_queries);
-  const tableIo = asRows<UnknownRecord>((diskIo.facts as UnknownRecord | undefined)?.table_io);
+  const tableIo = asRows<UnknownRecord>(diskFacts?.table_io);
+  const workEngineTables = asRows<UnknownRecord>(diskFacts?.work_engine_tables);
+  const databaseFacts = (diskFacts?.database ?? {}) as UnknownRecord;
+  const walFacts = (diskFacts?.wal ?? {}) as UnknownRecord;
 
   return (
     <div className="nx-owner-modules">
@@ -259,21 +279,25 @@ export function OwnerSystemHealthSection() {
       {subTab === 'performance' ? (
         <div>
           <p className="nx-owner-modules__subtitle">
-            Version {text(perf.production_version)} · Updated {text(perf.last_updated_at)} · Samples{' '}
-            {text(perf.sample_count)} · Instrumentation {perf.instrumentation_enabled ? 'on' : 'off'}
+            Version {measured(perf.production_version)} · Updated {measured(perf.last_updated_at)} · Samples{' '}
+            {measured(perf.sample_count)} · Instrumentation {perf.instrumentation_enabled ? 'on' : 'off'}
           </p>
           <h2>Process</h2>
           <table className="nx-owner-sheet">
             <tbody>
               <tr>
                 <td>RSS MB</td>
-                <td>{text(processInfo.rss_mb)}</td>
+                <td>{measured(processInfo.rss_mb)}</td>
                 <td>Heap used MB</td>
-                <td>{text(processInfo.heap_used_mb)}</td>
-                <td>Event loop lag ms</td>
-                <td>{text(processInfo.event_loop_lag_ms)}</td>
+                <td>{measured(processInfo.heap_used_mb)}</td>
+                <td>Event loop lag</td>
+                <td>
+                  {typeof processInfo.event_loop_lag_ms === 'number'
+                    ? `${processInfo.event_loop_lag_ms} ms`
+                    : 'unavailable'}
+                </td>
                 <td>Active requests</td>
-                <td>{text(processInfo.active_requests)}</td>
+                <td>{measured(processInfo.active_requests)}</td>
               </tr>
             </tbody>
           </table>
@@ -302,27 +326,101 @@ export function OwnerSystemHealthSection() {
               <tr>
                 <th>Operation</th>
                 <th>Samples</th>
-                <th>P50</th>
-                <th>P95</th>
-                <th>P99</th>
+                <th>P50 time</th>
+                <th>P95 time</th>
+                <th>P99 time</th>
                 <th>DB calls P50</th>
                 <th>Waves P50</th>
                 <th>Error rate</th>
+                <th>Observed times</th>
               </tr>
             </thead>
             <tbody>
               {operations.map((row, index) => (
                 <tr key={index}>
                   <td>{text(row.operation_key)}</td>
-                  <td>{text(row.samples)}</td>
-                  <td>{text(row.p50_ms)}</td>
-                  <td>{text(row.p95_ms)}</td>
-                  <td>{text(row.p99_ms)}</td>
-                  <td>{text(row.db_calls_p50)}</td>
-                  <td>{text(row.sequential_waves_p50)}</td>
-                  <td>{text(row.error_rate)}</td>
+                  <td>{measured(row.samples)}</td>
+                  <td>{measuredPercentile(row.p50_display, row.p50_ms, row.p50_reliable)}</td>
+                  <td>{measuredPercentile(row.p95_display, row.p95_ms, row.p95_reliable)}</td>
+                  <td>{measuredPercentile(row.p99_display, row.p99_ms, row.p99_reliable)}</td>
+                  <td>{measuredPercentile(row.db_calls_p50_display, row.db_calls_p50, row.db_calls_p50_reliable)}</td>
+                  <td>
+                    {measuredPercentile(
+                      row.sequential_waves_p50_display,
+                      row.sequential_waves_p50,
+                      row.sequential_waves_p50_reliable,
+                    )}
+                  </td>
+                  <td>{measured(row.error_rate)}</td>
+                  <td>
+                    {[
+                      Array.isArray(row.observed_total_display) && row.observed_total_display.length
+                        ? row.observed_total_display.map(String).join(', ')
+                        : null,
+                      Array.isArray(row.observed_db_calls_display) && row.observed_db_calls_display.length
+                        ? row.observed_db_calls_display.map(String).join(', ')
+                        : null,
+                      Array.isArray(row.observed_waves_display) && row.observed_waves_display.length
+                        ? row.observed_waves_display.map(String).join(', ')
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'unavailable'}
+                  </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+          <h2>Latest request breakdown</h2>
+          <table className="nx-owner-sheet">
+            <thead>
+              <tr>
+                <th>Operation</th>
+                <th>Total</th>
+                <th>Auth</th>
+                <th>Session</th>
+                <th>Membership</th>
+                <th>RBAC</th>
+                <th>Aggregate</th>
+                <th>DB calls</th>
+                <th>Auth DB</th>
+                <th>RPC</th>
+                <th>PostgREST</th>
+                <th>Waves</th>
+                <th>Parallel max</th>
+                <th>Critical path</th>
+              </tr>
+            </thead>
+            <tbody>
+              {operations.map((row, index) => {
+                const latest = asRecord(row.latest_breakdown);
+                if (!latest) {
+                  return (
+                    <tr key={index}>
+                      <td>{text(row.operation_key)}</td>
+                      <td colSpan={13}>unavailable</td>
+                    </tr>
+                  );
+                }
+                return (
+                  <tr key={index}>
+                    <td>{text(row.operation_key)}</td>
+                    <td>{measured(latest.total_display ?? latest.total_ms)}</td>
+                    <td>{measured(latest.auth_display ?? latest.auth_ms)}</td>
+                    <td>{measured(latest.session_display ?? latest.session_ms)}</td>
+                    <td>{measured(latest.membership_display ?? latest.membership_ms)}</td>
+                    <td>{measured(latest.rbac_display ?? latest.rbac_ms)}</td>
+                    <td>{measured(latest.aggregate_display ?? latest.aggregate_ms)}</td>
+                    <td>{measured(latest.db_calls_display ?? latest.db_calls)}</td>
+                    <td>{measured(latest.db_auth_calls_display ?? latest.db_auth_calls)}</td>
+                    <td>{measured(latest.db_rpc_calls_display ?? latest.db_rpc_calls)}</td>
+                    <td>{measured(latest.db_postgrest_calls_display ?? latest.db_postgrest_calls)}</td>
+                    <td>{measured(latest.db_waves_display ?? latest.db_waves)}</td>
+                    <td>{measured(latest.db_parallel_max)}</td>
+                    <td>{measured(latest.db_critical_path_display ?? latest.db_critical_path_ms)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <h2>RPC 239 / 240</h2>
@@ -333,31 +431,58 @@ export function OwnerSystemHealthSection() {
                 <th>Success</th>
                 <th>Fallback</th>
                 <th>Fallback rate</th>
-                <th>P95 ms</th>
+                <th>P95 time</th>
               </tr>
             </thead>
             <tbody>
               {rpc.map((row, index) => (
                 <tr key={index}>
                   <td>{text(row.rpc_name)}</td>
-                  <td>{text(row.success_count)}</td>
-                  <td>{text(row.fallback_count)}</td>
-                  <td>{text(row.fallback_rate)}</td>
-                  <td>{text(row.duration_p95_ms)}</td>
+                  <td>{measured(row.success_count)}</td>
+                  <td>{measured(row.fallback_count)}</td>
+                  <td>{measured(row.fallback_rate)}</td>
+                  <td>{measuredPercentile(row.duration_p95_display, row.duration_p95_ms, row.duration_p95_reliable)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <h2>Disk IO</h2>
           <p className="nx-owner-modules__subtitle">
-            {text(diskIo.status)} — {text(diskIo.reason)}
+            {measured(diskIo.status)} — {measured(diskIo.reason)}
           </p>
+          {diskIo.status !== 'included' ? (
+            <p className="nx-owner-modules__subtitle">Disk IO table and slow-query rows: unavailable</p>
+          ) : null}
+          <table className="nx-owner-sheet">
+            <tbody>
+              <tr>
+                <td>stats_reset</td>
+                <td>{measured(diskFacts?.stats_reset)}</td>
+                <td>WAL bytes</td>
+                <td>
+                  {walFacts.available === true ? measured(walFacts.wal_bytes) : 'unavailable'}
+                </td>
+                <td>Temp bytes</td>
+                <td>{measured(databaseFacts.temp_bytes)}</td>
+              </tr>
+              <tr>
+                <td>tup_inserted</td>
+                <td>{measured(databaseFacts.tup_inserted)}</td>
+                <td>tup_updated</td>
+                <td>{measured(databaseFacts.tup_updated)}</td>
+                <td>tup_deleted</td>
+                <td>{measured(databaseFacts.tup_deleted)}</td>
+              </tr>
+            </tbody>
+          </table>
           <table className="nx-owner-sheet">
             <thead>
               <tr>
                 <th>Table</th>
                 <th>Seq scan</th>
                 <th>Index scan</th>
+                <th>Inserts</th>
+                <th>Updates</th>
                 <th>Heap reads</th>
                 <th>Hit ratio</th>
                 <th>Dead tuples</th>
@@ -367,11 +492,38 @@ export function OwnerSystemHealthSection() {
               {tableIo.map((row, index) => (
                 <tr key={index}>
                   <td>{text(row.table_name)}</td>
-                  <td>{text(row.seq_scan)}</td>
-                  <td>{text(row.idx_scan)}</td>
-                  <td>{text(row.heap_blks_read)}</td>
-                  <td>{text(row.buffer_hit_ratio_pct)}</td>
-                  <td>{text(row.n_dead_tup)}</td>
+                  <td>{measured(row.seq_scan)}</td>
+                  <td>{measured(row.idx_scan)}</td>
+                  <td>{measured(row.n_tup_ins)}</td>
+                  <td>{measured(row.n_tup_upd)}</td>
+                  <td>{measured(row.heap_blks_read)}</td>
+                  <td>{measured(row.buffer_hit_ratio_pct)}</td>
+                  <td>{measured(row.n_dead_tup)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h2>Work Engine tables</h2>
+          <table className="nx-owner-sheet">
+            <thead>
+              <tr>
+                <th>Table</th>
+                <th>Seq scan</th>
+                <th>Index scan</th>
+                <th>Inserts</th>
+                <th>Updates</th>
+                <th>Live rows</th>
+              </tr>
+            </thead>
+            <tbody>
+              {workEngineTables.map((row, index) => (
+                <tr key={index}>
+                  <td>{text(row.table_name)}</td>
+                  <td>{measured(row.seq_scan)}</td>
+                  <td>{measured(row.idx_scan)}</td>
+                  <td>{measured(row.n_tup_ins)}</td>
+                  <td>{measured(row.n_tup_upd)}</td>
+                  <td>{measured(row.n_live_tup)}</td>
                 </tr>
               ))}
             </tbody>
@@ -389,10 +541,10 @@ export function OwnerSystemHealthSection() {
             <tbody>
               {slowQueries.map((row, index) => (
                 <tr key={index}>
-                  <td>{text(row.queryid)}</td>
-                  <td>{text(row.calls)}</td>
-                  <td>{text(row.mean_ms)}</td>
-                  <td>{text(row.shared_blks_read)}</td>
+                  <td>{measured(row.queryid)}</td>
+                  <td>{measured(row.calls)}</td>
+                  <td>{measured(row.mean_ms)}</td>
+                  <td>{measured(row.shared_blks_read)}</td>
                 </tr>
               ))}
             </tbody>
@@ -412,9 +564,9 @@ export function OwnerSystemHealthSection() {
               {budgets.map((row, index) => (
                 <tr key={index}>
                   <td>{text(row.label)}</td>
-                  <td>{text(row.target_p95_ms)}</td>
-                  <td>{text(row.measured_p95_ms)}</td>
-                  <td>{text(row.samples)}</td>
+                  <td>{measured(row.target_p95_display ?? row.target_p95_ms)}</td>
+                  <td>{measured(row.measured_p95_display ?? row.measured_p95_ms)}</td>
+                  <td>{measured(row.samples)}</td>
                   <td>{text(row.status)}</td>
                 </tr>
               ))}

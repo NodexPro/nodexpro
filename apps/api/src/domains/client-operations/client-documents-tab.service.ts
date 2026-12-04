@@ -329,12 +329,22 @@ export async function getClientDocumentsTabReadModel(
     }
   }
 
-  const { data: prof } = await supabaseAdmin
-    .from('client_document_profiles')
-    .select('read_model_version, open_folder_id')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .maybeSingle();
+  const [{ data: prof }, { data: folderRows }] = await Promise.all([
+    supabaseAdmin
+      .from('client_document_profiles')
+      .select('read_model_version, open_folder_id')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_document_folders')
+      .select('id, system_key, name_he, sort_order, updated_at, archived_at')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .is('archived_at', null)
+      .order('sort_order', { ascending: true })
+      .order('id', { ascending: true }),
+  ]);
   if (options?.readOnly && !prof) {
     const canEdit = canEditDocumentsTab(ctx);
     return {
@@ -363,15 +373,6 @@ export async function getClientDocumentsTabReadModel(
   let openFolderId = (prof as { open_folder_id?: string | null } | null)?.open_folder_id ?? null;
 
   const canEdit = canEditDocumentsTab(ctx);
-
-  const { data: folderRows } = await supabaseAdmin
-    .from('client_document_folders')
-    .select('id, system_key, name_he, sort_order, updated_at, archived_at')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .is('archived_at', null)
-    .order('sort_order', { ascending: true })
-    .order('id', { ascending: true });
 
   const folders = (folderRows ?? []) as Array<{
     id: string;
@@ -612,7 +613,9 @@ export async function getClientDocumentFileOpenUrl(
   clientId: string,
   fileAssetId: string
 ): Promise<{ url: string }> {
-  await assertCanAccessClientFromContext(ctx, clientId);
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    await assertCanAccessClientFromContext(ctx, clientId);
+  }
   await assertClientDocumentFileOpenAllowed(orgId, clientId, fileAssetId);
   const { data: fileAsset, error } = await supabaseAdmin
     .from('file_assets')
@@ -754,7 +757,9 @@ async function countActiveDocsInFolder(orgId: string, clientId: string, folderId
 export async function executeClientDocumentsTabCommand(ctx: RequestContext, clientId: string, body: ClientDocumentsTabCommandBody): Promise<void> {
   const orgId = assertOrg(ctx);
   if (!canEditDocumentsTab(ctx)) throw forbidden('Insufficient permission');
-  await assertCanAccessClientFromContext(ctx, clientId);
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    await assertCanAccessClientFromContext(ctx, clientId);
+  }
   await ensureClientInOrg(orgId, clientId);
   await ensureDocumentProfile(orgId, clientId);
   await ensureClientDocumentFolders(orgId, clientId);

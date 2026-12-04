@@ -6,9 +6,14 @@
 export const FE_PERF_HEADER = 'x-nx-fe-perf';
 export const PERFORMANCE_SAMPLE_LIMIT = 1500;
 export const PERFORMANCE_TRACE_LOG_LIMIT = 80;
+export const PROCESS_SAMPLER_INTERVAL_MS = 60_000;
+export const DISK_IO_SUCCESS_INTERVAL_MS = 15 * 60_000;
+export const DISK_IO_BACKOFF_INITIAL_MS = 60_000;
+export const DISK_IO_BACKOFF_MAX_MS = 15 * 60_000;
 export const MIN_SAMPLES_P50 = 20;
 export const MIN_SAMPLES_P95 = 50;
 export const MIN_SAMPLES_P99 = 100;
+export const RECENT_EXACT_SAMPLE_LIMIT = 100;
 export const FE_PERF_HEADER_MAX_BYTES = 1024;
 export const INTERVAL_CAP = 200;
 
@@ -251,14 +256,90 @@ export function observeHistogram(histogram: Histogram, valueMs: number): Histogr
   };
 }
 
+export function minSamplesForPercentile(percentile: 50 | 95 | 99): number {
+  return percentile === 50 ? MIN_SAMPLES_P50 : percentile === 95 ? MIN_SAMPLES_P95 : MIN_SAMPLES_P99;
+}
+
+/** Exact order-statistic percentile. One sample → P50=P95=P99=that value. Never interpolates buckets. */
+export function percentileFromExactValues(
+  values: Array<number | null | undefined>,
+  percentile: 50 | 95 | 99,
+): PercentileResult {
+  const minSamples = minSamplesForPercentile(percentile);
+  const finite = values
+    .map((value) => (typeof value === 'number' ? value : Number.NaN))
+    .filter((value) => Number.isFinite(value) && value >= 0)
+    .sort((a, b) => a - b);
+  if (finite.length === 0) {
+    return {
+      value_ms: null,
+      samples: 0,
+      reliable: false,
+      reason: 'No samples in the current window.',
+    };
+  }
+  const rank = Math.min(finite.length - 1, Math.max(0, Math.ceil((percentile / 100) * finite.length) - 1));
+  const reliable = finite.length >= minSamples;
+  return {
+    value_ms: Math.round(finite[rank]! * 100) / 100,
+    samples: finite.length,
+    reliable,
+    reason: reliable
+      ? null
+      : `Need at least ${minSamples} samples for a reliable P${percentile}; have ${finite.length}. Showing the observed measurement.`,
+  };
+}
+
+/** Ready-to-render duration. Never omits the unit. Values >= 1s also show seconds. */
+export function formatOwnerDurationMs(valueMs: number | null | undefined): string | null {
+  if (typeof valueMs !== 'number' || !Number.isFinite(valueMs) || valueMs < 0) return null;
+  const rounded = Math.round(valueMs);
+  if (rounded >= 1000) {
+    const seconds = Math.round((valueMs / 1000) * 10) / 10;
+    return `${rounded} ms (${seconds} s)`;
+  }
+  return `${rounded} ms`;
+}
+
+/** Ready-to-render count. Never uses duration buckets or a time unit. */
+export function formatOwnerCount(value: number | null | undefined, unit: string): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return `${Math.round(value)} ${unit}`;
+}
+
+export function formatOwnerPercentileDisplay(
+  value: number | null | undefined,
+  reliable: boolean,
+  kind: 'duration_ms' | 'calls' | 'waves',
+): string | null {
+  const formatted =
+    kind === 'duration_ms' ? formatOwnerDurationMs(value) : formatOwnerCount(value, kind);
+  if (formatted == null) return null;
+  return reliable ? formatted : `${formatted} · insufficient_samples`;
+}
+
 export function percentileFromHistogram(histogram: Histogram, percentile: 50 | 95 | 99): PercentileResult {
-  const minSamples = percentile === 50 ? MIN_SAMPLES_P50 : percentile === 95 ? MIN_SAMPLES_P95 : MIN_SAMPLES_P99;
+  const minSamples = minSamplesForPercentile(percentile);
   if (histogram.count <= 0) {
     return {
       value_ms: null,
       samples: 0,
       reliable: false,
       reason: 'No samples in the current window.',
+    };
+  }
+  if (histogram.count < minSamples) {
+    const observed =
+      histogram.count === 1 || histogram.min === histogram.max
+        ? histogram.min
+        : percentile === 50
+          ? histogram.min
+          : histogram.max;
+    return {
+      value_ms: observed == null ? null : Math.round(observed * 100) / 100,
+      samples: histogram.count,
+      reliable: false,
+      reason: `Need at least ${minSamples} samples for a reliable P${percentile}; have ${histogram.count}. Showing the observed measurement.`,
     };
   }
   const target = (percentile / 100) * histogram.count;
@@ -485,6 +566,23 @@ export function clampSampleRate(raw: unknown): number {
   const value = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(value)) return 0.05;
   return Math.min(1, Math.max(0, value));
+}
+
+export function nextDiskIoBackoffMs(consecutiveFailures: number): number {
+  const failures = Math.max(1, Math.floor(consecutiveFailures));
+  const ms = DISK_IO_BACKOFF_INITIAL_MS * 2 ** (failures - 1);
+  return Math.min(DISK_IO_BACKOFF_MAX_MS, ms);
+}
+
+export function diskIoSampleIsDue(input: {
+  nowMs: number;
+  nextAtMs: number;
+  inFlight: boolean;
+  force: boolean;
+}): boolean {
+  if (input.inFlight) return false;
+  if (input.force) return true;
+  return input.nowMs >= input.nextAtMs;
 }
 
 export function ringPush<T>(buffer: T[], item: T, limit: number): T[] {

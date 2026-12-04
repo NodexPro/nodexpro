@@ -127,6 +127,12 @@ const EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS: readonly string[] = [
   'expense_software_password',
   'expense_software_url',
 ];
+const INCOME_SOFTWARE_ACCESS_KEYS: readonly string[] = [
+  'income_management_system',
+  'income_user_code',
+  'income_password',
+  'income_software_open_link',
+];
 const EXPENSE_MANAGEMENT_MODAL_RIGHT_KEYS: readonly string[] = [
   'expense_delivery_method',
   'expense_uploaded_by',
@@ -952,12 +958,20 @@ export function ClientAccountingSettingsTab({
     }
   };
 
-  const renderAccountingTextOrSecretField = (f: FieldSchema, disabled: boolean, withKey: boolean): ReactNode => {
+  const renderAccountingTextOrSecretField = (
+    f: FieldSchema,
+    disabled: boolean,
+    withKey: boolean,
+    inAccessRow = false,
+  ): ReactNode => {
     const isSecure = f.type === 'secure_text' || isClientSoftwareSecretKey(f.key);
     const isUsername = isClientSoftwareUsernameKey(f.key);
     if (isSecure) {
       return (
-        <div className="client-field client-field-full nx-co-software-secret-field" key={withKey ? f.key : undefined}>
+        <div
+          className={`client-field nx-co-software-secret-field${inAccessRow ? '' : ' client-field-full'}`}
+          key={withKey ? f.key : undefined}
+        >
           <div className="client-field-label">{fieldLbl(f)}</div>
           <ClientSoftwareCredentialField
             kind="secret"
@@ -1032,7 +1046,12 @@ export function ClientAccountingSettingsTab({
     const disabled = !f.editable || !modal.can_edit || modalSaving;
 
     if (f.type === 'text' || f.type === 'secure_text') {
-      return renderAccountingTextOrSecretField(f, disabled, false);
+      return renderAccountingTextOrSecretField(
+        f,
+        disabled,
+        false,
+        (EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS as readonly string[]).includes(f.key),
+      );
     }
 
     if (f.type === 'textarea') {
@@ -1571,16 +1590,19 @@ export function ClientAccountingSettingsTab({
                         modal.can_edit && meta && meta.custom_field_count < meta.custom_field_capacity
                       );
                       return (
-                        <div className="nx-em-modal-2col">
-                          <div className="nx-em-modal-col nx-em-modal-col-left">
+                        <>
+                          <div className="nx-co-software-access-row">
                             {leftFs.map((ff) => (
                               <Fragment key={ff.key}>{renderExpenseManagementModalField(ff)}</Fragment>
                             ))}
                           </div>
-                          <div className="nx-em-modal-col nx-em-modal-col-right">
+                          <div className="nx-em-modal-2col">
+                          <div className="nx-em-modal-col nx-em-modal-col-left">
                             {coreRight.map((ff) => (
                               <Fragment key={ff.key}>{renderExpenseManagementModalField(ff)}</Fragment>
                             ))}
+                          </div>
+                          <div className="nx-em-modal-col nx-em-modal-col-right">
                             {canAddCustom ? (
                               <div style={{ marginTop: 4 }}>
                                 <button
@@ -1621,7 +1643,8 @@ export function ClientAccountingSettingsTab({
                               </div>
                             ))}
                           </div>
-                        </div>
+                          </div>
+                        </>
                       );
                     })()}
                   </div>
@@ -1629,8 +1652,28 @@ export function ClientAccountingSettingsTab({
                 <div className="client-profile-grid">
                   {modal.fields
                     .filter((f) => (fieldVisibility ?? visibilityFromModal(modal))[f.key] ?? f.visible)
-                    .map((f) => {
+                    .map((f, _idx, visibleFields) => {
                   const disabled = !f.editable || !modal.can_edit || modalSaving;
+                  if (modal.block_key === 'income' && (INCOME_SOFTWARE_ACCESS_KEYS as readonly string[]).includes(f.key)) {
+                    const firstVisible = INCOME_SOFTWARE_ACCESS_KEYS.find((key) =>
+                      visibleFields.some((item) => item.key === key),
+                    );
+                    if (f.key !== firstVisible) return null;
+                    return (
+                      <div className="nx-co-software-access-row" key="income-software-access">
+                        {INCOME_SOFTWARE_ACCESS_KEYS.map((key) => visibleFields.find((item) => item.key === key))
+                          .filter((item): item is FieldSchema => Boolean(item))
+                          .map((item) =>
+                            renderAccountingTextOrSecretField(
+                              item,
+                              !item.editable || !modal.can_edit || modalSaving,
+                              true,
+                              true,
+                            ),
+                          )}
+                      </div>
+                    );
+                  }
                   if (f.type === 'text' || f.type === 'secure_text') {
                     return renderAccountingTextOrSecretField(f, disabled, true);
                   }

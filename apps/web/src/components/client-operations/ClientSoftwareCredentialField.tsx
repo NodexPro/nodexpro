@@ -148,6 +148,39 @@ function UsernameField(props: UsernameProps) {
   );
 }
 
+function PasswordEyeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M12 5c-5 0-9.27 3.11-11 7 1.73 3.89 6 7 11 7s9.27-3.11 11-7c-1.73-3.89-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.5A2.5 2.5 0 1 0 12 9a2.5 2.5 0 0 0 0 5z"
+      />
+    </svg>
+  );
+}
+
+function PasswordEyeOffIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M3.27 2 2 3.27 6.11 7.4C4.29 8.57 2.9 10.14 2 12c1.73 3.89 6 7 11 7 1.55 0 3.03-.3 4.38-.84L20.73 22 22 20.73 3.27 2zM12 17c-2.76 0-5-2.24-5-5 0-.77.18-1.5.49-2.14l1.57 1.57A2.5 2.5 0 0 0 12 14.5c.31 0 .61-.06.89-.16l1.57 1.57c-.64.31-1.37.49-2.14.49zm9-5c-.53 1.17-1.4 2.23-2.5 3.11l-1.5-1.5c.64-.5 1.17-1.1 1.57-1.77-1.27-2.04-3.37-3.5-5.57-3.82L11.11 6.1C11.4 6.04 11.7 6 12 6c5 0 9.27 3.11 11 7z"
+      />
+    </svg>
+  );
+}
+
+function PasswordCopyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M16 1H4c-1.1 0-2 .9-2 2v12h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
+      />
+    </svg>
+  );
+}
+
 function SecretField(props: SecretProps) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -215,42 +248,44 @@ function SecretField(props: SecretProps) {
                 : ''}
           </span>
         )}
+        <div className="nx-co-software-secret__infield">
+          <button
+            type="button"
+            className="nx-co-software-secret__icon-btn"
+            disabled={props.disabled || props.revealBusy || (!props.secretSaved && !props.draftValue)}
+            title={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
+            aria-label={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
+            onClick={() => {
+              if (shown) {
+                props.onHideReveal();
+                return;
+              }
+              if (props.draftValue) {
+                props.onHideReveal();
+                return;
+              }
+              props.onReveal();
+            }}
+          >
+            {shown ? <PasswordEyeOffIcon /> : <PasswordEyeIcon />}
+          </button>
+          <button
+            type="button"
+            className="nx-co-software-secret__icon-btn"
+            disabled={props.disabled || !canCopy}
+            title={t('clientOperations.accounting.copyPassword')}
+            aria-label={t('clientOperations.accounting.copyPassword')}
+            onClick={() => {
+              const value = display;
+              if (!value) return;
+              props.onCopy(value);
+            }}
+          >
+            <PasswordCopyIcon />
+          </button>
+        </div>
       </div>
       <div className="nx-co-software-secret__actions">
-        <button
-          type="button"
-          className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-          disabled={props.disabled || props.revealBusy || (!props.secretSaved && !props.draftValue)}
-          title={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-          aria-label={shown ? t('clientOperations.accounting.hidePassword') : t('clientOperations.accounting.showPassword')}
-          onClick={() => {
-            if (shown) {
-              props.onHideReveal();
-              return;
-            }
-            if (props.draftValue) {
-              props.onHideReveal();
-              return;
-            }
-            props.onReveal();
-          }}
-        >
-          {shown ? '🙈' : '👁'}
-        </button>
-        <button
-          type="button"
-          className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-          disabled={props.disabled || !canCopy}
-          title={t('clientOperations.accounting.copyPassword')}
-          aria-label={t('clientOperations.accounting.copyPassword')}
-          onClick={() => {
-            const value = display;
-            if (!value) return;
-            props.onCopy(value);
-          }}
-        >
-          {t('clientOperations.copy')}
-        </button>
         {!replaceOpen ? (
           <button
             type="button"

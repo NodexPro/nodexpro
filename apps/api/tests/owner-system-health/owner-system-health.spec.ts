@@ -176,18 +176,32 @@ test('DB health row is critical when ping fails', () => {
 });
 
 test('delivery failed rows query failed result only', () => {
-  assert.match(readSource, /delivery_attempts/);
-  assert.match(platformReadSource, /loadDeliveryFailureGroups/);
+  assert.match(readSource, /delivery_attempts|loadSharedFailureFacts/);
+  assert.match(platformReadSource, /loadSharedFailureFacts/);
+  assert.match(sharedReadSource, /loadDeliveryFailureGroups/);
 });
 
 test('income PDF failed rows use pdf_render_status failed only', () => {
   assert.match(customerReadSource, /pdf_render_failed/);
-  assert.match(customerReadSource, /loadIncomePdfFailuresByOrg/);
+  assert.match(customerReadSource, /loadSharedFailureFacts/);
+  assert.match(sharedReadSource, /loadIncomePdfFailuresByOrg/);
 });
 
 test('failed work_events are included with processing_status failed', () => {
-  assert.match(customerReadSource, /loadWorkEventFailureGroups/);
+  assert.match(customerReadSource, /loadSharedFailureFacts/);
   assert.match(customerReadSource, /work_event_failed/);
+  assert.match(sharedReadSource, /loadWorkEventFailureGroups/);
+});
+
+test('owner health does not scan entitlements sequentially per module', () => {
+  assert.match(customerReadSource, /resolveEntitlementsForOrganization/);
+  assert.match(customerReadSource, /Promise\.all/);
+  assert.doesNotMatch(customerReadSource, /await resolveEntitlement\(/);
+});
+
+test('owner health read does not mix disk IO sampling into the request', () => {
+  assert.doesNotMatch(serviceSource, /refreshDiskIoFacts/);
+  assert.match(readSource, /loadSharedFailureFacts/);
 });
 
 test('rows sanitize secrets and stack traces from failure reasons', () => {

@@ -20,7 +20,10 @@
 
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { intakeWorkEvent } from '../work-engine/work-engine.event-intake.service.js';
+import {
+  intakeWorkEvent,
+  loadExistingWorkEventDedupKeys,
+} from '../work-engine/work-engine.event-intake.service.js';
 import type { IntakeWorkEventMeta } from '../work-engine/work-engine.types.js';
 import { supabaseAdmin } from '../../db/client.js';
 import { sumPostedAllocationsForIncomeDocuments } from '../accounting-base/accounting-base-income-payment-case.read.js';
@@ -50,6 +53,7 @@ import {
   customerDisplayFromSnapshot,
   incomeDocumentPeriodKey,
   incomeInvoiceCollectionPeriodKey,
+  overdueIntakeDedupKey,
   isCreditIncomeDocumentType,
   resolveIncomeWorkEngineClientId,
 } from './income-work-engine-bridge.pure.js';
@@ -393,6 +397,7 @@ export async function scanAndEmitIncomeInvoiceOverdueForOrg(
       loadIssuedCreditAmountsByInvoice(orgId, ids),
     ]);
 
+    const eligibleRows: Array<{ signal: IncomeWorkEventEmitContext; paid: number }> = [];
     for (const r of rows) {
       if (!isSupportedIncomePaymentDocumentType(r.document_type)) continue;
       const signal: IncomeWorkEventEmitContext = {
@@ -425,7 +430,17 @@ export async function scanAndEmitIncomeInvoiceOverdueForOrg(
       });
       if (!decision.eligible) continue;
       eligible += 1;
-      const out = await emitOverdueIntakeIfEligible(signal, todayIso, paid);
+      eligibleRows.push({ signal, paid });
+    }
+
+    const existingKeys = await loadExistingWorkEventDedupKeys(
+      orgId,
+      INCOME_WORK_ENGINE_SOURCE_MODULE,
+      eligibleRows.map((row) => overdueIntakeDedupKey(row.signal.incomeDocumentId)),
+    );
+    for (const row of eligibleRows) {
+      if (existingKeys.has(overdueIntakeDedupKey(row.signal.incomeDocumentId))) continue;
+      const out = await emitOverdueIntakeIfEligible(row.signal, todayIso, row.paid);
       if (out) emitted += 1;
     }
 

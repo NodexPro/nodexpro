@@ -7,14 +7,23 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { cpuUsage, memoryUsage, uptime } from 'node:process';
 import { resolveApiDeployMarker } from '../domains/income/income-issue-diagnostic.js';
 import {
+  DISK_IO_SUCCESS_INTERVAL_MS,
   PERFORMANCE_BUDGETS,
   PERFORMANCE_SAMPLE_LIMIT,
   PERFORMANCE_TRACE_LOG_LIMIT,
+  PROCESS_SAMPLER_INTERVAL_MS,
+  RECENT_EXACT_SAMPLE_LIMIT,
   RPC_NAMES,
   allowlistedMetricRecord,
   clampSampleRate,
+  diskIoSampleIsDue,
   emptyHistogram,
+  formatOwnerCount,
+  formatOwnerDurationMs,
+  formatOwnerPercentileDisplay,
+  nextDiskIoBackoffMs,
   observeHistogram,
+  percentileFromExactValues,
   percentileFromHistogram,
   rateFromCounts,
   ringPush,
@@ -24,6 +33,7 @@ import {
   type PerformanceSample,
   type RpcName,
 } from './performance-observability.pure.js';
+import type { DiskIoLoadResult } from './performance-disk-io.read.js';
 
 type RpcOutcome = {
   name: string;
@@ -37,6 +47,10 @@ type OperationStats = {
   histogram: Histogram;
   dbCalls: Histogram;
   waves: Histogram;
+  exactDurations: number[];
+  exactDbCalls: number[];
+  exactWaves: number[];
+  latest: PerformanceSample | null;
   errors: number;
   timeouts: number;
   bytes: number;
@@ -53,6 +67,7 @@ type RpcStats = {
   error: number;
   duration: Histogram;
   payload: Histogram;
+  exactDurations: number[];
   reasons: Record<string, number>;
 };
 
@@ -78,7 +93,10 @@ const eventLoop = monitorEventLoopDelay({ resolution: 20 });
 let samplerTimer: ReturnType<typeof setInterval> | null = null;
 let diskIoCache: { at: number; facts: Record<string, unknown> | null; status: SourceStatus; reason: string } | null =
   null;
-let diskIoLoader: (() => Promise<Record<string, unknown> | null>) | null = null;
+let diskIoLoader: (() => Promise<DiskIoLoadResult>) | null = null;
+let diskIoInFlight = false;
+let diskIoFailures = 0;
+let diskIoNextAt = 0;
 
 eventLoop.enable();
 
@@ -87,6 +105,10 @@ function emptyOp(): OperationStats {
     histogram: emptyHistogram(),
     dbCalls: emptyHistogram(),
     waves: emptyHistogram(),
+    exactDurations: [],
+    exactDbCalls: [],
+    exactWaves: [],
+    latest: null,
     errors: 0,
     timeouts: 0,
     bytes: 0,
@@ -105,6 +127,7 @@ function emptyRpc(): RpcStats {
     error: 0,
     duration: emptyHistogram(),
     payload: emptyHistogram(),
+    exactDurations: [],
     reasons: {},
   };
 }
@@ -121,7 +144,7 @@ export function isPerformanceObservabilityEnabled(): boolean {
   return enabled;
 }
 
-export function setDiskIoFactsLoader(loader: (() => Promise<Record<string, unknown> | null>) | null): void {
+export function setDiskIoFactsLoader(loader: (() => Promise<DiskIoLoadResult>) | null): void {
   diskIoLoader = loader;
 }
 
@@ -138,7 +161,11 @@ export function recordRpcOutcome(input: RpcOutcome): void {
     else if (input.result === 'fallback') stats.fallback += 1;
     else stats.error += 1;
     if (input.reason) stats.reasons[input.reason] = (stats.reasons[input.reason] ?? 0) + 1;
-    if (Number.isFinite(input.duration_ms)) stats.duration = observeHistogram(stats.duration, input.duration_ms);
+    if (Number.isFinite(input.duration_ms)) {
+      stats.duration = observeHistogram(stats.duration, input.duration_ms);
+      if (!Array.isArray(stats.exactDurations)) stats.exactDurations = [];
+      ringPush(stats.exactDurations, input.duration_ms, RECENT_EXACT_SAMPLE_LIMIT);
+    }
     if (input.payload_bytes != null && Number.isFinite(input.payload_bytes)) {
       stats.payload = observeHistogram(stats.payload, input.payload_bytes);
     }
@@ -179,8 +206,10 @@ export function recordPerformanceSample(sample: PerformanceSample): void {
     ringPush(samples, sample, PERFORMANCE_SAMPLE_LIMIT);
     const stats = operationStats.get(sample.operation_key) ?? emptyOp();
     stats.histogram = observeHistogram(stats.histogram, sample.total_ms);
-    stats.dbCalls = observeHistogram(stats.dbCalls, sample.db_calls);
-    stats.waves = observeHistogram(stats.waves, sample.db_waves);
+    ringPush(stats.exactDurations, sample.total_ms, RECENT_EXACT_SAMPLE_LIMIT);
+    ringPush(stats.exactDbCalls, sample.db_calls, RECENT_EXACT_SAMPLE_LIMIT);
+    ringPush(stats.exactWaves, sample.db_waves, RECENT_EXACT_SAMPLE_LIMIT);
+    stats.latest = sample;
     if (sample.error) stats.errors += 1;
     if (sample.timeout) stats.timeouts += 1;
     if (sample.response_bytes) stats.bytes += sample.response_bytes;
@@ -235,6 +264,7 @@ function refreshProcessCpu(): void {
 export function startPerformanceObservabilityRuntime(): void {
   if (samplerTimer) return;
   refreshProcessCpu();
+  void refreshDiskIoFacts(false);
   samplerTimer = setInterval(() => {
     try {
       refreshProcessCpu();
@@ -243,39 +273,66 @@ export function startPerformanceObservabilityRuntime(): void {
     } catch {
       dropped += 1;
     }
-  }, 60_000);
+  }, PROCESS_SAMPLER_INTERVAL_MS);
   samplerTimer.unref?.();
 }
 
 export async function refreshDiskIoFacts(force: boolean): Promise<void> {
   if (!enabled) return;
-  if (!force && diskIoCache && Date.now() - diskIoCache.at < 60_000) return;
+  const now = Date.now();
+  if (
+    !diskIoSampleIsDue({
+      nowMs: now,
+      nextAtMs: diskIoNextAt,
+      inFlight: diskIoInFlight,
+      force,
+    })
+  ) {
+    return;
+  }
   if (!diskIoLoader) {
     diskIoCache = {
-      at: Date.now(),
+      at: now,
       facts: null,
       status: 'not_included',
       reason: 'Disk IO loader is not wired.',
     };
+    diskIoNextAt = now + DISK_IO_SUCCESS_INTERVAL_MS;
     return;
   }
+  diskIoInFlight = true;
   try {
-    const facts = await diskIoLoader();
+    const result = await diskIoLoader();
+    if (result.ok) {
+      diskIoFailures = 0;
+      diskIoNextAt = Date.now() + DISK_IO_SUCCESS_INTERVAL_MS;
+      diskIoCache = {
+        at: Date.now(),
+        facts: result.facts,
+        status: 'included',
+        reason: 'PostgreSQL statistics via service_role RPC.',
+      };
+      return;
+    }
+    diskIoFailures += 1;
+    diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
     diskIoCache = {
       at: Date.now(),
-      facts,
-      status: facts ? 'included' : 'blocked',
-      reason: facts
-        ? 'PostgreSQL statistics via service_role RPC.'
-        : 'platform_observability_disk_io_facts RPC is unavailable (migration 241 pending or permission denied).',
+      facts: null,
+      status: 'blocked',
+      reason: result.reason,
     };
   } catch {
+    diskIoFailures += 1;
+    diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
     diskIoCache = {
       at: Date.now(),
       facts: null,
       status: 'blocked',
       reason: 'Disk IO facts RPC failed. Business traffic was not affected.',
     };
+  } finally {
+    diskIoInFlight = false;
   }
 }
 
@@ -291,6 +348,9 @@ export function resetPerformanceObservabilityForTests(): void {
   failedRequests = 0;
   windowStartedAt = Date.now();
   diskIoCache = null;
+  diskIoInFlight = false;
+  diskIoFailures = 0;
+  diskIoNextAt = 0;
 }
 
 function source(status: SourceStatus, reason: string) {
@@ -304,29 +364,84 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
   const eventLoopMs = eventLoop.count > 0 ? eventLoop.mean / 1e6 : null;
   const operations = [...operationStats.entries()]
     .map(([operation_key, stats]) => {
-      const p50 = percentileFromHistogram(stats.histogram, 50);
-      const p95 = percentileFromHistogram(stats.histogram, 95);
-      const p99 = percentileFromHistogram(stats.histogram, 99);
+      const p50 = percentileFromExactValues(stats.exactDurations, 50);
+      const p95 = percentileFromExactValues(stats.exactDurations, 95);
+      const p99 = percentileFromExactValues(stats.exactDurations, 99);
+      const dbCallsP50 = percentileFromExactValues(stats.exactDbCalls, 50);
+      const wavesP50 = percentileFromExactValues(stats.exactWaves, 50);
       const total = stats.histogram.count;
+      const latest = stats.latest;
+      const smallWindow = total < 100;
       return {
         operation_key,
         samples: total,
         window_started_at: windowStartedIso,
         window_ended_at: windowEndedAt,
         p50_ms: p50.value_ms,
+        p50_display: formatOwnerPercentileDisplay(p50.value_ms, p50.reliable, 'duration_ms'),
         p50_reliable: p50.reliable,
         p50_reason: p50.reason,
         p95_ms: p95.value_ms,
+        p95_display: formatOwnerPercentileDisplay(p95.value_ms, p95.reliable, 'duration_ms'),
         p95_reliable: p95.reliable,
         p95_reason: p95.reason,
         p99_ms: p99.value_ms,
+        p99_display: formatOwnerPercentileDisplay(p99.value_ms, p99.reliable, 'duration_ms'),
         p99_reliable: p99.reliable,
         p99_reason: p99.reason,
+        percentile_basis: 'observed_samples',
+        observed_total_ms: smallWindow ? stats.exactDurations.slice() : null,
+        observed_total_display: smallWindow
+          ? stats.exactDurations.map((value) => formatOwnerDurationMs(value)).filter(Boolean)
+          : null,
+        observed_db_calls: smallWindow ? stats.exactDbCalls.slice() : null,
+        observed_db_calls_display: smallWindow
+          ? stats.exactDbCalls.map((value) => formatOwnerCount(value, 'calls')).filter(Boolean)
+          : null,
+        observed_waves: smallWindow ? stats.exactWaves.slice() : null,
+        observed_waves_display: smallWindow
+          ? stats.exactWaves.map((value) => formatOwnerCount(value, 'waves')).filter(Boolean)
+          : null,
         error_rate: rateFromCounts(stats.errors, total),
         timeout_rate: rateFromCounts(stats.timeouts, total),
         avg_response_bytes: total > 0 ? Math.round(stats.bytes / total) : null,
-        db_calls_p50: percentileFromHistogram(stats.dbCalls, 50).value_ms,
-        sequential_waves_p50: percentileFromHistogram(stats.waves, 50).value_ms,
+        db_calls_p50: dbCallsP50.value_ms,
+        db_calls_p50_display: formatOwnerPercentileDisplay(dbCallsP50.value_ms, dbCallsP50.reliable, 'calls'),
+        db_calls_p50_reliable: dbCallsP50.reliable,
+        sequential_waves_p50: wavesP50.value_ms,
+        sequential_waves_p50_display: formatOwnerPercentileDisplay(wavesP50.value_ms, wavesP50.reliable, 'waves'),
+        sequential_waves_p50_reliable: wavesP50.reliable,
+        latest_breakdown: latest
+          ? {
+              total_ms: latest.total_ms,
+              total_display: formatOwnerDurationMs(latest.total_ms),
+              auth_ms: latest.auth_ms,
+              auth_display: formatOwnerDurationMs(latest.auth_ms),
+              session_ms: latest.session_ms,
+              session_display: formatOwnerDurationMs(latest.session_ms),
+              membership_ms: latest.membership_ms,
+              membership_display: formatOwnerDurationMs(latest.membership_ms),
+              rbac_ms: latest.rbac_ms,
+              rbac_display: formatOwnerDurationMs(latest.rbac_ms),
+              aggregate_ms: latest.aggregate_ms,
+              aggregate_display: formatOwnerDurationMs(latest.aggregate_ms),
+              db_calls: latest.db_calls,
+              db_calls_display: formatOwnerCount(latest.db_calls, 'calls'),
+              db_auth_calls: latest.db_auth_calls,
+              db_auth_calls_display: formatOwnerCount(latest.db_auth_calls, 'calls'),
+              db_rpc_calls: latest.db_rpc_calls,
+              db_rpc_calls_display: formatOwnerCount(latest.db_rpc_calls, 'rpc'),
+              db_postgrest_calls: latest.db_postgrest_calls,
+              db_postgrest_calls_display: formatOwnerCount(latest.db_postgrest_calls, 'postgrest'),
+              db_waves: latest.db_waves,
+              db_waves_display: formatOwnerCount(latest.db_waves, 'waves'),
+              db_parallel_max: latest.db_parallel_max,
+              db_critical_path_ms: latest.db_critical_path_ms,
+              db_critical_path_display: formatOwnerDurationMs(latest.db_critical_path_ms),
+              db_sum_ms: latest.db_sum_ms,
+              db_max_ms: latest.db_max_ms,
+            }
+          : null,
         read_count: stats.reads,
         write_count: stats.writes,
         cold_count: stats.cold,
@@ -341,6 +456,8 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
 
   const rpc = [...rpcStats.entries()].map(([rpc_name, stats]) => {
     const total = stats.success + stats.fallback + stats.error;
+    const durationP50 = percentileFromExactValues(stats.exactDurations, 50);
+    const durationP95 = percentileFromExactValues(stats.exactDurations, 95);
     return {
       rpc_name,
       samples: total,
@@ -348,8 +465,12 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
       fallback_count: stats.fallback,
       error_count: stats.error,
       fallback_rate: rateFromCounts(stats.fallback, total),
-      duration_p50_ms: percentileFromHistogram(stats.duration, 50).value_ms,
-      duration_p95_ms: percentileFromHistogram(stats.duration, 95).value_ms,
+      duration_p50_ms: durationP50.value_ms,
+      duration_p50_display: formatOwnerPercentileDisplay(durationP50.value_ms, durationP50.reliable, 'duration_ms'),
+      duration_p50_reliable: durationP50.reliable,
+      duration_p95_ms: durationP95.value_ms,
+      duration_p95_display: formatOwnerPercentileDisplay(durationP95.value_ms, durationP95.reliable, 'duration_ms'),
+      duration_p95_reliable: durationP95.reliable,
       payload_bytes_p50: percentileFromHistogram(stats.payload, 50).value_ms,
       fallback_reasons: Object.entries(stats.reasons).map(([reason, count]) => ({ reason, count })),
     };
@@ -437,7 +558,13 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()): Reco
 }
 
 function buildBudgetRows(
-  operations: Array<{ operation_key: string; p95_ms: number | null; p95_reliable: boolean; samples: number }>,
+  operations: Array<{
+    operation_key: string;
+    p95_ms: number | null;
+    p95_display?: string | null;
+    p95_reliable: boolean;
+    samples: number;
+  }>,
 ) {
   return Object.entries(PERFORMANCE_BUDGETS).map(([operation_key, budget]) => {
     const row = operations.find((item) => item.operation_key === operation_key);
@@ -445,8 +572,10 @@ function buildBudgetRows(
       operation_key,
       label: budget.label,
       target_p95_ms: budget.p95_ms,
+      target_p95_display: formatOwnerDurationMs(budget.p95_ms),
       local_ms: budget.local_ms ?? null,
       measured_p95_ms: row?.p95_ms ?? null,
+      measured_p95_display: row?.p95_display ?? formatOwnerDurationMs(row?.p95_ms ?? null),
       samples: row?.samples ?? 0,
       reliable: row?.p95_reliable ?? false,
       status:

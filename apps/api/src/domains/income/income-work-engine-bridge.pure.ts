@@ -48,6 +48,10 @@ export function incomeInvoiceCollectionPeriodKey(incomeDocumentId: string): stri
   return `invoice:${id}`;
 }
 
+export function overdueIntakeDedupKey(incomeDocumentId: string): string {
+  return `${incomeDocumentId}|${INCOME_WORK_EVENT_OVERDUE}|${incomeInvoiceCollectionPeriodKey(incomeDocumentId)}`;
+}
+
 export function resolveIncomeWorkEngineClientId(representedClientId: string | null): string | null {
   return representedClientId && String(representedClientId).trim() ? representedClientId : null;
 }
