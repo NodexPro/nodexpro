@@ -412,9 +412,12 @@ export async function buildUserLocalizationAggregate(
     orgCountryCode: string | null;
     countryOptions: Array<{ code: string; label: string }>;
     countryPackStatus: string | null;
+    skipCatalogSeed?: boolean;
   },
 ) {
-  const published = await buildPublishedLocalizationOptions();
+  const published = extras.skipCatalogSeed
+    ? await loadPublishedLocalizationOptions()
+    : await buildPublishedLocalizationOptions();
   const currencyCodes = published.currencies.map((row) => row.code);
   const displayCurrency =
     extras.displayCurrencyCode && currencyCodes.includes(extras.displayCurrencyCode)

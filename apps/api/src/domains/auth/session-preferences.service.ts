@@ -81,7 +81,7 @@ export async function loadSessionPreferenceSlices(
   ctx: RequestContext,
 ): Promise<{ account_security: AccountSecurityAggregate; localization: LocalizationAggregate }> {
   try {
-  const [{ data: userRow }, { data: orgRow }, { data: countryRows }, countrySettings] = await Promise.all([
+  const [{ data: userRow }, { data: orgRow }, { data: countryRows }, countrySettings, account_security] = await Promise.all([
     supabaseAdmin
       .from('users')
       .select('timezone, date_format, display_currency_code, ui_language')
@@ -102,6 +102,7 @@ export async function loadSessionPreferenceSlices(
           .eq('organization_id', ctx.organizationId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    buildAccountSecurityAggregate(ctx, Boolean(ctx.user.emailVerified)),
   ]);
 
   const orgCountryCode =
@@ -132,22 +133,20 @@ export async function loadSessionPreferenceSlices(
     });
   }
 
-  const [account_security, localization] = await Promise.all([
-    buildAccountSecurityAggregate(ctx, Boolean(ctx.user.emailVerified)),
-    buildUserLocalizationAggregate(ctx, {
-      timezone: typeof userRow?.timezone === 'string' ? userRow.timezone : null,
-      dateFormat: typeof userRow?.date_format === 'string' ? userRow.date_format : null,
-      displayCurrencyCode: typeof userRow?.display_currency_code === 'string' ? userRow.display_currency_code : null,
-      uiLanguage,
-      uiLanguagePersisted: Boolean(uiLanguageRaw && String(uiLanguageRaw).trim()),
-      orgTimezone: typeof orgRow?.timezone === 'string' ? orgRow.timezone : null,
-      orgCountryCode,
-      countryOptions,
-      countryPackStatus: typeof countrySettings?.data?.settings_status === 'string'
-        ? countrySettings.data.settings_status
-        : null,
-    }),
-  ]);
+  const localization = await buildUserLocalizationAggregate(ctx, {
+    timezone: typeof userRow?.timezone === 'string' ? userRow.timezone : null,
+    dateFormat: typeof userRow?.date_format === 'string' ? userRow.date_format : null,
+    displayCurrencyCode: typeof userRow?.display_currency_code === 'string' ? userRow.display_currency_code : null,
+    uiLanguage,
+    uiLanguagePersisted: Boolean(uiLanguageRaw && String(uiLanguageRaw).trim()),
+    orgTimezone: typeof orgRow?.timezone === 'string' ? orgRow.timezone : null,
+    orgCountryCode,
+    countryOptions,
+    countryPackStatus: typeof countrySettings?.data?.settings_status === 'string'
+      ? countrySettings.data.settings_status
+      : null,
+    skipCatalogSeed: true,
+  });
 
   return { account_security, localization };
   } catch {

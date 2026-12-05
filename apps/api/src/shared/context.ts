@@ -34,6 +34,10 @@ export interface RequestContext {
   trustedDevice?: boolean;
   /** True when this platform-owner account had a recent failure burst. Not derived from IP. */
   suspiciousSignIn?: boolean;
+  /** This-request GoTrue MFA list. Identity-bootstrap only. Never reused across requests. */
+  sessionMfaListed?: unknown;
+  /** This-request high-risk pending flag. Identity-bootstrap only. Never reused across requests. */
+  sessionHighRiskPending?: boolean;
 }
 
 declare global {

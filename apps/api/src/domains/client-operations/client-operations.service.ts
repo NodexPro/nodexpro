@@ -1,8 +1,8 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { recordRequestOperationMeta } from '../../shared/request-timing.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
-import { PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
-import { parseIsoDateOnly } from '../../shared/business-time.js';
+import { isSupabaseMissingRpcError, PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
+import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { buildNotesCellDisplayHe, listOperationalNoteTypes, loadNotesAggregatesByClient } from './client-operations-notes.service.js';
@@ -217,6 +217,7 @@ import {
 } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
 import { loadClientOperationsRegistryFactsRpc } from './client-operations-registry-facts.rpc.js';
+import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import {
   buildReportingDashboard,
   isClientOperationsReportingFilterId,
@@ -1118,6 +1119,37 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const protectedWorkingKeysPromise = reuseChrome
     ? Promise.resolve(reuseChrome.protectedWorkingPeriodKeys)
     : settled(timed('protected_working_periods', bootMs, listProtectedWorkingPeriodKeys(orgId)));
+  const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
+  const incrementalIds = (onlyClientIds ?? []).map((id) => String(id ?? '').trim()).filter(Boolean);
+  let scopedClientIds: string[] | null = assignedOnlyIds;
+  if (incrementalIds.length) {
+    const only = new Set(incrementalIds);
+    scopedClientIds = assignedOnlyIds ? assignedOnlyIds.filter((id) => only.has(id)) : incrementalIds;
+  }
+  const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
+  const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
+  const registryFactsPromise =
+    emptyAssignedScope || (scopedClientIds && scopedClientIds.length === 0)
+      ? Promise.resolve(null)
+      : settled(
+          timed(
+            'registry_facts_rpc_start',
+            bootMs,
+            loadClientOperationsRegistryFactsRpc({
+              organizationId: orgId,
+              periodKey: selectedPeriodKey,
+              payrollPeriodKey,
+              clientIds: officeWidePhase1 ? null : phase1EarlyIds,
+            }),
+          ),
+        );
+  const reportingRulesetPromise = settled(
+    timed(
+      'organization_active_ruleset',
+      bootMs,
+      resolveOrganizationActiveRuleset(orgId, businessYmd(new Date())),
+    ),
+  );
 
   const sharedInputsPromise = reuseChrome
     ? Promise.resolve(reuseChrome)
@@ -1312,14 +1344,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const setupMs = Date.now();
-  const incrementalIds = (onlyClientIds ?? []).map((id) => String(id ?? '').trim()).filter(Boolean);
-  let scopedClientIds: string[] | null = assignedOnlyIds;
-  if (incrementalIds.length) {
-    const only = new Set(incrementalIds);
-    scopedClientIds = assignedOnlyIds ? assignedOnlyIds.filter((id) => only.has(id)) : incrementalIds;
-    if (scopedClientIds.length === 0) {
-      return finishMaterialization(await sharedInputsPromise, []);
-    }
+  if (scopedClientIds && scopedClientIds.length === 0) {
+    return finishMaterialization(await sharedInputsPromise, []);
   }
   let activeClientsQuery = supabaseAdmin
     .from('clients')
@@ -1331,9 +1357,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     activeClientsQuery = activeClientsQuery.in('id', scopedClientIds);
   }
   const annualReportTaxYear = resolveAnnualReportTaxYearForOperationalPeriod(selectedPeriodKey);
-  const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
-  const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
-  const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
   // Country Pack calendar only needs known periods + work start + protected keys — not user-column extras.
   const reportingCalendarBundleP = (async () => {
     if (reuseChrome) {
@@ -1347,14 +1370,17 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         organizationId: orgId,
         selectedPeriodKey,
         previousPeriodKeys,
+        preloadedRuleset: await reportingRulesetPromise,
       });
       return { previousPeriodKeys, calendarDueByKey };
     }
-    const [[, , persistedPeriodKeys], workStartPeriodKey, protectedWorkingPeriodKeys] = await Promise.all([
-      bootPromise,
-      officeWorkStartPromise,
-      protectedWorkingKeysPromise,
-    ]);
+    const [[, , persistedPeriodKeys], workStartPeriodKey, protectedWorkingPeriodKeys, preloadedRuleset] =
+      await Promise.all([
+        bootPromise,
+        officeWorkStartPromise,
+        protectedWorkingKeysPromise,
+        reportingRulesetPromise,
+      ]);
     const workYearDraft = buildClientOperationsWorkYearChrome({
       knownPeriodKeys: persistedPeriodKeys,
       persistedPeriodKeys,
@@ -1378,17 +1404,20 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       organizationId: orgId,
       selectedPeriodKey,
       previousPeriodKeys,
+      preloadedRuleset,
     });
     return { previousPeriodKeys, calendarDueByKey };
   })();
-  const rpcFacts = await loadClientOperationsRegistryFactsRpc({
-    organizationId: orgId,
-    periodKey: selectedPeriodKey,
-    payrollPeriodKey,
-    clientIds: officeWidePhase1 ? null : phase1EarlyIds,
-  });
+  const rpcFacts = await registryFactsPromise;
   if (rpcFacts) markStage('registry_facts_rpc', setupMs);
   else markStage('registry_facts_rpc_fallback', setupMs);
+  const paymentFactsEarlyP =
+    rpcFacts && rpcFacts.clients.length
+      ? loadTaxObligationPaymentFactsForClients({
+          organizationId: orgId,
+          clientIds: rpcFacts.clients.map((c) => c.id),
+        })
+      : null;
   const startPhase1FacetInputs = (clientIds: string[] | null) => {
     let profilesQuery = supabaseAdmin
       .from('client_operational_profiles')
@@ -1784,12 +1813,13 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   });
   const presentationFromRpc = Boolean(rpcFacts?.hasPresentationFacts);
   const paymentFactsP =
-    presentationFromRpc && matchingClientIds.length
+    paymentFactsEarlyP ??
+    (presentationFromRpc && matchingClientIds.length
       ? loadTaxObligationPaymentFactsForClients({
           organizationId: orgId,
           clientIds: matchingClientIds,
         })
-      : null;
+      : null);
   const dateRevisionsP =
     presentationFromRpc && matchingClientIds.length && rpcFacts
       ? loadAnnualDateRevisionsForClients({
@@ -3199,33 +3229,51 @@ export async function bulkAssignClientHandler(
   }
   const now = new Date().toISOString();
   const toWrite = [...toUpdate, ...toInsert];
-  if (toWrite.length) {
-    const { error } = await supabaseAdmin.from('client_operational_profiles').upsert(
-      toWrite.map((clientId) => ({
-        organization_id: orgId,
-        client_id: clientId,
-        assigned_handler_user_id: handlerId,
-        updated_at: now,
-      })),
-      { onConflict: 'organization_id,client_id', ignoreDuplicates: false, defaultToNull: false },
-    );
-    if (error) throw new AppError(500, error.message || 'Failed to save handlers', 'SUPABASE_ERROR');
-  }
-
-  await writeAudit({
-    organizationId: orgId,
-    actorUserId: ctx.user.id,
-    moduleCode: 'client-operations',
-    entityType: 'client_operational_profile',
-    entityId: orgId,
-    action: AUDIT_ACTIONS.CLIENT_OPERATIONS_CLIENT_HANDLER_BULK_ASSIGNED,
-    payload: {
-      assigned_handler_user_id: handlerId,
-      updated_client_ids: updated,
-      unchanged_client_ids: unchanged,
-      changes: details.filter((d) => d.before !== d.after),
+  const auditPayload = {
+    assigned_handler_user_id: handlerId,
+    updated_client_ids: updated,
+    unchanged_client_ids: unchanged,
+    changes: details.filter((d) => d.before !== d.after),
+  };
+  const { error: handlerAuditRpcError } = await supabaseAdmin.rpc(
+    'assign_client_operations_handlers_with_audit',
+    {
+      p_organization_id: orgId,
+      p_actor_user_id: ctx.user.id,
+      p_handler_user_id: handlerId,
+      p_write_client_ids: toWrite,
+      p_updated_client_ids: updated,
+      p_unchanged_client_ids: unchanged,
+      p_changes: auditPayload.changes,
+      p_now: now,
     },
-  });
+  );
+  if (handlerAuditRpcError) {
+    if (!isSupabaseMissingRpcError(handlerAuditRpcError, 'assign_client_operations_handlers_with_audit')) {
+      throw new AppError(500, handlerAuditRpcError.message || 'Failed to save handlers', 'SUPABASE_ERROR');
+    }
+    if (toWrite.length) {
+      const { error } = await supabaseAdmin.from('client_operational_profiles').upsert(
+        toWrite.map((clientId) => ({
+          organization_id: orgId,
+          client_id: clientId,
+          assigned_handler_user_id: handlerId,
+          updated_at: now,
+        })),
+        { onConflict: 'organization_id,client_id', ignoreDuplicates: false, defaultToNull: false },
+      );
+      if (error) throw new AppError(500, error.message || 'Failed to save handlers', 'SUPABASE_ERROR');
+    }
+    await writeAudit({
+      organizationId: orgId,
+      actorUserId: ctx.user.id,
+      moduleCode: 'client-operations',
+      entityType: 'client_operational_profile',
+      entityId: orgId,
+      action: AUDIT_ACTIONS.CLIENT_OPERATIONS_CLIENT_HANDLER_BULK_ASSIGNED,
+      payload: auditPayload,
+    });
+  }
 
   return {
     organization_id: orgId,

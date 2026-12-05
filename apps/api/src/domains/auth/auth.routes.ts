@@ -80,15 +80,6 @@ async function buildMeResponse(
   ctx: RequestContext,
   opts?: { preferredActiveOrganizationId?: string | null }
 ): Promise<MeResponse> {
-  const [activeOrgIds, preferenceSlices] = await Promise.all([
-    listUserActiveOrganizationIds(ctx.user.id),
-    loadSessionPreferenceSlices(ctx),
-  ]);
-  const orgIdSet = new Set(activeOrgIds.filter(Boolean));
-  let activeOrgId = opts?.preferredActiveOrganizationId ?? ctx.organizationId ?? null;
-  if (activeOrgId && !orgIdSet.has(activeOrgId)) activeOrgId = null;
-  let permissions = ctx.membership?.permissions ?? [];
-
   type SessionModuleNav = {
     code: string;
     nav_path: string | null;
@@ -100,29 +91,43 @@ async function buildMeResponse(
   const rowMod = (raw: unknown) =>
     (Array.isArray(raw) ? raw[0] : raw) as SessionModuleNav | undefined;
 
-  const [orgRowsRes, modsRes, incomeComplete, refreshedMembership] = await Promise.all([
-    activeOrgIds.length
-      ? supabaseAdmin.from('organizations').select('id, name, country_code').in('id', activeOrgIds)
+  const candidateOrgId = opts?.preferredActiveOrganizationId ?? ctx.organizationId ?? null;
+  let permissions = ctx.membership?.permissions ?? [];
+  const [activeOrgIds, preferenceSlices, orgRowsRes, modsRes, incomeComplete, refreshedMembership] = await Promise.all([
+    listUserActiveOrganizationIds(ctx.user.id),
+    loadSessionPreferenceSlices(ctx),
+    candidateOrgId
+      ? supabaseAdmin.from('organizations').select('id, name, country_code').eq('id', candidateOrgId)
       : Promise.resolve({ data: [] as Array<{ id: string; name: string; country_code?: string | null }> }),
-    activeOrgId
+    candidateOrgId
       ? supabaseAdmin
           .from('organization_modules')
           .select('module_id, modules(code, nav_path, nav_label, nav_order, is_system, is_active)')
-          .eq('organization_id', activeOrgId)
+          .eq('organization_id', candidateOrgId)
           .eq('status', 'active')
       : Promise.resolve({ data: [] as Array<{ module_id: string; modules: unknown }> }),
-    activeOrgId ? isIncomeOnboardingComplete(activeOrgId) : Promise.resolve(false),
-    activeOrgId && permissions.length === 0
+    candidateOrgId ? isIncomeOnboardingComplete(candidateOrgId) : Promise.resolve(false),
+    candidateOrgId && permissions.length === 0
       ? (async () => {
           const { loadMembershipWithPermissions } = await import('../rbac/rbac.service.js');
-          return loadMembershipWithPermissions(ctx.user.id, activeOrgId);
+          return loadMembershipWithPermissions(ctx.user.id, candidateOrgId);
         })()
       : Promise.resolve(null),
   ]);
+  const orgIdSet = new Set(activeOrgIds.filter(Boolean));
+  let activeOrgId = candidateOrgId;
+  if (activeOrgId && !orgIdSet.has(activeOrgId)) activeOrgId = null;
+  const extraOrgIds = activeOrgIds.filter((id) => id !== candidateOrgId);
+  const extraOrgRowsRes = extraOrgIds.length
+    ? await supabaseAdmin.from('organizations').select('id, name, country_code').in('id', extraOrgIds)
+    : { data: [] as Array<{ id: string; name: string; country_code?: string | null }> };
 
   const orgList: Array<{ id: string; name: string }> = [];
   const orgCountryById = new Map<string, string | null>();
-  const typedOrgRows = (orgRowsRes.data ?? []) as Array<{ id: string; name: string; country_code?: string | null }>;
+  const typedOrgRows = [
+    ...((orgRowsRes.data ?? []) as Array<{ id: string; name: string; country_code?: string | null }>),
+    ...((extraOrgRowsRes.data ?? []) as Array<{ id: string; name: string; country_code?: string | null }>),
+  ];
   const byId = new Map(typedOrgRows.map((o) => [o.id, o.name]));
   for (const o of typedOrgRows) orgCountryById.set(o.id, o.country_code ?? null);
   for (const id of activeOrgIds) {
@@ -177,9 +182,19 @@ async function buildMeResponse(
     const [entitledCodes, memberModuleIds] = await Promise.all([
       filterSessionEnabledModuleCodes({
         organizationId: activeOrgId,
-        modules: sessionModules.map((m) => ({ moduleId: m.moduleId, code: m.code })),
+        modules: sessionModules.map((m) => ({
+          moduleId: m.moduleId,
+          code: m.code,
+          is_active: m.nav.is_active,
+          is_system: m.nav.is_system,
+        })),
       }),
-      roleHasOfficeClientAccess(roleCode) ? Promise.resolve(null) : loadEnabledMemberModuleIdSet(activeOrgId, ctx.user.id),
+      roleHasOfficeClientAccess(roleCode)
+        ? Promise.resolve(null)
+        : loadEnabledMemberModuleIdSet(activeOrgId, ctx.user.id, {
+            membershipId: ctx.membership?.membershipId,
+            roleCode: ctx.membership?.roleCode ?? refreshedMembership?.roleCode,
+          }),
     ]);
     enabledModules = sessionModules
       .map((m) => m.code)
@@ -310,10 +325,14 @@ function toAuthSessionAggregate(
 
 async function resolveSessionMfa(ctx: RequestContext): Promise<MfaSessionSnapshot> {
   const [listed, highRiskPending] = await Promise.all([
-    ctx.user.authUserId
-      ? supabaseAdmin.auth.admin.mfa.listFactors({ userId: ctx.user.authUserId }).catch(() => null)
-      : Promise.resolve(null),
-    isHighRiskLoginPending(ctx.user.authUserId).catch(() => false),
+    ctx.sessionMfaListed !== undefined
+      ? Promise.resolve(ctx.sessionMfaListed)
+      : ctx.user.authUserId
+        ? supabaseAdmin.auth.admin.mfa.listFactors({ userId: ctx.user.authUserId }).catch(() => null)
+        : Promise.resolve(null),
+    ctx.sessionHighRiskPending !== undefined
+      ? Promise.resolve(ctx.sessionHighRiskPending)
+      : isHighRiskLoginPending(ctx.user.authUserId).catch(() => false),
   ]);
   const enrollment = classifyMfaEnrollmentFromListed(listed);
   const challenge = decideMfaChallenge({

@@ -287,30 +287,44 @@ export async function loadOrganizationAssignableModuleNames(
  * infrastructure modules reached through a granted host module (Stage 5.5 canonical rule).
  * Session, modules-state and requireModuleActive all read this one function.
  */
-export async function loadEnabledMemberModuleIdSet(organizationId: string, userId: string): Promise<Set<string>> {
-  const granted = await loadExplicitMemberModuleGrantIdSet(organizationId, userId);
+export async function loadEnabledMemberModuleIdSet(
+  organizationId: string,
+  userId: string,
+  opts?: { membershipId?: string; roleCode?: string },
+): Promise<Set<string>> {
+  const granted = await loadExplicitMemberModuleGrantIdSet(organizationId, userId, opts);
   if (granted.size === 0) return new Set();
   return deriveEffectiveMemberModuleIds(await loadModuleCatalog(), granted);
 }
 
 /** Explicit `organization_member_module_access` grants. Missing membership → empty. */
-async function loadExplicitMemberModuleGrantIdSet(organizationId: string, userId: string): Promise<Set<string>> {
-  const { data: membership, error: membershipError } = await supabaseAdmin
-    .from('organization_memberships')
-    .select('id')
-    .eq('organization_id', organizationId)
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .in('role_code', ['staff', 'viewer'])
-    .maybeSingle();
-  if (membershipError) throw membershipError;
-  if (!membership?.id) return new Set();
+async function loadExplicitMemberModuleGrantIdSet(
+  organizationId: string,
+  userId: string,
+  opts?: { membershipId?: string; roleCode?: string },
+): Promise<Set<string>> {
+  const knownId = String(opts?.membershipId ?? '').trim();
+  const role = String(opts?.roleCode ?? '').trim().toLowerCase();
+  let membershipId = UUID_RE.test(knownId) && (role === 'staff' || role === 'viewer') ? knownId : '';
+  if (!membershipId) {
+    const { data: membership, error: membershipError } = await supabaseAdmin
+      .from('organization_memberships')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .in('role_code', ['staff', 'viewer'])
+      .maybeSingle();
+    if (membershipError) throw membershipError;
+    membershipId = String(membership?.id ?? '').trim();
+  }
+  if (!membershipId) return new Set();
 
   const { data, error } = await supabaseAdmin
     .from('organization_member_module_access')
     .select('module_id')
     .eq('organization_id', organizationId)
-    .eq('membership_id', membership.id)
+    .eq('membership_id', membershipId)
     .eq('enabled', true);
   if (error) throw error;
   return new Set((data ?? []).map((row) => String(row.module_id)));

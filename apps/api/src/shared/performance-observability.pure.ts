@@ -64,6 +64,8 @@ export const RPC_NAMES = [
   'client_operations_case_workspace_inline_facts',
   'core_request_security_facts',
   'core_module_gate_facts',
+  'client_operations_quick_profile_facts',
+  'assign_client_operations_handlers_with_audit',
 ] as const;
 
 export type RpcName = (typeof RPC_NAMES)[number];

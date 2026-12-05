@@ -82,6 +82,13 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
       : Promise.resolve(false);
   highRiskPromise.catch(() => false);
 
+  const sessionMfaFactsPromise = identityBootstrap
+    ? Promise.all([
+        supabaseAdmin.auth.admin.mfa.listFactors({ userId: authUser.id }).catch(() => null),
+        isHighRiskLoginPending(authUser.id).catch(() => false),
+      ]).catch(() => null)
+    : Promise.resolve(null);
+
   let securityFacts: Awaited<typeof securityFactsPromise> = null;
   try {
     securityFacts = await securityFactsPromise;
@@ -196,7 +203,11 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
       : Promise.resolve(false);
 
   const membershipStarted = performance.now();
-  const [orgResult, trustedDevice] = await Promise.all([orgPromise, trustedDevicePromise]);
+  const [orgResult, trustedDevice, sessionMfaFacts] = await Promise.all([
+    orgPromise,
+    trustedDevicePromise,
+    sessionMfaFactsPromise,
+  ]);
   recordRequestStageTimings({ membership: performance.now() - membershipStarted });
   if (!orgResult.ok) {
     next(forbidden('Not a member of this organization'));
@@ -225,6 +236,8 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     authenticatorAssurance,
     trustedDevice,
     suspiciousSignIn,
+    sessionMfaListed: sessionMfaFacts ? sessionMfaFacts[0] : undefined,
+    sessionHighRiskPending: sessionMfaFacts ? sessionMfaFacts[1] : undefined,
   } as RequestContext;
   try {
     await assertRequestNotContained({

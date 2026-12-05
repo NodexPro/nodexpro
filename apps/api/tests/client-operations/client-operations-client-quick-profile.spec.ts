@@ -12,6 +12,10 @@ const service = readFileSync(
   join(dir, '../../src/domains/client-operations/client-operations-client-quick-profile.service.ts'),
   'utf8'
 );
+const factsRpc = readFileSync(
+  join(dir, '../../src/domains/client-operations/client-operations-quick-profile-facts.rpc.ts'),
+  'utf8'
+);
 const pure = readFileSync(
   join(dir, '../../src/domains/client-operations/client-operations-client-quick-profile.pure.ts'),
   'utf8'
@@ -44,15 +48,16 @@ test('ONE aggregate GET under client-operations view chain; no write command', (
 });
 
 test('canonical identity + accounting sources', () => {
+  assert.match(service, /loadClientOperationsQuickProfileFacts/);
   assert.match(service, /display_name/);
   assert.match(service, /tax_id/);
-  assert.match(service, /client_contacts/);
-  assert.match(service, /is_primary/);
+  assert.match(factsRpc, /client_contacts/);
+  assert.match(factsRpc, /is_primary/);
   assert.match(service, /business_type/);
-  assert.match(service, /income_management_system/);
-  assert.match(service, /client_accounting_expense_items/);
-  assert.match(service, /business_use_percent/);
-  assert.match(service, /has_vehicles/);
+  assert.match(factsRpc, /income_management_system/);
+  assert.match(factsRpc, /client_accounting_expense_items/);
+  assert.match(factsRpc, /business_use_percent/);
+  assert.match(factsRpc, /has_vehicles/);
 });
 
 test('reporting dates from ACTIVE calendar batch resolver; no invented NI date', () => {
@@ -110,8 +115,9 @@ test('copy metadata only for name/tax_id/phone; Escape closes', () => {
 });
 
 test('cross-org fail-closed via organization_id scoping', () => {
-  assert.match(service, /\.eq\('organization_id', orgId\)/);
+  assert.match(factsRpc, /\.eq\('organization_id', input.organizationId\)/);
   assert.match(service, /forbidden\('Client not found'\)/);
+  assert.match(service, /isCurrentAuthorizedClient/);
 });
 
 test('הכנסות is income software — not a financial amount', () => {

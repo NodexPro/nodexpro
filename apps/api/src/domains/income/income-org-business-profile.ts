@@ -15,19 +15,20 @@ export {
 } from './income-org-business-profile.mapping.js';
 
 export async function loadOrgBusinessProfileForIncome(orgId: string): Promise<OrgBusinessProfileForIncome> {
-  const { data: org } = await supabaseAdmin
-    .from('organizations')
-    .select('id, name, legal_name, country_code')
-    .eq('id', orgId)
-    .single();
-
-  const { data: settings } = await supabaseAdmin
-    .from('organization_settings')
-    .select(
-      'organization_name, legal_entity_type, legal_id_number, vat_registration_status, default_currency, default_document_language, country',
-    )
-    .eq('organization_id', orgId)
-    .maybeSingle();
+  const [{ data: org }, { data: settings }] = await Promise.all([
+    supabaseAdmin
+      .from('organizations')
+      .select('id, name, legal_name, country_code')
+      .eq('id', orgId)
+      .single(),
+    supabaseAdmin
+      .from('organization_settings')
+      .select(
+        'organization_name, legal_entity_type, legal_id_number, vat_registration_status, default_currency, default_document_language, country',
+      )
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+  ]);
 
   const orgRow = org as { id: string; name: string; legal_name: string | null; country_code: string } | null;
   const s = settings as Record<string, unknown> | null;

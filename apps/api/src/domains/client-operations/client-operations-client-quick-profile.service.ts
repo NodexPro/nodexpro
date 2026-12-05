@@ -3,7 +3,6 @@
  * READ-ONLY. No commands. Org-scoped. Ready-to-render rows for a dumb UI.
  */
 
-import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { forbidden } from '../../shared/errors.js';
 import {
@@ -42,6 +41,12 @@ import {
   type ClientQuickProfileRow,
 } from './client-operations-client-quick-profile.pure.js';
 import { resolvePayrollApplicabilityFromDeductionsFiles } from './client-operations-operational-period.pure.js';
+import { loadClientOperationsQuickProfileFacts } from './client-operations-quick-profile-facts.rpc.js';
+import { assertCanAccessClientFromContext } from './organization-client-access.js';
+import {
+  enterAuthorizedClient,
+  isCurrentAuthorizedClient,
+} from './client-operations-authorized-client.js';
 
 function assertOrg(ctx: RequestContext): string {
   const orgId = ctx.organizationId;
@@ -188,73 +193,26 @@ export async function getClientOperationsClientQuickProfile(
   const orgId = assertOrg(ctx);
   const id = String(clientId ?? '').trim();
   if (!id) throw forbidden('Client not found');
-  const { assertCanAccessClientFromContext } = await import('./organization-client-access.js');
-  await assertCanAccessClientFromContext(ctx, id);
+  if (!isCurrentAuthorizedClient(orgId, id)) {
+    await assertCanAccessClientFromContext(ctx, id);
+    enterAuthorizedClient(orgId, id);
+  }
 
   const reportingPeriodKey = resolveOperationalReportingPeriodKey();
   const asOf = new Date().toISOString().slice(0, 10);
 
-  const [
-    { data: client, error: clientErr },
-    { data: primaryContact },
-    { data: profile },
-    { data: accountingSettings },
-    { data: expenseItems },
-    { data: taxSettingsRow },
-    { data: fleetRows },
-    orgRuleset,
-  ] =
-    await Promise.all([
-      supabaseAdmin
-        .from('clients')
-        .select('id, display_name, tax_id, phone')
-        .eq('organization_id', orgId)
-        .eq('id', id)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('client_contacts')
-        .select('phone')
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .eq('is_primary', true)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('client_operational_profiles')
-        .select('business_type, payroll_flag, income_tax_advance_status')
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('client_accounting_settings')
-        .select('income_management_system, has_vehicles')
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('client_accounting_expense_items')
-        .select('expense_type_code, business_percent, monthly_amount_ils, sort_order')
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .order('sort_order', { ascending: true }),
-      supabaseAdmin
-        .from('client_tax_settings')
-        .select(
-          'vat_type, vat_frequency, vat_due_type, income_tax_advance_enabled, income_tax_advance_percent, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, national_insurance_deductions_file_number'
-        )
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('client_accounting_vehicle_fleet')
-        .select('vehicle_status, business_use_percent, license_plate')
-        .eq('organization_id', orgId)
-        .eq('client_id', id)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true }),
-      resolveOrganizationActiveRuleset(orgId, asOf),
-    ]);
+  const [facts, orgRuleset] = await Promise.all([
+    loadClientOperationsQuickProfileFacts({ organizationId: orgId, clientId: id }),
+    resolveOrganizationActiveRuleset(orgId, asOf),
+  ]);
 
-  if (clientErr) throw clientErr;
+  const client = facts.client;
+  const primaryContact = facts.primaryContact;
+  const profile = facts.profile;
+  const accountingSettings = facts.accountingSettings;
+  const expenseItems = facts.expenseItems;
+  const taxSettingsRow = facts.taxSettings;
+  const fleetRows = facts.fleet;
   if (!client) throw forbidden('Client not found');
 
   const settings = (taxSettingsRow ?? {

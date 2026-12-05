@@ -78,7 +78,37 @@ export async function resolveOrganizationActiveRuleset(
     };
   }
 
-  const pack = await getCountryPack(row.active_country_pack_id);
+  if (!row.active_ruleset_id) {
+    const packOnly = await getCountryPack(row.active_country_pack_id);
+    if (!packOnly) {
+      return {
+        country_code: row.country_code,
+        country_pack_id: row.active_country_pack_id,
+        ruleset_id: null,
+        warning: 'active_country_pack_not_found',
+      };
+    }
+    if (packOnly.country_code !== row.country_code) {
+      return {
+        country_code: row.country_code,
+        country_pack_id: row.active_country_pack_id,
+        ruleset_id: null,
+        warning: 'active_country_pack_country_mismatch',
+      };
+    }
+    return {
+      country_code: row.country_code,
+      country_pack_id: row.active_country_pack_id,
+      ruleset_id: null,
+      warning: 'active_ruleset_not_configured',
+    };
+  }
+
+  const [pack, activeRuleset, resolvedForDate] = await Promise.all([
+    getCountryPack(row.active_country_pack_id),
+    getRulesetById(row.active_ruleset_id),
+    resolveActiveRulesetByDate(row.active_country_pack_id, date),
+  ]);
   if (!pack) {
     return {
       country_code: row.country_code,
@@ -97,16 +127,6 @@ export async function resolveOrganizationActiveRuleset(
     };
   }
 
-  if (!row.active_ruleset_id) {
-    return {
-      country_code: row.country_code,
-      country_pack_id: row.active_country_pack_id,
-      ruleset_id: null,
-      warning: 'active_ruleset_not_configured',
-    };
-  }
-
-  const activeRuleset = await getRulesetById(row.active_ruleset_id);
   if (!activeRuleset || activeRuleset.country_pack_id !== row.active_country_pack_id) {
     return {
       country_code: row.country_code,
@@ -124,8 +144,6 @@ export async function resolveOrganizationActiveRuleset(
       warning: 'active_ruleset_not_active',
     };
   }
-
-  const resolvedForDate = await resolveActiveRulesetByDate(row.active_country_pack_id, date);
   if (!resolvedForDate) {
     return {
       country_code: row.country_code,

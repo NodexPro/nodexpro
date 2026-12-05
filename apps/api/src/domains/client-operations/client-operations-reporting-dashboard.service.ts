@@ -110,6 +110,7 @@ export async function resolveReportingCalendarDueByKey(input: {
   organizationId: string;
   selectedPeriodKey: string;
   previousPeriodKeys: string[];
+  preloadedRuleset?: { country_code: string; ruleset_id: string | null };
 }): Promise<Map<string, string>> {
   const today = businessYmd(new Date());
   const periodKeys = [...new Set([input.selectedPeriodKey, ...input.previousPeriodKeys])];
@@ -119,7 +120,8 @@ export async function resolveReportingCalendarDueByKey(input: {
       calendarLookups.push({ obligation_key: obligationKey, reporting_period_key: periodKey });
     }
   }
-  const ruleset = await resolveOrganizationActiveRuleset(input.organizationId, today);
+  const ruleset =
+    input.preloadedRuleset ?? (await resolveOrganizationActiveRuleset(input.organizationId, today));
   const calendarResolved = await resolveReportingDueDatesBatch({
     country_code: ruleset.country_code,
     country_pack_ruleset_id: ruleset.ruleset_id,

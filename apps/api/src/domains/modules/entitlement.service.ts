@@ -67,16 +67,32 @@ export function isSessionEnabledModuleEntitlementStatus(status: EntitlementStatu
 
 export async function filterSessionEnabledModuleCodes(params: {
   organizationId: string;
-  modules: ReadonlyArray<{ moduleId: string; code: string }>;
+  modules: ReadonlyArray<{
+    moduleId: string;
+    code: string;
+    is_active?: boolean | null;
+    is_system?: boolean | null;
+  }>;
 }): Promise<Set<string>> {
   const moduleIds = params.modules.map((m) => m.moduleId);
   if (!moduleIds.length) return new Set();
 
-  const { data: catalogRows, error: catalogErr } = await supabaseAdmin
-    .from('modules')
-    .select('id, is_active, is_system')
-    .in('id', moduleIds);
-  if (catalogErr) throw catalogErr;
+  const catalogFromEmbed = params.modules.every((m) => typeof m.is_active === 'boolean');
+  let catalogRows: Array<{ id: string; is_active?: boolean | null; is_system?: boolean | null }> | null;
+  if (catalogFromEmbed) {
+    catalogRows = params.modules.map((m) => ({
+      id: m.moduleId,
+      is_active: m.is_active,
+      is_system: m.is_system,
+    }));
+  } else {
+    const { data, error: catalogErr } = await supabaseAdmin
+      .from('modules')
+      .select('id, is_active, is_system')
+      .in('id', moduleIds);
+    if (catalogErr) throw catalogErr;
+    catalogRows = (data ?? []) as Array<{ id: string; is_active?: boolean | null; is_system?: boolean | null }>;
+  }
   const globallyActiveIds = new Set(
     (catalogRows ?? [])
       .filter((r) => Boolean((r as { is_active?: boolean }).is_active))
