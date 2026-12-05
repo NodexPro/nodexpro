@@ -82,9 +82,7 @@ export async function executeBulkAssignClientHandlerCommand(
   });
   return {
     ...result,
-    registry: await import('./client-operations.service.js').then((m) =>
-      m.listClientOperationsRegistry(ctx, {}),
-    ),
+    registry: await refreshClientOperationsRegistryAfterMutation(ctx, {}),
   };
 }
 

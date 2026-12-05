@@ -9,6 +9,12 @@ import type { AppUser, OrgMembership, RequestContext } from '../shared/context.j
 import { ensureAppUser } from '../domains/auth/auth.service.js';
 import { loadOrgMembershipForUser, resolveStoredOrSingleAutoOrgContext } from '../domains/auth/active-organization.service.js';
 import {
+  loadCoreRequestSecurityFactsRpc,
+  projectAppUserFromSecurityFacts,
+  canonicalMembershipAccessFromFacts,
+  mustDenyLegacyOrganizationUsersFallback,
+} from '../domains/auth/core-request-security-facts.rpc.js';
+import {
   APP_USER_NOT_ACTIVE_CODE,
   APP_USER_NOT_ACTIVE_MESSAGE,
   isAppUserStatusActive,
@@ -42,79 +48,139 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     return;
   }
 
-  const sessionStarted = performance.now();
-  let appUserRow = (
-    await supabaseAdmin
-      .from('users')
-      .select('id, auth_user_id, email, full_name, status, ui_language')
-      .eq('auth_user_id', authUser.id)
-      .single()
-  ).data;
-  if (!appUserRow) {
-    try {
-      await ensureAppUser(authUser.id, authUser.email ?? '', authUser.user_metadata?.full_name);
-      appUserRow = (
-        await supabaseAdmin
-          .from('users')
-          .select('id, auth_user_id, email, full_name, status, ui_language')
-          .eq('auth_user_id', authUser.id)
-          .single()
-      ).data ?? null;
-    } catch {
-      // ignore
-    }
-  }
-  if (!appUserRow) {
-    next(unauthorized('Application user not found'));
-    return;
-  }
-
-  // Re-read users.status every request. A valid JWT must not keep a suspended/deleted account authorized.
-  recordRequestStageTimings({ session: performance.now() - sessionStarted });
-  if (!isAppUserStatusActive(appUserRow.status)) {
-    next(unauthorized(APP_USER_NOT_ACTIVE_MESSAGE, APP_USER_NOT_ACTIVE_CODE));
-    return;
-  }
-
-  const dbEmail = typeof appUserRow.email === 'string' ? appUserRow.email.trim() : '';
-  const jwtEmail = typeof authUser.email === 'string' ? authUser.email.trim() : '';
-  const rawUiLang = typeof appUserRow.ui_language === 'string' ? appUserRow.ui_language.trim() : '';
-  const uiLanguage = /^[a-z]{2}(-[A-Z]{2})?$/.test(rawUiLang) ? rawUiLang : null;
-
-  const user: AppUser = {
-    id: appUserRow.id,
-    authUserId: appUserRow.auth_user_id,
-    // Prefer DB email; fall back to JWT so permission allowlists match the signed-in identity when users row is stale.
-    email: dbEmail || jwtEmail,
-    fullName: appUserRow.full_name,
-    status: appUserRow.status,
-    uiLanguage,
-    emailVerified: Boolean(authUser.email_confirmed_at),
-  };
-
   const rawOrgHeader = req.headers['x-organization-id'];
   const orgIdHeader = typeof rawOrgHeader === 'string' && rawOrgHeader.trim() ? rawOrgHeader.trim() : undefined;
   const authenticatorAssurance = readAuthenticatorAssurance(token);
   const path = String(req.originalUrl ?? req.path ?? '').split('?')[0] ?? '';
   const deviceCredential = deviceCredentialFromCookie(typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined);
+  const jwtEmail = typeof authUser.email === 'string' ? authUser.email.trim() : '';
+  const identityBootstrap = isHighRiskChallengePath(path);
+
+  const sessionStarted = performance.now();
+  // Live combined user+membership+permissions for this request. Overlaps MFA/high-risk
+  // reads that only need auth_user_id. No inter-request TTL.
+  const securityFactsPromise = loadCoreRequestSecurityFactsRpc({
+    authUserId: authUser.id,
+    organizationId: orgIdHeader ?? null,
+  });
+
+  const highRiskPromise =
+    authenticatorAssurance !== 'aal2' && !identityBootstrap
+      ? Promise.all([
+          isHighRiskLoginPending(authUser.id),
+          isMfaChallengePending(authUser.id),
+          supabaseAdmin.auth.admin.mfa.listFactors({ userId: authUser.id }).catch(() => null),
+        ]).then(([highRisk, mfaPending, listed]) =>
+          aal1RequestRequiresMfaChallenge({
+            identityBootstrap: false,
+            assurance: authenticatorAssurance,
+            enrollment: listed ? classifyMfaEnrollmentFromListed(listed) : null,
+            highRiskPending: highRisk,
+            mfaChallengePending: mfaPending,
+          }),
+        )
+      : Promise.resolve(false);
+  highRiskPromise.catch(() => false);
+
+  let securityFacts: Awaited<typeof securityFactsPromise> = null;
+  try {
+    securityFacts = await securityFactsPromise;
+  } catch (error) {
+    next(error);
+    return;
+  }
+
+  let user: AppUser;
+  if (securityFacts) {
+    if (!isAppUserStatusActive(securityFacts.user.status)) {
+      recordRequestStageTimings({ session: performance.now() - sessionStarted });
+      next(unauthorized(APP_USER_NOT_ACTIVE_MESSAGE, APP_USER_NOT_ACTIVE_CODE));
+      return;
+    }
+    user = projectAppUserFromSecurityFacts(securityFacts, jwtEmail, Boolean(authUser.email_confirmed_at));
+  } else {
+    let appUserRow = (
+      await supabaseAdmin
+        .from('users')
+        .select('id, auth_user_id, email, full_name, status, ui_language')
+        .eq('auth_user_id', authUser.id)
+        .single()
+    ).data;
+    if (!appUserRow) {
+      try {
+        await ensureAppUser(authUser.id, authUser.email ?? '', authUser.user_metadata?.full_name);
+        appUserRow = (
+          await supabaseAdmin
+            .from('users')
+            .select('id, auth_user_id, email, full_name, status, ui_language')
+            .eq('auth_user_id', authUser.id)
+            .single()
+        ).data ?? null;
+      } catch {
+        // ignore
+      }
+    }
+    if (!appUserRow) {
+      next(unauthorized('Application user not found'));
+      return;
+    }
+
+    // Re-read users.status every request. A valid JWT must not keep a suspended/deleted account authorized.
+    if (!isAppUserStatusActive(appUserRow.status)) {
+      recordRequestStageTimings({ session: performance.now() - sessionStarted });
+      next(unauthorized(APP_USER_NOT_ACTIVE_MESSAGE, APP_USER_NOT_ACTIVE_CODE));
+      return;
+    }
+
+    const dbEmail = typeof appUserRow.email === 'string' ? appUserRow.email.trim() : '';
+    const rawUiLang = typeof appUserRow.ui_language === 'string' ? appUserRow.ui_language.trim() : '';
+    const uiLanguage = /^[a-z]{2}(-[A-Z]{2})?$/.test(rawUiLang) ? rawUiLang : null;
+
+    user = {
+      id: appUserRow.id,
+      authUserId: appUserRow.auth_user_id,
+      // Prefer DB email; fall back to JWT so permission allowlists match the signed-in identity when users row is stale.
+      email: dbEmail || jwtEmail,
+      fullName: appUserRow.full_name,
+      status: appUserRow.status,
+      uiLanguage,
+      emailVerified: Boolean(authUser.email_confirmed_at),
+    };
+  }
+  recordRequestStageTimings({ session: performance.now() - sessionStarted });
 
   const orgPromise = (async (): Promise<
     | { ok: true; membership: OrgMembership | null; organizationId: string | null }
     | { ok: false }
   > => {
-    let membership: OrgMembership | null = null;
-    let organizationId: string | null = null;
+    const canonicalAccess = canonicalMembershipAccessFromFacts(securityFacts);
+    let membership: OrgMembership | null =
+      canonicalAccess.kind === 'active' ? canonicalAccess.membership : null;
+    let organizationId: string | null = membership?.organizationId ?? null;
     if (orgIdHeader) {
-      membership = await loadOrgMembershipForUser(user.id, orgIdHeader);
-      const headerDecision = explicitOrgHeaderDecision({
-        headerPresent: true,
-        membershipFound: Boolean(membership),
-        identityBootstrap: isHighRiskChallengePath(path),
-      });
-      if (headerDecision === 'reject_not_member') {
-        return { ok: false };
+      if (mustDenyLegacyOrganizationUsersFallback(canonicalAccess, orgIdHeader)) {
+        const headerDecision = explicitOrgHeaderDecision({
+          headerPresent: true,
+          membershipFound: false,
+          identityBootstrap,
+        });
+        if (headerDecision === 'reject_not_member') {
+          return { ok: false };
+        }
+      } else {
+        if (!membership) {
+          membership = await loadOrgMembershipForUser(user.id, orgIdHeader);
+        }
+        const headerDecision = explicitOrgHeaderDecision({
+          headerPresent: true,
+          membershipFound: Boolean(membership),
+          identityBootstrap,
+        });
+        if (headerDecision === 'reject_not_member') {
+          return { ok: false };
+        }
+        if (membership) organizationId = membership.organizationId;
       }
-      if (membership) organizationId = membership.organizationId;
     }
     if (!organizationId) {
       const resolved = await resolveStoredOrSingleAutoOrgContext(user.id);
@@ -127,26 +193,6 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
   const trustedDevicePromise =
     deviceCredential && getPrivilegedMfaGate().trustedDevicesReady
       ? recognizeTrustedDevice(user.id, deviceCredential).catch(() => false)
-      : Promise.resolve(false);
-
-  const identityBootstrap = isHighRiskChallengePath(path);
-  const highRiskPromise =
-    authenticatorAssurance !== 'aal2' && !identityBootstrap
-      ? Promise.all([
-          isHighRiskLoginPending(user.authUserId),
-          isMfaChallengePending(user.authUserId),
-          user.authUserId
-            ? supabaseAdmin.auth.admin.mfa.listFactors({ userId: user.authUserId }).catch(() => null)
-            : Promise.resolve(null),
-        ]).then(([highRisk, mfaPending, listed]) =>
-          aal1RequestRequiresMfaChallenge({
-            identityBootstrap: false,
-            assurance: authenticatorAssurance,
-            enrollment: listed ? classifyMfaEnrollmentFromListed(listed) : null,
-            highRiskPending: highRisk,
-            mfaChallengePending: mfaPending,
-          }),
-        )
       : Promise.resolve(false);
 
   const membershipStarted = performance.now();

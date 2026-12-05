@@ -101,6 +101,7 @@ test('registry GET uses presentation bags when 244 keys are present and keeps fa
   assert.match(serviceSource, /loadTaxObligationPaymentFactsForClients/);
   assert.match(serviceSource, /reportingCalendarBundleP/);
   assert.match(serviceSource, /resolveReportingCalendarDueByKey/);
+  assert.match(serviceSource, /maybeHistorical/);
   assert.match(dashboard, /preloaded\?: ReportingDashboardPreloadedFacts/);
   assert.doesNotMatch(dashboard, /from\('accounting_entries'\)/);
 });

@@ -18,6 +18,8 @@ export interface OrgMembership {
   roleId: string;
   roleCode: string;
   permissions: string[];
+  /** Canonical organization_memberships.id for this request. Not a cache. */
+  membershipId?: string;
 }
 
 export interface RequestContext {

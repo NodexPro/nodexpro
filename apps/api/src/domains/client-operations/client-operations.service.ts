@@ -1284,20 +1284,26 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     clients_needing_setup: clientsNeedingSetup,
   });
 
-  const [workStartPeriodKeyForKind, protectedWorkingPeriodKeysForKind] = await Promise.all([
-    officeWorkStartPromise,
-    protectedWorkingKeysPromise,
-  ]);
-  if (
+  const workStartPeriodKeyForKind = await officeWorkStartPromise;
+  const maybeHistorical =
     resolveClientOperationsPeriodSheetKind({
       periodKey: selectedPeriodKey,
       workStartPeriodKey: workStartPeriodKeyForKind,
-      protectedWorkingPeriodKeys: protectedWorkingPeriodKeysForKind,
-    }) === 'historical'
-  ) {
-    const shared = await sharedInputsPromise;
-    markStage('historical_sheet_skip_clients', bootMs);
-    return finishMaterialization(shared, []);
+      protectedWorkingPeriodKeys: [],
+    }) === 'historical';
+  if (maybeHistorical) {
+    const protectedWorkingPeriodKeysForKind = await protectedWorkingKeysPromise;
+    if (
+      resolveClientOperationsPeriodSheetKind({
+        periodKey: selectedPeriodKey,
+        workStartPeriodKey: workStartPeriodKeyForKind,
+        protectedWorkingPeriodKeys: protectedWorkingPeriodKeysForKind,
+      }) === 'historical'
+    ) {
+      const shared = await sharedInputsPromise;
+      markStage('historical_sheet_skip_clients', bootMs);
+      return finishMaterialization(shared, []);
+    }
   }
   if (emptyAssignedScope) {
     const shared = await sharedInputsPromise;
@@ -1328,13 +1334,45 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
   const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
   const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
+  // Country Pack calendar only needs known periods + work start + protected keys — not user-column extras.
   const reportingCalendarBundleP = (async () => {
-    const shared = await sharedInputsPromise;
-    const previousPeriodKeys = previousIncompletePeriodKeys({
-      knownPeriodKeys: shared.knownPeriodKeys,
+    if (reuseChrome) {
+      const previousPeriodKeys = previousIncompletePeriodKeys({
+        knownPeriodKeys: reuseChrome.knownPeriodKeys,
+        selectedPeriodKey,
+        workStartPeriodKey: reuseChrome.period.work_year?.work_start_period_key ?? null,
+        protectedWorkingPeriodKeys: reuseChrome.protectedWorkingPeriodKeys,
+      });
+      const calendarDueByKey = await resolveReportingCalendarDueByKey({
+        organizationId: orgId,
+        selectedPeriodKey,
+        previousPeriodKeys,
+      });
+      return { previousPeriodKeys, calendarDueByKey };
+    }
+    const [[, , persistedPeriodKeys], workStartPeriodKey, protectedWorkingPeriodKeys] = await Promise.all([
+      bootPromise,
+      officeWorkStartPromise,
+      protectedWorkingKeysPromise,
+    ]);
+    const workYearDraft = buildClientOperationsWorkYearChrome({
+      knownPeriodKeys: persistedPeriodKeys,
+      persistedPeriodKeys,
       selectedPeriodKey,
-      workStartPeriodKey: shared.period.work_year.work_start_period_key,
-      protectedWorkingPeriodKeys: shared.protectedWorkingPeriodKeys,
+      defaultPeriodKey,
+      workStartPeriodKey,
+    });
+    const knownPeriodKeys = workYearDraft.needs_work_start
+      ? persistedPeriodKeys
+      : buildAvailableOperationalPeriods({
+          default_period_key: defaultPeriodKey,
+          known_period_keys: persistedPeriodKeys,
+        });
+    const previousPeriodKeys = previousIncompletePeriodKeys({
+      knownPeriodKeys,
+      selectedPeriodKey,
+      workStartPeriodKey,
+      protectedWorkingPeriodKeys,
     });
     const calendarDueByKey = await resolveReportingCalendarDueByKey({
       organizationId: orgId,
@@ -2863,6 +2901,14 @@ export async function updateClientOperationsClientProfile(
   }
 
   // 2) Update module profile: business type + assigned handler.
+  // Primary contact id is independent of the profile upsert — start that read now.
+  const primaryContactRead = supabaseAdmin
+    .from('client_contacts')
+    .select('id, full_name')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('is_primary', true)
+    .maybeSingle();
   await supabaseAdmin.from('client_operational_profiles').upsert(
     {
       organization_id: orgId,
@@ -2877,13 +2923,7 @@ export async function updateClientOperationsClientProfile(
   await syncVatPaturForOsekPaturBusinessType(ctx, clientId, businessType);
 
   // 3) Update primary contact full_name (and optionally phone/email for display consistency).
-  const { data: primaryContact } = await supabaseAdmin
-    .from('client_contacts')
-    .select('id, full_name')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .eq('is_primary', true)
-    .maybeSingle();
+  const { data: primaryContact } = await primaryContactRead;
 
   if (body.contact_person !== undefined) {
     const contactFullName = normalizeOptionalString(body.contact_person);
@@ -3115,30 +3155,61 @@ export async function bulkAssignClientHandler(
     throw forbidden('One or more clients were not found in this organization');
   }
 
-  const { assertNoIncompatibleActiveTodosForHandlerChange } = await import(
+  const { assertNoIncompatibleActiveTodosForHandlerChangeBulk } = await import(
     './client-operations-todo.service.js'
   );
-  for (const clientId of clientIds) {
-    await assertNoIncompatibleActiveTodosForHandlerChange({
-      organizationId: orgId,
-      clientId,
-      afterHandlerUserId: handlerId,
-    });
+  await assertNoIncompatibleActiveTodosForHandlerChangeBulk({
+    organizationId: orgId,
+    clientIds,
+    afterHandlerUserId: handlerId,
+  });
+
+  const { data: existingProfiles, error: profileReadError } = await supabaseAdmin
+    .from('client_operational_profiles')
+    .select('client_id, assigned_handler_user_id')
+    .eq('organization_id', orgId)
+    .in('client_id', clientIds);
+  if (profileReadError) {
+    throw new AppError(500, profileReadError.message || 'Failed to load handlers', 'SUPABASE_ERROR');
+  }
+  const beforeByClient = new Map<string, string | null>();
+  for (const row of existingProfiles ?? []) {
+    beforeByClient.set(
+      String((row as { client_id: string }).client_id),
+      (row as { assigned_handler_user_id?: string | null }).assigned_handler_user_id ?? null,
+    );
   }
 
   const updated: string[] = [];
   const unchanged: string[] = [];
   const details: Array<{ client_id: string; before: string | null; after: string | null }> = [];
-
+  const toUpdate: string[] = [];
+  const toInsert: string[] = [];
   for (const clientId of clientIds) {
-    const { before, after } = await upsertAssignedHandler({
-      organizationId: orgId,
-      clientId,
-      assignedHandlerUserId: handlerId,
-    });
+    const before = beforeByClient.has(clientId) ? beforeByClient.get(clientId) ?? null : null;
+    const after = handlerId;
     details.push({ client_id: clientId, before, after });
-    if (before === after) unchanged.push(clientId);
-    else updated.push(clientId);
+    if (before === after && beforeByClient.has(clientId)) {
+      unchanged.push(clientId);
+      continue;
+    }
+    updated.push(clientId);
+    if (beforeByClient.has(clientId)) toUpdate.push(clientId);
+    else toInsert.push(clientId);
+  }
+  const now = new Date().toISOString();
+  const toWrite = [...toUpdate, ...toInsert];
+  if (toWrite.length) {
+    const { error } = await supabaseAdmin.from('client_operational_profiles').upsert(
+      toWrite.map((clientId) => ({
+        organization_id: orgId,
+        client_id: clientId,
+        assigned_handler_user_id: handlerId,
+        updated_at: now,
+      })),
+      { onConflict: 'organization_id,client_id', ignoreDuplicates: false, defaultToNull: false },
+    );
+    if (error) throw new AppError(500, error.message || 'Failed to save handlers', 'SUPABASE_ERROR');
   }
 
   await writeAudit({

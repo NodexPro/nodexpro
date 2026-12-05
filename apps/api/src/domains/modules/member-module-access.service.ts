@@ -351,16 +351,24 @@ export type StaffViewerModuleGrantPrefetch = {
 
 /** Staff/Viewer: the member's live enabled module grants (membership → grants). Throws exactly like the gate. */
 async function loadStaffViewerGrantedModuleIds(ctx: RequestContext): Promise<Set<string>> {
-  const { data: membership, error: membershipError } = await supabaseAdmin
-    .from('organization_memberships')
-    .select('id, status')
-    .eq('organization_id', ctx.organizationId)
-    .eq('user_id', ctx.user.id)
-    .eq('status', 'active')
-    .in('role_code', ['staff', 'viewer'])
-    .maybeSingle();
-  if (membershipError) throw membershipError;
-  if (!membership?.id) {
+  const roleCode = String(ctx.membership?.roleCode ?? '').trim();
+  const knownId = String(ctx.membership?.membershipId ?? '').trim();
+  let membershipId = UUID_RE.test(knownId) ? knownId : '';
+  if (!membershipId) {
+    const { data: membership, error: membershipError } = await supabaseAdmin
+      .from('organization_memberships')
+      .select('id, status')
+      .eq('organization_id', ctx.organizationId)
+      .eq('user_id', ctx.user.id)
+      .eq('status', 'active')
+      .in('role_code', ['staff', 'viewer'])
+      .maybeSingle();
+    if (membershipError) throw membershipError;
+    if (!membership?.id) {
+      throw forbidden('Membership is not active', 'MEMBERSHIP_INACTIVE');
+    }
+    membershipId = String(membership.id);
+  } else if (!['staff', 'viewer'].includes(roleCode)) {
     throw forbidden('Membership is not active', 'MEMBERSHIP_INACTIVE');
   }
 
@@ -368,7 +376,7 @@ async function loadStaffViewerGrantedModuleIds(ctx: RequestContext): Promise<Set
     .from('organization_member_module_access')
     .select('module_id')
     .eq('organization_id', ctx.organizationId)
-    .eq('membership_id', membership.id)
+    .eq('membership_id', membershipId)
     .eq('enabled', true);
   if (grantError) throw grantError;
   return new Set((grant ?? []).map((row) => String(row.module_id)));

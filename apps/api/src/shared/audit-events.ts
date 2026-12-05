@@ -472,7 +472,7 @@ export async function writeAudit(params: {
   ipAddress?: string | null;
   userAgent?: string | null;
 }): Promise<void> {
-  await supabaseAdmin.from('audit_log').insert({
+  const { error } = await supabaseAdmin.from('audit_log').insert({
     organization_id: params.organizationId,
     actor_user_id: params.actorUserId,
     actor_session_id: params.actorSessionId ?? null,
@@ -484,4 +484,7 @@ export async function writeAudit(params: {
     ip_address: params.ipAddress ?? null,
     user_agent: params.userAgent ?? null,
   });
+  if (error) {
+    throw new Error(error.message || 'Failed to write audit log');
+  }
 }

@@ -70,6 +70,7 @@ export async function loadOrgMembershipForUser(userId: string, organizationId: s
       roleId: '',
       roleCode: m.roleCode,
       permissions: m.permissions,
+      membershipId: m.membershipId,
     };
   }
 

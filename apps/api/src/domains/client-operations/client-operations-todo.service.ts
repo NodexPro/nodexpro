@@ -1528,11 +1528,21 @@ export async function assertNoIncompatibleActiveTodosForHandlerChange(params: {
 
   if (!conflicting.length) return;
 
+  throwHandlerTodoConflict(params.clientId, conflicting);
+}
+
+type HandlerTodoConflictRow = {
+  id: string;
+  assigned_to_user_id: string;
+  task_text: string;
+};
+
+function throwHandlerTodoConflict(clientId: string, conflicting: HandlerTodoConflictRow[]): never {
   throw conflict(
     'Active ToDo tasks block client handler reassignment',
     'CLIENT_HANDLER_TODO_CONFLICT',
     {
-      client_id: params.clientId,
+      client_id: clientId,
       conflicting_todo_count: conflicting.length,
       conflicting_todos: conflicting.slice(0, 50).map((t) => ({
         todo_id: t.id,
@@ -1541,4 +1551,90 @@ export async function assertNoIncompatibleActiveTodosForHandlerChange(params: {
       })),
     },
   );
+}
+
+/**
+ * Same ToDo ACL gate as the single-client assert, with one org-scoped todos read
+ * and one memberships read for the whole id set. Throws before any handler write.
+ */
+export async function assertNoIncompatibleActiveTodosForHandlerChangeBulk(params: {
+  organizationId: string;
+  clientIds: string[];
+  afterHandlerUserId: string | null;
+}): Promise<void> {
+  const clientIds = [...new Set(params.clientIds.map((id) => String(id ?? '').trim()).filter(Boolean))];
+  if (!clientIds.length) return;
+
+  const { data, error } = await supabaseAdmin
+    .from('client_operations_todos')
+    .select('id, client_id, assigned_to_user_id, task_text')
+    .eq('organization_id', params.organizationId)
+    .in('client_id', clientIds)
+    .is('completed_at', null);
+  if (error) throw new Error(error.message ?? 'Failed to load active todos for handler check');
+
+  const rows = (data ?? []) as Array<{
+    id: string;
+    client_id: string;
+    assigned_to_user_id: string;
+    task_text: string;
+  }>;
+  if (!rows.length) return;
+
+  const assigneeIds = [...new Set(rows.map((r) => r.assigned_to_user_id).filter(Boolean))];
+  const { data: memberships, error: memErr } = await supabaseAdmin
+    .from('organization_memberships')
+    .select('user_id, role_code, status')
+    .eq('organization_id', params.organizationId)
+    .in('user_id', assigneeIds);
+  if (memErr) throw new Error(memErr.message ?? 'Failed to load assignee memberships');
+
+  const roleByUser = new Map<string, string>();
+  for (const m of (memberships ?? []) as Array<{
+    user_id: string;
+    role_code: string;
+    status: string;
+  }>) {
+    if (m.status === 'active') roleByUser.set(m.user_id, m.role_code);
+  }
+
+  const { mapPool } = await import('./client-operations-bounded-pool.js');
+  const uniqueAssignees = [...assigneeIds];
+  const scopes = await mapPool(uniqueAssignees, 3, async (userId) => {
+    const role = roleByUser.get(userId) ?? 'staff';
+    const scope = await resolveOrganizationClientAccessScope({
+      organizationId: params.organizationId,
+      viewerUserId: userId,
+      roleCode: role,
+    });
+    return { userId, role, scope };
+  });
+  const scopeByUser = new Map(scopes.map((row) => [row.userId, row]));
+
+  const rowsByClient = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = rowsByClient.get(row.client_id) ?? [];
+    list.push(row);
+    rowsByClient.set(row.client_id, list);
+  }
+
+  for (const clientId of clientIds) {
+    const clientRows = rowsByClient.get(clientId) ?? [];
+    if (!clientRows.length) continue;
+    const conflicting: HandlerTodoConflictRow[] = [];
+    for (const r of clientRows) {
+      const resolved = scopeByUser.get(r.assigned_to_user_id);
+      const role = resolved?.role ?? 'staff';
+      const scope = resolved?.scope;
+      if (!scope) continue;
+      const retains = assigneeWouldRetainClientAccessAfterHandlerChange({
+        assigneeUserId: r.assigned_to_user_id,
+        assigneeHasOfficeAccess: roleHasOfficeClientAccess(role),
+        assigneeHasClientVisibility: clientIdIsAuthorized(scope, clientId),
+        afterHandlerUserId: params.afterHandlerUserId,
+      });
+      if (!retains) conflicting.push(r);
+    }
+    if (conflicting.length) throwHandlerTodoConflict(clientId, conflicting);
+  }
 }
