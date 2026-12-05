@@ -98,6 +98,22 @@ function assertQueryError(error: { message?: string } | null, description: strin
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
 }
 
+async function stampFiledInOperationalPeriodKey(input: {
+  orgId: string;
+  submissionId: string;
+  operationalPeriodKey: string | null | undefined;
+}): Promise<void> {
+  const period = String(input.operationalPeriodKey ?? '').trim();
+  if (!isOperationalPeriodKey(period)) return;
+  const { error } = await supabaseAdmin
+    .from('client_annual_submission_rows')
+    .update({ filed_in_operational_period_key: period })
+    .eq('organization_id', input.orgId)
+    .eq('id', input.submissionId);
+  if (error && isSupabaseMissingColumnError(error, 'filed_in_operational_period_key')) return;
+  assertQueryError(error, 'Failed to store filing operational period');
+}
+
 async function audit(
   ctx: RequestContext,
   action: string,
@@ -1324,8 +1340,14 @@ export async function fileClientOperationsAnnualReport(input: {
     .eq('organization_id', orgId)
     .eq('client_id', input.clientId)
     .eq('tax_year', taxYear);
+  await stampFiledInOperationalPeriodKey({
+    orgId,
+    submissionId,
+    operationalPeriodKey: input.operationalPeriodKey,
+  });
   await audit(input.ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_ANNUAL_REPORT_FILED, submissionId, {
     client_id: input.clientId,
+    submission_id: submissionId,
     tax_year: taxYear,
     tab_tax_year: tabTaxYear,
     operational_period_key: input.operationalPeriodKey,
@@ -1460,9 +1482,15 @@ export async function fileClientOperationsCapitalDeclaration(input: {
       .eq('id', submissionId)
       .eq('organization_id', orgId);
   }
+  await stampFiledInOperationalPeriodKey({
+    orgId,
+    submissionId,
+    operationalPeriodKey: input.operationalPeriodKey ?? null,
+  });
   await audit(input.ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_CAPITAL_DECLARATION_FILED, instanceId, {
     client_id: input.clientId,
     submission_id: submissionId,
+    instance_id: instanceId,
     submitted_on: submittedOn,
     operational_period_key: input.operationalPeriodKey ?? null,
   });

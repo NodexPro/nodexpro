@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildClientOperationsPrintableReportLoadingHtml,
   buildClientOperationsPrintableReportPreviewHtml,
   type ClientOperationsPrintableReportAggregate,
 } from '../src/lib/client-operations-printable-report-preview.pure.js';
@@ -61,6 +62,8 @@ test('reports button sits beside unchanged print control', () => {
   assert.match(viewSource, /'submitted'/);
   assert.doesNotMatch(pageSource, /printable-report/);
   assert.match(viewSource, /moduleClientOperationsPrintableReport/);
+  assert.match(viewSource, /buildClientOperationsPrintableReportLoadingHtml/);
+  assert.match(viewSource, /clientOperations\.reportsOpening/);
   assert.doesNotMatch(viewSource, /localStorage|sessionStorage|indexedDB/i);
   assert.match(sheetCss, /\.nx-co-sheet__toolbar\s*\{[\s\S]*?flex-wrap:\s*nowrap/);
   assert.match(sheetCss, /\.nx-co-sheet__search-field input\s*\{[\s\S]*?width:\s*176px/);
@@ -101,9 +104,13 @@ test('preview HTML is landscape A4, repeats headers, and paints overdue red', ()
             tax_id: '123456789',
             due_date_display: '01/12/2026',
             days_remaining: -4,
-            days_remaining_display: '-4',
+            days_remaining_display: 'באיחור 4 ימים',
             overdue: true,
-            missing_documents: { text: 'טופס 106, דוח רווח והפסד' },
+            missing_documents: {
+              kind: 'list',
+              text: '',
+              names: ['טופס 106, כולל נספח', 'דוח רווח והפסד'],
+            },
           },
           {
             row_id: '2',
@@ -111,9 +118,9 @@ test('preview HTML is landscape A4, repeats headers, and paints overdue red', ()
             tax_id: '987654321',
             due_date_display: '05/12/2026',
             days_remaining: 0,
-            days_remaining_display: '0',
+            days_remaining_display: 'היום',
             overdue: false,
-            missing_documents: { text: 'אין מסמכים חסרים' },
+            missing_documents: { kind: 'none', text: 'אין מסמכים חסרים', names: [] },
           },
         ],
         row_count: 2,
@@ -124,9 +131,17 @@ test('preview HTML is landscape A4, repeats headers, and paints overdue red', ()
   assert.match(html, /size: A4 landscape/);
   assert.match(html, /thead \{ display: table-header-group; \}/);
   assert.match(html, /page-break-inside: avoid/);
-  assert.match(html, /class="is-overdue"/);
+  assert.match(html, /class="nx-co-report-cell--days_remaining is-overdue"/);
   assert.match(html, /אלון כהן/);
-  assert.match(html, /טופס 106, דוח רווח והפסד/);
+  assert.match(html, /באיחור 4 ימים/);
+  assert.doesNotMatch(html, />-4</);
+  assert.match(html, /colgroup/);
+  assert.match(html, /nx-co-report-col--client_name/);
+  assert.match(html, /nx-co-report-preview__docs-list/);
+  assert.match(html, /grid-template-columns: 1fr 1fr/);
+  assert.match(html, /טופס 106, כולל נספח/);
+  assert.match(html, /דוח רווח והפסד/);
+  assert.doesNotMatch(html, /טופס 106, כולל נספח, דוח/);
   assert.doesNotMatch(html, /nx-co-sheet__toolbar/);
   assert.match(html, /data-report-action="print"/);
   assert.match(html, /data-report-action="pdf"/);
@@ -145,7 +160,7 @@ test('submitted preview is two equal columns and keeps tax year only on annual',
           columns: [
             { key: 'identity', label: 'לקוח / ת.ז.' },
             { key: 'filed_on_tax_year', label: 'תאריך הגשה / שנת מס' },
-            { key: 'filing_tab', label: 'חודש סימון' },
+            { key: 'filing_tab', label: 'חודש' },
           ],
           rows: [
             {
@@ -163,7 +178,7 @@ test('submitted preview is two equal columns and keeps tax year only on annual',
           columns: [
             { key: 'identity', label: 'לקוח / ת.ז.' },
             { key: 'filed_on', label: 'תאריך הגשה' },
-            { key: 'filing_tab', label: 'חודש סימון' },
+            { key: 'filing_tab', label: 'חודש' },
           ],
           rows: [
             {
@@ -197,4 +212,54 @@ test('English and Russian chrome stay LTR', () => {
   assert.match(en, /dir="ltr"/);
   assert.match(ru, /dir="ltr"/);
   assert.match(ru, /Годовые отчёты в работе/);
+});
+
+test('loading preview is compact and does not render a stale table', () => {
+  const html = buildClientOperationsPrintableReportLoadingHtml({
+    dir: 'rtl',
+    locale: 'he',
+    title: 'דוחות',
+    message: 'טוען דוח…',
+  });
+  assert.match(html, /nx-co-report-preview__loading/);
+  assert.match(html, /טוען דוח…/);
+  assert.doesNotMatch(html, /<table/);
+  assert.doesNotMatch(html, /<script/);
+});
+
+test('preview escapes client and document names for HTML', () => {
+  const html = buildClientOperationsPrintableReportPreviewHtml(
+    fixture({
+      handle: {
+        columns: [
+          { key: 'client_name', label: 'שם הלקוח' },
+          { key: 'tax_id', label: 'ת.ז.' },
+          { key: 'due_date', label: 'מועד הגשה' },
+          { key: 'days_remaining', label: 'ימים שנותרו' },
+          { key: 'missing_documents', label: 'מסמכים חסרים' },
+        ],
+        rows: [
+          {
+            row_id: 'x',
+            client_name: '<img src=x onerror=alert(1)>',
+            tax_id: '1',
+            due_date_display: '01/01/2026',
+            days_remaining: 1,
+            days_remaining_display: '1 ימים',
+            overdue: false,
+            missing_documents: {
+              kind: 'list',
+              text: '',
+              names: ['<script>alert(1)</script>'],
+            },
+          },
+        ],
+        row_count: 1,
+      },
+    }),
+  );
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.doesNotMatch(html, /<script>alert/);
+  assert.match(html, /&lt;img src=x/);
+  assert.match(html, /&lt;script&gt;alert/);
 });

@@ -24,6 +24,8 @@ export type PrintableReportAnnualInstance = {
   tax_year: number;
   operational_target_date: string | null;
   status: string;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 
 export type PrintableReportCapitalInstance = {
@@ -33,6 +35,8 @@ export type PrintableReportCapitalInstance = {
   operational_target_date: string | null;
   status: string;
   sequence_no: number | null;
+  opened_at?: string | null;
+  completed_at?: string | null;
 };
 
 export type PrintableReportSubmission = {
@@ -42,6 +46,15 @@ export type PrintableReportSubmission = {
   submitted_on: string | null;
   tab_scope: 'annual_report' | 'capital_declaration' | string;
   capital_declaration_instance_id: string | null;
+  created_at?: string | null;
+  filed_in_operational_period_key?: string | null;
+};
+
+export type PrintableReportDateRevision = {
+  instance_id: string;
+  operational_target_date: string | null;
+  effective_period_key: string;
+  recorded_at: string;
 };
 
 export type PrintableReportDocumentRow = {
@@ -63,7 +76,10 @@ export type PrintableReportFilingTabEvent = {
   client_id: string | null;
   tax_year: string | null;
   instance_id: string | null;
+  submission_id: string | null;
 };
+
+export type DaysRemainingTone = 'overdue' | 'today' | 'upcoming';
 
 export type MissingDocumentsPresentation = {
   kind: 'unknown' | 'none' | 'list';
@@ -80,6 +96,7 @@ export type HandleReportRow = {
   due_date_display: string;
   days_remaining: number;
   days_remaining_display: string;
+  days_remaining_tone: DaysRemainingTone;
   overdue: boolean;
   missing_documents: MissingDocumentsPresentation;
 };
@@ -110,7 +127,10 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     identity: 'לקוח / ת.ז.',
     filed_on_tax_year: 'תאריך הגשה / שנת מס',
     filed_on: 'תאריך הגשה',
-    filing_tab: 'חודש סימון',
+    filing_tab: 'חודש',
+    days_overdue: 'באיחור {n} ימים',
+    days_today: 'היום',
+    days_upcoming: '{n} ימים',
     no_missing: 'אין מסמכים חסרים',
     no_data: 'אין נתונים',
     empty: 'אין רשומות להצגה',
@@ -122,7 +142,7 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     close: 'סגירה',
     continued: 'המשך',
     limitation_filing_tab:
-      'חודש הסימון מוצג רק כשהוא שמור באירוע ההגשה. בלי רשומה שמורה מוצג «אין נתונים» — בלי להמציא היסטוריה.',
+      'חודש מסומן רק כשהוא שמור באירוע ההגשה. בלי רשומה שמורה מוצג «אין נתונים» — בלי להמציא היסטוריה.',
   },
   en: {
     reports: 'Reports',
@@ -139,7 +159,10 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     identity: 'Client / ID no.',
     filed_on_tax_year: 'Filed on / tax year',
     filed_on: 'Filed on',
-    filing_tab: 'Marked in month',
+    filing_tab: 'Month',
+    days_overdue: 'Overdue by {n} days',
+    days_today: 'Today',
+    days_upcoming: '{n} days',
     no_missing: 'No missing documents',
     no_data: 'No data',
     empty: 'No rows to display',
@@ -151,7 +174,7 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     close: 'Close',
     continued: 'Continued',
     limitation_filing_tab:
-      'The filing month is shown only when stored on the filing event. If it was not stored, the report shows “No data” and does not invent history.',
+      'The month is shown only when stored on the filing event. If it was not stored, the report shows “No data” and does not invent history.',
   },
   ru: {
     reports: 'Отчёты',
@@ -168,7 +191,10 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     identity: 'Клиент / № удостоверения',
     filed_on_tax_year: 'Дата подачи / налоговый год',
     filed_on: 'Дата подачи',
-    filing_tab: 'Месячная вкладка',
+    filing_tab: 'Месяц',
+    days_overdue: 'Просрочено на {n} дн.',
+    days_today: 'Сегодня',
+    days_upcoming: '{n} дн.',
     no_missing: 'Нет недостающих документов',
     no_data: 'Нет данных',
     empty: 'Нет записей для отображения',
@@ -180,7 +206,7 @@ const COPY: Record<PrintableReportLang, Record<string, string>> = {
     close: 'Закрыть',
     continued: 'Продолжение',
     limitation_filing_tab:
-      'Месяц отметки показывается только если он сохранён в событии подачи. Если записи нет, отображается «Нет данных» — история не выдумывается.',
+      'Месяц показывается только если он сохранён в событии подачи. Если записи нет, отображается «Нет данных» — история не выдумывается.',
   },
 };
 
@@ -276,15 +302,50 @@ export function isCapitalInstanceToHandle(input: {
   return true;
 }
 
+export function presentDaysRemaining(input: {
+  lang: PrintableReportLang;
+  days: number;
+}): {
+  days_remaining: number;
+  days_remaining_display: string;
+  days_remaining_tone: DaysRemainingTone;
+  overdue: boolean;
+} {
+  const days = input.days;
+  if (days < 0) {
+    const n = String(Math.abs(days));
+    return {
+      days_remaining: days,
+      days_remaining_display: printableReportCopy(input.lang, 'days_overdue').replace('{n}', n),
+      days_remaining_tone: 'overdue',
+      overdue: true,
+    };
+  }
+  if (days === 0) {
+    return {
+      days_remaining: 0,
+      days_remaining_display: printableReportCopy(input.lang, 'days_today'),
+      days_remaining_tone: 'today',
+      overdue: false,
+    };
+  }
+  return {
+    days_remaining: days,
+    days_remaining_display: printableReportCopy(input.lang, 'days_upcoming').replace('{n}', String(days)),
+    days_remaining_tone: 'upcoming',
+    overdue: false,
+  };
+}
+
 export function presentMissingDocuments(input: {
   lang: PrintableReportLang;
-  persistedCount: number;
+  checklistCount: number;
   missingNames: string[];
   allComplete: boolean;
 }): MissingDocumentsPresentation {
   const noData = printableReportCopy(input.lang, 'no_data');
   const noMissing = printableReportCopy(input.lang, 'no_missing');
-  if (input.persistedCount <= 0) {
+  if (input.checklistCount <= 0) {
     return { kind: 'unknown', text: noData, names: [] };
   }
   if (input.allComplete) {
@@ -294,7 +355,7 @@ export function presentMissingDocuments(input: {
   if (!names.length) {
     return { kind: 'unknown', text: noData, names: [] };
   }
-  return { kind: 'list', text: names.join(', '), names };
+  return { kind: 'list', text: names.join('\n'), names };
 }
 
 export function buildHandleReportRow(input: {
@@ -306,6 +367,7 @@ export function buildHandleReportRow(input: {
   missing: MissingDocumentsPresentation;
 }): HandleReportRow {
   const days = daysRemainingUntilDue({ dueDate: input.dueDate, todayYmd: input.todayYmd });
+  const remaining = presentDaysRemaining({ lang: input.lang, days });
   return {
     row_id: input.rowId,
     client_id: input.client.id,
@@ -313,9 +375,10 @@ export function buildHandleReportRow(input: {
     tax_id: input.client.tax_id || '—',
     due_date: input.dueDate,
     due_date_display: formatOperationalDateDisplayHe(input.dueDate),
-    days_remaining: days,
-    days_remaining_display: String(days),
-    overdue: days < 0,
+    days_remaining: remaining.days_remaining,
+    days_remaining_display: remaining.days_remaining_display,
+    days_remaining_tone: remaining.days_remaining_tone,
+    overdue: remaining.overdue,
     missing_documents: input.missing,
   };
 }
@@ -329,14 +392,43 @@ export function identityDisplay(client: PrintableReportClient): string {
 export function filingTabBySubmissionId(
   events: readonly PrintableReportFilingTabEvent[],
 ): Map<string, string> {
+  return indexFilingPeriods({ events, submissions: [] });
+}
+
+/** Last stored filing-month provenance wins. Submission column outranks audit events. */
+export function indexFilingPeriods(input: {
+  events: readonly PrintableReportFilingTabEvent[];
+  submissions: readonly PrintableReportSubmission[];
+}): Map<string, string> {
   const out = new Map<string, string>();
-  for (const event of events) {
-    const entityId = String(event.entity_id ?? '').trim();
+  for (const event of input.events) {
     const period = String(event.operational_period_key ?? '').trim();
-    if (!entityId || !isOperationalPeriodKey(period)) continue;
-    if (!out.has(entityId)) out.set(entityId, period);
+    if (!isOperationalPeriodKey(period)) continue;
+    for (const key of [event.entity_id, event.submission_id, event.instance_id]) {
+      const id = String(key ?? '').trim();
+      if (id) out.set(id, period);
+    }
+  }
+  for (const row of input.submissions) {
+    const period = String(row.filed_in_operational_period_key ?? '').trim();
+    if (!isOperationalPeriodKey(period)) continue;
+    out.set(row.id, period);
+    const instanceId = String(row.capital_declaration_instance_id ?? '').trim();
+    if (instanceId) out.set(instanceId, period);
   }
   return out;
+}
+
+export function filingPeriodForSubmission(
+  index: Map<string, string>,
+  submission: PrintableReportSubmission,
+): string | null {
+  const fromRow = String(submission.filed_in_operational_period_key ?? '').trim();
+  if (isOperationalPeriodKey(fromRow)) return fromRow;
+  const byId = index.get(submission.id);
+  if (byId) return byId;
+  const instanceId = String(submission.capital_declaration_instance_id ?? '').trim();
+  return instanceId ? index.get(instanceId) ?? null : null;
 }
 
 export function submittedOnByAnnualKey(

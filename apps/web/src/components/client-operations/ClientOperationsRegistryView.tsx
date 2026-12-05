@@ -156,6 +156,7 @@ import {
   placeClientOperationsToolbarMenu,
 } from '../../lib/client-operations-toolbar-menu-placement.pure';
 import {
+  buildClientOperationsPrintableReportLoadingHtml,
   buildClientOperationsPrintableReportPreviewHtml,
   type ClientOperationsPrintableReportAggregate,
 } from '../../lib/client-operations-printable-report-preview.pure';
@@ -3661,6 +3662,21 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setReportsMenuOpen(false);
     setReportsError(null);
     setReportsBusy(true);
+    const printDir = lang === 'he' ? 'rtl' : 'ltr';
+    const printWin = window.open('', '_blank', 'width=1200,height=850');
+    if (!printWin) {
+      setReportsBusy(false);
+      return;
+    }
+    printWin.document.write(
+      buildClientOperationsPrintableReportLoadingHtml({
+        dir: printDir,
+        locale: lang,
+        title: t('clientOperations.reports'),
+        message: t('clientOperations.reportsOpening'),
+      }),
+    );
+    printWin.document.close();
     try {
       const aggregate = await apiJson<ClientOperationsPrintableReportAggregate>(
         moduleClientOperationsPrintableReport({
@@ -3670,12 +3686,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           workspace_subject_user_id: query?.workspace_subject_user_id ?? null,
         }),
       );
-      const printWin = window.open('', '_blank', 'width=1200,height=850');
-      if (!printWin) return;
+      if (printWin.closed) return;
+      printWin.document.open();
       printWin.document.write(buildClientOperationsPrintableReportPreviewHtml(aggregate));
       printWin.document.close();
       printWin.focus();
     } catch (error) {
+      if (!printWin.closed) printWin.close();
       setReportsError(userFacingApiMessage(error));
     } finally {
       setReportsBusy(false);

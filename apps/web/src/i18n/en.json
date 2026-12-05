@@ -1156,6 +1156,7 @@
     "reportsAnnualToHandle": "Annual Returns to Handle",
     "reportsCapitalToHandle": "Capital Declarations to Handle",
     "reportsSubmitted": "Submitted Reports",
+    "reportsOpening": "Loading report…",
     "moreSheetActions": "More sheet actions",
     "fillColor": "Fill color",
     "chooseFillColor": "Choose fill color",

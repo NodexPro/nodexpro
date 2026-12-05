@@ -203,6 +203,7 @@ router.get('/registry', ...withView, async (req, res, next) => {
 
 router.get('/registry/printable-report', ...withView, async (req, res, next) => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     const ctx = req.context as RequestContext;
     const result = await getClientOperationsPrintableReport(ctx, {
       report_type: typeof req.query.report_type === 'string' ? req.query.report_type : null,

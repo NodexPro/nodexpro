@@ -815,6 +815,7 @@ export const BUNDLED_UI_SOURCE_EN: Record<string, string> = {
   "clientOperations.reportsAnnualToHandle": "Annual Returns to Handle",
   "clientOperations.reportsCapitalToHandle": "Capital Declarations to Handle",
   "clientOperations.reportsSubmitted": "Submitted Reports",
+  "clientOperations.reportsOpening": "Loading report…",
   "clientOperations.moreSheetActions": "More sheet actions",
   "clientOperations.fillColor": "Fill color",
   "clientOperations.numberFormat": "Number format",
@@ -2750,6 +2751,7 @@ export const BUNDLED_UI_SOURCE_HE: Record<string, string> = {
   "clientOperations.reportsAnnualToHandle": "דוחות שנתיים לטיפול",
   "clientOperations.reportsCapitalToHandle": "הצהרת הון לטיפול",
   "clientOperations.reportsSubmitted": "דוחות שהוגשו",
+  "clientOperations.reportsOpening": "טוען דוח…",
   "clientOperations.moreSheetActions": "עוד פעולות גיליון",
   "clientOperations.fillColor": "צבע רקע",
   "clientOperations.numberFormat": "פורמט מספר",
@@ -4009,4 +4011,5 @@ export const BUNDLED_UI_SOURCE_RU: Record<string, string> = {
   "clientOperations.reportsAnnualToHandle": "Годовые отчёты в работе",
   "clientOperations.reportsCapitalToHandle": "Декларации капитала в работе",
   "clientOperations.reportsSubmitted": "Поданные отчёты",
+  "clientOperations.reportsOpening": "Загрузка отчёта…",
 };
