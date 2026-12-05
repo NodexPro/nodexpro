@@ -15,6 +15,7 @@ const viewSource = readFileSync(
 );
 const pageSource = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
 const printSpecSource = readFileSync(join(dir, '../src/lib/client-operations-print.pure.ts'), 'utf8');
+const sheetCss = readFileSync(join(dir, '../src/styles/nx-client-operations-spreadsheet.css'), 'utf8');
 
 function fixture(partial: Partial<ClientOperationsPrintableReportAggregate>): ClientOperationsPrintableReportAggregate {
   return {
@@ -60,6 +61,10 @@ test('reports button sits beside unchanged print control', () => {
   assert.doesNotMatch(pageSource, /printable-report/);
   assert.match(viewSource, /moduleClientOperationsPrintableReport/);
   assert.doesNotMatch(viewSource, /localStorage|sessionStorage|indexedDB/i);
+  assert.match(sheetCss, /\.nx-co-sheet__toolbar\s*\{[\s\S]*?flex-wrap:\s*nowrap/);
+  assert.match(sheetCss, /\.nx-co-sheet__search-field input\s*\{[\s\S]*?width:\s*176px/);
+  assert.match(sheetCss, /\.nx-co-sheet__btn--icon/);
+  assert.doesNotMatch(sheetCss, /width:\s*min\(240px,\s*42vw\)/);
 });
 
 test('preview HTML is landscape A4, repeats headers, and paints overdue red', () => {

@@ -93,7 +93,7 @@
   z-index: 12;
   overflow: visible;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-start;
   gap: 6px 8px;
@@ -337,7 +337,7 @@
   justify-content: center;
   overflow: visible;
   gap: 4px;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
 }
 
 .nx-co-sheet__btn {
@@ -398,16 +398,20 @@
   align-items: center;
   gap: 6px;
   z-index: 30;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
 .nx-co-sheet__search-field {
   position: relative;
   display: inline-flex;
   align-items: center;
+  overflow: visible;
 }
 
 .nx-co-sheet__search-field input {
-  width: min(240px, 42vw);
+  width: 176px;
+  max-width: 176px;
   height: 30px;
   border: 1px solid rgba(125, 211, 252, 0.28);
   border-radius: 8px;
@@ -544,6 +548,7 @@
   inset-inline-start: 0;
   z-index: 40;
   width: min(320px, calc(100vw - 24px));
+  min-width: min(320px, calc(100vw - 24px));
   max-height: 240px;
   overflow: auto;
   margin: 0;
@@ -613,11 +618,13 @@
 
 @media (max-width: 640px) {
   .nx-co-sheet__search-field input {
-    width: min(200px, 70vw);
+    width: min(176px, 70vw);
+    max-width: min(176px, 70vw);
   }
 
   .nx-co-sheet__search-suggestions {
     width: min(320px, calc(100vw - 16px));
+    min-width: min(320px, calc(100vw - 16px));
     max-height: min(240px, 45vh);
   }
 }
@@ -2732,6 +2739,7 @@ button.nx-co-sheet__ni-clip:disabled {
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  overflow: visible;
 }
 
 .nx-co-sheet__formula-bar {

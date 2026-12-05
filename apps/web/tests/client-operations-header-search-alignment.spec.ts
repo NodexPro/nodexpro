@@ -175,6 +175,51 @@ test('9 unrelated routes retain account header chrome; office language lives in 
   assert.match(sidebar, /onSetLanguage/);
 });
 
+test('10b compact search leaves room for Reports on one desktop toolbar line', () => {
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__toolbar\s*\{[\s\S]*?flex-wrap:\s*nowrap/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-field input\s*\{[\s\S]*?width:\s*176px/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-field input\s*\{[\s\S]*?max-width:\s*176px/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-field input\s*\{[\s\S]*?height:\s*30px/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-field input\s*\{[\s\S]*?color:\s*#ffffff/,
+  );
+  assert.doesNotMatch(sheetCss, /width:\s*min\(240px,\s*42vw\)/);
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-suggestions\s*\{[\s\S]*?width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-suggestions\s*\{[\s\S]*?min-width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__search-field\s*\{[\s\S]*?overflow:\s*visible/,
+  );
+  assert.match(
+    sheetCss,
+    /@media \(max-width: 768px\)[\s\S]*?\.nx-co-sheet__toolbar\s*\{[\s\S]*?flex-wrap:\s*wrap/,
+  );
+  assert.match(
+    sheetCss,
+    /\.nx-co-sheet__toolbar-group\s*\{[\s\S]*?flex:\s*0 0 auto/,
+  );
+  assert.match(sheetCss, /grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/);
+});
+
 test('10 header styles: KPI slot in the approved navy header — scoped to CO only', () => {
   assert.match(shellCss, /\.nx-co-app-header\s*\{[^}]*linear-gradient\(\s*90deg,\s*#082447/);
   assert.match(shellCss, /\.nx-co-app-header\s*\{[^}]*grid-template-columns:\s*auto minmax\(0,\s*1fr\) auto/);
