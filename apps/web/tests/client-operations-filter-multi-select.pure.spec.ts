@@ -65,6 +65,14 @@ test('month switch keeps the current filter query in session state', () => {
   assert.match(page, /filter_reporting_type: nextQuery\.filter_reporting_type \?\? null/);
 });
 
+test('native filter selects reuse the סוג עסק hollow chevron, not a filled triangle', () => {
+  assert.match(view, /nx-co-sheet__filter-select-wrap/);
+  assert.match(css, /\.nx-co-sheet__filter-multi-trigger::after,\s*\.nx-co-sheet__filter-select-wrap::after/);
+  assert.match(css, /inset-inline-end:\s*10px/);
+  assert.match(css, /-webkit-appearance:\s*none/);
+  assert.doesNotMatch(css, /linear-gradient\(45deg, transparent 50%, #ffffff 50%\)/);
+});
+
 test('matching stays on the aggregate path — no FE rows.filter', () => {
   assert.doesNotMatch(view, /rows\.filter\s*\(/);
   assert.doesNotMatch(page, /rows\.filter\s*\(/);

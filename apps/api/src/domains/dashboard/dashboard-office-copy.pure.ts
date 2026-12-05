@@ -127,6 +127,10 @@ type OfficeCopy = {
   reporting_col_type: string;
   reporting_col_clients: string;
   reporting_col_status: string;
+  reporting_col_periods_overdue: string;
+  reporting_col_reporting_period: string;
+  reporting_col_tax_year: string;
+  reporting_col_filing_due: string;
   reporting_col_timing: string;
   reporting_timing_upcoming: string;
   reporting_timing_due_today: string;
@@ -135,6 +139,7 @@ type OfficeCopy = {
   reporting_type_vat: string;
   reporting_type_income_tax_advances: string;
   reporting_type_deductions: string;
+  reporting_type_ni_deductions: string;
   reporting_type_vat_detailed: string;
   reporting_type_annual: string;
   reporting_type_capital: string;
@@ -280,6 +285,10 @@ const HE: OfficeCopy = {
   reporting_col_type: 'סוג דיווח',
   reporting_col_clients: 'לקוחות',
   reporting_col_status: 'סטטוס',
+  reporting_col_periods_overdue: 'תקופות באיחור',
+  reporting_col_reporting_period: 'תקופת דיווח',
+  reporting_col_tax_year: 'שנת מס',
+  reporting_col_filing_due: 'מועד הגשה',
   reporting_col_timing: 'תזמון מועד',
   reporting_timing_upcoming: 'קרוב',
   reporting_timing_due_today: 'היום',
@@ -287,7 +296,8 @@ const HE: OfficeCopy = {
   reporting_type_vat_regular: 'מע״מ + מקדמות מס הכנסה',
   reporting_type_vat: 'מע״מ',
   reporting_type_income_tax_advances: 'מקדמות מס הכנסה',
-  reporting_type_deductions: 'ניכויים',
+  reporting_type_deductions: 'ניכויים מס הכנסה',
+  reporting_type_ni_deductions: 'ביטוח לאומי ניכויים',
   reporting_type_vat_detailed: 'מע״מ מפורט',
   reporting_type_annual: 'דוח שנתי',
   reporting_type_capital: 'הצהרת הון',
@@ -436,6 +446,10 @@ const EN: OfficeCopy = {
   reporting_col_type: 'Report type',
   reporting_col_clients: 'Clients',
   reporting_col_status: 'Status',
+  reporting_col_periods_overdue: 'Overdue periods',
+  reporting_col_reporting_period: 'Reporting period',
+  reporting_col_tax_year: 'Tax year',
+  reporting_col_filing_due: 'Filing due',
   reporting_col_timing: 'Due-date timing',
   reporting_timing_upcoming: 'Upcoming',
   reporting_timing_due_today: 'Due today',
@@ -444,6 +458,7 @@ const EN: OfficeCopy = {
   reporting_type_vat: 'VAT',
   reporting_type_income_tax_advances: 'Income tax advances',
   reporting_type_deductions: 'Income tax deductions',
+  reporting_type_ni_deductions: 'National insurance withholdings',
   reporting_type_vat_detailed: 'Detailed VAT',
   reporting_type_annual: 'Annual report',
   reporting_type_capital: 'Capital declaration',

@@ -46,6 +46,8 @@ const deductionsMonthly = {
   vat_frequency: 'not_relevant',
   income_tax_deductions_enabled: true,
   income_tax_deductions_frequency: 'monthly',
+  income_tax_deductions_file_number: '123456789',
+  income_tax_deductions_handling: 'office',
 };
 
 const vatEntry = {
@@ -145,6 +147,33 @@ test('bi-monthly VAT clients attach to even pair-end stored periods only', () =>
   );
 });
 
+test('empty vat_due_type is not applicable and is not a regular-calendar fallback', () => {
+  assert.equal(
+    clientAppliesToReportingEntry({ ...monthlyRegular, vat_due_type: '' }, vatEntry),
+    false,
+  );
+  assert.equal(
+    clientAppliesToReportingEntry({ ...monthlyRegular, vat_due_type: null }, vatEntry),
+    false,
+  );
+});
+
+test('income-tax deductions require a file number and exclude טיפול חיצוני', () => {
+  const entry = {
+    obligation_key: 'income_tax_deductions',
+    reporting_period_key: '2026-10',
+    filing_due_date: '2026-11-15',
+  };
+  assert.equal(
+    clientAppliesToReportingEntry({ ...deductionsMonthly, income_tax_deductions_file_number: '' }, entry),
+    false,
+  );
+  assert.equal(
+    clientAppliesToReportingEntry({ ...deductionsMonthly, income_tax_deductions_handling: 'external' }, entry),
+    false,
+  );
+});
+
 test('upcoming groups use stored filing_due_date, skip past dates, and cap at five', () => {
   const groups = groupUpcomingReportingObligations({
     today: '2026-10-18',
@@ -232,8 +261,9 @@ test('category summary counts unique clients, 60-day upcoming, overdue, and excl
   assert.deepEqual(advancesUpcoming?.client_ids, ['c-adv']);
   assert.equal(annualUpcoming?.clients_count, 0);
   assert.equal(annualUpcoming?.nearest_filing_due_date, null);
-  assert.equal(overdueKeys.includes('income_tax_deductions'), false);
+  assert.equal(summaries.overdue.find((row) => row.category_key === 'income_tax_deductions')?.clients_count, 0);
   assert.equal(summaries.upcoming.some((row) => row.nearest_filing_due_date === '2027-01-15'), false);
+  assert.equal(vatUpcoming?.facts.every((fact) => fact.filing_due_date === '2026-11-15'), true);
 });
 
 test('unknown legal due dates are never overdue and one client is not double-counted', () => {
@@ -330,11 +360,11 @@ test('office-control missing dates are never overdue and never substituted with 
   assert.equal(summaries.upcoming.find((row) => row.category_key === 'capital_declaration')?.clients_count, 0);
 });
 
-test('office-control overdue is before today; today and next 60 days are upcoming; day 61 is excluded', () => {
+test('office-control overdue is before today; nearest unfiled future date is the upcoming group', () => {
   assert.equal(officeControlDeadlineBucket('2026-10-17', '2026-10-18'), 'overdue');
   assert.equal(officeControlDeadlineBucket('2026-10-18', '2026-10-18'), 'upcoming');
   assert.equal(officeControlDeadlineBucket('2026-12-17', '2026-10-18'), 'upcoming');
-  assert.equal(officeControlDeadlineBucket('2026-12-18', '2026-10-18'), null);
+  assert.equal(officeControlDeadlineBucket('2026-12-18', '2026-10-18'), 'upcoming');
   const summaries = buildDashboardReportingSummaries({
     today: '2026-10-18',
     clients: [],
@@ -347,10 +377,44 @@ test('office-control overdue is before today; today and next 60 days are upcomin
     ],
   });
   assert.deepEqual(summaries.overdue.find((row) => row.category_key === 'annual_report')?.client_ids, ['c-overdue']);
-  assert.deepEqual(summaries.upcoming.find((row) => row.category_key === 'annual_report')?.client_ids, [
-    'c-today',
-    'c-window',
-  ]);
+  assert.deepEqual(summaries.upcoming.find((row) => row.category_key === 'annual_report')?.client_ids, ['c-today']);
+  assert.equal(summaries.upcoming.find((row) => row.category_key === 'annual_report')?.nearest_filing_due_date, '2026-10-18');
+});
+
+test('upcoming client count matches the displayed due-date group, not every client of that report type', () => {
+  const second = { ...monthlyRegular, client_id: 'c-later-vat', display_name: 'Later' };
+  const summaries = buildDashboardReportingSummaries({
+    today: '2026-10-18',
+    clients: [monthlyRegular, second],
+    entries: [
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-10', filing_due_date: '2026-11-15' },
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-11', filing_due_date: '2026-12-15' },
+    ],
+    filings: [{ client_id: 'c-later-vat', category_key: 'vat', reporting_period_key: '2026-10' }],
+  });
+  const vatUpcoming = summaries.upcoming.find((row) => row.category_key === 'vat');
+  assert.deepEqual(vatUpcoming?.client_ids, ['c-monthly']);
+  assert.equal(vatUpcoming?.nearest_filing_due_date, '2026-11-15');
+  assert.equal(vatUpcoming?.clients_count, 1);
+});
+
+test('overdue keeps every unfiled period and uses the earliest unpaid due date', () => {
+  const summaries = buildDashboardReportingSummaries({
+    today: '2026-12-01',
+    clients: [monthlyRegular],
+    entries: [
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-09', filing_due_date: '2026-10-17' },
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-10', filing_due_date: '2026-11-15' },
+    ],
+  });
+  const vatOverdue = summaries.overdue.find((row) => row.category_key === 'vat');
+  assert.equal(vatOverdue?.clients_count, 1);
+  assert.equal(vatOverdue?.nearest_filing_due_date, '2026-10-17');
+  assert.equal(vatOverdue?.facts.length, 2);
+  assert.deepEqual(
+    vatOverdue?.facts.map((fact) => fact.reporting_period_key),
+    ['2026-09', '2026-10'],
+  );
 });
 
 test('filed office-control reports are excluded from both buckets, including open instances with submitted_on', () => {

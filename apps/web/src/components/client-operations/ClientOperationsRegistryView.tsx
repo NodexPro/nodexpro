@@ -5582,21 +5582,23 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 data-filter-id={def.id}
               >
                 <span className="nx-co-sheet__filter-label">{localizeSystemLabel(t, def.label_key, def.label_he)}</span>
-                <select
-                  className="nx-co-sheet__filter-select"
-                  dir={lang === 'he' ? 'rtl' : 'ltr'}
-                  value={selected}
-                  disabled={!onQueryChange}
-                  title={localizeSystemLabel(t, def.label_key, def.label_he)}
-                  aria-label={localizeSystemLabel(t, def.label_key, def.label_he)}
-                  onChange={(e) => applyBusinessFilterChange(def.id, e.target.value)}
-                >
-                  {def.options.map((opt) => (
-                    <option key={opt.id} value={opt.id} disabled={opt.enabled === false}>
-                      {localizeSystemLabel(t, opt.label_key, opt.label_he)}
-                    </option>
-                  ))}
-                </select>
+                <span className="nx-co-sheet__filter-select-wrap">
+                  <select
+                    className="nx-co-sheet__filter-select"
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
+                    value={selected}
+                    disabled={!onQueryChange}
+                    title={localizeSystemLabel(t, def.label_key, def.label_he)}
+                    aria-label={localizeSystemLabel(t, def.label_key, def.label_he)}
+                    onChange={(e) => applyBusinessFilterChange(def.id, e.target.value)}
+                  >
+                    {def.options.map((opt) => (
+                      <option key={opt.id} value={opt.id} disabled={opt.enabled === false}>
+                        {localizeSystemLabel(t, opt.label_key, opt.label_he)}
+                      </option>
+                    ))}
+                  </select>
+                </span>
               </label>
             );
           })}

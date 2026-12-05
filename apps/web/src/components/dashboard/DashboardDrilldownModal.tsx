@@ -80,6 +80,7 @@ export function DashboardDrilldownModal(props: {
     }
     if (!url) return;
     const ac = new AbortController();
+    setData(null);
     setLoading(true);
     setError('');
     const next = new URL(url, window.location.origin);
@@ -109,6 +110,7 @@ export function DashboardDrilldownModal(props: {
   const selectedRow = selectedRowId ? data?.rows.find((row) => row.id === selectedRowId) ?? null : null;
   const selectedDetail = selectedRow?.detail ?? null;
   const columnLabel = (key: string) => columns.find((c) => c.key === key)?.label_he ?? '';
+  const showRowAction = Boolean(data?.rows.some((row) => row.detail || row.href));
   const openRow = (row: OfficeDashboardListAggregate['rows'][number]) => {
     if (row.detail) {
       setSelectedRowId(row.id);
@@ -135,9 +137,9 @@ export function DashboardDrilldownModal(props: {
         <div className="nx-dashboard-breakdown__header">
           <div>
             <h2 id="nx-dashboard-drilldown-title" className="nx-dashboard-card__title">
-              {data?.title_he ?? ''}
+              {data?.title_he || (loading ? t('common.loading') : '')}
             </h2>
-            <div className="nx-dashboard-card__hint">{data?.total_he}</div>
+            <div className="nx-dashboard-card__hint">{loading ? '' : data?.total_he}</div>
           </div>
           <button type="button" className="nx-dashboard-btn nx-dashboard-btn--purple" onClick={onClose}>
             ×
@@ -206,7 +208,7 @@ export function DashboardDrilldownModal(props: {
                     {columns.map((c) => (
                       <th key={c.key}>{c.label_he}</th>
                     ))}
-                    <th></th>
+                    {showRowAction ? <th></th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -217,17 +219,19 @@ export function DashboardDrilldownModal(props: {
                           {row.cells[c.key] ?? '—'}
                         </td>
                       ))}
-                      <td data-label="">
-                        {row.detail || row.href ? (
-                          <button
-                            type="button"
-                            className="nx-dashboard-breakdown__link"
-                            onClick={() => openRow(row)}
-                          >
-                            {row.open_label_he}
-                          </button>
-                        ) : null}
-                      </td>
+                      {showRowAction ? (
+                        <td data-label="">
+                          {row.detail || row.href ? (
+                            <button
+                              type="button"
+                              className="nx-dashboard-breakdown__link"
+                              onClick={() => openRow(row)}
+                            >
+                              {row.open_label_he}
+                            </button>
+                          ) : null}
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>

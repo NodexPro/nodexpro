@@ -24,22 +24,17 @@ import {
   parseOfficeClientListKey,
   selectOfficeClientList,
 } from './dashboard-office-client-list.pure.js';
+import { recordRequestStageTimings } from '../../shared/request-timing.js';
+import { loadDashboardOfficeReportingFacts } from './dashboard-office-reporting-facts.rpc.js';
 import {
-  addIsoDateDays,
   buildDashboardReportingSummaries,
-  dashboardReportingCategoryFromObligationType,
-  DASHBOARD_REPORTING_UPCOMING_WINDOW_DAYS,
+  formatDashboardDueDateDisplay,
+  formatDashboardReportingPeriodDisplay,
+  formatDashboardTaxYearDisplay,
   isDashboardReportingCategory,
-  isFiledReportingObligationStatus,
-  projectDashboardOfficeControlDeadlines,
-  type DashboardOfficeControlDeadline,
-  type DashboardOfficeControlSourceRow,
-  type DashboardOfficeControlSubmission,
+  paginateDashboardReportingFacts,
   type DashboardReportingCalendarEntry,
   type DashboardReportingCategorySummary,
-  type DashboardReportingClientTax,
-  type DashboardReportingFiling,
-  type DashboardReportingLiveClient,
 } from './dashboard-office-reporting.pure.js';
 import type {
   DashboardOfficeListQuery,
@@ -60,26 +55,6 @@ function chunkIds(ids: string[], size: number): string[][] {
 
 function asBool(v: unknown): boolean {
   return v === true || v === 'true' || v === 1;
-}
-
-async function fetchOrgRowsForClientIds<T>(
-  table: string,
-  columns: string,
-  orgId: string,
-  clientIds: string[],
-): Promise<T[]> {
-  const parts = await Promise.all(
-    chunkIds(clientIds, 80).map(async (chunk) => {
-      const { data, error } = await supabaseAdmin
-        .from(table)
-        .select(columns)
-        .eq('organization_id', orgId)
-        .in('client_id', chunk);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as T[];
-    }),
-  );
-  return parts.flat();
 }
 
 async function clientNamesByIds(orgId: string, clientIds: string[]): Promise<Map<string, string>> {
@@ -170,6 +145,7 @@ function reportingCategoryLabel(key: string, copy: ReturnType<typeof officeCopy>
   if (key === 'vat') return copy.reporting_type_vat;
   if (key === 'income_tax_advances') return copy.reporting_type_income_tax_advances;
   if (key === 'income_tax_deductions') return copy.reporting_type_deductions;
+  if (key === 'national_insurance_deductions') return copy.reporting_type_ni_deductions;
   if (key === 'annual_report') return copy.reporting_type_annual;
   if (key === 'capital_declaration') return copy.reporting_type_capital;
   return key;
@@ -190,234 +166,83 @@ function emptyDeadlineGroups(copy: ReturnType<typeof officeCopy>): OfficeDashboa
   };
 }
 
-function mapTaxRowToReportingClient(
-  row: Record<string, unknown>,
-  client: { id: string; display_name: string | null; is_archived: boolean },
-): DashboardReportingClientTax | null {
-  if (client.is_archived) return null;
-  return {
-    client_id: client.id,
-    display_name: client.display_name ?? '',
-    vat_type: row.vat_type != null ? String(row.vat_type) : null,
-    vat_due_type: row.vat_due_type != null ? String(row.vat_due_type) : null,
-    vat_frequency: row.vat_frequency != null ? String(row.vat_frequency) : null,
-    income_tax_advance_enabled: asBool(row.income_tax_advance_enabled),
-    income_tax_advance_frequency:
-      row.income_tax_advance_frequency != null ? String(row.income_tax_advance_frequency) : null,
-    income_tax_deductions_enabled: asBool(row.income_tax_deductions_enabled),
-    income_tax_deductions_frequency:
-      row.income_tax_deductions_frequency != null ? String(row.income_tax_deductions_frequency) : null,
-  };
-}
-
-async function loadOfficeControlDeadlines(
-  orgId: string,
-  liveClientIds: string[],
-): Promise<DashboardOfficeControlDeadline[]> {
-  if (liveClientIds.length === 0) return [];
-  const instances: DashboardOfficeControlSourceRow[] = [];
-  const submissions: DashboardOfficeControlSubmission[] = [];
-  const chunkResults = await Promise.all(
-    chunkIds(liveClientIds, 80).map(async (chunk) => {
-      const [annualRes, capitalRes, submissionRes] = await Promise.all([
-        supabaseAdmin
-          .from('client_annual_report_year_instances')
-          .select('id, client_id, tax_year, operational_target_date, status')
-          .eq('organization_id', orgId)
-          .in('client_id', chunk)
-          .in('status', ['open', 'completed']),
-        supabaseAdmin
-          .from('client_capital_declaration_instances')
-          .select('id, client_id, tax_year, operational_target_date, status')
-          .eq('organization_id', orgId)
-          .in('client_id', chunk)
-          .in('status', ['open', 'completed']),
-        supabaseAdmin
-          .from('client_annual_submission_rows')
-          .select('client_id, tax_year, submitted_on, tab_scope, capital_declaration_instance_id')
-          .eq('organization_id', orgId)
-          .in('client_id', chunk)
-          .in('tab_scope', ['annual_report', 'capital_declaration']),
-      ]);
-      if (annualRes.error) throw new Error(annualRes.error.message);
-      if (capitalRes.error) throw new Error(capitalRes.error.message);
-      let submissionRows = submissionRes.data as Array<Record<string, unknown>> | null;
-      let submissionError = submissionRes.error;
-      if (submissionError && /capital_declaration_instance_id/i.test(submissionError.message ?? '')) {
-        const retry = await supabaseAdmin
-          .from('client_annual_submission_rows')
-          .select('client_id, tax_year, submitted_on, tab_scope')
-          .eq('organization_id', orgId)
-          .in('client_id', chunk)
-          .in('tab_scope', ['annual_report', 'capital_declaration']);
-        submissionRows = retry.data as Array<Record<string, unknown>> | null;
-        submissionError = retry.error;
-      }
-      if (submissionError) throw new Error(submissionError.message);
-      return {
-        annual: (annualRes.data ?? []) as Array<Record<string, unknown>>,
-        capital: (capitalRes.data ?? []) as Array<Record<string, unknown>>,
-        submissions: submissionRows ?? [],
-      };
-    }),
-  );
-  for (const part of chunkResults) {
-    for (const row of part.annual) {
-      instances.push({
-        client_id: String(row.client_id),
-        category_key: 'annual_report',
-        operational_target_date: row.operational_target_date != null ? String(row.operational_target_date) : null,
-        status: row.status != null ? String(row.status) : null,
-        tax_year: row.tax_year != null ? Number(row.tax_year) : null,
-        instance_id: row.id != null ? String(row.id) : null,
-      });
-    }
-    for (const row of part.capital) {
-      instances.push({
-        client_id: String(row.client_id),
-        category_key: 'capital_declaration',
-        operational_target_date: row.operational_target_date != null ? String(row.operational_target_date) : null,
-        status: row.status != null ? String(row.status) : null,
-        tax_year: row.tax_year != null ? Number(row.tax_year) : null,
-        instance_id: row.id != null ? String(row.id) : null,
-      });
-    }
-    for (const row of part.submissions) {
-      const scope = String(row.tab_scope ?? '');
-      if (scope !== 'annual_report' && scope !== 'capital_declaration') continue;
-      submissions.push({
-        client_id: String(row.client_id),
-        tab_scope: scope,
-        tax_year: row.tax_year != null ? Number(row.tax_year) : null,
-        instance_id:
-          row.capital_declaration_instance_id != null ? String(row.capital_declaration_instance_id) : null,
-        submitted_on: row.submitted_on != null ? String(row.submitted_on) : null,
-      });
-    }
+async function loadActiveReportingCalendarEntries(
+  countryCode: string,
+  rulesetId: string,
+): Promise<DashboardReportingCalendarEntry[]> {
+  const keys = [...DASHBOARD_CALENDAR_KEYS, 'national_insurance_deductions'];
+  const pageSize = 1000;
+  const rows: Array<Record<string, unknown>> = [];
+  for (let from = 0; from < 5000; from += pageSize) {
+    let calendarQuery = supabaseAdmin
+      .from('country_reporting_calendar_entries')
+      .select('obligation_key, reporting_period_key, filing_due_date, country_pack_ruleset_id')
+      .eq('country_code', countryCode)
+      .eq('status', 'active')
+      .in('obligation_key', keys)
+      .or(`country_pack_ruleset_id.eq.${rulesetId},country_pack_ruleset_id.is.null`)
+      .order('filing_due_date', { ascending: true })
+      .range(from, from + pageSize - 1);
+    const { data, error } = await calendarQuery;
+    if (error) throw new Error(error.message);
+    const page = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...page);
+    if (page.length < pageSize) break;
   }
-  return projectDashboardOfficeControlDeadlines({ instances, submissions });
+  return rows.map((r) => ({
+    obligation_key: String(r.obligation_key),
+    reporting_period_key: String(r.reporting_period_key),
+    filing_due_date: String(r.filing_due_date).slice(0, 10),
+  }));
 }
 
 async function loadDashboardReportingInputs(
   ctx: RequestContext,
   today: string,
   preloadedClients?: DashboardFeeClientInput[] | null,
-): Promise<{
-  entries: DashboardReportingCalendarEntry[];
-  taxClients: DashboardReportingClientTax[];
-  filings: DashboardReportingFiling[];
-  liveClients: DashboardReportingLiveClient[];
-  officeControlDeadlines: DashboardOfficeControlDeadline[];
-} | null> {
+) {
   const orgId = ctx.organizationId;
   if (!orgId) return null;
-  const empty = {
-    entries: [] as DashboardReportingCalendarEntry[],
-    taxClients: [] as DashboardReportingClientTax[],
-    filings: [] as DashboardReportingFiling[],
-    liveClients: [] as DashboardReportingLiveClient[],
-    officeControlDeadlines: [] as DashboardOfficeControlDeadline[],
-  };
-  const clients = preloadedClients ?? await authorizedClients(ctx);
-  const live = clients.filter((c) => !c.is_archived);
-  const liveClients: DashboardReportingLiveClient[] = live.map((c) => ({
-    client_id: c.id,
-    display_name: c.display_name ?? '',
-  }));
-  if (live.length === 0) return empty;
-  const liveIds = live.map((c) => c.id);
-  const taxRowsPromise = fetchOrgRowsForClientIds<Record<string, unknown>>(
-    'client_tax_settings',
-    'client_id, vat_type, vat_due_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_frequency',
-    orgId,
-    liveIds,
-  );
-  const filingsPromise = loadFiledReportingObligations(orgId, liveIds);
-  const [officeControlDeadlines, ruleset] = await Promise.all([
-    loadOfficeControlDeadlines(orgId, liveIds),
+  const started = Date.now();
+  const accessScope = await resolveOrganizationClientAccessScopeFromContext(ctx);
+  const factsStarted = Date.now();
+  const [facts, ruleset] = await Promise.all([
+    loadDashboardOfficeReportingFacts({
+      organizationId: orgId,
+      clientIds: accessScope.authorized_client_ids,
+      todayPeriodKey: today.slice(0, 7),
+      preloadedClients,
+    }),
     resolveOrganizationActiveRuleset(orgId, today),
   ]);
+  recordRequestStageTimings({ reporting_facts: Date.now() - factsStarted });
   if (!ruleset.country_code || !ruleset.ruleset_id) {
-    return { ...empty, liveClients, officeControlDeadlines };
+    recordRequestStageTimings({ reporting_inputs: Date.now() - started });
+    return {
+      entries: [] as DashboardReportingCalendarEntry[],
+      taxClients: facts.taxClients,
+      filings: facts.filings,
+      liveClients: facts.liveClients,
+      officeControlDeadlines: facts.officeControlDeadlines,
+      knownPeriodKeys: facts.knownPeriodKeys,
+      workStartPeriodKey: facts.workStartPeriodKey,
+    };
   }
-  const from = addIsoDateDays(today, -400);
-  const to = addIsoDateDays(today, DASHBOARD_REPORTING_UPCOMING_WINDOW_DAYS + 10);
-  const [calendarPack, taxRows, filings] = await Promise.all([
-    (async () => {
-      let calendarQuery = supabaseAdmin
-        .from('country_reporting_calendar_entries')
-        .select('obligation_key, reporting_period_key, filing_due_date, country_pack_ruleset_id')
-        .eq('country_code', ruleset.country_code)
-        .eq('status', 'active')
-        .in('obligation_key', [...DASHBOARD_CALENDAR_KEYS])
-        .gte('filing_due_date', from || '2000-01-01')
-        .lte('filing_due_date', to || '2100-12-31')
-        .order('filing_due_date', { ascending: true })
-        .limit(400);
-      calendarQuery = calendarQuery.or(
-        `country_pack_ruleset_id.eq.${ruleset.ruleset_id},country_pack_ruleset_id.is.null`,
-      );
-      const { data: calendarRows, error: calendarError } = await calendarQuery;
-      if (calendarError) throw new Error(calendarError.message);
-      return calendarRows ?? [];
-    })(),
-    taxRowsPromise,
-    filingsPromise,
-  ]);
-  const entries: DashboardReportingCalendarEntry[] = calendarPack.map((r) => ({
-    obligation_key: String(r.obligation_key),
-    reporting_period_key: String(r.reporting_period_key),
-    filing_due_date: String(r.filing_due_date).slice(0, 10),
-  }));
-  const clientById = new Map(live.map((c) => [c.id, c]));
-  const taxClients = taxRows
-    .map((r) => {
-      const client = clientById.get(String(r.client_id));
-      if (!client) return null;
-      return mapTaxRowToReportingClient(r, client);
-    })
-    .filter((c): c is DashboardReportingClientTax => c != null);
-  return { entries, taxClients, filings, liveClients, officeControlDeadlines };
-}
-
-async function loadFiledReportingObligations(
-  orgId: string,
-  liveIds: string[],
-): Promise<DashboardReportingFiling[]> {
-  const parts = await Promise.all(
-    chunkIds(liveIds, 80).map(async (chunk) => {
-      const { data, error } = await supabaseAdmin
-        .from('client_obligations')
-        .select('client_id, obligation_type, period_key, last_reported_at, status')
-        .eq('organization_id', orgId)
-        .in('client_id', chunk)
-        .in('obligation_type', ['vat_report', 'income_tax_advance', 'income_tax_deductions']);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as Array<Record<string, unknown>>;
-    }),
-  );
-  const filings: DashboardReportingFiling[] = [];
-  for (const row of parts.flat()) {
-    if (
-      !isFiledReportingObligationStatus({
-        last_reported_at: row.last_reported_at != null ? String(row.last_reported_at) : null,
-        status: row.status != null ? String(row.status) : null,
-      })
-    ) {
-      continue;
-    }
-    const category = dashboardReportingCategoryFromObligationType(
-      row.obligation_type != null ? String(row.obligation_type) : null,
-    );
-    const period = String(row.period_key ?? '').trim();
-    if (!category || !period) continue;
-    filings.push({
-      client_id: String(row.client_id),
-      category_key: category,
-      reporting_period_key: period,
-    });
-  }
-  return filings;
+  const calendarStarted = Date.now();
+  const entries = await loadActiveReportingCalendarEntries(ruleset.country_code, ruleset.ruleset_id);
+  recordRequestStageTimings({
+    reporting_calendar: Date.now() - calendarStarted,
+    reporting_inputs: Date.now() - started,
+  });
+  return {
+    entries,
+    taxClients: facts.taxClients,
+    filings: facts.filings,
+    liveClients: facts.liveClients,
+    officeControlDeadlines: facts.officeControlDeadlines,
+    knownPeriodKeys: facts.knownPeriodKeys,
+    workStartPeriodKey: facts.workStartPeriodKey,
+  };
 }
 
 function deadlineRowFromSummary(
@@ -460,6 +285,8 @@ export async function loadOfficeUpcomingDeadlines(
       filings: loaded.filings,
       officeControlDeadlines: loaded.officeControlDeadlines,
       today,
+      knownPeriodKeys: loaded.knownPeriodKeys,
+      workStartPeriodKey: loaded.workStartPeriodKey,
     });
     const upcomingRows = summaries.upcoming.map((row) => deadlineRowFromSummary(row, 'upcoming', copy, locale));
     const overdueRows = summaries.overdue.map((row) => deadlineRowFromSummary(row, 'overdue', copy, locale));
@@ -813,6 +640,38 @@ export async function getOfficeTaskListAggregate(
   };
 }
 
+function reportingClientColumns(
+  categoryKey: string,
+  bucket: 'upcoming' | 'overdue',
+  copy: ReturnType<typeof officeCopy>,
+): OfficeDashboardListAggregate['columns'] {
+  if (categoryKey === 'annual_report') {
+    return [
+      { key: 'name', label_he: copy.col_name },
+      { key: 'tax_year', label_he: copy.reporting_col_tax_year },
+      { key: 'due', label_he: copy.reporting_col_filing_due },
+    ];
+  }
+  if (categoryKey === 'capital_declaration') {
+    return [
+      { key: 'name', label_he: copy.col_name },
+      { key: 'due', label_he: copy.reporting_col_filing_due },
+    ];
+  }
+  if (bucket === 'overdue') {
+    return [
+      { key: 'name', label_he: copy.col_name },
+      { key: 'periods', label_he: copy.reporting_col_periods_overdue },
+      { key: 'due', label_he: copy.reporting_col_due },
+    ];
+  }
+  return [
+    { key: 'name', label_he: copy.col_name },
+    { key: 'period', label_he: copy.reporting_col_reporting_period },
+    { key: 'due', label_he: copy.reporting_col_due },
+  ];
+}
+
 export async function getOfficeReportingClientsAggregate(
   ctx: RequestContext,
   query?: DashboardOfficeListQuery,
@@ -822,12 +681,9 @@ export async function getOfficeReportingClientsAggregate(
   if (!orgId || !membership) throw forbidden('Active organization required');
   const locale = parseDashboardLocale(query?.locale);
   const copy = officeCopy(locale);
-  const columns = [
-    { key: 'name', label_he: copy.col_name },
-    { key: 'status', label_he: copy.reporting_col_status },
-  ];
   const categoryKey = String(query?.category_key ?? '').trim();
   const bucket = String(query?.bucket ?? '').trim() === 'overdue' ? 'overdue' : 'upcoming';
+  const columns = reportingClientColumns(categoryKey, bucket, copy);
   if (!isDashboardReportingCategory(categoryKey)) {
     return emptyList(copy.reporting_clients_title, copy.reporting_clients_empty, categoryKey, copy, columns);
   }
@@ -842,47 +698,66 @@ export async function getOfficeReportingClientsAggregate(
     filings: loaded.filings,
     officeControlDeadlines: loaded.officeControlDeadlines,
     today,
+    knownPeriodKeys: loaded.knownPeriodKeys,
+    workStartPeriodKey: loaded.workStartPeriodKey,
   });
   const summary = (bucket === 'overdue' ? summaries.overdue : summaries.upcoming).find(
     (row) => row.category_key === categoryKey,
   );
-  const allowed = new Set(summary?.client_ids ?? []);
-  const officeControl = categoryKey === 'annual_report' || categoryKey === 'capital_declaration';
   const nameById = new Map(loaded.liveClients.map((client) => [client.client_id, client.display_name]));
-  const applicable = officeControl
-    ? [...allowed].map((client_id) => ({
-        client_id,
-        display_name: nameById.get(client_id) || client_id,
-      }))
-    : loaded.taxClients.filter((client) => allowed.has(client.client_id));
-  const paged = paginateNamedRows(
-    applicable.map((c) => ({ ...c, id: c.client_id })),
-    query ?? {},
-  );
+  const pairByClient = new Map(loaded.taxClients.map((client) => [client.client_id, vatFrequencyToken(client.vat_frequency) === 'bi_monthly']));
+  const facts = (summary?.facts ?? []).map((fact) => ({
+    ...fact,
+    display_name: nameById.get(fact.client_id) || fact.client_id,
+  }));
+  const paged = paginateDashboardReportingFacts(facts, query ?? {});
   return {
     title_he: `${copy.reporting_clients_title} · ${reportingCategoryLabel(categoryKey, copy)}`,
-    total_he: copy.list_total_clients(paged.total),
+    total_he: copy.list_total_clients(paged.unique_clients),
     search_placeholder_he: copy.list_search,
     empty_he: copy.reporting_clients_empty,
-    page_label_he: copy.list_page(paged.page, paged.total_pages, paged.total),
-    open_label_he: copy.list_open_client,
+    page_label_he: copy.list_page(paged.page, paged.total_pages, paged.unique_clients),
+    open_label_he: '',
     columns,
-    rows: paged.rows.map((c) => ({
-      id: c.client_id,
-      href: `/m/client-operations/clients/${c.client_id}`,
-      open_label_he: copy.list_open_client,
-      cells: {
-        name: c.display_name,
-        status: officeControl ? copy.reporting_office_control : copy.reporting_applicability,
-      },
-    })),
+    rows: paged.rows.map((fact) => {
+      const pair = Boolean(fact.pair || pairByClient.get(fact.client_id));
+      const periodDisplay = formatDashboardReportingPeriodDisplay(fact.reporting_period_key, locale, pair && categoryKey === 'vat');
+      const dueDisplay = formatDashboardDueDateDisplay(fact.filing_due_date, locale);
+      const cells: Record<string, string> = { name: fact.display_name };
+      if (categoryKey === 'annual_report') {
+        cells.tax_year = formatDashboardTaxYearDisplay(fact.tax_year);
+        cells.due = dueDisplay;
+      } else if (categoryKey === 'capital_declaration') {
+        cells.due = dueDisplay;
+      } else if (bucket === 'overdue') {
+        cells.periods = periodDisplay;
+        cells.due = dueDisplay;
+      } else {
+        cells.period = periodDisplay;
+        cells.due = dueDisplay;
+      }
+      return {
+        id: `${fact.client_id}::${fact.reporting_period_key ?? ''}::${fact.instance_id ?? ''}::${fact.filing_due_date}`,
+        href: null,
+        open_label_he: '',
+        cells,
+      };
+    }),
     pagination: {
       page: paged.page,
       page_size: paged.page_size,
-      total: paged.total,
+      total: paged.unique_clients,
       total_pages: paged.total_pages,
       q: paged.q,
       list_key: categoryKey,
     },
   };
+}
+
+function vatFrequencyToken(value: string | null | undefined): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[־–—]/g, '-')
+    .replace(/\s+/g, ' ');
 }

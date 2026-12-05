@@ -20,6 +20,10 @@ const providerSrc = readFileSync(
   'utf8',
 );
 const listsSrc = readFileSync(join(dir, '../../api/src/domains/dashboard/dashboard-office-lists.service.ts'), 'utf8');
+const reportingFactsSrc = readFileSync(
+  join(dir, '../../api/src/domains/dashboard/dashboard-office-reporting-facts.rpc.ts'),
+  'utf8',
+);
 const reportingSrc = readFileSync(
   join(dir, '../../api/src/domains/dashboard/dashboard-office-reporting.pure.ts'),
   'utf8',
@@ -98,11 +102,18 @@ test('upcoming reports render backend groups and open authorized applicable-clie
   assert.match(copySrc, /Overdue reports/);
   assert.match(reportingSrc, /clientAppliesToReportingEntry/);
   assert.match(reportingSrc, /buildDashboardReportingSummaries/);
-  assert.match(reportingSrc, /DASHBOARD_REPORTING_UPCOMING_WINDOW_DAYS = 60/);
-  assert.match(listsSrc, /client_annual_report_year_instances/);
-  assert.match(listsSrc, /client_capital_declaration_instances/);
-  assert.match(listsSrc, /operational_target_date/);
+  assert.match(reportingSrc, /resolveAnnualOperationalDateForPeriod/);
+  assert.match(reportingSrc, /resolveVatObligationKeyFromClientTaxSettings/);
+  assert.match(reportingFactsSrc, /client_annual_report_year_instances/);
+  assert.match(reportingFactsSrc, /client_capital_declaration_instances/);
+  assert.match(reportingFactsSrc, /operational_target_date/);
   assert.match(listsSrc, /officeControlDeadlines/);
+  assert.match(listsSrc, /href: null/);
+  assert.match(listsSrc, /reporting_col_periods_overdue/);
+  assert.match(listsSrc, /reporting_col_reporting_period/);
+  assert.match(listsSrc, /reporting_col_tax_year/);
+  assert.doesNotMatch(listsSrc, /reporting_applicability/);
+  assert.doesNotMatch(listsSrc, /reporting_office_control/);
   assert.match(reportingSrc, /projectDashboardOfficeControlDeadlines/);
   assert.doesNotMatch(reportingSrc, /15th|hardcode|work_items\.due_at/);
   assert.doesNotMatch(dashSrc, /מע\"מ רגיל|31\/5|hardcodedDue/);
@@ -123,6 +134,13 @@ test('donut is smaller without clipping and Quick actions stay hidden without de
   assert.doesNotMatch(dashSrc, /office\.recent_activity/);
   assert.match(providerSrc, /recent_activity:/);
   assert.match(dashSrc, /office\.kpis\.clients_left/);
+});
+
+test('reporting-client modal opens with a loading state and does not navigate to a client card', () => {
+  assert.match(modalSrc, /setData\(null\)/);
+  assert.match(modalSrc, /common\.loading/);
+  assert.match(modalSrc, /showRowAction/);
+  assert.doesNotMatch(listsSrc, /href: `\/m\/client-operations\/clients\/\$\{c\.client_id\}`/);
 });
 
 test('drill-down modal is bilingual, paginated on the server, and remounts to avoid duplicate fetches', () => {

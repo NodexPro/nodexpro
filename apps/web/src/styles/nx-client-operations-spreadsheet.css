@@ -165,7 +165,15 @@
   white-space: nowrap;
 }
 
+.nx-co-sheet__filter-select-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
 .nx-co-sheet__filter-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
   height: 30px;
   min-height: 30px;
@@ -175,12 +183,8 @@
   border-radius: 6px;
   background-color: transparent;
   background-image:
-    linear-gradient(45deg, transparent 50%, #ffffff 50%),
-    linear-gradient(135deg, #ffffff 50%, transparent 50%),
     radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
     linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
-  background-position: calc(100% - 14px) calc(50% - 2px), calc(100% - 9px) calc(50% - 2px), 0 0, 0 0;
-  background-size: 5px 5px, 5px 5px, auto, auto;
   background-repeat: no-repeat;
   color: #ffffff;
   color-scheme: dark;
@@ -270,7 +274,8 @@
     linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
 }
 
-.nx-co-sheet__filter-multi-trigger::after {
+.nx-co-sheet__filter-multi-trigger::after,
+.nx-co-sheet__filter-select-wrap::after {
   content: '';
   position: absolute;
   inset-inline-end: 10px;
