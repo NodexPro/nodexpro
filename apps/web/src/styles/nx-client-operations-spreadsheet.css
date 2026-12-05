@@ -651,6 +651,45 @@
   display: block;
 }
 
+.nx-co-sheet__reports-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nx-co-sheet__reports-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-start: 0;
+  z-index: 80;
+  min-width: 210px;
+  background: #fff;
+  border: 1px solid var(--nx-co-grid);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(18, 55, 86, 0.14);
+  padding: 4px;
+}
+
+.nx-co-sheet__reports-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--nx-co-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: start;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nx-co-sheet__reports-item:hover,
+.nx-co-sheet__reports-item:focus-visible {
+  background: #f4f6f8;
+}
+
 .nx-co-sheet__color {
   width: 32px;
   height: 30px;
@@ -2982,7 +3021,8 @@ button.nx-co-sheet__ni-clip:disabled {
   .nx-co-sheet__col-visibility-popover,
   .nx-co-sheet__color-palette,
   .nx-co-sheet__fill-palette,
-  .nx-co-sheet__font-size-menu {
+  .nx-co-sheet__font-size-menu,
+  .nx-co-sheet__reports-menu {
     display: none !important;
   }
 

@@ -9,6 +9,7 @@ import {
   listClientOperationsRegistry,
   getClientOperationsCase,
 } from './client-operations.service.js';
+import { getClientOperationsPrintableReport } from './client-operations-printable-reports.service.js';
 import { searchClientOperationsRegistryClients } from './client-operations-registry-client-search.service.js';
 import { getClientOperationsClientQuickProfile } from './client-operations-client-quick-profile.service.js';
 import { logClientOperationsTiming, runCommandThenRefreshedCase } from './client-operations-command-timing.js';
@@ -194,6 +195,25 @@ router.get('/registry', ...withView, async (req, res, next) => {
         workspace_subject_user_id: workspaceSubjectUserIdRaw,
       },
     );
+    return res.json(result);
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.get('/registry/printable-report', ...withView, async (req, res, next) => {
+  try {
+    const ctx = req.context as RequestContext;
+    const result = await getClientOperationsPrintableReport(ctx, {
+      report_type: typeof req.query.report_type === 'string' ? req.query.report_type : null,
+      operational_period_key:
+        typeof req.query.operational_period_key === 'string' ? req.query.operational_period_key : null,
+      workspace_scope: typeof req.query.workspace_scope === 'string' ? req.query.workspace_scope : null,
+      workspace_subject_user_id:
+        typeof req.query.workspace_subject_user_id === 'string'
+          ? req.query.workspace_subject_user_id
+          : null,
+    });
     return res.json(result);
   } catch (e) {
     next(e);

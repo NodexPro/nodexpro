@@ -192,6 +192,23 @@ export const moduleClientOperationsRegistry = (params?: {
   return qs ? `/m/client-operations/registry?${qs}` : '/m/client-operations/registry';
 };
 export const moduleClientOperationsRegistryCommands = () => '/m/client-operations/registry/commands';
+export const moduleClientOperationsPrintableReport = (params: {
+  report_type: 'annual_to_handle' | 'capital_to_handle' | 'submitted';
+  operational_period_key?: string | null;
+  workspace_scope?: string | null;
+  workspace_subject_user_id?: string | null;
+}) => {
+  const sp = new URLSearchParams();
+  sp.set('report_type', params.report_type);
+  if (params.operational_period_key?.trim()) {
+    sp.set('operational_period_key', params.operational_period_key.trim());
+  }
+  if (params.workspace_scope?.trim()) sp.set('workspace_scope', params.workspace_scope.trim());
+  if (params.workspace_subject_user_id?.trim()) {
+    sp.set('workspace_subject_user_id', params.workspace_subject_user_id.trim());
+  }
+  return `/m/client-operations/registry/printable-report?${sp.toString()}`;
+};
 export const moduleClientOperationsRegistryClientSearch = (params?: {
   q?: string | null;
   workspace_scope?: string | null;

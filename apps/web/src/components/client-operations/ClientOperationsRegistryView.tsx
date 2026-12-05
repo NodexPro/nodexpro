@@ -61,6 +61,7 @@ import {
 } from '../../lib/client-operations-filing-date-field.pure';
 import {
   orgClients,
+  moduleClientOperationsPrintableReport,
   moduleClientOperationsRegistryClientSearch,
   moduleClientOperationsCase,
   moduleClientOperationsClientQuickProfile,
@@ -150,6 +151,10 @@ import {
   type ClientOperationsPrintColumn,
   type ClientOperationsPrintRow,
 } from '../../lib/client-operations-print.pure';
+import {
+  buildClientOperationsPrintableReportPreviewHtml,
+  type ClientOperationsPrintableReportAggregate,
+} from '../../lib/client-operations-printable-report-preview.pure';
 import {
   completeCustomCellSaveFailure,
   completeCustomCellSaveSuccess,
@@ -1214,6 +1219,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [bordersOn, setBordersOn] = useState(true);
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() => new Set());
   const [moreOpen, setMoreOpen] = useState(false);
+  const [reportsMenuOpen, setReportsMenuOpen] = useState(false);
+  const [reportsBusy, setReportsBusy] = useState(false);
+  const [reportsError, setReportsError] = useState<string | null>(null);
   const [cellPresentation, setCellPresentation] = useState<Record<string, CellPresentation>>({});
   const [coUndoStack, setCoUndoStack] = useState<CoUndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<PresentationHistory[]>([]);
@@ -1711,21 +1719,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   }, []);
 
   useEffect(() => {
-    if (!colorPaletteOpen && !fillPaletteOpen && !fontSizeMenuOpen) return;
+    if (!colorPaletteOpen && !fillPaletteOpen && !fontSizeMenuOpen && !reportsMenuOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
       const wrap = (target as HTMLElement).closest?.(
-        '.nx-co-sheet__color-picker-wrap, .nx-co-sheet__fill-picker-wrap, .nx-co-sheet__font-size-wrap',
+        '.nx-co-sheet__color-picker-wrap, .nx-co-sheet__fill-picker-wrap, .nx-co-sheet__font-size-wrap, .nx-co-sheet__reports-wrap',
       );
       if (wrap) return;
       setColorPaletteOpen(false);
       setFillPaletteOpen(false);
       setFontSizeMenuOpen(false);
+      setReportsMenuOpen(false);
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [colorPaletteOpen, fillPaletteOpen, fontSizeMenuOpen]);
+  }, [colorPaletteOpen, fillPaletteOpen, fontSizeMenuOpen, reportsMenuOpen]);
 
   useEffect(() => {
     if (!fullscreenOpen) return;
@@ -3611,6 +3620,34 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     }, 400);
   };
 
+  const openPrintableReport = async (
+    reportType: 'annual_to_handle' | 'capital_to_handle' | 'submitted',
+  ) => {
+    if (reportsBusy) return;
+    setReportsMenuOpen(false);
+    setReportsError(null);
+    setReportsBusy(true);
+    try {
+      const aggregate = await apiJson<ClientOperationsPrintableReportAggregate>(
+        moduleClientOperationsPrintableReport({
+          report_type: reportType,
+          operational_period_key: query?.operational_period_key ?? period?.selected_period_key ?? null,
+          workspace_scope: query?.workspace_scope ?? null,
+          workspace_subject_user_id: query?.workspace_subject_user_id ?? null,
+        }),
+      );
+      const printWin = window.open('', '_blank', 'width=1200,height=850');
+      if (!printWin) return;
+      printWin.document.write(buildClientOperationsPrintableReportPreviewHtml(aggregate));
+      printWin.document.close();
+      printWin.focus();
+    } catch (error) {
+      setReportsError(userFacingApiMessage(error));
+    } finally {
+      setReportsBusy(false);
+    }
+  };
+
   const cancelCustomCellEdit = (
     row: ClientOperationsRegistryRow,
     column: ClientOperationsRegistryColumn,
@@ -5160,6 +5197,56 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               <circle cx="18" cy="13" r="1" fill="currentColor" />
             </svg>
           </button>
+
+          <div className="nx-co-sheet__reports-wrap">
+            <button
+              type="button"
+              data-testid="reports-control"
+              className={`nx-co-sheet__btn nx-co-sheet__btn--icon${reportsMenuOpen ? ' is-active' : ''}`}
+              title={reportsError ?? t('clientOperations.reports')}
+              aria-label={t('clientOperations.reports')}
+              aria-expanded={reportsMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setReportsMenuOpen((open) => !open)}
+            >
+              <svg className="nx-co-sheet__toolbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M6 3h8l4 4v14H6V3Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M14 3v4h4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M9 13v5M12 11v7M15 15v3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+            {reportsMenuOpen ? (
+              <div className="nx-co-sheet__reports-menu" role="menu" aria-label={t('clientOperations.reports')}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nx-co-sheet__reports-item"
+                  disabled={reportsBusy}
+                  onClick={() => void openPrintableReport('annual_to_handle')}
+                >
+                  {t('clientOperations.reportsAnnualToHandle')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nx-co-sheet__reports-item"
+                  disabled={reportsBusy}
+                  onClick={() => void openPrintableReport('capital_to_handle')}
+                >
+                  {t('clientOperations.reportsCapitalToHandle')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nx-co-sheet__reports-item"
+                  disabled={reportsBusy}
+                  onClick={() => void openPrintableReport('submitted')}
+                >
+                  {t('clientOperations.reportsSubmitted')}
+                </button>
+              </div>
+            ) : null}
+          </div>
 
           {/* ── עוד (fill/number/borders — text_color removed to toolbar A button) ── */}
           <div className="nx-co-sheet__more">

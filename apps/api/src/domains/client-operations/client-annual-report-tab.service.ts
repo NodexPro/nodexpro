@@ -133,7 +133,7 @@ export const ANNUAL_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{ system_key: strin
 
 export type AnnualTabScope = 'annual_report' | 'capital_declaration';
 
-const CAPITAL_DECLARATION_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{
+export const CAPITAL_DECLARATION_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{
   system_key: string;
   document_name_he: string;
   description_he: string;

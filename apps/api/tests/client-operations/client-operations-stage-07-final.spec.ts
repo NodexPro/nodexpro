@@ -76,6 +76,7 @@ test('registry facts RPC starts before awaiting work-start', () => {
   assert.match(fn, /registry_chrome_rpc/);
   assert.doesNotMatch(webRegistry, /sessionStorage|localStorage/);
   assert.doesNotMatch(webRegistry, /paintedFromCache:\s*true/);
+  assert.doesNotMatch(fn, /printable_report|getClientOperationsPrintableReport/);
 });
 
 test('country pack happy path overlaps pack, configured ruleset, and date ruleset', () => {
