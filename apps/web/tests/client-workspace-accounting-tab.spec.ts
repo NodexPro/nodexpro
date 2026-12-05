@@ -78,11 +78,26 @@ test('Hebrew accounting editors inherit RTL isolate bidi on native selects; LTR 
   assert.match(panelSrc, /dir=\{lang === 'he' \? 'rtl' : 'ltr'\}/);
   assert.match(accountingCss, /unicode-bidi:\s*isolate/);
   assert.doesNotMatch(accountingCss, /unicode-bidi:\s*plaintext/);
+  const gridStart = accountingCss.indexOf('.nx-ws-accounting .nx-accounting-cards-grid {');
+  const grid = accountingCss.slice(gridStart, gridStart + 520);
+  assert.match(grid, /direction:\s*inherit/);
+  assert.match(grid, /"income expense_management"/);
+  assert.doesNotMatch(grid, /direction:\s*ltr/);
+  assert.match(accountingCss, /max-height:\s*min\(90dvh,\s*calc\(100dvh - 24px\)\)/);
+  assert.match(accountingCss, /\[dir='rtl'\] \.nx-ws-accounting \.nx-em-zones/);
+  assert.match(accountingCss, /\[dir='ltr'\] \.nx-ws-accounting \.nx-em-zones/);
+  assert.match(accountingCss, /\.nx-accounting-editor-modal\[dir='rtl'\] \.nx-em-modal-2col/);
+  assert.match(accountingCss, /\.nx-accounting-editor-modal\[dir='ltr'\] \.nx-em-modal-2col/);
   const modalCss = readFileSync(join(dir, '../src/styles/nx-modal.css'), 'utf8');
   assert.match(modalCss, /html\[dir='rtl'\] \.nx-accounting-editor-modal select/);
   assert.match(modalCss, /html\[dir='ltr'\] \.nx-accounting-editor-modal select/);
   assert.match(modalCss, /unicode-bidi:\s*isolate/);
   assert.doesNotMatch(modalCss, /unicode-bidi:\s*plaintext/);
+  const editorModalStart = modalCss.indexOf('.nx-modal.nx-accounting-editor-modal {');
+  const editorModal = modalCss.slice(editorModalStart, editorModalStart + 420);
+  assert.match(editorModal, /max-height:\s*min\(90dvh,\s*calc\(100dvh - 24px\)\)/);
+  assert.match(editorModal, /overflow-y:\s*auto/);
+  assert.doesNotMatch(editorModal, /overflow-y:\s*hidden/);
 });
 
 test('Expense Management editor keeps named commands and a harness-seeded populated modal path', () => {

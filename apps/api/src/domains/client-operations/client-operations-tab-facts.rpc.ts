@@ -2,12 +2,17 @@
  * Tenant-scoped Client Operations tab facts RPCs.
  * Raw rows only — TypeScript still builds aggregates and domain meaning.
  * If PostgREST reports a function missing (PGRST202), fall back to existing loaders.
- * Production already has migration 240; 244 adds case workspace + extra tab bags.
+ * Production already has migration 240; 244 adds sibling bags; 245 inlines case
+ * workspace into one SQL statement (no nested 240-family calls).
  * Request-scoped case bags are not a cache of business data or rights: they live
- * only for the current GET/command refresh and are never reused across requests.
+ * only for the current GET/command refresh via AsyncLocalStorage.run.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { supabaseAdmin } from '../../db/client.js';
+import { mapPool } from './client-operations-bounded-pool.js';
+import {
+  peekCaseWorkspaceFacts,
+  runCaseWorkspaceFacts,
+} from './client-operations-case-workspace-als.js';
 import { jsonByteLength } from '../../shared/observability.js';
 import { recordRpcOutcome } from '../../shared/performance-observability.js';
 import {
@@ -26,6 +31,11 @@ export const CLIENT_OPERATIONS_BUSINESS_PROFILE_FACTS_RPC = 'client_operations_b
 export const CLIENT_OPERATIONS_OBLIGATIONS_TAB_FACTS_RPC = 'client_operations_obligations_tab_facts';
 export const CLIENT_OPERATIONS_TASKS_TAB_FACTS_RPC = 'client_operations_tasks_tab_facts';
 export const CLIENT_OPERATIONS_CASE_WORKSPACE_FACTS_RPC = 'client_operations_case_workspace_facts';
+export const CLIENT_OPERATIONS_CASE_WORKSPACE_INLINE_FACTS_RPC = 'client_operations_case_workspace_inline_facts';
+/** Max concurrent PostgREST sibling RPCs when 245 is missing. Shared NANO + 3000 offices. */
+export const CASE_WORKSPACE_FALLBACK_CONCURRENCY = 3;
+
+export { peekCaseWorkspaceFacts, runCaseWorkspaceFacts };
 
 const rpcDisabled = new Set<string>();
 
@@ -180,26 +190,16 @@ export type ClientOperationsCaseWorkspaceFacts = {
   client: Record<string, unknown> | null;
   primaryContact: Record<string, unknown> | null;
   profile: Record<string, unknown> | null;
-  tax: TaxSettingsFactsRpc | null;
-  accounting: AccountingWorkspaceFactsRpc | null;
-  payroll: PayrollTabFactsRpc | null;
-  fees: FeesTabFactsRpc | null;
-  annualCapital: AnnualCapitalTabFactsRpc | null;
-  documents: DocumentsTabFactsRpc | null;
-  businessProfile: BusinessProfileFactsRpc | null;
-  obligations: ObligationsTabFactsRpc | null;
-  tasks: TasksTabFactsRpc | null;
+  tax: TaxSettingsFactsRpc | null | undefined;
+  accounting: AccountingWorkspaceFactsRpc | null | undefined;
+  payroll: PayrollTabFactsRpc | null | undefined;
+  fees: FeesTabFactsRpc | null | undefined;
+  annualCapital: AnnualCapitalTabFactsRpc | null | undefined;
+  documents: DocumentsTabFactsRpc | null | undefined;
+  businessProfile: BusinessProfileFactsRpc | null | undefined;
+  obligations: ObligationsTabFactsRpc | null | undefined;
+  tasks: TasksTabFactsRpc | null | undefined;
 };
-
-const caseWorkspaceAls = new AsyncLocalStorage<ClientOperationsCaseWorkspaceFacts | null>();
-
-export function enterCaseWorkspaceFacts(facts: ClientOperationsCaseWorkspaceFacts | null | undefined): void {
-  caseWorkspaceAls.enterWith(facts ?? null);
-}
-
-export function peekCaseWorkspaceFacts(): ClientOperationsCaseWorkspaceFacts | null {
-  return caseWorkspaceAls.getStore() ?? null;
-}
 
 function mapAccountingWorkspaceFacts(root: Record<string, unknown> | null): AccountingWorkspaceFactsRpc | null {
   if (!root) return null;
@@ -322,7 +322,7 @@ function mapTasksTabFacts(root: Record<string, unknown> | null): TasksTabFactsRp
   };
 }
 
-function mapCaseWorkspaceFacts(root: Record<string, unknown>): ClientOperationsCaseWorkspaceFacts {
+export function mapCaseWorkspaceFacts(root: Record<string, unknown>): ClientOperationsCaseWorkspaceFacts {
   return {
     client: asObject(root.client),
     primaryContact: asObject(root.primary_contact),
@@ -343,8 +343,8 @@ export async function loadAccountingWorkspaceFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<AccountingWorkspaceFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.accounting;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.accounting !== undefined) return peeked.accounting;
   const root = await rpcJson(CLIENT_OPERATIONS_ACCOUNTING_WORKSPACE_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -358,8 +358,8 @@ export async function loadPayrollTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<PayrollTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.payroll;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.payroll !== undefined) return peeked.payroll;
   const root = await rpcJson(CLIENT_OPERATIONS_PAYROLL_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -373,8 +373,8 @@ export async function loadFeesTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<FeesTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.fees;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.fees !== undefined) return peeked.fees;
   const root = await rpcJson(CLIENT_OPERATIONS_FEES_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -388,8 +388,8 @@ export async function loadTaxSettingsFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<TaxSettingsFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.tax;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.tax !== undefined) return peeked.tax;
   const root = await rpcJson(CLIENT_OPERATIONS_TAX_SETTINGS_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -457,8 +457,8 @@ export async function loadAnnualCapitalTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<AnnualCapitalTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.annualCapital;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.annualCapital !== undefined) return peeked.annualCapital;
   const root = await rpcJson(CLIENT_OPERATIONS_ANNUAL_CAPITAL_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -472,8 +472,8 @@ export async function loadDocumentsTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<DocumentsTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.documents;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.documents !== undefined) return peeked.documents;
   const root = await rpcJson(CLIENT_OPERATIONS_DOCUMENTS_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -487,8 +487,8 @@ export async function loadBusinessProfileFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<BusinessProfileFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.businessProfile;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.businessProfile !== undefined) return peeked.businessProfile;
   const root = await rpcJson(CLIENT_OPERATIONS_BUSINESS_PROFILE_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -502,8 +502,8 @@ export async function loadObligationsTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<ObligationsTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.obligations;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.obligations !== undefined) return peeked.obligations;
   const root = await rpcJson(CLIENT_OPERATIONS_OBLIGATIONS_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -517,8 +517,8 @@ export async function loadTasksTabFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<TasksTabFactsRpc | null | undefined> {
-  const peeked = peekCaseWorkspaceFacts();
-  if (peeked) return peeked.tasks;
+  const peeked = peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>(organizationId, clientId);
+  if (peeked && peeked.tasks !== undefined) return peeked.tasks;
   const root = await rpcJson(CLIENT_OPERATIONS_TASKS_TAB_FACTS_RPC, {
     p_organization_id: organizationId,
     p_client_id: clientId,
@@ -528,15 +528,99 @@ export async function loadTasksTabFactsRpc(
   return mapTasksTabFacts(root);
 }
 
+function mapOptionalBag<T>(
+  root: Record<string, unknown> | null | undefined,
+  map: (value: Record<string, unknown> | null) => T | null,
+): T | null | undefined {
+  if (root === undefined) return undefined;
+  return map(root);
+}
+
+/**
+ * 244 nested `client_operations_case_workspace_facts` is slow because PostgreSQL
+ * evaluates nested SQL function arguments sequentially (wall = sum of sibling
+ * scans). 245 inlines the same raw subqueries in one statement: one snapshot,
+ * one HTTP round-trip, no 12-way PostgREST fan-out. Fallback (PGRST202) loads
+ * identity first, then 240-family siblings with concurrency 3 — never the
+ * nested composer and never 12 concurrent statements.
+ */
 export async function loadCaseWorkspaceFactsRpc(
   organizationId: string,
   clientId: string,
 ): Promise<ClientOperationsCaseWorkspaceFacts | null | undefined> {
-  const root = await rpcJson(CLIENT_OPERATIONS_CASE_WORKSPACE_FACTS_RPC, {
-    p_organization_id: organizationId,
-    p_client_id: clientId,
-  });
-  if (root === undefined) return undefined;
-  if (root === null) return null;
-  return mapCaseWorkspaceFacts(root);
+  const args = { p_organization_id: organizationId, p_client_id: clientId };
+  const inlineRoot = await rpcJson(CLIENT_OPERATIONS_CASE_WORKSPACE_INLINE_FACTS_RPC, args);
+  if (inlineRoot !== undefined) {
+    if (inlineRoot === null) return null;
+    return mapCaseWorkspaceFacts(inlineRoot);
+  }
+  return loadCaseWorkspaceFactsGroupedFallback(organizationId, clientId, args);
+}
+
+async function loadCaseWorkspaceFactsGroupedFallback(
+  organizationId: string,
+  clientId: string,
+  args: { p_organization_id: string; p_client_id: string },
+): Promise<ClientOperationsCaseWorkspaceFacts | null | undefined> {
+  const [clientRes, contactRes, profileRes] = await Promise.all([
+    supabaseAdmin
+      .from('clients')
+      .select(
+        'id, display_name, tax_id, status, email, phone, address, city, notes, treatment_started_on, business_opened_on, ended_at',
+      )
+      .eq('organization_id', organizationId)
+      .eq('id', clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_contacts')
+      .select('full_name, email, phone, title')
+      .eq('organization_id', organizationId)
+      .eq('client_id', clientId)
+      .eq('is_primary', true)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_operational_profiles')
+      .select(
+        'client_id, business_type, payroll_flag, material_brought_flag, vat_status, income_tax_advance_status, national_insurance_status, national_insurance_deductions_status, income_tax_deductions_status, assigned_handler_user_id, notes_summary, salary_data_received_flag, income_data_received_flag',
+      )
+      .eq('organization_id', organizationId)
+      .eq('client_id', clientId)
+      .maybeSingle(),
+  ]);
+  if (clientRes.error && !clientRes.data) {
+    throw new Error(clientRes.error.message || 'Failed to load client workspace facts');
+  }
+  if (!clientRes.data) return null;
+
+  const siblingJobs = [
+    { key: 'tax' as const, run: () => rpcJson(CLIENT_OPERATIONS_TAX_SETTINGS_FACTS_RPC, args) },
+    { key: 'accounting' as const, run: () => rpcJson(CLIENT_OPERATIONS_ACCOUNTING_WORKSPACE_FACTS_RPC, args) },
+    { key: 'payroll' as const, run: () => rpcJson(CLIENT_OPERATIONS_PAYROLL_TAB_FACTS_RPC, args) },
+    { key: 'fees' as const, run: () => rpcJson(CLIENT_OPERATIONS_FEES_TAB_FACTS_RPC, args) },
+    { key: 'annual' as const, run: () => rpcJson(CLIENT_OPERATIONS_ANNUAL_CAPITAL_TAB_FACTS_RPC, args) },
+    { key: 'documents' as const, run: () => rpcJson(CLIENT_OPERATIONS_DOCUMENTS_TAB_FACTS_RPC, args) },
+    { key: 'business' as const, run: () => rpcJson(CLIENT_OPERATIONS_BUSINESS_PROFILE_FACTS_RPC, args) },
+    { key: 'obligations' as const, run: () => rpcJson(CLIENT_OPERATIONS_OBLIGATIONS_TAB_FACTS_RPC, args) },
+    { key: 'tasks' as const, run: () => rpcJson(CLIENT_OPERATIONS_TASKS_TAB_FACTS_RPC, args) },
+  ];
+  const siblingRoots = await mapPool(siblingJobs, CASE_WORKSPACE_FALLBACK_CONCURRENCY, (job) => job.run());
+  const byKey = Object.fromEntries(siblingJobs.map((job, index) => [job.key, siblingRoots[index]])) as Record<
+    (typeof siblingJobs)[number]['key'],
+    Record<string, unknown> | null | undefined
+  >;
+
+  return {
+    client: (clientRes.data as Record<string, unknown> | null) ?? null,
+    primaryContact: (contactRes.data as Record<string, unknown> | null) ?? null,
+    profile: (profileRes.data as Record<string, unknown> | null) ?? null,
+    tax: mapOptionalBag(byKey.tax, mapTaxSettingsFacts),
+    accounting: mapOptionalBag(byKey.accounting, mapAccountingWorkspaceFacts),
+    payroll: mapOptionalBag(byKey.payroll, mapPayrollTabFacts),
+    fees: mapOptionalBag(byKey.fees, mapFeesTabFacts),
+    annualCapital: mapOptionalBag(byKey.annual, mapAnnualCapitalTabFacts),
+    documents: mapOptionalBag(byKey.documents, mapDocumentsTabFacts),
+    businessProfile: mapOptionalBag(byKey.business, mapBusinessProfileFacts),
+    obligations: mapOptionalBag(byKey.obligations, mapObligationsTabFacts),
+    tasks: mapOptionalBag(byKey.tasks, mapTasksTabFacts),
+  };
 }

@@ -284,15 +284,16 @@
   line-height: 1.25;
 }
 
-/* Physical LTR placement so RTL reading still shows הכנסות on the right.
-   Do not rely on auto-placement / DOM order: רכבים must span both columns. */
+/* Logical areas: income is inline-start. Hebrew (dir=rtl) places it on the right;
+   RU/EN (dir=ltr) keep it on the left. Do not force LTR on the grid — that flipped
+   labels/values inside cards. רכבים spans both columns. */
 .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-cards-grid {
   display: grid;
-  direction: ltr;
+  direction: inherit;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
-    "expense_management income"
-    "expense_management expenses"
+    "income expense_management"
+    "expenses expense_management"
     "vehicles vehicles";
   gap: 12px;
   min-width: 0;
@@ -327,6 +328,32 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-ca
   direction: ltr;
   unicode-bidi: isolate;
   text-align: start;
+}
+
+/* Expense-management two-col shells are LTR in nx-modal.css so RU/EN stay west/east.
+   Hebrew workspace must inherit RTL so labels, values and column order flip. */
+.nx-modal.nx-workspace-modal[dir='rtl'] .nx-ws-accounting .nx-em-zones,
+.nx-modal.nx-workspace-modal[dir='rtl'] .nx-ws-accounting .nx-em-two-col,
+html[dir='rtl'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-zones,
+html[dir='rtl'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
+  direction: rtl;
+}
+
+.nx-modal.nx-workspace-modal[dir='ltr'] .nx-ws-accounting .nx-em-zones,
+.nx-modal.nx-workspace-modal[dir='ltr'] .nx-ws-accounting .nx-em-two-col,
+html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-zones,
+html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
+  direction: ltr;
+}
+
+.nx-modal.nx-accounting-editor-modal[dir='rtl'] .nx-em-modal-2col,
+.nx-modal.nx-accounting-editor-modal[dir='rtl'] .nx-em-two-col {
+  direction: rtl;
+}
+
+.nx-modal.nx-accounting-editor-modal[dir='ltr'] .nx-em-modal-2col,
+.nx-modal.nx-accounting-editor-modal[dir='ltr'] .nx-em-two-col {
+  direction: ltr;
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-card {
@@ -595,8 +622,12 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-accounting-ca
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal {
   width: min(880px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
+  max-height: min(90dvh, calc(100dvh - 24px));
   box-sizing: border-box;
   overflow-x: hidden;
+  overflow-y: auto;
+  inset-inline: 0;
+  margin-inline: auto;
 }
 
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal.nx-accounting-editor-modal .nx-modal-body,

@@ -32,8 +32,8 @@ import { getClientDocumentsTabReadModel, type ClientDocumentsTabResponse } from 
 import { loadClientOperationsFilingEvidenceByClient } from './client-operations-filing-evidence.service.js';
 import { loadTaxObligationPaymentFactsForClients } from '../accounting-base/accounting-base-tax-obligation-payment.service.js';
 import {
-  enterCaseWorkspaceFacts,
   loadCaseWorkspaceFactsRpc,
+  runCaseWorkspaceFacts,
 } from './client-operations-tab-facts.rpc.js';
 import {
   getClientHistoryTabReadModel,
@@ -2450,7 +2450,7 @@ export async function getClientOperationsCase(
   const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
   const workspaceFacts = await timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
   if (workspaceFacts === null) throw forbidden('Client not found');
-  enterCaseWorkspaceFacts(workspaceFacts ?? null);
+  return runCaseWorkspaceFacts(orgId, clientId, workspaceFacts, async () => {
   type CaseClientRow = {
     id: string;
     display_name?: string | null;
@@ -2630,6 +2630,7 @@ export async function getClientOperationsCase(
     client_tasks_tab,
     docflow_tab: { visible: docflowVisible },
   };
+  });
 }
 
 const MODULE_ID_TTL_MS = 30_000;

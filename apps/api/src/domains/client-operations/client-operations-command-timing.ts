@@ -52,3 +52,43 @@ export function clientOperationsStageTimer(): {
     },
   };
 }
+
+export async function runCommandThenRefreshedCase<TWrite, T>(input: {
+  event: string;
+  command?: string | null;
+  organizationId?: string | null;
+  write: () => Promise<TWrite>;
+  refresh: (written: TWrite) => Promise<T>;
+}): Promise<T> {
+  const timer = clientOperationsStageTimer();
+  try {
+    const written = await input.write();
+    timer.mark('named_command');
+    const out = await input.refresh(written);
+    timer.mark('refreshed_aggregate');
+    logClientOperationsTiming({
+      event: input.event,
+      command: input.command,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: input.organizationId ?? null,
+      result: 'success',
+      http_status: 200,
+    });
+    return out;
+  } catch (err) {
+    logClientOperationsTiming({
+      event: input.event,
+      command: input.command,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: input.organizationId ?? null,
+      result: 'failure',
+      http_status:
+        (err as { statusCode?: number; status?: number } | undefined)?.statusCode ??
+        (err as { status?: number } | undefined)?.status ??
+        500,
+    });
+    throw err;
+  }
+}

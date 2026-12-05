@@ -1373,12 +1373,14 @@
 
 .nx-modal.nx-accounting-editor-modal {
   height: auto;
-  max-height: min(90vh, max-content);
+  max-height: min(90dvh, calc(100dvh - 24px));
   max-width: min(880px, calc(100vw - 24px));
   width: min(880px, calc(100vw - 24px));
   box-sizing: border-box;
   overflow-x: hidden;
-  overflow-y: hidden;
+  overflow-y: auto;
+  inset-inline: 0;
+  margin-inline: auto;
 }
 
 .nx-accounting-editor-modal select,

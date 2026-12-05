@@ -20,6 +20,7 @@ import {
   saveClientBusinessProfileSection,
   type ClientBusinessProfileSaveInput,
 } from './client-business-profile.service.js';
+import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
 
 export type AccountingCommandType =
   | 'save_accounting_income_block'
@@ -110,67 +111,77 @@ export async function executeAccountingCommand(
   const payload = parsePayload(body);
   const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
   const opts: ClientOperationsCaseReadOptions = { feesPriceChartView: feesPv };
-
-  const blockKey = BLOCK_SAVE_COMMANDS[t];
-  if (blockKey) {
-    await saveAccountingBlock(ctx, clientId, blockKey, payload, { rebuildTab: false });
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  if (t === 'save_accounting_business_profile') {
-    if (!hasBusinessProfileEdit(ctx)) throw forbidden('Insufficient permission');
-    const body = parseBusinessProfileCommandPayload(payload);
-    const saveResult = await saveClientBusinessProfileSection(ctx, clientId, body);
-    if (!saveResult.ok) {
-      if (saveResult.code === 'VERSION_CONFLICT') {
-        throw conflict(saveResult.message_he, 'VERSION_CONFLICT');
+  const timer = clientOperationsStageTimer();
+  try {
+    const blockKey = BLOCK_SAVE_COMMANDS[t];
+    if (blockKey) {
+      await saveAccountingBlock(ctx, clientId, blockKey, payload, { rebuildTab: false });
+    } else if (t === 'save_accounting_business_profile') {
+      if (!hasBusinessProfileEdit(ctx)) throw forbidden('Insufficient permission');
+      const saveBody = parseBusinessProfileCommandPayload(payload);
+      const saveResult = await saveClientBusinessProfileSection(ctx, clientId, saveBody);
+      if (!saveResult.ok) {
+        if (saveResult.code === 'VERSION_CONFLICT') {
+          throw conflict(saveResult.message_he, 'VERSION_CONFLICT');
+        }
+        throw new AppError(400, saveResult.message_he, 'VALIDATION_ERROR', {
+          field_errors: saveResult.field_errors ?? [],
+        });
       }
-      throw new AppError(400, saveResult.message_he, 'VALIDATION_ERROR', {
-        field_errors: saveResult.field_errors ?? [],
-      });
+    } else if (t === 'add_expense_management_custom_field') {
+      if (!canEditBlock(ctx, 'expense_management')) throw forbidden('Insufficient permission');
+      await addExpenseManagementCustomFieldApi(ctx, clientId, payload);
+    } else if (t === 'remove_expense_management_custom_field') {
+      if (!canEditBlock(ctx, 'expense_management')) throw forbidden('Insufficient permission');
+      const fieldId = String(payload.field_id ?? '').trim();
+      if (!fieldId) throw badRequest('field_id required');
+      await removeExpenseManagementCustomFieldApi(ctx, clientId, fieldId);
+    } else if (t === 'create_vehicle_fleet_item') {
+      if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
+      await createVehicleFleetItem(ctx, clientId, payload);
+    } else if (t === 'update_vehicle_fleet_item') {
+      if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
+      const vid = String(payload.vehicle_id ?? '').trim();
+      if (!vid) throw badRequest('vehicle_id required');
+      const { vehicle_id: _omit, ...rest } = payload;
+      void _omit;
+      await updateVehicleFleetItem(ctx, clientId, vid, rest as Record<string, unknown>);
+    } else if (t === 'delete_vehicle_fleet_item') {
+      if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
+      const vid = String(payload.vehicle_id ?? '').trim();
+      if (!vid) throw badRequest('vehicle_id required');
+      const { vehicle_id: _omit, ...rest } = payload;
+      void _omit;
+      await deleteVehicleFleetItem(ctx, clientId, vid, rest as Record<string, unknown>);
+    } else {
+      throw badRequest(`Unknown accounting command type: ${t || '(empty)'}`);
     }
-    return getClientOperationsCase(ctx, clientId, opts);
+    timer.mark('named_command');
+    const out = await getClientOperationsCase(ctx, clientId, opts);
+    timer.mark('refreshed_aggregate');
+    logClientOperationsTiming({
+      event: 'accounting_command',
+      command: t,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: ctx.organizationId ?? null,
+      result: 'success',
+      http_status: 200,
+    });
+    return out;
+  } catch (err) {
+    logClientOperationsTiming({
+      event: 'accounting_command',
+      command: t,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: ctx.organizationId ?? null,
+      result: 'failure',
+      http_status:
+        (err as { statusCode?: number; status?: number } | undefined)?.statusCode ??
+        (err as { status?: number } | undefined)?.status ??
+        500,
+    });
+    throw err;
   }
-
-  if (t === 'add_expense_management_custom_field') {
-    if (!canEditBlock(ctx, 'expense_management')) throw forbidden('Insufficient permission');
-    await addExpenseManagementCustomFieldApi(ctx, clientId, payload);
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  if (t === 'remove_expense_management_custom_field') {
-    if (!canEditBlock(ctx, 'expense_management')) throw forbidden('Insufficient permission');
-    const fieldId = String(payload.field_id ?? '').trim();
-    if (!fieldId) throw badRequest('field_id required');
-    await removeExpenseManagementCustomFieldApi(ctx, clientId, fieldId);
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  if (t === 'create_vehicle_fleet_item') {
-    if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
-    await createVehicleFleetItem(ctx, clientId, payload);
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  if (t === 'update_vehicle_fleet_item') {
-    if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
-    const vid = String(payload.vehicle_id ?? '').trim();
-    if (!vid) throw badRequest('vehicle_id required');
-    const { vehicle_id: _omit, ...rest } = payload;
-    void _omit;
-    await updateVehicleFleetItem(ctx, clientId, vid, rest as Record<string, unknown>);
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  if (t === 'delete_vehicle_fleet_item') {
-    if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
-    const vid = String(payload.vehicle_id ?? '').trim();
-    if (!vid) throw badRequest('vehicle_id required');
-    const { vehicle_id: _omit, ...rest } = payload;
-    void _omit;
-    await deleteVehicleFleetItem(ctx, clientId, vid, rest as Record<string, unknown>);
-    return getClientOperationsCase(ctx, clientId, opts);
-  }
-
-  throw badRequest(`Unknown accounting command type: ${t || '(empty)'}`);
 }

@@ -1853,7 +1853,10 @@ export async function saveAccountingBlock(
   await ensureClientInOrg(orgId, clientId);
   if (!canEditBlock(ctx, blockKey)) throw forbidden('Insufficient permission');
 
-  const parent = await getOrCreateParent(orgId, clientId, ctx.user.id);
+  const parentP = getOrCreateParent(orgId, clientId, ctx.user.id);
+  const mainBusinessTypeP =
+    blockKey === 'income' ? loadMainBusinessType(orgId, clientId) : Promise.resolve<string | null>(null);
+  const parent = await parentP;
 
   const expectedVersion = toIntOrNull(body.expected_version);
   const currentVersion = Number(
@@ -1943,7 +1946,7 @@ export async function saveAccountingBlock(
     const detailsByCode = new Map<string, string>();
     let additionalBusinessType: string | null = null;
     let additionalBusinessTaxId: string | null = null;
-    const mainBusinessType = await loadMainBusinessType(orgId, clientId);
+    const mainBusinessType = await mainBusinessTypeP;
     const allowedAdditionalType = new Set(additionalBusinessTypeOptionsByMain(mainBusinessType).map((o) => String(o.value)));
     for (let i = 0; i < sourceItems.length; i++) {
       const it = sourceItems[i] as Record<string, unknown>;

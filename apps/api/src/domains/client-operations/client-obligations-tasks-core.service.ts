@@ -1015,8 +1015,11 @@ function isPayrollReadyForNiDeductionsFlow(payrollProcess: PayrollProcessStatus)
 }
 
 async function fetchPayrollPeriodState(orgId: string, clientId: string, payrollPeriodKey: string): Promise<PayrollPeriodStateRow> {
-  const peeked = peekCaseWorkspaceFacts()?.obligations?.payrollPeriodState;
-  if (peeked) {
+  const peekedFacts = peekCaseWorkspaceFacts<{
+    obligations?: { payrollPeriodState?: Record<string, unknown>[] } | null;
+  }>(orgId, clientId);
+  if (peekedFacts && peekedFacts.obligations !== undefined) {
+    const peeked = peekedFacts.obligations?.payrollPeriodState ?? [];
     const row = peeked.find((item) => String(item.payroll_period_key ?? '') === payrollPeriodKey) ?? null;
     return payrollPeriodStateFromDb(row);
   }
@@ -1354,8 +1357,11 @@ async function fetchNiDeductionsPeriodRow(
   clientId: string,
   periodKey: string
 ): Promise<NiDeductionsPeriodRow & { id?: string }> {
-  const peeked = peekCaseWorkspaceFacts()?.obligations?.niDeductionsPeriod;
-  if (peeked) {
+  const peekedFacts = peekCaseWorkspaceFacts<{
+    obligations?: { niDeductionsPeriod?: Record<string, unknown>[] } | null;
+  }>(orgId, clientId);
+  if (peekedFacts && peekedFacts.obligations !== undefined) {
+    const peeked = peekedFacts.obligations?.niDeductionsPeriod ?? [];
     const data = peeked.find((item) => String(item.period_key ?? '') === periodKey) ?? null;
     const base = niDeductionsRowFromDb(data);
     return data ? { ...base, id: String(data.id ?? '') } : base;
@@ -2762,6 +2768,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   const t = (taxRow ?? {}) as Record<string, unknown>;
 
   const out: RelevantObligationInput[] = [];
+  const dueLookups: Array<Promise<RelevantObligationInput | null>> = [];
   const mm = monthKey(now);
   const day = businessDayOfMonth(now);
   const materialBrought = Boolean(p.material_brought_flag);
@@ -2780,28 +2787,32 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       vat_frequency: vatFrequency,
       operational_period_key: operationalPeriodKey,
     });
-    const due =
-      identity && calendarLookup
-        ? await resolveOfficialFilingDueDateIso({
-            organizationId: orgId,
-            kind: 'vat',
-            reportingPeriodKey: calendarLookup,
-            vat_type: String(t.vat_type ?? ''),
-            vat_due_type: (t.vat_due_type as string | null) ?? null,
-            vat_frequency: vatFrequency,
-            asOfDate: businessYmd(now),
-          })
-        : null;
     if (identity) {
       const missingMaterialState: ObligationStatus = day > 6 ? 'missing_data' : 'waiting_for_material';
       const status: ObligationStatus = materialBrought ? 'ready_to_report' : missingMaterialState;
-      out.push({
-        obligation_type: 'vat_report',
-        period_key: identity.period_key,
-        due_date: due,
-        related_module: 'vat',
-        computed_status: status,
-      });
+      dueLookups.push(
+        (async () => {
+          const due =
+            calendarLookup
+              ? await resolveOfficialFilingDueDateIso({
+                  organizationId: orgId,
+                  kind: 'vat',
+                  reportingPeriodKey: calendarLookup,
+                  vat_type: String(t.vat_type ?? ''),
+                  vat_due_type: (t.vat_due_type as string | null) ?? null,
+                  vat_frequency: vatFrequency,
+                  asOfDate: businessYmd(now),
+                })
+              : null;
+          return {
+            obligation_type: 'vat_report',
+            period_key: identity.period_key,
+            due_date: due,
+            related_module: 'vat',
+            computed_status: status,
+          };
+        })(),
+      );
     }
   }
 
@@ -2835,23 +2846,26 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   }
 
   if (Boolean(t.income_tax_advance_enabled)) {
-    const due = await resolveOfficialFilingDueDateIso({
-      organizationId: orgId,
-      kind: 'income_tax_advance',
-      reportingPeriodKey: mm,
-      income_tax_advance_enabled: true,
-      asOfDate: businessYmd(now),
-    });
-    if (due) {
-      const status: ObligationStatus = incomeReceived ? 'ready_to_report' : day >= 10 ? 'missing_data' : 'waiting_for_income_data';
-      out.push({
-        obligation_type: 'income_tax_advance',
-        period_key: mm,
-        due_date: due,
-        related_module: 'tax',
-        computed_status: status,
-      });
-    }
+    const status: ObligationStatus = incomeReceived ? 'ready_to_report' : day >= 10 ? 'missing_data' : 'waiting_for_income_data';
+    dueLookups.push(
+      (async () => {
+        const due = await resolveOfficialFilingDueDateIso({
+          organizationId: orgId,
+          kind: 'income_tax_advance',
+          reportingPeriodKey: mm,
+          income_tax_advance_enabled: true,
+          asOfDate: businessYmd(now),
+        });
+        if (!due) return null;
+        return {
+          obligation_type: 'income_tax_advance',
+          period_key: mm,
+          due_date: due,
+          related_module: 'tax',
+          computed_status: status,
+        };
+      })(),
+    );
   }
 
   {
@@ -2869,23 +2883,27 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
             frequency: freq,
             now,
           });
-          const due =
-            calendarPeriod.applicable && calendarPeriod.reporting_period_key
-              ? await resolveOfficialFilingDueDateIso({
+          if (calendarPeriod.applicable && calendarPeriod.reporting_period_key) {
+            const reportingPeriodKey = calendarPeriod.reporting_period_key;
+            const periodKey = req.period_key;
+            dueLookups.push(
+              (async () => {
+                const due = await resolveOfficialFilingDueDateIso({
                   organizationId: orgId,
                   kind: 'income_tax_deductions',
-                  reportingPeriodKey: calendarPeriod.reporting_period_key,
+                  reportingPeriodKey,
                   asOfDate: businessYmd(now),
-                })
-              : null;
-          if (due) {
-            out.push({
-              obligation_type: 'income_tax_deductions',
-              period_key: req.period_key,
-              due_date: due,
-              related_module: 'tax',
-              computed_status: 'ready_to_process',
-            });
+                });
+                if (!due) return null;
+                return {
+                  obligation_type: 'income_tax_deductions',
+                  period_key: periodKey,
+                  due_date: due,
+                  related_module: 'tax',
+                  computed_status: 'ready_to_process',
+                };
+              })(),
+            );
           }
         }
       }
@@ -2908,6 +2926,11 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   // annual_report: Owner Reporting Calendar has no annual obligation key.
   // Do not invent May 31. Gap is explicit not_configured on the annual tab.
 
+  if (dueLookups.length) {
+    for (const item of await Promise.all(dueLookups)) {
+      if (item) out.push(item);
+    }
+  }
   return out;
 }
 
@@ -2969,19 +2992,25 @@ export async function recomputeClientObligationsAndTasks(
 }
 
 async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, orgId: string, clientId: string, now: Date): Promise<void> {
-  const relevant = await patchIncomeTaxDeductionsComputedStatuses(orgId, clientId, now, await buildRelevantObligations(orgId, clientId, now));
-  const { data: profileRow } = await supabaseAdmin
+  const profileP = supabaseAdmin
     .from('client_operational_profiles')
     .select('material_brought_flag')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .maybeSingle();
-  const materialBrought = Boolean((profileRow as Record<string, unknown> | null)?.material_brought_flag);
-  const { data: currentRows, error } = await supabaseAdmin
+  const currentP = supabaseAdmin
     .from('client_obligations')
     .select('*')
     .eq('organization_id', orgId)
     .eq('client_id', clientId);
+  const relevant = await patchIncomeTaxDeductionsComputedStatuses(
+    orgId,
+    clientId,
+    now,
+    await buildRelevantObligations(orgId, clientId, now),
+  );
+  const [{ data: profileRow }, { data: currentRows, error }] = await Promise.all([profileP, currentP]);
+  const materialBrought = Boolean((profileRow as Record<string, unknown> | null)?.material_brought_flag);
   if (error) throw new AppError(500, error.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
   const current = (currentRows ?? []) as Array<Record<string, unknown>>;
   const keyOf = (o: { obligation_type: string; period_key: string }) => `${o.obligation_type}::${o.period_key}`;

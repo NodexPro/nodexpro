@@ -60,6 +60,17 @@ test('tax command always returns a live full registry when a query is present', 
   assert.doesNotMatch(taxTab, /taxCommandKeepRegistryCache/);
 });
 
+test('recompute overlaps profile and current obligation reads with Country Pack due dates', () => {
+  const core = read('client-obligations-tasks-core.service.ts');
+  const start = core.indexOf('async function recomputeClientObligationsAndTasksForOrg');
+  const next = core.indexOf('\nfunction taskTypeByState', start + 1);
+  const recompute = core.slice(start, next);
+  assert.match(recompute, /const profileP = supabaseAdmin/);
+  assert.match(recompute, /const currentP = supabaseAdmin/);
+  assert.match(recompute, /await buildRelevantObligations/);
+  assert.match(recompute, /Promise\.all\(\[profileP, currentP\]\)/);
+});
+
 test('obligation upserts are one batch; historical identities are not deactivated', () => {
   const core = read('client-obligations-tasks-core.service.ts');
   const start = core.indexOf('async function recomputeClientObligationsAndTasksForOrg');

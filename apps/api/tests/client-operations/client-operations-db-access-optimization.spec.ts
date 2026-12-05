@@ -27,6 +27,14 @@ const tabFacts = readFileSync(
   join(dir, '../../src/domains/client-operations/client-operations-tab-facts.rpc.ts'),
   'utf8',
 );
+const alsSource = readFileSync(
+  join(dir, '../../src/domains/client-operations/client-operations-case-workspace-als.ts'),
+  'utf8',
+);
+const migration245 = readFileSync(
+  join(dir, '../../../../supabase/migrations/245_client_operations_case_workspace_inline_facts_rpc.sql'),
+  'utf8',
+);
 const dashboard = readFileSync(
   join(dir, '../../src/domains/client-operations/client-operations-reporting-dashboard.service.ts'),
   'utf8',
@@ -97,15 +105,74 @@ test('registry GET uses presentation bags when 244 keys are present and keeps fa
   assert.doesNotMatch(dashboard, /from\('accounting_entries'\)/);
 });
 
-test('case GET loads workspace facts request-scoped and does not cache across requests', () => {
+test('case GET binds workspace facts with AsyncLocalStorage.run and both identities', () => {
   assert.match(serviceSource, /loadCaseWorkspaceFactsRpc/);
-  assert.match(serviceSource, /enterCaseWorkspaceFacts/);
-  assert.match(tabFacts, /AsyncLocalStorage/);
-  assert.match(tabFacts, /enterWith\(facts \?\? null\)/);
+  assert.match(serviceSource, /runCaseWorkspaceFacts\(orgId, clientId, workspaceFacts/);
+  assert.doesNotMatch(serviceSource, /enterCaseWorkspaceFacts|enterWith\(/);
+  assert.match(alsSource, /caseWorkspaceAls\.run\(/);
+  assert.doesNotMatch(alsSource, /enterWith\(/);
+  assert.match(alsSource, /store\.organizationId !== org \|\| store\.clientId !== id/);
   assert.doesNotMatch(tabFacts, /globalThis|lru|ttl/i);
+  assert.match(tabFacts, /peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>\(organizationId, clientId\)/);
+  assert.doesNotMatch(tabFacts, /peekCaseWorkspaceFacts\(\)/);
   assert.match(serviceSource, /getAnnualTabReadModel\(ctx, clientId, undefined, \{ readOnly: true, skipClientCheck: true \}\)/);
   assert.match(serviceSource, /skipEnsureDefaultFolders:\s*true/);
   assert.match(serviceSource, /Promise\.all\(\[\s*firstDbP/);
+});
+
+test('case workspace prefers 245 inline RPC and never opens a 12-way PostgREST fan-out', () => {
+  const loadStart = tabFacts.indexOf('export async function loadCaseWorkspaceFactsRpc');
+  const fallbackStart = tabFacts.indexOf('async function loadCaseWorkspaceFactsGroupedFallback');
+  const loadFn = tabFacts.slice(loadStart, fallbackStart);
+  const fallbackFn = tabFacts.slice(fallbackStart, fallbackStart + 5500);
+  assert.match(tabFacts, /CASE_WORKSPACE_FALLBACK_CONCURRENCY = 3/);
+  assert.match(loadFn, /CLIENT_OPERATIONS_CASE_WORKSPACE_INLINE_FACTS_RPC/);
+  assert.doesNotMatch(loadFn, /rpcJson\(CLIENT_OPERATIONS_CASE_WORKSPACE_FACTS_RPC/);
+  assert.doesNotMatch(loadFn, /Promise\.all\(/);
+  assert.match(fallbackFn, /mapPool\(siblingJobs, CASE_WORKSPACE_FALLBACK_CONCURRENCY/);
+  assert.match(fallbackFn, /CLIENT_OPERATIONS_TAX_SETTINGS_FACTS_RPC/);
+  assert.match(fallbackFn, /CLIENT_OPERATIONS_ACCOUNTING_WORKSPACE_FACTS_RPC/);
+  assert.match(fallbackFn, /CLIENT_OPERATIONS_ANNUAL_CAPITAL_TAB_FACTS_RPC/);
+  assert.match(fallbackFn, /CLIENT_OPERATIONS_OBLIGATIONS_TAB_FACTS_RPC/);
+  assert.doesNotMatch(fallbackFn, /rpcJson\(CLIENT_OPERATIONS_CASE_WORKSPACE_FACTS_RPC/);
+  assert.doesNotMatch(fallbackFn, /rpcJson\(CLIENT_OPERATIONS_CASE_WORKSPACE_INLINE_FACTS_RPC/);
+  assert.match(tabFacts, /peeked && peeked\.tax !== undefined/);
+  assert.match(tabFacts, /peeked && peeked\.accounting !== undefined/);
+});
+
+test('migration 245 inlines case workspace without nested 240-family calls', () => {
+  assert.match(migration245, /create or replace function public\.client_operations_case_workspace_inline_facts\(/);
+  assert.match(migration245, /language sql/);
+  assert.match(migration245, /security definer/);
+  assert.match(migration245, /as materialized \(/);
+  assert.match(migration245, /grant execute on function public\.client_operations_case_workspace_inline_facts[\s\S]*to service_role/);
+  assert.match(migration245, /from anon, authenticated/);
+  assert.doesNotMatch(migration245, /grant execute on function public\.[a-z0-9_]+\([^)]*\) to authenticated/);
+  assert.doesNotMatch(migration245, /create index/i);
+  assert.doesNotMatch(migration245, /insert into|update |delete from/i);
+  for (const nested of [
+    'client_operations_tax_settings_facts(',
+    'client_operations_accounting_workspace_facts(',
+    'client_operations_payroll_tab_facts(',
+    'client_operations_fees_tab_facts(',
+    'client_operations_annual_capital_tab_facts(',
+    'client_operations_documents_tab_facts(',
+    'client_operations_business_profile_facts(',
+    'client_operations_obligations_tab_facts(',
+    'client_operations_tasks_tab_facts(',
+    'client_operations_case_workspace_facts(',
+  ]) {
+    assert.doesNotMatch(migration245, new RegExp(nested.replace('(', '\\(')));
+  }
+  const bodies = functionBodies(migration245);
+  assert.match(bodies, /organization_id = p_organization_id/);
+  assert.doesNotMatch(bodies, /auth\.uid\(/);
+  assert.match(migration244, /client_operations_tax_settings_facts\(p_organization_id, p_client_id\)/);
+  const observability = readFileSync(
+    join(dir, '../../src/shared/performance-observability.pure.ts'),
+    'utf8',
+  );
+  assert.match(observability, /client_operations_case_workspace_inline_facts/);
 });
 
 test('presentation mapper treats extra keys as optional for rollback compatibility', () => {
@@ -116,6 +183,56 @@ test('presentation mapper treats extra keys as optional for rollback compatibili
   assert.match(mapper, /hasPresentationFacts/);
   assert.match(mapper, /Array\.isArray\(root\.notes\)/);
   assert.match(mapper, /Array\.isArray\(root\.obligations\)/);
+});
+
+test('accounting commands log named_command vs refreshed_aggregate separately', () => {
+  const commands = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-accounting-commands.service.ts'),
+    'utf8',
+  );
+  assert.match(commands, /timer\.mark\('named_command'\)/);
+  assert.match(commands, /timer\.mark\('refreshed_aggregate'\)/);
+  assert.match(commands, /event: 'accounting_command'/);
+  assert.match(commands, /rebuildTab: false/);
+});
+
+test('named commands time write vs refreshed aggregate without a second GET', () => {
+  const routes = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.routes.ts'),
+    'utf8',
+  );
+  const tax = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-tax-commands.service.ts'),
+    'utf8',
+  );
+  const obligations = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-obligations-tasks-core.service.ts'),
+    'utf8',
+  );
+  assert.match(obligations, /peekCaseWorkspaceFacts<[\s\S]*?>\(orgId, clientId\)/);
+  assert.match(obligations, /peekedFacts && peekedFacts\.obligations !== undefined/);
+  assert.doesNotMatch(obligations, /peekCaseWorkspaceFacts\(\)/);
+  const accountingSave = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-accounting-tab.service.ts'),
+    'utf8',
+  );
+  assert.match(routes, /runCommandThenRefreshedCase/);
+  assert.match(routes, /event: 'fees_command'/);
+  assert.match(routes, /event: 'payroll_command'/);
+  assert.match(routes, /event: 'documents_command'/);
+  assert.match(routes, /event: 'obligations_command'/);
+  assert.match(tax, /timer\.mark\('update_tax_settings'\)/);
+  assert.match(tax, /timer\.mark\('recompute_obligations'\)/);
+  assert.match(tax, /timer\.mark\('refreshed_aggregates'\)/);
+  const recomputeStart = obligations.indexOf('async function recomputeClientObligationsAndTasksForOrg');
+  const recompute = obligations.slice(recomputeStart, recomputeStart + 1800);
+  assert.match(recompute, /Promise\.all\(\[profileP, currentP\]\)/);
+  assert.match(recompute, /await buildRelevantObligations/);
+  assert.match(obligations, /for \(const item of await Promise\.all\(dueLookups\)\)/);
+  const saveStart = accountingSave.indexOf('export async function saveAccountingBlock');
+  const saveFn = accountingSave.slice(saveStart, saveStart + 900);
+  assert.match(saveFn, /mainBusinessTypeP/);
+  assert.match(saveFn, /getOrCreateParent/);
 });
 
 test('custom column inherit stays in TypeScript after batched raw rows', () => {

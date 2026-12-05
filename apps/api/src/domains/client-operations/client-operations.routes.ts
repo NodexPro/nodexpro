@@ -11,7 +11,7 @@ import {
 } from './client-operations.service.js';
 import { searchClientOperationsRegistryClients } from './client-operations-registry-client-search.service.js';
 import { getClientOperationsClientQuickProfile } from './client-operations-client-quick-profile.service.js';
-import { logClientOperationsTiming } from './client-operations-command-timing.js';
+import { logClientOperationsTiming, runCommandThenRefreshedCase } from './client-operations-command-timing.js';
 import {
   executeClientOperationsRegistryCommand,
   type ClientOperationsRegistryCommandBody,
@@ -374,10 +374,16 @@ router.post('/clients/:clientId/history/commands', ...withView, async (req, res,
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as ClientHistoryTabCommandBody;
     const feesPv = parseFeesPriceChartView((req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view);
-    const historyOpenSection = await executeClientHistoryTabCommand(ctx, clientId, body);
-    const out = await getClientOperationsCase(ctx, clientId, {
-      feesPriceChartView: feesPv,
-      historyOpenSection: historyOpenSection ?? null,
+    const out = await runCommandThenRefreshedCase({
+      event: 'history_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executeClientHistoryTabCommand(ctx, clientId, body),
+      refresh: (historyOpenSection) =>
+        getClientOperationsCase(ctx, clientId, {
+          feesPriceChartView: feesPv,
+          historyOpenSection: historyOpenSection ?? null,
+        }),
     });
     return res.json(out);
   } catch (e) {
@@ -440,9 +446,14 @@ router.post('/clients/:clientId/fees/commands', ...withFeesEdit, async (req, res
     const clientId = String(req.params.clientId ?? '');
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as FeesTabCommandBody;
-    await executeFeesTabCommand(ctx, clientId, body);
     const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
-    const out = await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
+    const out = await runCommandThenRefreshedCase({
+      event: 'fees_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executeFeesTabCommand(ctx, clientId, body),
+      refresh: () => getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv }),
+    });
     return res.json(out);
   } catch (e) {
     next(e);
@@ -455,8 +466,13 @@ router.post('/clients/:clientId/payroll/commands', ...withPayrollEdit, async (re
     const clientId = String(req.params.clientId ?? '');
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as PayrollTabCommandBody;
-    await executePayrollTabCommand(ctx, clientId, body);
-    const out = await getClientOperationsCase(ctx, clientId);
+    const out = await runCommandThenRefreshedCase({
+      event: 'payroll_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executePayrollTabCommand(ctx, clientId, body),
+      refresh: () => getClientOperationsCase(ctx, clientId),
+    });
     return res.json(out);
   } catch (e) {
     next(e);
@@ -542,10 +558,16 @@ router.post('/clients/:clientId/documents/commands', ...withClientDocumentsEdit,
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as ClientDocumentsTabCommandBody;
     const feesPv = parseFeesPriceChartView((req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view);
-    await executeClientDocumentsTabCommand(ctx, clientId, body);
-    const out = await getClientOperationsCase(ctx, clientId, {
-      feesPriceChartView: feesPv,
-      skipEnsureClientDocumentFolders: true,
+    const out = await runCommandThenRefreshedCase({
+      event: 'documents_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executeClientDocumentsTabCommand(ctx, clientId, body),
+      refresh: () =>
+        getClientOperationsCase(ctx, clientId, {
+          feesPriceChartView: feesPv,
+          skipEnsureClientDocumentFolders: true,
+        }),
     });
     return res.json(out);
   } catch (e) {
@@ -559,9 +581,14 @@ router.post('/clients/:clientId/obligations/commands', ...withEdit, async (req, 
     const clientId = String(req.params.clientId ?? '');
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as ClientObligationsCommandBody;
-    await executeClientObligationsCommand(ctx, clientId, body);
     const feesPv = parseFeesPriceChartView((req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view);
-    const out = await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
+    const out = await runCommandThenRefreshedCase({
+      event: 'obligations_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executeClientObligationsCommand(ctx, clientId, body),
+      refresh: () => getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv }),
+    });
     return res.json(out);
   } catch (e) {
     next(e);
@@ -574,9 +601,14 @@ router.post('/clients/:clientId/tasks/commands', ...withEdit, async (req, res, n
     const clientId = String(req.params.clientId ?? '');
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const body = (req.body ?? {}) as ClientTasksCommandBody;
-    await executeClientTasksCommand(ctx, clientId, body);
     const feesPv = parseFeesPriceChartView((req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view);
-    const out = await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
+    const out = await runCommandThenRefreshedCase({
+      event: 'tasks_command',
+      command: typeof body.type === 'string' ? body.type : 'unknown',
+      organizationId: ctx.organizationId ?? null,
+      write: () => executeClientTasksCommand(ctx, clientId, body),
+      refresh: () => getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv }),
+    });
     return res.json(out);
   } catch (e) {
     next(e);
