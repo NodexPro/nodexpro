@@ -66,6 +66,7 @@ export const RPC_NAMES = [
   'core_module_gate_facts',
   'client_operations_quick_profile_facts',
   'assign_client_operations_handlers_with_audit',
+  'client_operations_registry_chrome_facts',
 ] as const;
 
 export type RpcName = (typeof RPC_NAMES)[number];

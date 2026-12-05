@@ -21,7 +21,10 @@ import {
   type PeriodTypedValue,
   type PeriodValueRow,
 } from './client-operations-user-columns-periods.pure.js';
-import { loadUserColumnsPeriodFactsRpc } from './client-operations-tab-facts.rpc.js';
+import {
+  loadUserColumnsPeriodFactsRpc,
+  type UserColumnsPeriodFactsRpc,
+} from './client-operations-tab-facts.rpc.js';
 
 export type RegistryCustomColumnDefinitionExtended = {
   id: string;
@@ -288,6 +291,7 @@ export async function buildUserColumnsPeriodAggregateExtras(input: {
   selectedPeriodKey: string;
   availablePeriods: string[];
   canEdit: boolean;
+  preloadedUserColumnFacts?: UserColumnsPeriodFactsRpc | null;
 }): Promise<{
   visibleColumns: RegistryCustomColumnDefinitionExtended[];
   visibilityByColumn: Map<string, string[]>;
@@ -306,12 +310,14 @@ export async function buildUserColumnsPeriodAggregateExtras(input: {
   // A column needs the legacy-baseline prompt only while `legacy_baseline_completed_at` is unset, so only
   // those columns need the legacy scan up front (one batched read — never one read per column).
   const unbaselinedColumnIds = input.columns.filter((c) => !c.legacy_baseline_completed_at).map((c) => c.id);
-  const rpc = await loadUserColumnsPeriodFactsRpc({
-    organizationId: input.organizationId,
-    periodKey: input.selectedPeriodKey,
-    columnIds: input.columns.map((c) => c.id),
-    unbaselinedColumnIds,
-  });
+  const rpc =
+    input.preloadedUserColumnFacts ??
+    (await loadUserColumnsPeriodFactsRpc({
+      organizationId: input.organizationId,
+      periodKey: input.selectedPeriodKey,
+      columnIds: input.columns.map((c) => c.id),
+      unbaselinedColumnIds,
+    }));
   let visibilityIds: Set<string>;
   let visibilityByColumn: Map<string, string[]>;
   let setupComplete: boolean;

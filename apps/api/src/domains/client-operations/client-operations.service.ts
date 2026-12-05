@@ -217,6 +217,11 @@ import {
 } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
 import { loadClientOperationsRegistryFactsRpc } from './client-operations-registry-facts.rpc.js';
+import { loadClientOperationsRegistryChromeFactsRpc } from './client-operations-registry-chrome-facts.rpc.js';
+import {
+  defaultWorkspaceScopeKind,
+  normalizeRequestedWorkspaceScopeKind,
+} from './client-operations-workspace.pure.js';
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import {
   buildReportingDashboard,
@@ -753,6 +758,55 @@ export async function listClientOperationsRegistry(
 
   // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace before live materialization.
   const orgId = assertOrg(ctx);
+  const selectedPeriodKey = resolveRegistryOperationalPeriodKey(query.operational_period_key);
+  const defaultPeriodKey = resolveDefaultOperationalPeriodKey();
+  const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
+  const requestedKind =
+    normalizeRequestedWorkspaceScopeKind(query.workspace_scope) ??
+    defaultWorkspaceScopeKind(ctx.membership?.roleCode);
+  const officeScope = roleHasOfficeClientAccess(ctx.membership?.roleCode);
+  const officeWideEarly = officeScope && requestedKind === 'OFFICE';
+  let earlyManualWorkspace: ReturnType<typeof manualRowWorkspaceKeyForScope> | null = null;
+  try {
+    if (officeWideEarly) {
+      earlyManualWorkspace = manualRowWorkspaceKeyForScope({
+        scopeKind: 'OFFICE',
+        workspaceSubjectUserId: null,
+      });
+    } else if (requestedKind === 'MY') {
+      earlyManualWorkspace = manualRowWorkspaceKeyForScope({
+        scopeKind: 'MY',
+        workspaceSubjectUserId: ctx.user.id,
+      });
+    }
+  } catch {
+    earlyManualWorkspace = null;
+  }
+
+  // Org ruleset, chrome, and office-wide registry facts do not need workspace subjects.
+  // Start them with the workspace ACL read so month-switch does not wait for the selector.
+  const reportingRulesetPromise = resolveOrganizationActiveRuleset(orgId, businessYmd(new Date()));
+  reportingRulesetPromise.catch(() => undefined);
+  const chromePromise = earlyManualWorkspace
+    ? loadClientOperationsRegistryChromeFactsRpc({
+        organizationId: orgId,
+        userId: ctx.user.id,
+        periodKey: selectedPeriodKey,
+        workspace: earlyManualWorkspace,
+        officeScope,
+      })
+    : Promise.resolve(null);
+  chromePromise.catch(() => undefined);
+  const earlyRegistryFactsPromise = officeWideEarly
+    ? loadClientOperationsRegistryFactsRpc({
+        organizationId: orgId,
+        periodKey: selectedPeriodKey,
+        payrollPeriodKey,
+        clientIds: null,
+      })
+    : null;
+  earlyRegistryFactsPromise?.catch(() => undefined);
+
   const { workspace, materializationAccess } = await resolveClientOperationsWorkspaceScopeFromContext(ctx, {
     workspace_scope: query.workspace_scope,
     workspace_subject_user_id: query.workspace_subject_user_id,
@@ -761,20 +815,36 @@ export async function listClientOperationsRegistry(
     scopeKind: workspace.scope_kind,
     workspaceSubjectUserId: workspace.workspace_subject_user_id,
   });
-  const selectedPeriodKey = resolveRegistryOperationalPeriodKey(query.operational_period_key);
-  const defaultPeriodKey = resolveDefaultOperationalPeriodKey();
-  const personalFormattingPromise = Promise.all([
-    loadClientOperationsCellPresentationsForUser({
-      organizationId: orgId,
-      userId: ctx.user.id,
-      operationalPeriodKey: selectedPeriodKey,
-    }),
-    loadClientOperationsUserSheetLayoutForUser({
-      organizationId: orgId,
-      userId: ctx.user.id,
-    }),
-    loadOrganizationClientsAddedGeneration(orgId),
-  ]);
+  const chromeForWorkspace =
+    earlyManualWorkspace &&
+    earlyManualWorkspace.workspace_kind === manualWorkspace.workspace_kind &&
+    earlyManualWorkspace.subject_user_id === manualWorkspace.subject_user_id
+      ? chromePromise
+      : loadClientOperationsRegistryChromeFactsRpc({
+          organizationId: orgId,
+          userId: ctx.user.id,
+          periodKey: selectedPeriodKey,
+          workspace: manualWorkspace,
+          officeScope,
+        });
+  const personalFormattingPromise = chromeForWorkspace.then((chrome) => {
+    if (chrome) {
+      return [chrome.cellFormatting, chrome.sheetLayout, chrome.clientsAddedGeneration] as const;
+    }
+    return Promise.all([
+      loadClientOperationsCellPresentationsForUser({
+        organizationId: orgId,
+        userId: ctx.user.id,
+        operationalPeriodKey: selectedPeriodKey,
+      }),
+      loadClientOperationsUserSheetLayoutForUser({
+        organizationId: orgId,
+        userId: ctx.user.id,
+      }),
+      loadOrganizationClientsAddedGeneration(orgId),
+    ]);
+  });
+  personalFormattingPromise.catch(() => undefined);
   const canEditRegistry =
     ctx.membership?.permissions?.includes('client_operations.edit') === true;
   const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
@@ -791,6 +861,12 @@ export async function listClientOperationsRegistry(
     canEditRegistry,
     filterActive,
     anyBusinessFilter,
+    viewerUserId: ctx.user.id,
+    viewerOfficeScope: officeScope,
+    preloadedChrome: chromeForWorkspace,
+    preloadedRegistryFacts:
+      officeWideEarly && workspace.scope_kind === 'OFFICE' ? earlyRegistryFactsPromise : null,
+    preloadedRuleset: reportingRulesetPromise,
   });
 
   // Request-scoped search / sort / business filters on canonical pre-search rows.
@@ -956,6 +1032,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   anyBusinessFilter: boolean;
   onlyClientIds?: string[];
   reuseSharedFrom?: ClientOperationsRegistryPreSearchMaterialization | null;
+  viewerUserId?: string;
+  viewerOfficeScope?: boolean;
+  preloadedChrome?: ReturnType<typeof loadClientOperationsRegistryChromeFactsRpc> | Promise<null>;
+  preloadedRegistryFacts?: ReturnType<typeof loadClientOperationsRegistryFactsRpc> | null;
+  preloadedRuleset?: ReturnType<typeof resolveOrganizationActiveRuleset> | null;
 }): Promise<ClientOperationsRegistryPreSearchMaterialization> {
   const {
     orgId,
@@ -968,6 +1049,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     anyBusinessFilter,
     onlyClientIds,
     reuseSharedFrom,
+    viewerUserId,
+    viewerOfficeScope,
+    preloadedChrome,
+    preloadedRegistryFacts,
+    preloadedRuleset,
   } = input;
   const stageTimings: Record<string, number> = {};
   const markStage = (name: string, startedMs: number) => {
@@ -1046,6 +1132,30 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       }
     : null;
   if (reuseChrome) markStage('shared_reused_from_peek', bootMs);
+  const chromeFactsPromise = reuseChrome
+    ? Promise.resolve(null)
+    : settled(
+        timed(
+          'registry_chrome_rpc',
+          bootMs,
+          preloadedChrome ??
+            loadClientOperationsRegistryChromeFactsRpc({
+              organizationId: orgId,
+              userId: viewerUserId ?? '',
+              periodKey: selectedPeriodKey,
+              workspace: manualWorkspace,
+              officeScope: viewerOfficeScope === true,
+            }),
+        ),
+      );
+  const bootFallback = () =>
+    Promise.all([
+      listOperationalNoteTypes(),
+      loadActiveCustomColumnsExtended(orgId),
+      listKnownOperationalPeriodKeys(orgId),
+      loadUserPeriodDataCopySourcePeriods(orgId, manualWorkspace),
+      loadOrgHandlerFilterOptions(orgId),
+    ]);
   const bootPromise = reuseChrome
     ? Promise.resolve([
         { types: reuseChrome.noteTypes },
@@ -1058,13 +1168,18 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     timed(
       'boot_note_types_columns_periods_handlers',
       bootMs,
-      Promise.all([
-        listOperationalNoteTypes(),
-        loadActiveCustomColumnsExtended(orgId),
-        listKnownOperationalPeriodKeys(orgId),
-        loadUserPeriodDataCopySourcePeriods(orgId, manualWorkspace),
-        loadOrgHandlerFilterOptions(orgId),
-      ]),
+      chromeFactsPromise.then((chrome) => {
+        if (chrome) {
+          return [
+            { types: chrome.noteTypes },
+            chrome.customColumns,
+            chrome.knownPeriodKeys,
+            chrome.copySourcePeriods,
+            chrome.handlerFilterOptions,
+          ] as const;
+        }
+        return bootFallback();
+      }),
     ),
   );
   const userColumnsExtrasPromise = reuseChrome
@@ -1073,14 +1188,25 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     timed(
       'user_columns_period_extras',
       bootMs,
-      bootPromise.then(([, customColumnsExtended, availablePeriods]) =>
-        buildUserColumnsPeriodAggregateExtras({
-          organizationId: orgId,
-          columns: customColumnsExtended,
-          selectedPeriodKey,
-          availablePeriods,
-          canEdit: canEditRegistry,
-        }),
+      chromeFactsPromise.then((chrome) =>
+        chrome
+          ? buildUserColumnsPeriodAggregateExtras({
+              organizationId: orgId,
+              columns: chrome.customColumns,
+              selectedPeriodKey,
+              availablePeriods: chrome.knownPeriodKeys,
+              canEdit: canEditRegistry,
+              preloadedUserColumnFacts: chrome.userColumnFacts,
+            })
+          : bootPromise.then(([, customColumnsExtended, availablePeriods]) =>
+              buildUserColumnsPeriodAggregateExtras({
+                organizationId: orgId,
+                columns: customColumnsExtended,
+                selectedPeriodKey,
+                availablePeriods,
+                canEdit: canEditRegistry,
+              }),
+            ),
       ),
     ),
   );
@@ -1090,11 +1216,17 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     timed(
       'manual_rows_period_setup',
       bootMs,
-      buildManualRowsPeriodSetupForAggregate({
-        organizationId: orgId,
-        operationalPeriodKey: selectedPeriodKey,
-        canEdit: canEditRegistry,
-        workspace: manualWorkspace,
+      chromeFactsPromise.then((chrome) => {
+        if (chrome) {
+          if (!canEditRegistry || chrome.manualRowsSetupComplete) return null;
+          return { needed: true, operational_period_key: selectedPeriodKey };
+        }
+        return buildManualRowsPeriodSetupForAggregate({
+          organizationId: orgId,
+          operationalPeriodKey: selectedPeriodKey,
+          canEdit: canEditRegistry,
+          workspace: manualWorkspace,
+        });
       }),
     ),
   );
@@ -1105,20 +1237,40 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     timed(
       'manual_row_values',
       bootMs,
-      loadManualRowValuesBySlotColumnForRegistryAggregate({
-            organizationId: orgId,
-            operationalPeriodKey: selectedPeriodKey,
-            workspace: manualWorkspace,
-          }),
+      chromeFactsPromise.then((chrome) =>
+        chrome
+          ? chrome.manualRowValuesBySlotColumn
+          : loadManualRowValuesBySlotColumnForRegistryAggregate({
+              organizationId: orgId,
+              operationalPeriodKey: selectedPeriodKey,
+              workspace: manualWorkspace,
+            }),
+      ),
     ),
   );
 
   const officeWorkStartPromise = reuseChrome
     ? Promise.resolve(reuseChrome.period.work_year?.work_start_period_key ?? null)
-    : settled(timed('office_work_start', bootMs, loadOfficeWorkStartPeriodKey(orgId)));
+    : settled(
+        timed(
+          'office_work_start',
+          bootMs,
+          chromeFactsPromise.then((chrome) =>
+            chrome ? chrome.workStartPeriodKey : loadOfficeWorkStartPeriodKey(orgId),
+          ),
+        ),
+      );
   const protectedWorkingKeysPromise = reuseChrome
     ? Promise.resolve(reuseChrome.protectedWorkingPeriodKeys)
-    : settled(timed('protected_working_periods', bootMs, listProtectedWorkingPeriodKeys(orgId)));
+    : settled(
+        timed(
+          'protected_working_periods',
+          bootMs,
+          chromeFactsPromise.then((chrome) =>
+            chrome ? chrome.protectedWorkingPeriodKeys : listProtectedWorkingPeriodKeys(orgId),
+          ),
+        ),
+      );
   const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
   const incrementalIds = (onlyClientIds ?? []).map((id) => String(id ?? '').trim()).filter(Boolean);
   let scopedClientIds: string[] | null = assignedOnlyIds;
@@ -1135,19 +1287,20 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           timed(
             'registry_facts_rpc_start',
             bootMs,
-            loadClientOperationsRegistryFactsRpc({
-              organizationId: orgId,
-              periodKey: selectedPeriodKey,
-              payrollPeriodKey,
-              clientIds: officeWidePhase1 ? null : phase1EarlyIds,
-            }),
+            preloadedRegistryFacts ??
+              loadClientOperationsRegistryFactsRpc({
+                organizationId: orgId,
+                periodKey: selectedPeriodKey,
+                payrollPeriodKey,
+                clientIds: officeWidePhase1 ? null : phase1EarlyIds,
+              }),
           ),
         );
   const reportingRulesetPromise = settled(
     timed(
       'organization_active_ruleset',
       bootMs,
-      resolveOrganizationActiveRuleset(orgId, businessYmd(new Date())),
+      preloadedRuleset ?? resolveOrganizationActiveRuleset(orgId, businessYmd(new Date())),
     ),
   );
 

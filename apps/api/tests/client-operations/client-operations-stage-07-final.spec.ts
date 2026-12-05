@@ -66,12 +66,14 @@ test('quick-profile skips duplicate ACL and loads facts+ruleset together', () =>
 
 test('registry facts RPC starts before awaiting work-start', () => {
   const fnStart = serviceSource.indexOf('async function buildClientOperationsRegistryPreSearchMaterialization');
-  const fn = serviceSource.slice(fnStart, fnStart + 32000);
+  const fn = serviceSource.slice(fnStart, fnStart + 36000);
   const rpcStart = fn.indexOf('const registryFactsPromise');
   const workStartAwait = fn.indexOf('await officeWorkStartPromise');
   assert.ok(rpcStart >= 0 && workStartAwait > rpcStart);
   assert.match(fn, /reportingRulesetPromise/);
   assert.match(fn, /paymentFactsEarlyP/);
+  assert.match(fn, /preloadedChrome/);
+  assert.match(fn, /registry_chrome_rpc/);
   assert.doesNotMatch(webRegistry, /sessionStorage|localStorage/);
   assert.doesNotMatch(webRegistry, /paintedFromCache:\s*true/);
 });
