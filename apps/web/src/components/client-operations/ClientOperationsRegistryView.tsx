@@ -152,6 +152,10 @@ import {
   type ClientOperationsPrintRow,
 } from '../../lib/client-operations-print.pure';
 import {
+  CLIENT_OPERATIONS_REPORTS_MENU_WIDTH,
+  placeClientOperationsToolbarMenu,
+} from '../../lib/client-operations-toolbar-menu-placement.pure';
+import {
   buildClientOperationsPrintableReportPreviewHtml,
   type ClientOperationsPrintableReportAggregate,
 } from '../../lib/client-operations-printable-report-preview.pure';
@@ -1222,6 +1226,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [reportsMenuOpen, setReportsMenuOpen] = useState(false);
   const [reportsBusy, setReportsBusy] = useState(false);
   const [reportsError, setReportsError] = useState<string | null>(null);
+  const [reportsMenuPos, setReportsMenuPos] = useState({ top: 0, left: 0 });
+  const reportsControlRef = useRef<HTMLButtonElement | null>(null);
+  const reportsMenuRef = useRef<HTMLDivElement | null>(null);
   const [cellPresentation, setCellPresentation] = useState<Record<string, CellPresentation>>({});
   const [coUndoStack, setCoUndoStack] = useState<CoUndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<PresentationHistory[]>([]);
@@ -1724,7 +1731,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       const target = event.target;
       if (!(target instanceof Node)) return;
       const wrap = (target as HTMLElement).closest?.(
-        '.nx-co-sheet__color-picker-wrap, .nx-co-sheet__fill-picker-wrap, .nx-co-sheet__font-size-wrap, .nx-co-sheet__reports-wrap',
+        '.nx-co-sheet__color-picker-wrap, .nx-co-sheet__fill-picker-wrap, .nx-co-sheet__font-size-wrap, .nx-co-sheet__reports-wrap, .nx-co-sheet__reports-menu',
       );
       if (wrap) return;
       setColorPaletteOpen(false);
@@ -1735,6 +1742,33 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [colorPaletteOpen, fillPaletteOpen, fontSizeMenuOpen, reportsMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!reportsMenuOpen) return;
+    const place = () => {
+      const el = reportsControlRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setReportsMenuPos(
+        placeClientOperationsToolbarMenu({
+          anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+          popover: {
+            width: CLIENT_OPERATIONS_REPORTS_MENU_WIDTH,
+            height: reportsMenuRef.current?.offsetHeight || 120,
+          },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          dir: lang === 'he' ? 'rtl' : 'ltr',
+        }),
+      );
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [reportsMenuOpen, lang]);
 
   useEffect(() => {
     if (!fullscreenOpen) return;
@@ -5201,8 +5235,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           <div className="nx-co-sheet__reports-wrap">
             <button
               type="button"
+              ref={reportsControlRef}
               data-testid="reports-control"
-              className={`nx-co-sheet__btn nx-co-sheet__btn--icon${reportsMenuOpen ? ' is-active' : ''}`}
+              className="nx-co-sheet__btn nx-co-sheet__btn--icon"
               title={reportsError ?? t('clientOperations.reports')}
               aria-label={t('clientOperations.reports')}
               aria-expanded={reportsMenuOpen}
@@ -5215,37 +5250,44 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 <path d="M9 13v5M12 11v7M15 15v3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               </svg>
             </button>
-            {reportsMenuOpen ? (
-              <div className="nx-co-sheet__reports-menu" role="menu" aria-label={t('clientOperations.reports')}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="nx-co-sheet__reports-item"
-                  disabled={reportsBusy}
-                  onClick={() => void openPrintableReport('annual_to_handle')}
-                >
-                  {t('clientOperations.reportsAnnualToHandle')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="nx-co-sheet__reports-item"
-                  disabled={reportsBusy}
-                  onClick={() => void openPrintableReport('capital_to_handle')}
-                >
-                  {t('clientOperations.reportsCapitalToHandle')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="nx-co-sheet__reports-item"
-                  disabled={reportsBusy}
-                  onClick={() => void openPrintableReport('submitted')}
-                >
-                  {t('clientOperations.reportsSubmitted')}
-                </button>
-              </div>
-            ) : null}
+            {reportsMenuOpen
+              ? createPortal(
+                  <div
+                    ref={reportsMenuRef}
+                    className="nx-co-sheet__reports-menu"
+                    role="menu"
+                    dir={lang === 'he' ? 'rtl' : 'ltr'}
+                    aria-label={t('clientOperations.reports')}
+                    data-testid="reports-menu"
+                    style={{ top: reportsMenuPos.top, left: reportsMenuPos.left }}
+                  >
+                    {(
+                      [
+                        ['annual_to_handle', 'clientOperations.reportsAnnualToHandle'],
+                        ['capital_to_handle', 'clientOperations.reportsCapitalToHandle'],
+                        ['submitted', 'clientOperations.reportsSubmitted'],
+                      ] as const
+                    ).map(([reportType, labelKey]) => (
+                      <button
+                        key={reportType}
+                        type="button"
+                        role="menuitem"
+                        className="nx-co-sheet__reports-item"
+                        disabled={reportsBusy}
+                        onClick={() => void openPrintableReport(reportType)}
+                      >
+                        <svg className="nx-co-sheet__reports-item-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                          <path d="M6 3h8l4 4v14H6V3Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                          <path d="M14 3v4h4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                          <path d="M9 13v5M12 11v7M15 15v3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </svg>
+                        <span>{t(labelKey)}</span>
+                      </button>
+                    ))}
+                  </div>,
+                  document.body,
+                )
+              : null}
           </div>
 
           {/* ── עוד (fill/number/borders — text_color removed to toolbar A button) ── */}

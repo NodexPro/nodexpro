@@ -57,7 +57,8 @@ test('reports button sits beside unchanged print control', () => {
   const printSlice = viewSource.slice(printAt, printAt + 420);
   assert.match(printSlice, /onClick=\{handlePrint\}/);
   assert.match(viewSource, /clientOperations\.reportsAnnualToHandle/);
-  assert.match(viewSource, /openPrintableReport\('submitted'\)/);
+  assert.match(viewSource, /openPrintableReport\(reportType\)/);
+  assert.match(viewSource, /'submitted'/);
   assert.doesNotMatch(pageSource, /printable-report/);
   assert.match(viewSource, /moduleClientOperationsPrintableReport/);
   assert.doesNotMatch(viewSource, /localStorage|sessionStorage|indexedDB/i);
@@ -65,6 +66,21 @@ test('reports button sits beside unchanged print control', () => {
   assert.match(sheetCss, /\.nx-co-sheet__search-field input\s*\{[\s\S]*?width:\s*176px/);
   assert.match(sheetCss, /\.nx-co-sheet__btn--icon/);
   assert.doesNotMatch(sheetCss, /width:\s*min\(240px,\s*42vw\)/);
+  const reportsBtnSlice = viewSource.slice(reportsAt, reportsAt + 520);
+  assert.doesNotMatch(reportsBtnSlice, /is-active/);
+  assert.match(viewSource, /createPortal\(/);
+  assert.match(viewSource, /placeClientOperationsToolbarMenu/);
+  assert.match(viewSource, /data-testid="reports-menu"/);
+  assert.match(viewSource, /\.nx-co-sheet__reports-menu/);
+  assert.match(sheetCss, /\.nx-co-sheet__reports-menu\s*\{[\s\S]*?position:\s*fixed/);
+  assert.match(sheetCss, /\.nx-co-sheet__reports-menu\s*\{[\s\S]*?width:\s*260px/);
+  assert.match(sheetCss, /\.nx-co-sheet__reports-menu\s*\{[\s\S]*?color:\s*#ffffff/);
+  assert.doesNotMatch(
+    sheetCss,
+    /\.nx-co-sheet__reports-menu\s*\{[^}]*background:\s*#fff/,
+  );
+  assert.match(sheetCss, /\.nx-co-sheet__reports-item-icon/);
+  assert.match(viewSource, /\.nx-co-sheet__reports-wrap, \.nx-co-sheet__reports-menu/);
 });
 
 test('preview HTML is landscape A4, repeats headers, and paints overdue red', () => {
