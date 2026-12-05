@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
+import { loadAnnualCapitalTabFactsRpc } from './client-operations-tab-facts.rpc.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
 import {
@@ -1820,33 +1821,60 @@ export async function getAnnualTabReadModel(
     });
   }
 
-  let profileQ = supabaseAdmin
-    .from('client_annual_report_profiles')
-    .select(
-      yearColumnSupported
-        ? 'id, notes, read_model_version, updated_at, updated_by, working_tax_year'
-        : 'id, notes, read_model_version, updated_at, updated_by',
-    )
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId);
-  if (scoped) profileQ = profileQ.eq('tab_scope', scope);
-  let docQ = supabaseAdmin
-    .from('client_annual_document_rows')
-    .select('*')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId);
-  if (scoped) docQ = docQ.eq('tab_scope', scope);
-  let subQ = supabaseAdmin
-    .from('client_annual_submission_rows')
-    .select('id, tax_year, submitted_on, status, note, sort_order, file_asset_id')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId);
-  if (scoped) subQ = subQ.eq('tab_scope', scope);
-  const [{ data: profileRow }, { data: docRows }, { data: subRows }] = await Promise.all([
-    options?.readOnly ? profileQ.maybeSingle() : profileQ.single(),
-    docQ.order('sort_order', { ascending: true }).order('id', { ascending: true }),
-    subQ.order('sort_order', { ascending: true }).order('tax_year', { ascending: false }),
-  ]);
+  const matchesScope = (row: Record<string, unknown>): boolean => {
+    if (!scoped) return true;
+    const rowScope = String(row.tab_scope ?? 'annual_report');
+    return rowScope === scope;
+  };
+  const annualFacts = options?.readOnly ? await loadAnnualCapitalTabFactsRpc(orgId, clientId) : undefined;
+  let profileRow: Record<string, unknown> | null = null;
+  let docRows: Record<string, unknown>[] | null = null;
+  let subRows: Record<string, unknown>[] | null = null;
+  let preloadedFileAssets: Array<{
+    id: string;
+    file_name: string | null;
+    mime_type: string | null;
+    created_at: string | null;
+  }> | null = null;
+  if (annualFacts) {
+    profileRow =
+      annualFacts.profiles.find((row) => matchesScope(row)) ??
+      (scoped ? null : annualFacts.profiles[0] ?? null);
+    docRows = annualFacts.documents.filter((row) => matchesScope(row));
+    subRows = annualFacts.submissions.filter((row) => matchesScope(row));
+    preloadedFileAssets = annualFacts.fileAssets;
+  } else {
+    let profileQ = supabaseAdmin
+      .from('client_annual_report_profiles')
+      .select(
+        yearColumnSupported
+          ? 'id, notes, read_model_version, updated_at, updated_by, working_tax_year'
+          : 'id, notes, read_model_version, updated_at, updated_by',
+      )
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+    if (scoped) profileQ = profileQ.eq('tab_scope', scope);
+    let docQ = supabaseAdmin
+      .from('client_annual_document_rows')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+    if (scoped) docQ = docQ.eq('tab_scope', scope);
+    let subQ = supabaseAdmin
+      .from('client_annual_submission_rows')
+      .select('id, tax_year, submitted_on, status, note, sort_order, file_asset_id')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+    if (scoped) subQ = subQ.eq('tab_scope', scope);
+    const loaded = await Promise.all([
+      options?.readOnly ? profileQ.maybeSingle() : profileQ.single(),
+      docQ.order('sort_order', { ascending: true }).order('id', { ascending: true }),
+      subQ.order('sort_order', { ascending: true }).order('tax_year', { ascending: false }),
+    ]);
+    profileRow = (loaded[0].data as Record<string, unknown> | null) ?? null;
+    docRows = (loaded[1].data as Record<string, unknown>[] | null) ?? [];
+    subRows = (loaded[2].data as Record<string, unknown>[] | null) ?? [];
+  }
   const p = profileRow as {
     id?: string;
     notes: string | null;
@@ -1892,7 +1920,11 @@ export async function getAnnualTabReadModel(
   const fileMetaById = new Map<string, AnnualFileAssetMeta>();
   const [userLabels, fileAssetsResult] = await Promise.all([
     loadUserLabels([p?.updated_by ?? ''].filter(Boolean)),
-    fileIds.length > 0
+    preloadedFileAssets
+      ? Promise.resolve({
+          data: preloadedFileAssets.filter((asset) => fileIds.includes(asset.id)),
+        })
+      : fileIds.length > 0
       ? supabaseAdmin
           .from('file_assets')
           .select('id, file_name, mime_type, created_at')

@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { AppError, badRequest, forbidden } from '../../shared/errors.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
+import { loadBusinessProfileFactsRpc } from './client-operations-tab-facts.rpc.js';
 import type { RequestContext } from '../../shared/context.js';
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import { projectBusinessProfileCanonicalDates } from './client-business-profile.pure.js';
@@ -211,7 +212,13 @@ export async function getClientBusinessProfileSection(
   const canView = perms.includes('business_profile.view') || perms.includes('client_operations.view');
   const canEdit = perms.includes('business_profile.edit') || perms.includes('client_operations.edit');
 
-  const [{ data: row, error }, { data: clientRow, error: clientErr }] = await Promise.all([
+  const businessFacts = await loadBusinessProfileFactsRpc(orgId, clientId);
+  const [{ data: row, error }, { data: clientRow, error: clientErr }] = businessFacts
+    ? [
+        { data: businessFacts.accounting, error: null },
+        { data: businessFacts.client, error: null },
+      ]
+    : await Promise.all([
     supabaseAdmin
       .from('client_accounting_settings')
       .select(

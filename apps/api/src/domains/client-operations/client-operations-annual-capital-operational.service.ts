@@ -342,13 +342,16 @@ export async function loadAnnualDateRevisionsForClients(input: {
   organizationId: string;
   clientIds: string[];
   instanceIds?: string[];
+  preloadedTableRows?: AnnualDateRevision[];
 }): Promise<Map<string, AnnualDateRevision[]>> {
   const out = new Map<string, AnnualDateRevision[]>();
   if (!input.clientIds.length) return out;
   const instanceIds = input.instanceIds ?? [];
   const [fromAudit, fromTable] = await Promise.all([
     loadAnnualDateRevisionsFromAudit({ ...input, instanceIds }),
-    loadAnnualDateRevisionsFromTable(input),
+    input.preloadedTableRows
+      ? Promise.resolve(input.preloadedTableRows)
+      : loadAnnualDateRevisionsFromTable(input),
   ]);
   const merged = mergeAnnualDateRevisions([...fromAudit, ...fromTable]);
   for (const row of merged) {

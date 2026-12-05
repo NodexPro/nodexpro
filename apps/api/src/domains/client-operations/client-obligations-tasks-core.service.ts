@@ -1,6 +1,11 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
+import {
+  loadObligationsTabFactsRpc,
+  loadTasksTabFactsRpc,
+  peekCaseWorkspaceFacts,
+} from './client-operations-tab-facts.rpc.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, forbidden, serviceUnavailable } from '../../shared/errors.js';
 import {
@@ -1010,6 +1015,11 @@ function isPayrollReadyForNiDeductionsFlow(payrollProcess: PayrollProcessStatus)
 }
 
 async function fetchPayrollPeriodState(orgId: string, clientId: string, payrollPeriodKey: string): Promise<PayrollPeriodStateRow> {
+  const peeked = peekCaseWorkspaceFacts()?.obligations?.payrollPeriodState;
+  if (peeked) {
+    const row = peeked.find((item) => String(item.payroll_period_key ?? '') === payrollPeriodKey) ?? null;
+    return payrollPeriodStateFromDb(row);
+  }
   const { data, error } = await supabaseAdmin
     .from('client_payroll_period_state')
     .select('*')
@@ -1344,6 +1354,12 @@ async function fetchNiDeductionsPeriodRow(
   clientId: string,
   periodKey: string
 ): Promise<NiDeductionsPeriodRow & { id?: string }> {
+  const peeked = peekCaseWorkspaceFacts()?.obligations?.niDeductionsPeriod;
+  if (peeked) {
+    const data = peeked.find((item) => String(item.period_key ?? '') === periodKey) ?? null;
+    const base = niDeductionsRowFromDb(data);
+    return data ? { ...base, id: String(data.id ?? '') } : base;
+  }
   const { data, error } = await supabaseAdmin
     .from('client_ni_deductions_period')
     .select('*')
@@ -4172,7 +4188,18 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
   await ensureClientInOrg(orgId, clientId);
 
   const now = new Date();
-  const [{ data: rows, error }, { data: taxRow }, { data: profileRow }] = await Promise.all([
+  const obligationFacts = await loadObligationsTabFactsRpc(orgId, clientId);
+  const [{ data: rows, error }, { data: taxRow }, { data: profileRow }] = obligationFacts
+    ? ([
+        { data: obligationFacts.obligations, error: null },
+        { data: obligationFacts.tax, error: null },
+        { data: obligationFacts.profile, error: null },
+      ] as [
+        { data: Record<string, unknown>[]; error: null },
+        { data: Record<string, unknown> | null; error: null },
+        { data: Record<string, unknown> | null; error: null },
+      ])
+    : await Promise.all([
     supabaseAdmin
       .from('client_obligations')
       .select('*')
@@ -4635,7 +4662,16 @@ export async function getClientTasksTabReadModel(ctx: RequestContext, clientId: 
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
 
-  const [{ data: tasksRows, error }, { data: client }] = await Promise.all([
+  const taskFacts = await loadTasksTabFactsRpc(orgId, clientId);
+  const [{ data: tasksRows, error }, { data: client }] = taskFacts
+    ? ([
+        { data: taskFacts.tasks, error: null },
+        { data: taskFacts.client, error: null },
+      ] as [
+        { data: Record<string, unknown>[]; error: null },
+        { data: { display_name: string | null }; error: null },
+      ])
+    : await Promise.all([
     supabaseAdmin
       .from('client_tasks')
       .select('*')

@@ -82,12 +82,65 @@ function clientPeriodKey(clientId: string, periodKey: string): string {
   return `${clientId}::${periodKey}`;
 }
 
+export type ReportingDashboardPreloadedFacts = {
+  obligationRows?: Array<{
+    id: string;
+    client_id: string;
+    obligation_type: string;
+    period_key: string;
+    status: string | null;
+    due_date: string | null;
+    last_reported_at: string | null;
+    is_active: boolean | null;
+  }>;
+  previousSnapshots?: ReportingDashboardLoad['previousSnapshots'];
+  itdRows?: Array<{ client_id: string; period_key: string; reported: boolean; not_relevant: boolean }>;
+  niRows?: Array<{
+    client_id: string;
+    period_key: string;
+    reported_102: boolean;
+    reported_100: boolean;
+    not_relevant: boolean;
+  }>;
+  calendarDueByKey?: Map<string, string>;
+  paymentFactsByClient?: Map<string, AccountingTaxObligationPaymentFact[]>;
+};
+
+export async function resolveReportingCalendarDueByKey(input: {
+  organizationId: string;
+  selectedPeriodKey: string;
+  previousPeriodKeys: string[];
+}): Promise<Map<string, string>> {
+  const today = businessYmd(new Date());
+  const periodKeys = [...new Set([input.selectedPeriodKey, ...input.previousPeriodKeys])];
+  const calendarLookups: Array<{ obligation_key: string; reporting_period_key: string }> = [];
+  for (const periodKey of expandVatCalendarLookupPeriodKeys(periodKeys)) {
+    for (const obligationKey of REPORTING_OBLIGATION_KEYS) {
+      calendarLookups.push({ obligation_key: obligationKey, reporting_period_key: periodKey });
+    }
+  }
+  const ruleset = await resolveOrganizationActiveRuleset(input.organizationId, today);
+  const calendarResolved = await resolveReportingDueDatesBatch({
+    country_code: ruleset.country_code,
+    country_pack_ruleset_id: ruleset.ruleset_id,
+    lookups: calendarLookups,
+  });
+  const calendarDueByKey = new Map<string, string>();
+  for (const [key, resolution] of calendarResolved) {
+    if (resolution.resolved && resolution.filing_due_date) {
+      calendarDueByKey.set(key, resolution.filing_due_date.slice(0, 10));
+    }
+  }
+  return calendarDueByKey;
+}
+
 export async function loadClientOperationsReportingDashboardInputs(input: {
   organizationId: string;
   clientIds: string[];
   selectedPeriodKey: string;
   previousPeriodKeys: string[];
   knownWorkingPeriodKeys?: string[];
+  preloaded?: ReportingDashboardPreloadedFacts;
 }): Promise<ReportingDashboardLoad> {
   const today = businessYmd(new Date());
   const empty: ReportingDashboardLoad = {
@@ -114,25 +167,46 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
       calendarLookups.push({ obligation_key: obligationKey, reporting_period_key: periodKey });
     }
   }
-  const rulesetPromise = resolveOrganizationActiveRuleset(input.organizationId, today);
-  const calendarPromise = rulesetPromise.then((ruleset) =>
-    resolveReportingDueDatesBatch({
-      country_code: ruleset.country_code,
-      country_pack_ruleset_id: ruleset.ruleset_id,
-      lookups: calendarLookups,
-    }),
-  );
+  const rulesetPromise = input.preloaded?.calendarDueByKey
+    ? Promise.resolve(null)
+    : resolveOrganizationActiveRuleset(input.organizationId, today);
+  const calendarPromise = input.preloaded?.calendarDueByKey
+    ? Promise.resolve(null)
+    : Promise.resolve(rulesetPromise).then((ruleset) =>
+        ruleset
+          ? resolveReportingDueDatesBatch({
+              country_code: ruleset.country_code,
+              country_pack_ruleset_id: ruleset.ruleset_id,
+              lookups: calendarLookups,
+            })
+          : Promise.resolve(new Map()),
+      );
   const obligationOr = buildClientObligationsRegistryOrFilter(obligationMonthKeys);
+  const matchingIdSet = new Set(input.clientIds);
+  const periodKeySet = new Set(periodKeys);
+  const previousKeySet = new Set(input.previousPeriodKeys);
   const [factsResult, , previousSnapshotsResult, itdResult, niResult, paymentFactsByClient, calendarResolved] =
     await Promise.all([
-    supabaseAdmin
+    input.preloaded?.obligationRows
+      ? Promise.resolve({
+          data: input.preloaded.obligationRows.filter((row) => matchingIdSet.has(row.client_id)),
+          error: null,
+        })
+      : supabaseAdmin
       .from('client_obligations')
       .select('id, client_id, obligation_type, period_key, status, due_date, last_reported_at, is_active')
       .eq('organization_id', input.organizationId)
       .in('client_id', input.clientIds)
       .or(obligationOr),
     rulesetPromise,
-    input.previousPeriodKeys.length
+    input.preloaded?.previousSnapshots
+      ? Promise.resolve({
+          data: input.preloaded.previousSnapshots.filter(
+            (row) => matchingIdSet.has(row.client_id) && previousKeySet.has(row.operational_period_key),
+          ),
+          error: null,
+        })
+      : input.previousPeriodKeys.length
       ? supabaseAdmin
           .from('client_operations_period_applicability_snapshots')
           .select(
@@ -142,23 +216,41 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
           .in('client_id', input.clientIds)
           .in('operational_period_key', input.previousPeriodKeys)
       : Promise.resolve({ data: [], error: null }),
-    supabaseAdmin
+    input.preloaded?.itdRows
+      ? Promise.resolve({
+          data: input.preloaded.itdRows.filter(
+            (row) => matchingIdSet.has(row.client_id) && periodKeySet.has(row.period_key),
+          ),
+          error: null,
+        })
+      : supabaseAdmin
       .from('client_income_tax_deductions_period')
       .select('client_id, period_key, reported, not_relevant')
       .eq('organization_id', input.organizationId)
       .in('client_id', input.clientIds)
       .in('period_key', periodKeys),
-    supabaseAdmin
+    input.preloaded?.niRows
+      ? Promise.resolve({
+          data: input.preloaded.niRows.filter(
+            (row) => matchingIdSet.has(row.client_id) && periodKeySet.has(row.period_key),
+          ),
+          error: null,
+        })
+      : supabaseAdmin
       .from('client_ni_deductions_period')
       .select('client_id, period_key, reported_102, reported_100, not_relevant')
       .eq('organization_id', input.organizationId)
       .in('client_id', input.clientIds)
       .in('period_key', periodKeys),
-    loadTaxObligationPaymentFactsForClients({
+    input.preloaded?.paymentFactsByClient
+      ? Promise.resolve(input.preloaded.paymentFactsByClient)
+      : loadTaxObligationPaymentFactsForClients({
       organizationId: input.organizationId,
       clientIds: input.clientIds,
     }),
-    calendarPromise,
+    input.preloaded?.calendarDueByKey
+      ? Promise.resolve(null)
+      : calendarPromise,
   ]);
 
   assertQueryError(factsResult.error, 'Failed to load client obligations for reporting dashboard');
@@ -201,10 +293,14 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
     factsByClient.set(row.client_id, list);
   }
 
-  const calendarDueByKey = new Map<string, string>();
-  for (const [key, resolution] of calendarResolved) {
-    if (resolution.resolved && resolution.filing_due_date) {
-      calendarDueByKey.set(key, resolution.filing_due_date.slice(0, 10));
+  const calendarDueByKey = input.preloaded?.calendarDueByKey
+    ? new Map(input.preloaded.calendarDueByKey)
+    : new Map<string, string>();
+  if (!input.preloaded?.calendarDueByKey && calendarResolved) {
+    for (const [key, resolution] of calendarResolved) {
+      if (resolution.resolved && resolution.filing_due_date) {
+        calendarDueByKey.set(key, resolution.filing_due_date.slice(0, 10));
+      }
     }
   }
 

@@ -30,6 +30,11 @@ import {
 } from './client-annual-report-tab.service.js';
 import { getClientDocumentsTabReadModel, type ClientDocumentsTabResponse } from './client-documents-tab.service.js';
 import { loadClientOperationsFilingEvidenceByClient } from './client-operations-filing-evidence.service.js';
+import { loadTaxObligationPaymentFactsForClients } from '../accounting-base/accounting-base-tax-obligation-payment.service.js';
+import {
+  enterCaseWorkspaceFacts,
+  loadCaseWorkspaceFactsRpc,
+} from './client-operations-tab-facts.rpc.js';
 import {
   getClientHistoryTabReadModel,
   type ClientHistoryOpenSectionOptions,
@@ -70,6 +75,7 @@ import {
   buildUserColumnsPeriodAggregateExtras,
   loadActiveCustomColumnsExtended,
   loadPeriodCustomColumnValues,
+  projectPeriodCustomColumnValues,
 } from './client-operations-user-columns-periods.service.js';
 import { mergeUserCustomCellsIntoRowPeriodAware } from './client-operations-user-columns-periods.pure.js';
 import {
@@ -206,6 +212,7 @@ import {
   buildPreviousPeriodFactsFromLoad,
   loadClientOperationsReportingDashboardInputs,
   outstandingPaymentPeriodFactsFromLoad,
+  resolveReportingCalendarDueByKey,
   type ReportingDashboardLoad,
 } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
@@ -1321,6 +1328,21 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const payrollPeriodKey = mapOperationalPeriodKeyToPayrollPeriodKey(selectedPeriodKey);
   const officeWidePhase1 = assignedOnlyIds === null && incrementalIds.length === 0;
   const phase1EarlyIds = scopedClientIds && scopedClientIds.length ? scopedClientIds : null;
+  const reportingCalendarBundleP = (async () => {
+    const shared = await sharedInputsPromise;
+    const previousPeriodKeys = previousIncompletePeriodKeys({
+      knownPeriodKeys: shared.knownPeriodKeys,
+      selectedPeriodKey,
+      workStartPeriodKey: shared.period.work_year.work_start_period_key,
+      protectedWorkingPeriodKeys: shared.protectedWorkingPeriodKeys,
+    });
+    const calendarDueByKey = await resolveReportingCalendarDueByKey({
+      organizationId: orgId,
+      selectedPeriodKey,
+      previousPeriodKeys,
+    });
+    return { previousPeriodKeys, calendarDueByKey };
+  })();
   const rpcFacts = await loadClientOperationsRegistryFactsRpc({
     organizationId: orgId,
     periodKey: selectedPeriodKey,
@@ -1722,101 +1744,223 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     workStartPeriodKey: sharedInputs.period.work_year.work_start_period_key,
     protectedWorkingPeriodKeys: sharedInputs.protectedWorkingPeriodKeys,
   });
+  const presentationFromRpc = Boolean(rpcFacts?.hasPresentationFacts);
+  const paymentFactsP =
+    presentationFromRpc && matchingClientIds.length
+      ? loadTaxObligationPaymentFactsForClients({
+          organizationId: orgId,
+          clientIds: matchingClientIds,
+        })
+      : null;
+  const dateRevisionsP =
+    presentationFromRpc && matchingClientIds.length && rpcFacts
+      ? loadAnnualDateRevisionsForClients({
+          organizationId: orgId,
+          clientIds: matchingClientIds,
+          instanceIds: [...rpcFacts.annualYearInstancesByClient.entries()]
+            .filter(([clientId]) => matchingIdSet.has(clientId))
+            .flatMap(([, rows]) => rows.map((row) => row.id)),
+          preloadedTableRows: rpcFacts.dateRevisions,
+        })
+      : null;
 
-  // Phase 2 — presentation-only set-based loads for matching clients (or all when unfiltered).
+  // Phase 2 — presentation bags from RPC 239/244 when present; otherwise existing set-based loaders.
   const phase2Ms = Date.now();
-  const [
-    notesByClient,
-    customValuesByClientAndColumn,
-    incomeTaxDeductionsReportedByClient,
-    annualReportInstancesByClient,
-    capitalInstancesByClient,
-    niDeductionsPeriodFlagsByClient,
-    niDeductions126FactsByClient,
-    earliestNiDeductionsApplicableByClient,
-    reportingDashboardLoad,
-    capitalKpiInstances,
-    annualAndCapitalSubmissionFacts,
-    filingEvidenceByClient,
-  ] = matchingClientIds.length
-    ? await Promise.all([
-        loadNotesAggregatesByClient(orgId, matchingClientIds),
-        loadPeriodCustomColumnValues(
-          orgId,
-          selectedPeriodKey,
-          matchingClientIds,
-          visibleCustomColumns,
-        ),
-        loadIncomeTaxDeductionsPeriodReported({
-          organizationId: orgId,
-          operationalPeriodKey: selectedPeriodKey,
-          clientIds: matchingClientIds,
-        }),
-        loadAnnualReportYearInstancesForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-          taxYear: annualReportTaxYear,
-        }),
-        loadCapitalDeclarationInstancesForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-        }),
-        loadNiDeductionsPeriodFlagsForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-          operationalPeriodKey: selectedPeriodKey,
-        }),
-        // Full-history facts (126 cycles / earliest applicable snapshot) are consumed ONLY when the client's
-        // NI-deductions obligation is configured and due (`buildNiDeductionsRegistryCellForClient`), so
-        // they are never read for clients without that obligation.
-        loadNiDeductions126CycleFactsForClients({
-          organizationId: orgId,
-          clientIds: niDeductionsConfiguredClientIds,
-        }),
-        loadEarliestNiDeductionsApplicablePeriodKeysForClients({
-          organizationId: orgId,
-          clientIds: niDeductionsConfiguredClientIds,
-        }),
+  let notesByClient: Awaited<ReturnType<typeof loadNotesAggregatesByClient>>;
+  let customValuesByClientAndColumn: Awaited<ReturnType<typeof loadPeriodCustomColumnValues>>;
+  let incomeTaxDeductionsReportedByClient: Awaited<ReturnType<typeof loadIncomeTaxDeductionsPeriodReported>>;
+  let annualReportInstancesByClient: Awaited<ReturnType<typeof loadAnnualReportYearInstancesForClients>>;
+  let capitalInstancesByClient: Awaited<ReturnType<typeof loadCapitalDeclarationInstancesForClients>>;
+  let niDeductionsPeriodFlagsByClient: Awaited<ReturnType<typeof loadNiDeductionsPeriodFlagsForClients>>;
+  let niDeductions126FactsByClient: Awaited<ReturnType<typeof loadNiDeductions126CycleFactsForClients>>;
+  let earliestNiDeductionsApplicableByClient: Awaited<
+    ReturnType<typeof loadEarliestNiDeductionsApplicablePeriodKeysForClients>
+  >;
+  let reportingDashboardLoad: ReportingDashboardLoad;
+  let capitalKpiInstances: Awaited<ReturnType<typeof loadCapitalDeclarationKpiInstances>>;
+  let annualAndCapitalSubmissionFacts: Awaited<ReturnType<typeof loadAnnualSubmissionFactsForClients>>;
+  let filingEvidenceByClient: Awaited<ReturnType<typeof loadClientOperationsFilingEvidenceByClient>>;
+  let submissionFileMapFromRpc: Awaited<ReturnType<typeof loadAnnualSubmissionFilesForSubmissions>> | null =
+    null;
+
+  if (!matchingClientIds.length) {
+    notesByClient = new Map();
+    customValuesByClientAndColumn = new Map();
+    incomeTaxDeductionsReportedByClient = new Map();
+    annualReportInstancesByClient = new Map();
+    capitalInstancesByClient = new Map();
+    niDeductionsPeriodFlagsByClient = new Map();
+    niDeductions126FactsByClient = new Map();
+    earliestNiDeductionsApplicableByClient = new Map();
+    capitalKpiInstances = [];
+    annualAndCapitalSubmissionFacts = [];
+    filingEvidenceByClient = new Map();
+    reportingDashboardLoad = await loadClientOperationsReportingDashboardInputs({
+      organizationId: orgId,
+      clientIds: [],
+      selectedPeriodKey,
+      previousPeriodKeys: [],
+      knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
+    });
+  } else if (presentationFromRpc && rpcFacts) {
+    notesByClient = rpcFacts.notesByClient;
+    customValuesByClientAndColumn = projectPeriodCustomColumnValues({
+      selectedPeriodKey,
+      clientIds: matchingClientIds,
+      columns: visibleCustomColumns,
+      rows: rpcFacts.customColumnPeriodValueRows,
+    });
+    incomeTaxDeductionsReportedByClient = new Map();
+    for (const row of rpcFacts.itdPeriodRows) {
+      if (row.period_key !== selectedPeriodKey || !matchingIdSet.has(row.client_id)) continue;
+      incomeTaxDeductionsReportedByClient.set(row.client_id, row.reported);
+    }
+    annualReportInstancesByClient = new Map();
+    for (const [clientId, rows] of rpcFacts.annualYearInstancesByClient) {
+      if (!matchingIdSet.has(clientId)) continue;
+      const filtered = rows.filter((row) => row.tax_year === annualReportTaxYear || row.status === 'open');
+      if (filtered.length) annualReportInstancesByClient.set(clientId, filtered);
+    }
+    capitalInstancesByClient = new Map();
+    for (const [clientId, rows] of rpcFacts.capitalInstancesByClient) {
+      if (!matchingIdSet.has(clientId)) continue;
+      capitalInstancesByClient.set(clientId, rows);
+    }
+    niDeductionsPeriodFlagsByClient = new Map();
+    for (const row of rpcFacts.niPeriodRows) {
+      if (row.period_key !== selectedPeriodKey || !matchingIdSet.has(row.client_id)) continue;
+      niDeductionsPeriodFlagsByClient.set(row.client_id, {
+        reported_102: row.reported_102,
+        reported_100: row.reported_100,
+        paid: row.paid,
+        payroll_in_progress: row.payroll_in_progress,
+        reminder_suppressed: row.reminder_suppressed,
+        not_relevant: row.not_relevant,
+        auto_reminder_last_shown_at: row.auto_reminder_last_shown_at,
+        all_completed_at: row.all_completed_at,
+      });
+    }
+    niDeductions126FactsByClient = new Map();
+    for (const clientId of niDeductionsConfiguredClientIds) {
+      const cycles = rpcFacts.ni126ByClient.get(clientId);
+      if (cycles?.length) niDeductions126FactsByClient.set(clientId, cycles);
+    }
+    earliestNiDeductionsApplicableByClient = new Map();
+    for (const row of rpcFacts.snapshotsHistory) {
+      if (!niDeductionsConfiguredClientIds.includes(row.client_id)) continue;
+      if (!row.national_insurance_deductions_applicable) continue;
+      const key = String(row.operational_period_key ?? '').trim();
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) continue;
+      const existing = earliestNiDeductionsApplicableByClient.get(row.client_id);
+      if (!existing || key < existing) earliestNiDeductionsApplicableByClient.set(row.client_id, key);
+    }
+    capitalKpiInstances = [];
+    for (const [clientId, rows] of capitalInstancesByClient) {
+      for (const row of rows) {
+        capitalKpiInstances.push({
+          client_id: clientId,
+          status: row.status,
+          operational_target_date: row.operational_target_date,
+        });
+      }
+    }
+    annualAndCapitalSubmissionFacts = rpcFacts.annualSubmissions.filter((row) =>
+      matchingIdSet.has(row.client_id),
+    );
+    filingEvidenceByClient = rpcFacts.filingEvidenceByClient;
+    submissionFileMapFromRpc = rpcFacts.submissionFileMap;
+    const [calendarDueByKey, paymentFactsByClient] = await Promise.all([
+      reportingCalendarBundleP.then((bundle) => bundle.calendarDueByKey),
+      paymentFactsP ?? Promise.resolve(new Map()),
+    ]);
+    reportingDashboardLoad = await loadClientOperationsReportingDashboardInputs({
+      organizationId: orgId,
+      clientIds: matchingClientIds,
+      selectedPeriodKey,
+      previousPeriodKeys,
+      knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
+      preloaded: {
+        obligationRows: rpcFacts.obligationRows,
+        previousSnapshots: rpcFacts.snapshotsHistory,
+        itdRows: rpcFacts.itdPeriodRows,
+        niRows: rpcFacts.niPeriodRows,
+        calendarDueByKey,
+        paymentFactsByClient,
+      },
+    });
+  } else {
+    [
+      notesByClient,
+      customValuesByClientAndColumn,
+      incomeTaxDeductionsReportedByClient,
+      annualReportInstancesByClient,
+      capitalInstancesByClient,
+      niDeductionsPeriodFlagsByClient,
+      niDeductions126FactsByClient,
+      earliestNiDeductionsApplicableByClient,
+      reportingDashboardLoad,
+      capitalKpiInstances,
+      annualAndCapitalSubmissionFacts,
+      filingEvidenceByClient,
+    ] = await Promise.all([
+      loadNotesAggregatesByClient(orgId, matchingClientIds),
+      loadPeriodCustomColumnValues(
+        orgId,
+        selectedPeriodKey,
+        matchingClientIds,
+        visibleCustomColumns,
+      ),
+      loadIncomeTaxDeductionsPeriodReported({
+        organizationId: orgId,
+        operationalPeriodKey: selectedPeriodKey,
+        clientIds: matchingClientIds,
+      }),
+      loadAnnualReportYearInstancesForClients({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+        taxYear: annualReportTaxYear,
+      }),
+      loadCapitalDeclarationInstancesForClients({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+      }),
+      loadNiDeductionsPeriodFlagsForClients({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+        operationalPeriodKey: selectedPeriodKey,
+      }),
+      loadNiDeductions126CycleFactsForClients({
+        organizationId: orgId,
+        clientIds: niDeductionsConfiguredClientIds,
+      }),
+      loadEarliestNiDeductionsApplicablePeriodKeysForClients({
+        organizationId: orgId,
+        clientIds: niDeductionsConfiguredClientIds,
+      }),
+      reportingCalendarBundleP.then((bundle) =>
         loadClientOperationsReportingDashboardInputs({
           organizationId: orgId,
           clientIds: matchingClientIds,
           selectedPeriodKey,
           previousPeriodKeys,
           knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
+          preloaded: { calendarDueByKey: bundle.calendarDueByKey },
         }),
-        loadCapitalDeclarationKpiInstances({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-        }),
-        loadAnnualSubmissionFactsForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-        }),
-        loadClientOperationsFilingEvidenceByClient({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-        }),
-      ])
-    : [
-        new Map(),
-        new Map(),
-        new Map(),
-        new Map() as Awaited<ReturnType<typeof loadAnnualReportYearInstancesForClients>>,
-        new Map(),
-        new Map(),
-        new Map(),
-        new Map(),
-        await loadClientOperationsReportingDashboardInputs({
-          organizationId: orgId,
-          clientIds: [],
-          selectedPeriodKey,
-          previousPeriodKeys: [],
-          knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
-        }),
-        [] as Awaited<ReturnType<typeof loadCapitalDeclarationKpiInstances>>,
-        [] as Awaited<ReturnType<typeof loadAnnualSubmissionFactsForClients>>,
-        new Map() as Awaited<ReturnType<typeof loadClientOperationsFilingEvidenceByClient>>,
-      ];
+      ),
+      loadCapitalDeclarationKpiInstances({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+      }),
+      loadAnnualSubmissionFactsForClients({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+      }),
+      loadClientOperationsFilingEvidenceByClient({
+        organizationId: orgId,
+        clientIds: matchingClientIds,
+      }),
+    ]);
+  }
   markStage('phase2_presentation_loads', phase2Ms);
   const annualSubmissionFacts = annualAndCapitalSubmissionFacts.filter(
     (row) => row.tab_scope !== 'capital_declaration',
@@ -1864,16 +2008,19 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     }
   }
   const [dateRevisionsByInstanceId, submissionFileMap] = await Promise.all([
-    matchingClientIds.length
-      ? loadAnnualDateRevisionsForClients({
-          organizationId: orgId,
-          clientIds: matchingClientIds,
-          instanceIds: [...annualReportInstancesByClient.values()].flatMap((rows) =>
-            rows.map((row) => row.id),
-          ),
-        })
-      : Promise.resolve(new Map()),
-    loadAnnualSubmissionFilesForSubmissions({
+    dateRevisionsP ??
+      (matchingClientIds.length
+        ? loadAnnualDateRevisionsForClients({
+            organizationId: orgId,
+            clientIds: matchingClientIds,
+            instanceIds: [...annualReportInstancesByClient.values()].flatMap((rows) =>
+              rows.map((row) => row.id),
+            ),
+          })
+        : Promise.resolve(new Map())),
+    submissionFileMapFromRpc
+      ? Promise.resolve(submissionFileMapFromRpc)
+      : loadAnnualSubmissionFilesForSubmissions({
       organizationId: orgId,
       submissionIds: [
         ...annualSubmissionFacts.map((row) => row.id),
@@ -2276,8 +2423,7 @@ export async function getClientOperationsCase(
   // also uses this read path so it cannot mutate again.
   // Core client row, handler options, and every tab start together — none of the tab
   // readers need the first_db result to query (they filter by org+client themselves).
-  const firstDbP = timed(
-    'first_db_client_contact_profile',
+  const fallbackFirstDb = () =>
     Promise.all([
       supabaseAdmin
         .from('clients')
@@ -2298,11 +2444,48 @@ export async function getClientOperationsCase(
         .eq('organization_id', orgId)
         .eq('client_id', clientId)
         .maybeSingle(),
-    ]),
+    ]);
+  const historyP = timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen));
+  const handlersEligibleP = timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId));
+  const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
+  const workspaceFacts = await timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
+  if (workspaceFacts === null) throw forbidden('Client not found');
+  enterCaseWorkspaceFacts(workspaceFacts ?? null);
+  type CaseClientRow = {
+    id: string;
+    display_name?: string | null;
+    tax_id?: string | null;
+    status?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    address?: string | null;
+    city?: string | null;
+    notes?: string | null;
+    treatment_started_on?: string | null;
+    business_opened_on?: string | null;
+    ended_at?: string | null;
+  };
+  type FirstDbResult = [
+    { data: CaseClientRow | null; error: { code?: string; message?: string } | null },
+    { data: Record<string, unknown> | null; error: unknown },
+    { data: Record<string, unknown> | null; error: unknown },
+  ];
+  const firstDbP = timed(
+    'first_db_client_contact_profile',
+    (workspaceFacts?.client
+      ? Promise.resolve([
+          { data: workspaceFacts.client, error: null },
+          { data: workspaceFacts.primaryContact, error: null },
+          { data: workspaceFacts.profile, error: null },
+        ])
+      : fallbackFirstDb()) as Promise<FirstDbResult>,
   );
   const handlerNamesP = firstDbP.then(([, , profileRow]) => {
     const handlerId =
-      (profileRow.data as { assigned_handler_user_id?: string | null } | null)?.assigned_handler_user_id ?? null;
+      ((profileRow as { data?: { assigned_handler_user_id?: string | null } | null }).data
+        ?.assigned_handler_user_id ??
+        (workspaceFacts?.profile?.assigned_handler_user_id as string | null | undefined) ??
+        null);
     return handlerId
       ? loadMemberDisplayNamesByUserIds([handlerId])
       : Promise.resolve(new Map<string, string>());
@@ -2328,7 +2511,7 @@ export async function getClientOperationsCase(
   ] = await Promise.all([
     firstDbP,
     handlerNamesP,
-    timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId)),
+    handlersEligibleP,
     Promise.all([
       timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
       timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
@@ -2344,8 +2527,8 @@ export async function getClientOperationsCase(
           skipEnsureDefaultFolders: true,
         }),
       ),
-      timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen)),
-      timed('module_docflow', orgHasActiveModule(orgId, 'docflow')),
+      historyP,
+      docflowP,
     ]),
     timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId)),
     timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId)),
@@ -2376,27 +2559,29 @@ export async function getClientOperationsCase(
     organization_id: orgId,
   });
 
+  const asNullableString = (value: unknown): string | null =>
+    value == null || value === '' ? null : String(value);
   return {
     client: {
-      id: client.id,
-      client_name: client.display_name,
-      tax_id: client.tax_id,
+      id: String(client.id),
+      client_name: client.display_name ?? null,
+      tax_id: client.tax_id ?? null,
       status: client.status ?? null,
       started_at: (client as { treatment_started_on?: string | null }).treatment_started_on ?? null,
       business_opened_on: (client as { business_opened_on?: string | null }).business_opened_on ?? null,
       ended_at: client.ended_at ?? null,
       email: client.email ?? null,
       phone: client.phone ?? null,
-      address: (client as any).address ?? null,
-      city: (client as any).city ?? null,
-      notes: (client as any).notes ?? null,
+      address: client.address ?? null,
+      city: client.city ?? null,
+      notes: client.notes ?? null,
     },
     primary_contact: primaryContact
       ? {
-          full_name: primaryContact.full_name ?? null,
-          email: primaryContact.email ?? null,
-          phone: primaryContact.phone ?? null,
-          title: primaryContact.title ?? null,
+          full_name: asNullableString(primaryContact.full_name),
+          email: asNullableString(primaryContact.email),
+          phone: asNullableString(primaryContact.phone),
+          title: asNullableString(primaryContact.title),
         }
       : null,
     handler_user_options,

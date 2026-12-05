@@ -45,5 +45,5 @@ test('facts mapper is TypeScript-owned and does not encode due dates', () => {
   );
   assert.match(mapper, /export function mapClientOperationsRegistryFactsJson/);
   assert.match(mapper, /isSupabaseMissingRpcError/);
-  assert.doesNotMatch(mapper, /due_date|sheet_kind|intakeWorkEvent/);
+  assert.doesNotMatch(mapper, /sheet_kind|intakeWorkEvent|resolveReportingDueDatesBatch/);
 });

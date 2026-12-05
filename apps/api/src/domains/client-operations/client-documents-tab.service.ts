@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../../db/client.js';
+import { loadDocumentsTabFactsRpc } from './client-operations-tab-facts.rpc.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
@@ -329,7 +330,13 @@ export async function getClientDocumentsTabReadModel(
     }
   }
 
-  const [{ data: prof }, { data: folderRows }] = await Promise.all([
+  const documentFacts = options?.readOnly ? await loadDocumentsTabFactsRpc(orgId, clientId) : undefined;
+  const [{ data: prof }, { data: folderRows }] = documentFacts
+    ? [
+        { data: documentFacts.profile },
+        { data: documentFacts.folders },
+      ]
+    : await Promise.all([
     supabaseAdmin
       .from('client_document_profiles')
       .select('read_model_version, open_folder_id')
@@ -396,7 +403,14 @@ export async function getClientDocumentsTabReadModel(
       Object.values(FILING_EVIDENCE_FOLDER_SYSTEM_KEY).includes(openFolderMeta.system_key),
   );
   const [docAggResult, openDocsResult, deliveryAttempts] = await Promise.all([
-    folderIds.length > 0
+    documentFacts
+      ? Promise.resolve({
+          data: documentFacts.documents.map((row) => ({
+            folder_id: String(row.folder_id ?? ''),
+            updated_at: String(row.updated_at ?? row.created_at ?? ''),
+          })),
+        })
+      : folderIds.length > 0
       ? supabaseAdmin
           .from('client_documents')
           .select('folder_id, updated_at')
@@ -405,7 +419,22 @@ export async function getClientDocumentsTabReadModel(
           .is('deleted_at', null)
           .in('folder_id', folderIds)
       : Promise.resolve({ data: [] as Array<{ folder_id: string; updated_at: string }> | null }),
-    openFolderMeta
+    documentFacts && openFolderMeta
+      ? Promise.resolve({
+          data: documentFacts.documents
+            .filter((row) => String(row.folder_id ?? '') === openFolderMeta.id)
+            .map((row) => ({
+              id: row.id,
+              file_asset_id: row.file_asset_id,
+              display_label_he: row.display_label_he,
+              created_at: row.created_at,
+              evidence_kind: row.evidence_kind,
+              reporting_period_key: row.reporting_period_key,
+              file_assets: { file_name: row.file_name ?? null },
+            })),
+          error: null,
+        })
+      : openFolderMeta
       ? supabaseAdmin
           .from('client_documents')
           .select('id, file_asset_id, display_label_he, created_at, evidence_kind, reporting_period_key, file_assets(file_name)')

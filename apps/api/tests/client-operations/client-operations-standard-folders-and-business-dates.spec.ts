@@ -96,7 +96,7 @@ test('Core treatment/business dates are independent of created_at and CO period 
 
   const caseService = src('client-operations/client-operations.service.ts');
   const fnStart = caseService.indexOf('export async function getClientOperationsCase');
-  const fn = caseService.slice(fnStart, fnStart + 12000);
+  const fn = caseService.slice(fnStart, fnStart + 20000);
   assert.match(fn, /started_at: \(client as \{ treatment_started_on\?: string \| null \}\)\.treatment_started_on \?\? null/);
   assert.doesNotMatch(fn, /started_at: client\.created_at/);
   assert.match(fn, /business_opened_on: \(client as \{ business_opened_on\?: string \| null \}\)\.business_opened_on \?\? null/);

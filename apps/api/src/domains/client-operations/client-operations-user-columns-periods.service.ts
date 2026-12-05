@@ -116,6 +116,41 @@ export async function isUserColumnsPeriodSetupComplete(
   return Boolean(data);
 }
 
+export function projectPeriodCustomColumnValues(input: {
+  selectedPeriodKey: string;
+  clientIds: string[];
+  columns: Array<{
+    id: string;
+    auto_extend_to_future?: boolean;
+    auto_extend_from_period_key?: string | null;
+  }>;
+  rows: Array<PeriodValueRow & { client_id: string; column_id: string }>;
+}): Map<string, PeriodTypedValue> {
+  const rowsByClientColumn = new Map<string, PeriodValueRow[]>();
+  const columnIds = new Set(input.columns.map((column) => column.id).filter(Boolean));
+  const clientIds = new Set(input.clientIds);
+  for (const row of input.rows) {
+    if (!clientIds.has(row.client_id) || !columnIds.has(row.column_id)) continue;
+    const mapKey = `${row.client_id}:${row.column_id}`;
+    const list = rowsByClientColumn.get(mapKey) ?? [];
+    list.push(row);
+    rowsByClientColumn.set(mapKey, list);
+  }
+  const out = new Map<string, PeriodTypedValue>();
+  for (const column of input.columns) {
+    for (const clientId of input.clientIds) {
+      const inherited = inheritCustomColumnPeriodValue({
+        selectedPeriodKey: input.selectedPeriodKey,
+        autoExtendToFuture: Boolean(column.auto_extend_to_future),
+        autoExtendFromPeriodKey: column.auto_extend_from_period_key ?? null,
+        rows: rowsByClientColumn.get(`${clientId}:${column.id}`) ?? [],
+      });
+      if (inherited) out.set(`${clientId}:${column.id}`, inherited);
+    }
+  }
+  return out;
+}
+
 export async function loadPeriodCustomColumnValues(
   orgId: string,
   operationalPeriodKey: string,
@@ -149,26 +184,12 @@ export async function loadPeriodCustomColumnValues(
   }
   const { data, error } = await query;
   assertQueryError(error, 'Failed to load period custom column values');
-  const rowsByClientColumn = new Map<string, PeriodValueRow[]>();
-  for (const row of (data ?? []) as Array<PeriodValueRow & { client_id: string; column_id: string }>) {
-    const mapKey = `${row.client_id}:${row.column_id}`;
-    const list = rowsByClientColumn.get(mapKey) ?? [];
-    list.push(row);
-    rowsByClientColumn.set(mapKey, list);
-  }
-  const out = new Map<string, PeriodTypedValue>();
-  for (const column of columns) {
-    for (const clientId of clientIds) {
-      const inherited = inheritCustomColumnPeriodValue({
-        selectedPeriodKey: operationalPeriodKey,
-        autoExtendToFuture: Boolean(column.auto_extend_to_future),
-        autoExtendFromPeriodKey: column.auto_extend_from_period_key ?? null,
-        rows: rowsByClientColumn.get(`${clientId}:${column.id}`) ?? [],
-      });
-      if (inherited) out.set(`${clientId}:${column.id}`, inherited);
-    }
-  }
-  return out;
+  return projectPeriodCustomColumnValues({
+    selectedPeriodKey: operationalPeriodKey,
+    clientIds,
+    columns,
+    rows: (data ?? []) as Array<PeriodValueRow & { client_id: string; column_id: string }>,
+  });
 }
 
 async function loadLegacyValuesForColumn(
