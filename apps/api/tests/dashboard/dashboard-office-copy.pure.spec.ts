@@ -34,6 +34,9 @@ test('Hebrew and English V2.1 labels cover churn, breakdown, and missing-agreeme
   assert.equal(en.reporting_type_annual, 'Annual report');
   assert.equal(he.reporting_col_periods_overdue, 'תקופות באיחור');
   assert.equal(he.reporting_col_reporting_period, 'תקופת דיווח');
+  assert.equal(en.reporting_col_reporting_period, 'Reporting period');
+  assert.equal(he.reporting_type_vat, 'מע״מ');
+  assert.equal(he.reporting_type_income_tax_advances, 'מקדמות מס הכנסה');
   assert.equal(he.reporting_col_tax_year, 'שנת מס');
   assert.equal(he.reporting_col_filing_due, 'מועד הגשה');
   assert.equal(he.reporting_type_ni_deductions, 'ביטוח לאומי ניכויים');

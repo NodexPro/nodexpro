@@ -29,7 +29,7 @@ import { loadDashboardOfficeReportingFacts } from './dashboard-office-reporting-
 import {
   buildDashboardReportingSummaries,
   formatDashboardDueDateDisplay,
-  formatDashboardReportingPeriodDisplay,
+  formatDashboardOperationalTabDisplay,
   formatDashboardTaxYearDisplay,
   isDashboardReportingCategory,
   paginateDashboardReportingFacts,
@@ -136,6 +136,7 @@ function emptyList(
 function deadlineColumns(copy: ReturnType<typeof officeCopy>): OfficeDashboardListAggregate['columns'] {
   return [
     { key: 'type', label_he: copy.reporting_col_type },
+    { key: 'period', label_he: copy.reporting_col_reporting_period },
     { key: 'clients', label_he: copy.reporting_col_clients },
     { key: 'due', label_he: copy.reporting_col_due },
   ];
@@ -245,12 +246,17 @@ async function loadDashboardReportingInputs(
   };
 }
 
+function isOfficeControlReportingCategory(key: string): boolean {
+  return key === 'annual_report' || key === 'capital_declaration';
+}
+
 function deadlineRowFromSummary(
   summary: DashboardReportingCategorySummary,
   bucket: 'upcoming' | 'overdue',
   copy: ReturnType<typeof officeCopy>,
   locale: DashboardLocale,
 ): OfficeDashboardDeadlineRow {
+  const officeControl = isOfficeControlReportingCategory(summary.category_key);
   return {
     type_he: reportingCategoryLabel(summary.category_key, copy),
     due_date_he: formatDisplayDate(summary.nearest_filing_due_date, locale),
@@ -258,7 +264,10 @@ function deadlineRowFromSummary(
     href: null,
     obligation_key: summary.nearest_obligation_key,
     filing_due_date: summary.nearest_filing_due_date,
-    reporting_period_key: summary.nearest_reporting_period_key,
+    reporting_period_key: officeControl ? null : summary.nearest_reporting_period_key,
+    reporting_period_display_he: officeControl
+      ? '—'
+      : formatDashboardOperationalTabDisplay(summary.nearest_reporting_period_key),
     category_key: summary.category_key,
     bucket,
     status_he: null,
@@ -642,7 +651,6 @@ export async function getOfficeTaskListAggregate(
 
 function reportingClientColumns(
   categoryKey: string,
-  bucket: 'upcoming' | 'overdue',
   copy: ReturnType<typeof officeCopy>,
 ): OfficeDashboardListAggregate['columns'] {
   if (categoryKey === 'annual_report') {
@@ -656,13 +664,6 @@ function reportingClientColumns(
     return [
       { key: 'name', label_he: copy.col_name },
       { key: 'due', label_he: copy.reporting_col_filing_due },
-    ];
-  }
-  if (bucket === 'overdue') {
-    return [
-      { key: 'name', label_he: copy.col_name },
-      { key: 'periods', label_he: copy.reporting_col_periods_overdue },
-      { key: 'due', label_he: copy.reporting_col_due },
     ];
   }
   return [
@@ -683,8 +684,14 @@ export async function getOfficeReportingClientsAggregate(
   const copy = officeCopy(locale);
   const categoryKey = String(query?.category_key ?? '').trim();
   const bucket = String(query?.bucket ?? '').trim() === 'overdue' ? 'overdue' : 'upcoming';
-  const columns = reportingClientColumns(categoryKey, bucket, copy);
+  const columns = reportingClientColumns(categoryKey, copy);
   if (!isDashboardReportingCategory(categoryKey)) {
+    return emptyList(copy.reporting_clients_title, copy.reporting_clients_empty, categoryKey, copy, columns);
+  }
+  const requestedTab = String(query?.reporting_period_key ?? '').trim();
+  const requestedDue = String(query?.filing_due_date ?? '').trim().slice(0, 10);
+  const officeControl = isOfficeControlReportingCategory(categoryKey);
+  if (!officeControl && (!requestedTab || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDue))) {
     return emptyList(copy.reporting_clients_title, copy.reporting_clients_empty, categoryKey, copy, columns);
   }
   const today = jerusalemDayWindow(new Date()).date;
@@ -701,11 +708,16 @@ export async function getOfficeReportingClientsAggregate(
     knownPeriodKeys: loaded.knownPeriodKeys,
     workStartPeriodKey: loaded.workStartPeriodKey,
   });
-  const summary = (bucket === 'overdue' ? summaries.overdue : summaries.upcoming).find(
-    (row) => row.category_key === categoryKey,
-  );
+  const bucketRows = bucket === 'overdue' ? summaries.overdue : summaries.upcoming;
+  const summary = officeControl
+    ? bucketRows.find((row) => row.category_key === categoryKey)
+    : bucketRows.find(
+        (row) =>
+          row.category_key === categoryKey &&
+          row.nearest_reporting_period_key === requestedTab &&
+          row.nearest_filing_due_date === requestedDue,
+      );
   const nameById = new Map(loaded.liveClients.map((client) => [client.client_id, client.display_name]));
-  const pairByClient = new Map(loaded.taxClients.map((client) => [client.client_id, vatFrequencyToken(client.vat_frequency) === 'bi_monthly']));
   const facts = (summary?.facts ?? []).map((fact) => ({
     ...fact,
     display_name: nameById.get(fact.client_id) || fact.client_id,
@@ -720,8 +732,6 @@ export async function getOfficeReportingClientsAggregate(
     open_label_he: '',
     columns,
     rows: paged.rows.map((fact) => {
-      const pair = Boolean(fact.pair || pairByClient.get(fact.client_id));
-      const periodDisplay = formatDashboardReportingPeriodDisplay(fact.reporting_period_key, locale, pair && categoryKey === 'vat');
       const dueDisplay = formatDashboardDueDateDisplay(fact.filing_due_date, locale);
       const cells: Record<string, string> = { name: fact.display_name };
       if (categoryKey === 'annual_report') {
@@ -729,15 +739,12 @@ export async function getOfficeReportingClientsAggregate(
         cells.due = dueDisplay;
       } else if (categoryKey === 'capital_declaration') {
         cells.due = dueDisplay;
-      } else if (bucket === 'overdue') {
-        cells.periods = periodDisplay;
-        cells.due = dueDisplay;
       } else {
-        cells.period = periodDisplay;
+        cells.period = formatDashboardOperationalTabDisplay(fact.operational_tab_key);
         cells.due = dueDisplay;
       }
       return {
-        id: `${fact.client_id}::${fact.reporting_period_key ?? ''}::${fact.instance_id ?? ''}::${fact.filing_due_date}`,
+        id: `${fact.client_id}::${fact.operational_tab_key ?? fact.reporting_period_key ?? ''}::${fact.instance_id ?? ''}::${fact.filing_due_date}`,
         href: null,
         open_label_he: '',
         cells,
@@ -752,12 +759,4 @@ export async function getOfficeReportingClientsAggregate(
       list_key: categoryKey,
     },
   };
-}
-
-function vatFrequencyToken(value: string | null | undefined): string {
-  return String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[־–—]/g, '-')
-    .replace(/\s+/g, ' ');
 }

@@ -109,9 +109,16 @@ test('upcoming reports render backend groups and open authorized applicable-clie
   assert.match(reportingFactsSrc, /operational_target_date/);
   assert.match(listsSrc, /officeControlDeadlines/);
   assert.match(listsSrc, /href: null/);
-  assert.match(listsSrc, /reporting_col_periods_overdue/);
   assert.match(listsSrc, /reporting_col_reporting_period/);
   assert.match(listsSrc, /reporting_col_tax_year/);
+  assert.match(listsSrc, /key: 'type'/);
+  assert.match(listsSrc, /key: 'period'/);
+  assert.match(listsSrc, /key: 'clients'/);
+  assert.match(listsSrc, /key: 'due'/);
+  assert.match(listsSrc, /formatDashboardOperationalTabDisplay/);
+  assert.match(dashSrc, /reporting_period_display_he/);
+  assert.match(dashSrc, /searchParams\.set\('reporting_period_key'/);
+  assert.match(dashSrc, /searchParams\.set\('filing_due_date'/);
   assert.doesNotMatch(listsSrc, /reporting_applicability/);
   assert.doesNotMatch(listsSrc, /reporting_office_control/);
   assert.match(reportingSrc, /projectDashboardOfficeControlDeadlines/);

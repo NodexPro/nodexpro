@@ -140,6 +140,8 @@ export type DashboardReportingObligationFact = {
   tax_year: number | null;
   instance_id: string | null;
   pair: boolean;
+  /** Canonical Client Operations tab (even month for bi-monthly). Null for annual/capital. */
+  operational_tab_key: string | null;
 };
 
 export type DashboardReportingCategorySummary = {
@@ -580,6 +582,7 @@ function collectPeriodicFacts(
       if (!periodInScope(identity, lookup, known, workStart)) continue;
       if (!clientActiveForPeriod(client, identity)) continue;
       if (periodFiled(filed, client.client_id, category, identity, lookup)) continue;
+      const biMonthlyVat = category === 'vat' && vatFrequencyToken(client.vat_frequency) === 'bi_monthly';
       facts.push({
         client_id: client.client_id,
         category_key: category,
@@ -588,7 +591,8 @@ function collectPeriodicFacts(
         obligation_key: entry.obligation_key,
         tax_year: null,
         instance_id: null,
-        pair: category === 'vat' && vatFrequencyToken(client.vat_frequency) === 'bi_monthly',
+        pair: biMonthlyVat,
+        operational_tab_key: biMonthlyVat ? lookup || identity : identity,
       });
     }
   }
@@ -614,46 +618,101 @@ function collectOfficeControlFacts(
       tax_year: item.tax_year ?? null,
       instance_id: item.instance_id ?? null,
       pair: false,
+      operational_tab_key: null,
     });
   }
   return facts;
 }
 
-function summarizeFacts(
+function compareFacts(a: DashboardReportingObligationFact, b: DashboardReportingObligationFact): number {
+  const due = a.filing_due_date.localeCompare(b.filing_due_date);
+  if (due !== 0) return due;
+  return String(a.operational_tab_key ?? a.reporting_period_key ?? '').localeCompare(
+    String(b.operational_tab_key ?? b.reporting_period_key ?? ''),
+  );
+}
+
+function uniqueClientSummary(
   category: DashboardReportingCategory,
   facts: DashboardReportingObligationFact[],
-  wanted: 'upcoming' | 'overdue',
-  today: string,
 ): DashboardReportingCategorySummary {
-  const inBucket = facts
-    .filter((fact) => {
-      const due = fact.filing_due_date.slice(0, 10);
-      return wanted === 'overdue' ? due < today : due >= today;
-    })
-    .sort((a, b) => {
-      const d = a.filing_due_date.localeCompare(b.filing_due_date);
-      if (d !== 0) return d;
-      return String(a.reporting_period_key ?? '').localeCompare(String(b.reporting_period_key ?? ''));
-    });
-  const included =
-    wanted === 'upcoming'
-      ? inBucket.filter((fact) => fact.filing_due_date === inBucket[0]?.filing_due_date)
-      : inBucket;
   const summary = emptySummary(category);
-  summary.facts = included;
+  summary.facts = [...facts].sort(compareFacts);
   const seen = new Set<string>();
-  for (const fact of included) {
+  for (const fact of summary.facts) {
     if (seen.has(fact.client_id)) continue;
     seen.add(fact.client_id);
     summary.client_ids.push(fact.client_id);
     if (!summary.nearest_filing_due_date) {
       summary.nearest_filing_due_date = fact.filing_due_date;
-      summary.nearest_reporting_period_key = fact.reporting_period_key;
+      summary.nearest_reporting_period_key = fact.operational_tab_key ?? fact.reporting_period_key;
       summary.nearest_obligation_key = fact.obligation_key;
     }
   }
   summary.clients_count = summary.client_ids.length;
   return summary;
+}
+
+export function isDashboardReportingUpcomingWindow(due: string, today: string): boolean {
+  const day = due.slice(0, 10);
+  const now = today.slice(0, 10);
+  if (day < now) return false;
+  const end = addIsoDateDays(now, DASHBOARD_REPORTING_UPCOMING_WINDOW_DAYS);
+  if (!end) return day >= now;
+  return day <= end;
+}
+
+function summarizeOfficeControlFacts(
+  category: DashboardReportingCategory,
+  facts: DashboardReportingObligationFact[],
+  wanted: 'upcoming' | 'overdue',
+  today: string,
+): DashboardReportingCategorySummary {
+  const inBucket = facts.filter((fact) => {
+    const due = fact.filing_due_date.slice(0, 10);
+    return wanted === 'overdue' ? due < today : due >= today;
+  });
+  const included =
+    wanted === 'upcoming'
+      ? inBucket.filter((fact) => fact.filing_due_date === [...inBucket].sort(compareFacts)[0]?.filing_due_date)
+      : inBucket;
+  return uniqueClientSummary(category, included);
+}
+
+function groupPeriodicFacts(
+  category: DashboardReportingCategory,
+  facts: DashboardReportingObligationFact[],
+  wanted: 'upcoming' | 'overdue',
+  today: string,
+): DashboardReportingCategorySummary[] {
+  const inBucket = facts.filter((fact) => {
+    const due = fact.filing_due_date.slice(0, 10);
+    return wanted === 'overdue' ? due < today : isDashboardReportingUpcomingWindow(due, today);
+  });
+  const byGroup = new Map<string, DashboardReportingObligationFact[]>();
+  for (const fact of inBucket) {
+    const key = `${fact.operational_tab_key ?? ''}::${fact.filing_due_date}`;
+    const list = byGroup.get(key);
+    if (list) list.push(fact);
+    else byGroup.set(key, [fact]);
+  }
+  return [...byGroup.values()]
+    .map((groupFacts) => uniqueClientSummary(category, groupFacts))
+    .filter((row) => row.clients_count > 0);
+}
+
+function sortReportingSummaries(
+  rows: DashboardReportingCategorySummary[],
+): DashboardReportingCategorySummary[] {
+  return [...rows].sort((a, b) => {
+    const due = String(a.nearest_filing_due_date ?? '').localeCompare(String(b.nearest_filing_due_date ?? ''));
+    if (due !== 0) return due;
+    const cat =
+      DASHBOARD_REPORTING_CATEGORIES.indexOf(a.category_key) -
+      DASHBOARD_REPORTING_CATEGORIES.indexOf(b.category_key);
+    if (cat !== 0) return cat;
+    return String(a.nearest_reporting_period_key ?? '').localeCompare(String(b.nearest_reporting_period_key ?? ''));
+  });
 }
 
 export function buildDashboardReportingSummaries(input: {
@@ -672,21 +731,26 @@ export function buildDashboardReportingSummaries(input: {
   const known = new Set((input.knownPeriodKeys ?? []).filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key)));
   const workStart = String(input.workStartPeriodKey ?? '').trim() || null;
   const officeItems = input.officeControlDeadlines ?? [];
-  const factsByCategory = new Map<DashboardReportingCategory, DashboardReportingObligationFact[]>();
+  const upcoming: DashboardReportingCategorySummary[] = [];
+  const overdue: DashboardReportingCategorySummary[] = [];
   for (const category of DASHBOARD_REPORTING_CATEGORIES) {
     const facts =
       category === 'annual_report' || category === 'capital_declaration'
         ? collectOfficeControlFacts(category, officeItems)
         : collectPeriodicFacts(category, input.entries, input.clients, filed, known, workStart);
-    factsByCategory.set(category, facts);
+    if (category === 'annual_report' || category === 'capital_declaration') {
+      const up = summarizeOfficeControlFacts(category, facts, 'upcoming', today);
+      const over = summarizeOfficeControlFacts(category, facts, 'overdue', today);
+      if (up.clients_count > 0) upcoming.push(up);
+      if (over.clients_count > 0) overdue.push(over);
+      continue;
+    }
+    upcoming.push(...groupPeriodicFacts(category, facts, 'upcoming', today));
+    overdue.push(...groupPeriodicFacts(category, facts, 'overdue', today));
   }
   return {
-    upcoming: DASHBOARD_UPCOMING_REPORTING_CATEGORIES.map((category) =>
-      summarizeFacts(category, factsByCategory.get(category) ?? [], 'upcoming', today),
-    ),
-    overdue: DASHBOARD_OVERDUE_REPORTING_CATEGORIES.map((category) =>
-      summarizeFacts(category, factsByCategory.get(category) ?? [], 'overdue', today),
-    ),
+    upcoming: sortReportingSummaries(upcoming),
+    overdue: sortReportingSummaries(overdue),
   };
 }
 
@@ -728,6 +792,13 @@ export function groupUpcomingReportingObligations(input: {
 function monthLabel(month: number, locale: 'he' | 'en'): string {
   if (locale === 'he') return hebrewMonthLabel(month);
   return EN_MONTHS[month - 1] ?? String(month);
+}
+
+/** Canonical CO tab label: MM.YY. Dash when there is no operational month. */
+export function formatDashboardOperationalTabDisplay(periodKey: string | null | undefined): string {
+  const parsed = parseReportingPeriodKey(String(periodKey ?? ''));
+  if (!parsed) return '—';
+  return `${String(parsed.month).padStart(2, '0')}.${String(parsed.year).slice(-2)}`;
 }
 
 export function formatDashboardReportingPeriodDisplay(

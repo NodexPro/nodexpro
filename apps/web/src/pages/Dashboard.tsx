@@ -32,6 +32,7 @@ type OfficeDeadlineRow = {
   obligation_key?: string | null;
   filing_due_date?: string | null;
   reporting_period_key?: string | null;
+  reporting_period_display_he?: string | null;
   category_key?: string | null;
   bucket?: 'upcoming' | 'overdue' | null;
   status_he?: string | null;
@@ -495,6 +496,8 @@ export function Dashboard() {
     const next = new URL(dashboardOfficeReportingClients(), window.location.origin);
     next.searchParams.set('category_key', row.category_key);
     next.searchParams.set('bucket', row.bucket === 'overdue' ? 'overdue' : 'upcoming');
+    if (row.reporting_period_key) next.searchParams.set('reporting_period_key', row.reporting_period_key);
+    if (row.filing_due_date) next.searchParams.set('filing_due_date', row.filing_due_date);
     setDrilldownUrl(`${next.pathname}${next.search}`);
   };
 
@@ -636,10 +639,11 @@ export function Dashboard() {
                           const cells: Record<string, string> = {
                             due: row.due_date_he || '—',
                             type: row.type_he,
+                            period: row.reporting_period_display_he || '—',
                             clients: row.clients_count != null ? String(row.clients_count) : '—',
                           };
                           return (
-                            <tr key={`${row.category_key ?? row.type_he}-${key}-${i}`}>
+                            <tr key={`${row.category_key ?? row.type_he}-${row.reporting_period_key ?? ''}-${row.filing_due_date ?? ''}-${key}-${i}`}>
                               {(office.deadlines.columns ?? []).map((col) => (
                                 <td key={col.key}>
                                   {clickable ? (

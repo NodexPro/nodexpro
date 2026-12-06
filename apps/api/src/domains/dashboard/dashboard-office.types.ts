@@ -112,6 +112,7 @@ export type OfficeDashboardDeadlineRow = {
   obligation_key: string | null;
   filing_due_date: string | null;
   reporting_period_key: string | null;
+  reporting_period_display_he: string;
   category_key: string | null;
   bucket: 'upcoming' | 'overdue' | null;
   status_he: string | null;
