@@ -333,5 +333,5 @@ app.listen(config.port, () => {
   startLegacyHttpObservationRetentionScheduler();
   startPerformanceObservabilityRuntime();
   startDocumentUploadSessionSweeper();
-  startDocumentProcessingWorker();
+  startDocumentProcessingWorker('embedded');
 });

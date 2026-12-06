@@ -30,6 +30,12 @@ export const config = {
   },
   // Exact "true" only. Direct-to-storage stays off until Storage + scanner lifecycle is confirmed.
   documentDirectUploadEnabled: String(process.env.DOCUMENT_DIRECT_UPLOAD_ENABLED ?? '').trim().toLowerCase() === 'true',
+  documentProcessingWorkerMode: (() => {
+    const value = String(process.env.DOCUMENT_PROCESSING_WORKER_MODE ?? 'embedded').trim().toLowerCase();
+    if (value === 'standalone' || value === 'disabled') return value;
+    return 'embedded';
+  })() as 'embedded' | 'standalone' | 'disabled',
+  documentStorageBackfillEnabled: String(process.env.DOCUMENT_STORAGE_BACKFILL_ENABLED ?? '').trim().toLowerCase() === 'true',
   dbIpLite: {
     cityDbPath: process.env.DBIP_CITY_LITE_DB_PATH?.trim() || null,
     dataDir: process.env.DBIP_LITE_DATA_DIR?.trim() || '/tmp/nodexpro-dbip-lite',

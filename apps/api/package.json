@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
+    "start:document-worker": "node dist/document-worker.js",
     "dev": "tsx watch src/index.ts",
     "test": "tsx --test tests/**/*.spec.ts",
     "postinstall": "node ./scripts/ensure-puppeteer-chrome.mjs"

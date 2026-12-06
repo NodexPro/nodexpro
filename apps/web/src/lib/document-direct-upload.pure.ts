@@ -8,3 +8,17 @@ export function isDirectUploadUnavailable(error: unknown): boolean {
     rec.status === 404
   );
 }
+
+export type DirectUploadBinaryStrategy = 'tus_resume' | 'signed_put' | 'complete' | 'fail';
+
+export function chooseDirectUploadBinaryStrategy(input: {
+  tusPostStarted: boolean;
+  tusCompleted: boolean;
+  hasResumeLocation: boolean;
+  tokenExpired: boolean;
+}): DirectUploadBinaryStrategy {
+  if (input.tusCompleted) return 'complete';
+  if (input.tokenExpired) return 'fail';
+  if (input.tusPostStarted || input.hasResumeLocation) return 'tus_resume';
+  return 'signed_put';
+}

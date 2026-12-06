@@ -290,6 +290,7 @@ export type StoredDocumentObjectInput = {
   title?: string | null;
   documentTypeCode?: string;
   primaryClientId?: string | null;
+  uploadSessionId?: string | null;
 };
 
 export async function commitDocumentFromStoredObject(
@@ -352,6 +353,7 @@ export async function commitDocumentFromStoredObject(
       upload_source: 'manual',
       created_by: ctx.user.id,
       is_current: true,
+      ...(input.uploadSessionId ? { upload_session_id: input.uploadSessionId } : {}),
     })
     .select()
     .single();
@@ -464,6 +466,7 @@ export async function commitNewVersionFromStoredObject(
       upload_source: 'manual',
       created_by: ctx.user.id,
       is_current: true,
+      ...(input.uploadSessionId ? { upload_session_id: input.uploadSessionId } : {}),
     })
     .select()
     .single();

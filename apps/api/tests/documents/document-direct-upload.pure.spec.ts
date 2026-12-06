@@ -12,8 +12,10 @@ import {
   canCompleteDocumentUploadSession,
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
   DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
+  chooseDirectUploadBinaryStrategy,
   evaluateDocumentDirectUploadGate,
   isDocumentDirectUploadFlagEnabled,
+  parseDocumentProcessingWorkerMode,
   isExpiredUploadSession,
   objectSizeWithinDeclaredLimit,
   officeStorageUsageSnapshot,
@@ -134,17 +136,27 @@ test('direct-upload availability is fail-closed until a file is clean', () => {
 
 test('direct upload stays off until backend flag and scanner are both ready', () => {
   assert.equal(
-    evaluateDocumentDirectUploadGate({ flagEnabled: false, scannerConfigured: true }).ok,
+    evaluateDocumentDirectUploadGate({ flagEnabled: false, scannerConfigured: true, scannerReady: true }).ok,
     false,
   );
   assert.equal(
-    evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: false }).code,
+    evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: false, scannerReady: false }).code,
     'DIRECT_UPLOAD_SCANNER_NOT_READY',
   );
-  assert.equal(evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: true }).ok, true);
+  assert.equal(
+    evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: true, scannerReady: false }).ok,
+    false,
+  );
+  assert.equal(
+    evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: true, scannerReady: true }).ok,
+    true,
+  );
   assert.equal(isDocumentDirectUploadFlagEnabled('true'), true);
   assert.equal(isDocumentDirectUploadFlagEnabled('TRUE'), true);
   assert.equal(isDocumentDirectUploadFlagEnabled('1'), false);
+  assert.equal(parseDocumentProcessingWorkerMode('standalone'), 'standalone');
+  assert.equal(parseDocumentProcessingWorkerMode('disabled'), 'disabled');
+  assert.equal(parseDocumentProcessingWorkerMode(''), 'embedded');
 });
 
 test('signed TUS uses the Storage hostname and published keys stay org-prefixed', () => {
@@ -190,6 +202,45 @@ test('signed TUS uses the Storage hostname and published keys stay org-prefixed'
   );
 });
 
+test('TUS fallback to PUT is only allowed before TUS create succeeds', () => {
+  assert.equal(
+    chooseDirectUploadBinaryStrategy({
+      tusPostStarted: false,
+      tusCompleted: false,
+      hasResumeLocation: false,
+      tokenExpired: false,
+    }),
+    'signed_put',
+  );
+  assert.equal(
+    chooseDirectUploadBinaryStrategy({
+      tusPostStarted: true,
+      tusCompleted: false,
+      hasResumeLocation: true,
+      tokenExpired: false,
+    }),
+    'tus_resume',
+  );
+  assert.equal(
+    chooseDirectUploadBinaryStrategy({
+      tusPostStarted: true,
+      tusCompleted: false,
+      hasResumeLocation: true,
+      tokenExpired: true,
+    }),
+    'fail',
+  );
+  assert.equal(
+    chooseDirectUploadBinaryStrategy({
+      tusPostStarted: true,
+      tusCompleted: true,
+      hasResumeLocation: true,
+      tokenExpired: false,
+    }),
+    'complete',
+  );
+});
+
 test('complete stays metadata-only and the document worker is not Work Engine', () => {
   const dir = dirname(fileURLToPath(import.meta.url));
   const completeSrc = readFileSync(
@@ -202,7 +253,13 @@ test('complete stays metadata-only and the document worker is not Work Engine', 
   );
   assert.doesNotMatch(completeSrc, /\.download\(/);
   assert.match(completeSrc, /storage\.from\(BUCKET\)\.info/);
+  assert.match(completeSrc, /document_upload_session_reserve/);
+  assert.match(completeSrc, /document_upload_session_attach_commit/);
   assert.match(workerSrc, /requireGuardedUpload/);
+  assert.match(workerSrc, /document_upload_session_claim_job/);
   assert.match(workerSrc, /freezeUploadedObjectToPublishedKey/);
   assert.doesNotMatch(workerSrc, /work-engine|createWorkItem|WorkEngine/);
+  const workerEntry = readFileSync(join(dir, '../../src/document-worker.ts'), 'utf8');
+  assert.match(workerEntry, /standalone/);
+  assert.doesNotMatch(workerEntry, /express|listen\(/);
 });

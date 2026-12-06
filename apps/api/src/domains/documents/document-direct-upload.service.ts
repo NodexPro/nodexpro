@@ -4,15 +4,17 @@ import { badRequest, conflict, forbidden, serviceUnavailable } from '../../share
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { config } from '../../config.js';
-import { documentScannerConfigured } from '../../shared/document-malware-scan.service.js';
+import { documentScannerConfigured, documentScannerReady } from '../../shared/document-malware-scan.service.js';
 import { assertCanAccessClientFromContext } from '../client-operations/organization-client-access.js';
 import { assertDocumentClientAccess } from './document-client-access.js';
 import { commitDocumentFromStoredObject, commitNewVersionFromStoredObject } from './document-upload.service.js';
 import { getDocumentCardData, type DocumentCardData } from './document-card.service.js';
-import { applyOfficeStorageUsageDelta } from './document-storage-ledger.service.js';
+import { applyOfficeStorageUsageDeltaOnce } from './document-storage-ledger.service.js';
 import { freezeUploadedObjectToPublishedKey, processDocumentUploadJobs } from './document-processing.worker.js';
 import {
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
+  DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
+  DOCUMENT_DIRECT_UPLOAD_MAX_RESERVED_BYTES_PER_ORG,
   DOCUMENT_DIRECT_UPLOAD_TTL_MS,
   DOCUMENT_TUS_CHUNK_BYTES,
   assertSafeDocumentStorageKey,
@@ -106,10 +108,13 @@ async function countActiveReservations(orgId: string): Promise<{ sessions: numbe
   };
 }
 
-function assertDirectUploadActivated(): void {
+async function assertDirectUploadActivated(): Promise<void> {
+  const scannerConfigured = documentScannerConfigured();
+  const scannerReady = config.documentDirectUploadEnabled && scannerConfigured ? await documentScannerReady() : false;
   const gate = evaluateDocumentDirectUploadGate({
     flagEnabled: config.documentDirectUploadEnabled,
-    scannerConfigured: documentScannerConfigured(),
+    scannerConfigured,
+    scannerReady,
   });
   if (!gate.ok) throw serviceUnavailable(gate.reason, gate.code);
 }
@@ -172,7 +177,7 @@ export async function beginDocumentDirectUpload(
 }> {
   assertOrg(ctx, orgId);
   assertWrite(ctx);
-  assertDirectUploadActivated();
+  await assertDirectUploadActivated();
   const clientId = String(body.primary_client_id ?? '').trim() || null;
   if (clientId) await assertCanAccessClientFromContext(ctx, clientId);
   const documentId = String(body.document_id ?? '').trim() || null;
@@ -208,44 +213,39 @@ export async function beginDocumentDirectUpload(
   if (!keyGuard.ok) throw badRequest(keyGuard.reason);
   const expiresAt = new Date(Date.now() + DOCUMENT_DIRECT_UPLOAD_TTL_MS).toISOString();
   const fileName = sanitizeDocumentUploadFileName(String(body.file_name ?? ''));
-  const { error: insertError } = await supabaseAdmin.from('document_upload_sessions').insert({
-    id: sessionId,
-    organization_id: orgId,
-    actor_user_id: ctx.user.id,
-    client_id: clientId,
-    document_id: documentId,
-    kind,
-    bucket: BUCKET,
-    storage_key: storageKey,
-    file_name: fileName,
-    claimed_mime: body.mime_type ?? null,
-    declared_size: allowed.reservedBytes,
-    reserved_bytes: allowed.reservedBytes,
-    status: 'pending_upload',
-    expires_at: expiresAt,
+  const reserved = await supabaseAdmin.rpc('document_upload_session_reserve', {
+    p_id: sessionId,
+    p_organization_id: orgId,
+    p_actor_user_id: ctx.user.id,
+    p_client_id: clientId,
+    p_document_id: documentId,
+    p_kind: kind,
+    p_bucket: BUCKET,
+    p_storage_key: storageKey,
+    p_file_name: fileName,
+    p_claimed_mime: body.mime_type ?? null,
+    p_declared_size: allowed.reservedBytes,
+    p_expires_at: expiresAt,
+    p_max_concurrent: DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
+    p_max_reserved_bytes: DOCUMENT_DIRECT_UPLOAD_MAX_RESERVED_BYTES_PER_ORG,
   });
-  if (insertError) {
-    const msg = String(insertError.message ?? '');
-    if (/document_upload_sessions|schema cache|does not exist/i.test(msg)) {
+  if (reserved.error) {
+    const msg = String(reserved.error.message ?? '');
+    if (/document_upload_session_reserve|schema cache|does not exist/i.test(msg)) {
       throw serviceUnavailable('Direct upload is not available yet', 'DIRECT_UPLOAD_UNAVAILABLE');
     }
-    throw new Error(insertError.message);
+    throw new Error(reserved.error.message);
   }
-  const afterInsert = await countActiveReservations(orgId);
-  const stillAllowed = canBeginDocumentUploadSession({
-    declaredSize: allowed.reservedBytes,
-    activeSessions: Math.max(0, afterInsert.sessions - 1),
-    reservedBytes: Math.max(0, afterInsert.reservedBytes - allowed.reservedBytes),
-    maxBytes: DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
-  });
-  if (!stillAllowed.ok) {
-    await supabaseAdmin
-      .from('document_upload_sessions')
-      .update({ status: 'failed', reserved_bytes: 0, updated_at: new Date().toISOString() })
-      .eq('id', sessionId)
-      .eq('organization_id', orgId)
-      .eq('status', 'pending_upload');
-    throw badRequest(stillAllowed.reason, stillAllowed.code);
+  const reservedRow = (reserved.data ?? {}) as { ok?: boolean; code?: string };
+  if (reservedRow.ok === false) {
+    throw badRequest(
+      reservedRow.code === 'UPLOAD_FLOOD'
+        ? 'Too many concurrent uploads for this office'
+        : reservedRow.code === 'UPLOAD_RESERVATION_FULL'
+          ? 'Office upload reservation limit reached'
+          : 'file_size is required',
+      reservedRow.code || 'INVALID_FILE_SIZE',
+    );
   }
   const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(storageKey, { upsert: false });
   if (signed.error || !signed.data?.signedUrl) {
@@ -290,7 +290,7 @@ export async function completeDocumentDirectUpload(
 ): Promise<{ document_id: string; version_id: string | null; card: DocumentCardData; idempotent: boolean }> {
   assertOrg(ctx, orgId);
   assertWrite(ctx);
-  assertDirectUploadActivated();
+  await assertDirectUploadActivated();
   const sessionId = String(body.upload_session_id ?? '').trim();
   if (!sessionId) throw badRequest('upload_session_id is required');
   const session = await loadSession(orgId, sessionId);
@@ -325,85 +325,138 @@ export async function completeDocumentDirectUpload(
       idempotent: true,
     };
   }
+  const recovered = await supabaseAdmin
+    .from('document_versions')
+    .select('id, document_id, file_asset_id')
+    .eq('organization_id', orgId)
+    .eq('upload_session_id', session.id)
+    .maybeSingle();
+  const recoveredRow = recovered.data as { id: string; document_id: string; file_asset_id: string } | null;
   const info = await supabaseAdmin.storage.from(BUCKET).info(session.storage_key);
-  if (info.error || !info.data) throw badRequest('Uploaded object was not found', 'OBJECT_MISSING');
-  const objectSize = Number(info.data.size ?? info.data.metadata?.size ?? 0);
+  const publishedProbe = recoveredRow
+    ? await supabaseAdmin.storage
+        .from(BUCKET)
+        .info(
+          buildPublishedDocumentStorageKey({
+            organizationId: orgId,
+            documentId: recoveredRow.document_id,
+            versionId: recoveredRow.id,
+          }),
+        )
+    : { error: true, data: null };
+  const objectInfo = info.error || !info.data ? publishedProbe : info;
+  if ((objectInfo as { error?: unknown; data?: { size?: number; metadata?: { size?: number } } }).error || !(objectInfo as { data?: unknown }).data) {
+    throw badRequest('Uploaded object was not found', 'OBJECT_MISSING');
+  }
+  const objectSize = Number(
+    (objectInfo as { data: { size?: number; metadata?: { size?: number } } }).data.size ??
+      (objectInfo as { data: { metadata?: { size?: number } } }).data.metadata?.size ??
+      0,
+  );
   if (
     !objectSizeWithinDeclaredLimit({
       objectSize,
       declaredSize: Number(session.declared_size),
     })
   ) {
-    await supabaseAdmin.storage.from(BUCKET).remove([session.storage_key]);
-    await supabaseAdmin
-      .from('document_upload_sessions')
-      .update({ status: 'rejected', reserved_bytes: 0, updated_at: new Date().toISOString() })
-      .eq('id', session.id)
-      .eq('organization_id', orgId)
-      .eq('status', session.status);
+    if (!recoveredRow) {
+      await supabaseAdmin.storage.from(BUCKET).remove([session.storage_key]);
+      await supabaseAdmin
+        .from('document_upload_sessions')
+        .update({ status: 'rejected', reserved_bytes: 0, updated_at: new Date().toISOString() })
+        .eq('id', session.id)
+        .eq('organization_id', orgId)
+        .eq('status', session.status);
+    }
     throw badRequest('Uploaded object exceeds the declared size', 'OBJECT_SIZE_MISMATCH');
   }
-  const claimed = await supabaseAdmin
-    .from('document_upload_sessions')
-    .update({ status: 'uploaded', updated_at: new Date().toISOString() })
-    .eq('id', session.id)
-    .eq('organization_id', orgId)
-    .eq('status', 'pending_upload')
-    .is('completed_document_id', null)
-    .select('id')
-    .maybeSingle();
-  if (!claimed.data) {
-    const latest = await loadSession(orgId, sessionId);
-    if (latest?.completed_document_id) {
-      const card = await getDocumentCardData(ctx, orgId, latest.completed_document_id);
-      return {
-        document_id: latest.completed_document_id,
-        version_id: latest.completed_version_id,
-        card,
-        idempotent: true,
-      };
-    }
-    throw conflict('Upload session is already being completed', 'SESSION_IN_FLIGHT');
-  }
-  let committed: { document?: { id: string }; version?: { id: string }; id?: string; file_asset_id: string };
-  try {
-    const stored = {
-      storageKey: session.storage_key,
-      fileName: session.file_name,
-      mimeType: session.claimed_mime || 'application/octet-stream',
-      fileSize: objectSize,
-      checksum: '',
-      scanStatus: 'pending',
-    };
-    committed =
-      session.kind === 'new_version' && session.document_id
-        ? await commitNewVersionFromStoredObject(ctx, orgId, session.document_id, stored)
-        : await commitDocumentFromStoredObject(ctx, orgId, {
-            ...stored,
-            primaryClientId: session.client_id,
-          });
-  } catch (error) {
-    await supabaseAdmin
+  let documentId = recoveredRow?.document_id ?? '';
+  let versionId = recoveredRow?.id ?? '';
+  let fileAssetId = recoveredRow?.file_asset_id ?? '';
+  let idempotent = Boolean(recoveredRow);
+  if (!recoveredRow) {
+    const claimed = await supabaseAdmin
       .from('document_upload_sessions')
-      .update({ status: 'failed', reserved_bytes: 0, updated_at: new Date().toISOString() })
+      .update({ status: 'uploaded', updated_at: new Date().toISOString() })
       .eq('id', session.id)
-      .eq('organization_id', orgId);
-    throw error;
+      .eq('organization_id', orgId)
+      .eq('status', 'pending_upload')
+      .is('completed_document_id', null)
+      .select('id')
+      .maybeSingle();
+    if (!claimed.data) {
+      const latest = await loadSession(orgId, sessionId);
+      if (latest?.completed_document_id) {
+        const card = await getDocumentCardData(ctx, orgId, latest.completed_document_id);
+        return {
+          document_id: latest.completed_document_id,
+          version_id: latest.completed_version_id,
+          card,
+          idempotent: true,
+        };
+      }
+      const raced = await supabaseAdmin
+        .from('document_versions')
+        .select('id, document_id, file_asset_id')
+        .eq('organization_id', orgId)
+        .eq('upload_session_id', session.id)
+        .maybeSingle();
+      if (!raced.data) throw conflict('Upload session is already being completed', 'SESSION_IN_FLIGHT');
+      documentId = String((raced.data as { document_id: string }).document_id);
+      versionId = String((raced.data as { id: string }).id);
+      fileAssetId = String((raced.data as { file_asset_id: string }).file_asset_id);
+      idempotent = true;
+    } else {
+      try {
+        const stored = {
+          storageKey: session.storage_key,
+          fileName: session.file_name,
+          mimeType: session.claimed_mime || 'application/octet-stream',
+          fileSize: objectSize,
+          checksum: '',
+          scanStatus: 'pending',
+          uploadSessionId: session.id,
+        };
+        const committed =
+          session.kind === 'new_version' && session.document_id
+            ? await commitNewVersionFromStoredObject(ctx, orgId, session.document_id, stored)
+            : await commitDocumentFromStoredObject(ctx, orgId, {
+                ...stored,
+                primaryClientId: session.client_id,
+              });
+        documentId =
+          session.kind === 'new_version' && session.document_id
+            ? session.document_id
+            : String((committed as { document?: { id: string } }).document?.id ?? '');
+        versionId =
+          'version' in committed
+            ? String((committed as { version: { id: string } }).version.id)
+            : String((committed as { id: string }).id);
+        fileAssetId = committed.file_asset_id;
+      } catch (error) {
+        await supabaseAdmin
+          .from('document_upload_sessions')
+          .update({ status: 'failed', reserved_bytes: 0, updated_at: new Date().toISOString() })
+          .eq('id', session.id)
+          .eq('organization_id', orgId)
+          .is('completed_document_id', null);
+        throw error;
+      }
+    }
   }
-  const documentId =
-    session.kind === 'new_version' && session.document_id
-      ? session.document_id
-      : String((committed as { document?: { id: string } }).document?.id ?? '');
-  const versionId =
-    'version' in committed
-      ? String((committed as { version: { id: string } }).version.id)
-      : String((committed as { id: string }).id);
-  if (!documentId || !versionId) throw new Error('Document metadata commit did not return identifiers');
-  const fileAssetId = committed.file_asset_id;
+  if (!documentId || !versionId || !fileAssetId) throw new Error('Document metadata commit did not return identifiers');
   const publishedKey = buildPublishedDocumentStorageKey({
     organizationId: orgId,
     documentId,
-    versionId: versionId || session.id,
+    versionId,
+  });
+  await supabaseAdmin.rpc('document_upload_session_attach_commit', {
+    p_id: session.id,
+    p_organization_id: orgId,
+    p_file_asset_id: fileAssetId,
+    p_document_id: documentId,
+    p_version_id: versionId,
+    p_published_storage_key: publishedKey,
   });
   const frozen = await freezeUploadedObjectToPublishedKey({
     ephemeralKey: session.storage_key,
@@ -415,22 +468,15 @@ export async function completeDocumentDirectUpload(
       .update({ storage_key: publishedKey, storage_bucket: BUCKET })
       .eq('id', fileAssetId)
       .eq('organization_id', orgId);
+    await supabaseAdmin
+      .from('document_upload_sessions')
+      .update({ published_storage_key: publishedKey, updated_at: new Date().toISOString() })
+      .eq('id', session.id)
+      .eq('organization_id', orgId);
   }
-  await supabaseAdmin
-    .from('document_upload_sessions')
-    .update({
-      status: 'uploaded',
-      reserved_bytes: 0,
-      scan_status: 'pending',
-      file_asset_id: fileAssetId,
-      completed_document_id: documentId,
-      completed_version_id: versionId || null,
-      published_storage_key: frozen ? publishedKey : null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', session.id)
-    .eq('organization_id', orgId);
-  await applyOfficeStorageUsageDelta(orgId, {
+  await applyOfficeStorageUsageDeltaOnce({
+    sessionId: session.id,
+    orgId,
     usedBytes: objectSize,
     documentCount: session.kind === 'create' ? 1 : 0,
     versionBytes: objectSize,
@@ -438,7 +484,7 @@ export async function completeDocumentDirectUpload(
   }).catch(() => undefined);
   void processDocumentUploadJobs().catch(() => undefined);
   const card = await getDocumentCardData(ctx, orgId, documentId);
-  return { document_id: documentId, version_id: versionId || null, card, idempotent: false };
+  return { document_id: documentId, version_id: versionId, card, idempotent };
 }
 
 export async function documentStorageObservabilitySnapshot(): Promise<{

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireOrg } from '../../middleware/requireOrg.js';
 import { requirePermission } from '../../middleware/requirePermission.js';
@@ -7,6 +7,7 @@ import { config } from '../../config.js';
 import { forbidden } from '../../shared/errors.js';
 import * as documentsService from './documents.service.js';
 import { processDocumentUploadJobs } from './document-processing.worker.js';
+import { previewOrApplyOfficeStorageUsageBackfill } from './document-storage-ledger.service.js';
 import * as documentVersionsService from './document-versions.service.js';
 import * as documentUploadService from './document-upload.service.js';
 import * as documentLinksService from './document-links.service.js';
@@ -209,13 +210,26 @@ router.get('/:id/documents/:documentId/activity', authMiddleware, requireOrg, re
 export const documentsRoutes = router;
 
 const internal = Router();
+function assertInternalCronSecret(req: Request): void {
+  const secret = String(req.headers['x-internal-cron-secret'] ?? '').trim();
+  if (!config.internalCronSecret || !secret || secret !== config.internalCronSecret) {
+    throw forbidden('Invalid internal cron secret');
+  }
+}
+
 internal.post('/internal/processing/run', async (req, res, next) => {
   try {
-    const secret = String(req.headers['x-internal-cron-secret'] ?? '').trim();
-    if (!config.internalCronSecret || !secret || secret !== config.internalCronSecret) {
-      throw forbidden('Invalid internal cron secret');
-    }
+    assertInternalCronSecret(req);
     return res.json({ ok: true, ...(await processDocumentUploadJobs()) });
+  } catch (e) {
+    next(e);
+  }
+});
+internal.post('/internal/storage-backfill', async (req, res, next) => {
+  try {
+    assertInternalCronSecret(req);
+    const apply = (req.body as { apply?: unknown } | undefined)?.apply === true;
+    return res.json({ ok: true, ...(await previewOrApplyOfficeStorageUsageBackfill(apply)) });
   } catch (e) {
     next(e);
   }

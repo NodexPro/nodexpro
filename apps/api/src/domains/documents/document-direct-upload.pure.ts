@@ -147,6 +147,7 @@ export function isDocumentDirectUploadFlagEnabled(raw: string | null | undefined
 export function evaluateDocumentDirectUploadGate(input: {
   flagEnabled: boolean;
   scannerConfigured: boolean;
+  scannerReady: boolean;
 }): { ok: true } | { ok: false; reason: string; code: string } {
   if (!input.flagEnabled) {
     return {
@@ -155,7 +156,7 @@ export function evaluateDocumentDirectUploadGate(input: {
       code: 'DIRECT_UPLOAD_DISABLED',
     };
   }
-  if (!input.scannerConfigured) {
+  if (!input.scannerConfigured || !input.scannerReady) {
     return {
       ok: false,
       reason: 'Direct-to-storage upload requires a ready malware scanner',
@@ -163,6 +164,28 @@ export function evaluateDocumentDirectUploadGate(input: {
     };
   }
   return { ok: true };
+}
+
+export type DocumentProcessingWorkerMode = 'embedded' | 'standalone' | 'disabled';
+
+export function parseDocumentProcessingWorkerMode(raw: string | null | undefined): DocumentProcessingWorkerMode {
+  const value = String(raw ?? 'embedded').trim().toLowerCase();
+  if (value === 'standalone' || value === 'disabled') return value;
+  return 'embedded';
+}
+
+export type DirectUploadBinaryStrategy = 'tus_resume' | 'signed_put' | 'complete' | 'fail';
+
+export function chooseDirectUploadBinaryStrategy(input: {
+  tusPostStarted: boolean;
+  tusCompleted: boolean;
+  hasResumeLocation: boolean;
+  tokenExpired: boolean;
+}): DirectUploadBinaryStrategy {
+  if (input.tusCompleted) return 'complete';
+  if (input.tokenExpired) return 'fail';
+  if (input.tusPostStarted || input.hasResumeLocation) return 'tus_resume';
+  return 'signed_put';
 }
 
 export function buildPublishedDocumentStorageKey(input: {

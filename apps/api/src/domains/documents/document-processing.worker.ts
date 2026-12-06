@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import {
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
+  DOCUMENT_PROCESSING_LOCK_MS,
   DOCUMENT_PROCESSING_MAX_ATTEMPTS,
   assertSafeDocumentStorageKey,
   buildPublishedDocumentStorageKey,
@@ -9,7 +10,8 @@ import {
   scanStatusForDirectUploadAvailability,
   sha256Hex,
 } from './document-direct-upload.pure.js';
-import { applyOfficeStorageUsageDelta } from './document-storage-ledger.service.js';
+import { config } from '../../config.js';
+import { releaseOfficeStorageQuarantineOnce } from './document-storage-ledger.service.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -74,20 +76,13 @@ async function processOne(session: ProcessingSession, nowMs: number): Promise<'p
     hasDocument: Boolean(session.file_asset_id && session.completed_document_id),
   });
   if (!claimGate.ok) return claimGate.code === 'DEAD_LETTER' ? 'dead' : 'skipped';
-  const claimed = await supabaseAdmin
-    .from('document_upload_sessions')
-    .update({
-      status: 'scanning',
-      processing_locked_at: new Date(nowMs).toISOString(),
-      processing_attempts: Number(session.processing_attempts ?? 0) + 1,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', session.id)
-    .eq('organization_id', session.organization_id)
-    .in('status', ['uploaded', 'scanning'])
-    .select('id')
-    .maybeSingle();
-  if (!claimed.data) return 'skipped';
+  const claimed = await supabaseAdmin.rpc('document_upload_session_claim_job', {
+    p_id: session.id,
+    p_organization_id: session.organization_id,
+    p_lock_ms: DOCUMENT_PROCESSING_LOCK_MS,
+    p_max_attempts: DOCUMENT_PROCESSING_MAX_ATTEMPTS,
+  });
+  if (claimed.error || claimed.data !== true) return 'skipped';
 
   const publishedKey =
     String(session.published_storage_key ?? '').trim() ||
@@ -198,9 +193,13 @@ async function processOne(session: ProcessingSession, nowMs: number): Promise<'p
     })
     .eq('id', session.id)
     .eq('organization_id', session.organization_id);
-  await applyOfficeStorageUsageDelta(session.organization_id, {
-    quarantineBytes: availability === 'clean' ? -buf.length : 0,
-  }).catch(() => undefined);
+  if (availability === 'clean') {
+    await releaseOfficeStorageQuarantineOnce({
+      sessionId: session.id,
+      orgId: session.organization_id,
+      quarantineBytes: -buf.length,
+    }).catch(() => undefined);
+  }
   return 'processed';
 }
 
@@ -227,7 +226,8 @@ export async function processDocumentUploadJobs(nowMs = Date.now()): Promise<{ p
 
 let processingTimer: ReturnType<typeof setInterval> | null = null;
 
-export function startDocumentProcessingWorker(): void {
+export function startDocumentProcessingWorker(expectedMode: 'embedded' | 'standalone'): void {
+  if (config.documentProcessingWorkerMode !== expectedMode) return;
   if (processingTimer) return;
   processingTimer = setInterval(() => {
     void processDocumentUploadJobs().catch(() => undefined);

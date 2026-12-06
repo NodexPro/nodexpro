@@ -5,7 +5,7 @@ import {
   orgDocumentsUpload,
   orgDocumentVersions,
 } from '../api/endpoints';
-import { isDirectUploadUnavailable } from './document-direct-upload.pure';
+import { chooseDirectUploadBinaryStrategy, isDirectUploadUnavailable } from './document-direct-upload.pure';
 
 export { isDirectUploadUnavailable };
 
@@ -15,6 +15,52 @@ function tusMetadata(values: Record<string, string>): string {
     .join(',');
 }
 
+async function tusHeadOffset(location: string, token: string): Promise<number | null> {
+  const head = await fetch(location, {
+    method: 'HEAD',
+    headers: {
+      'Tus-Resumable': '1.0.0',
+      'x-signature': token,
+    },
+  });
+  if (!head.ok) return null;
+  const offset = Number(head.headers.get('Upload-Offset'));
+  return Number.isFinite(offset) && offset >= 0 ? offset : null;
+}
+
+async function tusPatchFromOffset(input: {
+  file: File;
+  location: string;
+  token: string;
+  chunkBytes: number;
+  offset: number;
+}): Promise<boolean> {
+  let offset = input.offset;
+  while (offset < input.file.size) {
+    const chunk = input.file.slice(offset, offset + input.chunkBytes);
+    const patch = await fetch(input.location, {
+      method: 'PATCH',
+      headers: {
+        'Tus-Resumable': '1.0.0',
+        'Upload-Offset': String(offset),
+        'Content-Type': 'application/offset+octet-stream',
+        'x-signature': input.token,
+        'x-upsert': 'false',
+      },
+      body: chunk,
+    });
+    if (!patch.ok) {
+      const resumed = await tusHeadOffset(input.location, input.token);
+      if (resumed == null || resumed <= offset) return false;
+      offset = resumed;
+      continue;
+    }
+    const next = Number(patch.headers.get('Upload-Offset'));
+    offset = Number.isFinite(next) && next > offset ? next : offset + chunk.size;
+  }
+  return true;
+}
+
 async function tusUploadToSignedEndpoint(input: {
   file: File;
   endpoint: string;
@@ -22,7 +68,7 @@ async function tusUploadToSignedEndpoint(input: {
   bucket: string;
   objectName: string;
   chunkBytes: number;
-}): Promise<boolean> {
+}): Promise<{ started: boolean; completed: boolean; location: string | null }> {
   const create = await fetch(input.endpoint, {
     method: 'POST',
     headers: {
@@ -37,28 +83,17 @@ async function tusUploadToSignedEndpoint(input: {
       'x-upsert': 'false',
     },
   });
-  if (!create.ok) return false;
+  if (!create.ok) return { started: false, completed: false, location: null };
   const location = create.headers.get('Location');
-  if (!location) return false;
-  let offset = 0;
-  while (offset < input.file.size) {
-    const chunk = input.file.slice(offset, offset + input.chunkBytes);
-    const patch = await fetch(location, {
-      method: 'PATCH',
-      headers: {
-        'Tus-Resumable': '1.0.0',
-        'Upload-Offset': String(offset),
-        'Content-Type': 'application/offset+octet-stream',
-        'x-signature': input.token,
-        'x-upsert': 'false',
-      },
-      body: chunk,
-    });
-    if (!patch.ok) return false;
-    const next = Number(patch.headers.get('Upload-Offset'));
-    offset = Number.isFinite(next) && next > offset ? next : offset + chunk.size;
-  }
-  return true;
+  if (!location) return { started: true, completed: false, location: null };
+  const completed = await tusPatchFromOffset({
+    file: input.file,
+    location,
+    token: input.token,
+    chunkBytes: input.chunkBytes,
+    offset: 0,
+  });
+  return { started: true, completed, location };
 }
 
 export async function putFileToSignedUploadUrl(signedUrl: string, file: File): Promise<void> {
@@ -118,8 +153,10 @@ export async function uploadOrganizationDocumentFile(input: {
       }),
     });
     let uploaded = false;
+    let tusPostStarted = false;
+    let tusLocation: string | null = null;
     if (session.tus && session.token) {
-      uploaded = await tusUploadToSignedEndpoint({
+      const tus = await tusUploadToSignedEndpoint({
         file: input.file,
         endpoint: session.tus.endpoint,
         token: session.token,
@@ -127,8 +164,29 @@ export async function uploadOrganizationDocumentFile(input: {
         objectName: session.tus.object_name,
         chunkBytes: session.tus.chunk_bytes,
       });
+      tusPostStarted = tus.started;
+      tusLocation = tus.location;
+      uploaded = tus.completed;
     }
-    if (!uploaded) await putFileToSignedUploadUrl(session.signed_url, input.file);
+    const strategy = chooseDirectUploadBinaryStrategy({
+      tusPostStarted,
+      tusCompleted: uploaded,
+      hasResumeLocation: Boolean(tusLocation),
+      tokenExpired: false,
+    });
+    if (!uploaded && strategy === 'signed_put') {
+      await putFileToSignedUploadUrl(session.signed_url, input.file);
+      uploaded = true;
+    } else if (!uploaded && strategy === 'tus_resume' && tusLocation && session.token) {
+      uploaded = await tusPatchFromOffset({
+        file: input.file,
+        location: tusLocation,
+        token: session.token,
+        chunkBytes: session.tus?.chunk_bytes ?? 6 * 1024 * 1024,
+        offset: (await tusHeadOffset(tusLocation, session.token)) ?? 0,
+      });
+    }
+    if (!uploaded) throw new Error('Direct upload failed');
     const completed = await apiJson<{ document_id: string; card?: Record<string, unknown> }>(
       orgDocumentDirectUploadComplete(input.orgId),
       {
