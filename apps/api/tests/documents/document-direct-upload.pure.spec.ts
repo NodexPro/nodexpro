@@ -1,17 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   assertSafeDocumentStorageKey,
   buildDocumentDirectUploadStorageKey,
+  buildPublishedDocumentStorageKey,
   canBeginDocumentUploadSession,
+  canClaimDocumentProcessingJob,
   canCompleteDocumentUploadSession,
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
   DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
+  evaluateDocumentDirectUploadGate,
+  isDocumentDirectUploadFlagEnabled,
   isExpiredUploadSession,
+  objectSizeWithinDeclaredLimit,
   officeStorageUsageSnapshot,
   sanitizeDocumentUploadFileName,
   scanStatusForDirectUploadAvailability,
   sha256Hex,
+  tusEndpointFromSupabaseUrl,
 } from '../../src/domains/documents/document-direct-upload.pure.js';
 
 test('storage keys stay inside the organization prefix and reject traversal', () => {
@@ -121,4 +130,79 @@ test('direct-upload availability is fail-closed until a file is clean', () => {
   });
   assert.equal(usage.quota_policy, 'existing_plan_unchanged');
   assert.equal(usage.document_count, 2);
+});
+
+test('direct upload stays off until backend flag and scanner are both ready', () => {
+  assert.equal(
+    evaluateDocumentDirectUploadGate({ flagEnabled: false, scannerConfigured: true }).ok,
+    false,
+  );
+  assert.equal(
+    evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: false }).code,
+    'DIRECT_UPLOAD_SCANNER_NOT_READY',
+  );
+  assert.equal(evaluateDocumentDirectUploadGate({ flagEnabled: true, scannerConfigured: true }).ok, true);
+  assert.equal(isDocumentDirectUploadFlagEnabled('true'), true);
+  assert.equal(isDocumentDirectUploadFlagEnabled('TRUE'), true);
+  assert.equal(isDocumentDirectUploadFlagEnabled('1'), false);
+});
+
+test('signed TUS uses the Storage hostname and published keys stay org-prefixed', () => {
+  assert.equal(
+    tusEndpointFromSupabaseUrl('https://abc123.supabase.co'),
+    'https://abc123.storage.supabase.co/storage/v1/upload/resumable',
+  );
+  assert.equal(
+    buildPublishedDocumentStorageKey({
+      organizationId: 'org-1',
+      documentId: 'doc-1',
+      versionId: 'ver-1',
+    }),
+    'org-1/documents/doc-1/v/ver-1',
+  );
+  assert.equal(
+    objectSizeWithinDeclaredLimit({ objectSize: 100, declaredSize: 100 }),
+    true,
+  );
+  assert.equal(
+    objectSizeWithinDeclaredLimit({ objectSize: 50_000_000, declaredSize: 100 }),
+    false,
+  );
+  assert.equal(
+    canClaimDocumentProcessingJob({
+      status: 'uploaded',
+      attempts: 0,
+      lockedAt: null,
+      nowMs: Date.now(),
+      hasDocument: true,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    canClaimDocumentProcessingJob({
+      status: 'uploaded',
+      attempts: 5,
+      lockedAt: null,
+      nowMs: Date.now(),
+      hasDocument: true,
+    }).ok,
+    false,
+  );
+});
+
+test('complete stays metadata-only and the document worker is not Work Engine', () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const completeSrc = readFileSync(
+    join(dir, '../../src/domains/documents/document-direct-upload.service.ts'),
+    'utf8',
+  );
+  const workerSrc = readFileSync(
+    join(dir, '../../src/domains/documents/document-processing.worker.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(completeSrc, /\.download\(/);
+  assert.match(completeSrc, /storage\.from\(BUCKET\)\.info/);
+  assert.match(workerSrc, /requireGuardedUpload/);
+  assert.match(workerSrc, /freezeUploadedObjectToPublishedKey/);
+  assert.doesNotMatch(workerSrc, /work-engine|createWorkItem|WorkEngine/);
 });

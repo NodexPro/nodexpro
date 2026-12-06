@@ -28,6 +28,8 @@ export const config = {
     httpUrl: process.env.DOCUMENT_SCAN_URL?.trim() || null,
     timeoutMs: Number.parseInt(process.env.DOCUMENT_SCAN_TIMEOUT_MS ?? '8000', 10),
   },
+  // Exact "true" only. Direct-to-storage stays off until Storage + scanner lifecycle is confirmed.
+  documentDirectUploadEnabled: String(process.env.DOCUMENT_DIRECT_UPLOAD_ENABLED ?? '').trim().toLowerCase() === 'true',
   dbIpLite: {
     cityDbPath: process.env.DBIP_CITY_LITE_DB_PATH?.trim() || null,
     dataDir: process.env.DBIP_LITE_DATA_DIR?.trim() || '/tmp/nodexpro-dbip-lite',

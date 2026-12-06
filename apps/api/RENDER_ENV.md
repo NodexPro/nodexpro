@@ -67,6 +67,7 @@ Document malware scanning (fail closed only when required):
 - `DOCUMENT_MALWARE_SCAN_REQUIRED` — exact `true` rejects uploads when ClamAV/HTTP scanner is missing or down.
 - `CLAMD_HOST` / `CLAMD_PORT` — ClamAV daemon. Or `DOCUMENT_SCAN_URL` for an HTTP scanner that returns `{ "infected": boolean }`.
 - Unset required flag: content guard still runs; files are stored as `not_configured` and are never labeled malware-free.
+- `DOCUMENT_DIRECT_UPLOAD_ENABLED` — exact `true` only after Storage, the scanner, and the document worker lifecycle are confirmed. Absence keeps Document Hub on the existing JSON upload path so files remain usable.
 
 Re-enable only after explicit Owner approval:
 

@@ -83,3 +83,46 @@ alter table public.office_storage_usage enable row level security;
 alter table public.office_storage_usage force row level security;
 revoke all on table public.office_storage_usage from public, anon, authenticated;
 grant select, insert, update on table public.office_storage_usage to service_role;
+
+alter table public.document_upload_sessions
+  add column if not exists processing_attempts integer not null default 0;
+
+alter table public.document_upload_sessions
+  add column if not exists processing_locked_at timestamptz null;
+
+alter table public.document_upload_sessions
+  add column if not exists published_storage_key text null;
+
+create or replace function public.office_storage_usage_apply(
+  p_organization_id uuid,
+  p_used_bytes bigint,
+  p_document_count bigint,
+  p_version_bytes bigint,
+  p_quarantine_bytes bigint
+) returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.office_storage_usage as u (
+    organization_id, used_bytes, document_count, version_bytes, quarantine_bytes, updated_at
+  ) values (
+    p_organization_id,
+    greatest(0, p_used_bytes),
+    greatest(0, p_document_count),
+    greatest(0, p_version_bytes),
+    greatest(0, p_quarantine_bytes),
+    now()
+  )
+  on conflict (organization_id) do update set
+    used_bytes = greatest(0, u.used_bytes + p_used_bytes),
+    document_count = greatest(0, u.document_count + p_document_count),
+    version_bytes = greatest(0, u.version_bytes + p_version_bytes),
+    quarantine_bytes = greatest(0, u.quarantine_bytes + p_quarantine_bytes),
+    updated_at = now();
+end;
+$$;
+
+revoke all on function public.office_storage_usage_apply(uuid, bigint, bigint, bigint, bigint) from public, anon, authenticated;
+grant execute on function public.office_storage_usage_apply(uuid, bigint, bigint, bigint, bigint) to service_role;

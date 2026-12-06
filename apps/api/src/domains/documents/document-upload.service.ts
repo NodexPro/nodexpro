@@ -6,6 +6,7 @@ import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertCanAccessClientFromContext } from '../client-operations/organization-client-access.js';
 import { assertDocumentClientAccess } from './document-client-access.js';
 import { assertSafeDocumentStorageKey, sha256Hex } from './document-direct-upload.pure.js';
+import { applyOfficeStorageUsageDelta } from './document-storage-ledger.service.js';
 
 const BUCKET = 'document-files';
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -158,6 +159,11 @@ export async function uploadDocument(
     action: AUDIT_ACTIONS.DOCUMENT_CREATED,
     payload: { version_id: version.id },
   });
+  await applyOfficeStorageUsageDelta(orgId, {
+    usedBytes: fileSize,
+    documentCount: 1,
+    versionBytes: fileSize,
+  }).catch(() => undefined);
 
   return { document: doc, version };
 }
@@ -266,6 +272,10 @@ export async function uploadNewVersion(
     action: AUDIT_ACTIONS.DOCUMENT_VERSION_UPLOADED,
     payload: { document_id: documentId, version_number: nextVersion },
   });
+  await applyOfficeStorageUsageDelta(orgId, {
+    usedBytes: fileSize,
+    versionBytes: fileSize,
+  }).catch(() => undefined);
 
   return version;
 }

@@ -8,6 +8,9 @@ export const DOCUMENT_DIRECT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
 export const DOCUMENT_DIRECT_UPLOAD_TTL_MS = 15 * 60 * 1000;
 export const DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG = 8;
 export const DOCUMENT_DIRECT_UPLOAD_MAX_RESERVED_BYTES_PER_ORG = 80 * 1024 * 1024;
+export const DOCUMENT_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
+export const DOCUMENT_PROCESSING_MAX_ATTEMPTS = 5;
+export const DOCUMENT_PROCESSING_LOCK_MS = 10 * 60 * 1000;
 
 export const DOCUMENT_UPLOAD_SESSION_STATUSES = [
   'pending_upload',
@@ -135,6 +138,104 @@ export function isExpiredUploadSession(expiresAt: string, nowMs: number): boolea
 
 export function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
+}
+
+export function isDocumentDirectUploadFlagEnabled(raw: string | null | undefined): boolean {
+  return String(raw ?? '').trim().toLowerCase() === 'true';
+}
+
+export function evaluateDocumentDirectUploadGate(input: {
+  flagEnabled: boolean;
+  scannerConfigured: boolean;
+}): { ok: true } | { ok: false; reason: string; code: string } {
+  if (!input.flagEnabled) {
+    return {
+      ok: false,
+      reason: 'Direct-to-storage upload is not activated',
+      code: 'DIRECT_UPLOAD_DISABLED',
+    };
+  }
+  if (!input.scannerConfigured) {
+    return {
+      ok: false,
+      reason: 'Direct-to-storage upload requires a ready malware scanner',
+      code: 'DIRECT_UPLOAD_SCANNER_NOT_READY',
+    };
+  }
+  return { ok: true };
+}
+
+export function buildPublishedDocumentStorageKey(input: {
+  organizationId: string;
+  documentId: string;
+  versionId: string;
+}): string {
+  return `${String(input.organizationId).trim()}/documents/${String(input.documentId).trim()}/v/${String(input.versionId).trim()}`;
+}
+
+export function objectSizeWithinDeclaredLimit(input: {
+  objectSize: number;
+  declaredSize: number;
+  maxBytes?: number;
+}): boolean {
+  const size = Number(input.objectSize);
+  const declared = Number(input.declaredSize);
+  const maxBytes = input.maxBytes ?? DOCUMENT_DIRECT_UPLOAD_MAX_BYTES;
+  if (!Number.isFinite(size) || size <= 0 || size > maxBytes) return false;
+  return size <= declared * 1.05 + 1024;
+}
+
+export function canClaimDocumentProcessingJob(input: {
+  status: string;
+  attempts: number;
+  lockedAt: string | null;
+  nowMs: number;
+  hasDocument: boolean;
+}): { ok: true } | { ok: false; code: string } {
+  if (!input.hasDocument) return { ok: false, code: 'NOT_READY' };
+  if (input.status !== 'uploaded' && input.status !== 'scanning') return { ok: false, code: 'NOT_READY' };
+  if (input.attempts >= DOCUMENT_PROCESSING_MAX_ATTEMPTS) return { ok: false, code: 'DEAD_LETTER' };
+  if (input.status === 'scanning' && input.lockedAt) {
+    const locked = Date.parse(input.lockedAt);
+    if (Number.isFinite(locked) && input.nowMs - locked < DOCUMENT_PROCESSING_LOCK_MS) {
+      return { ok: false, code: 'LOCKED' };
+    }
+  }
+  return { ok: true };
+}
+
+export function officeStorageLedgerDelta(input: {
+  usedBytes: number;
+  documentCount: number;
+  versionBytes: number;
+  quarantineBytes: number;
+}): {
+  used_bytes: number;
+  document_count: number;
+  version_bytes: number;
+  quarantine_bytes: number;
+} {
+  return {
+    used_bytes: Math.trunc(input.usedBytes) || 0,
+    document_count: Math.trunc(input.documentCount) || 0,
+    version_bytes: Math.trunc(input.versionBytes) || 0,
+    quarantine_bytes: Math.trunc(input.quarantineBytes) || 0,
+  };
+}
+
+export function tusEndpointFromSupabaseUrl(supabaseUrl: string): string {
+  const raw = String(supabaseUrl ?? '').trim().replace(/\/$/, '');
+  try {
+    const url = new URL(raw);
+    const host = url.hostname;
+    if (host.endsWith('.supabase.co') && !host.includes('storage.supabase.co')) {
+      const projectRef = host.split('.')[0];
+      return `https://${projectRef}.storage.supabase.co/storage/v1/upload/resumable`;
+    }
+  } catch {
+    return `${raw}/storage/v1/upload/resumable`;
+  }
+  return `${raw}/storage/v1/upload/resumable`;
 }
 
 export function officeStorageUsageSnapshot(input: {

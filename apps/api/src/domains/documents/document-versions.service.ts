@@ -150,6 +150,9 @@ export async function restoreDocumentVersion(
     .eq('organization_id', orgId)
     .maybeSingle();
   if (!version) throw forbidden('Version not found');
+  if ((version as { is_current?: boolean }).is_current && (doc as { current_version_id?: string | null }).current_version_id === versionId) {
+    return version;
+  }
   await supabaseAdmin
     .from('document_versions')
     .update({ is_current: false })
