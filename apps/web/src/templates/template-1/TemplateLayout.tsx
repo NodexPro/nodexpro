@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { AppHeader } from './components/AppHeader';
 import { AppSidebar } from './components/AppSidebar';
 import { ClientOperationsAppHeader } from './components/ClientOperationsAppHeader';
+import { SmartArchiveHost } from '../../components/smart-archive/SmartArchiveHost';
 import {
   ClientOperationsHeaderSearchSlotContext,
   ClientOperationsHeaderWorkspaceSlotContext,
@@ -86,6 +87,8 @@ export function TemplateLayout({
     (el: HTMLDivElement | null) => setCoHeaderWorkspaceSlot(el),
     [],
   );
+  const [smartArchiveSlot, setSmartArchiveSlot] = useState<HTMLElement | null>(null);
+  const smartArchiveSlotRef = useCallback((el: HTMLDivElement | null) => setSmartArchiveSlot(el), []);
 
   let header: React.ReactNode = null;
   if (!isWorkEngineQueuePage) {
@@ -94,6 +97,7 @@ export function TemplateLayout({
       <ClientOperationsAppHeader
         searchSlotRef={coHeaderSearchSlotRef}
         workspaceSlotRef={coHeaderWorkspaceSlotRef}
+        smartArchiveSlotRef={smartArchiveSlotRef}
         greetingText={sidebarAccountBlock.workspace_greeting?.text ?? null}
       />
     ) : (
@@ -103,6 +107,7 @@ export function TemplateLayout({
         onSelectOrg={onSelectOrg}
         user={user}
         onSignOut={onSignOut}
+        smartArchiveSlotRef={smartArchiveSlotRef}
       />
     );
   }
@@ -124,6 +129,11 @@ export function TemplateLayout({
       />
       <div className="t1-shellColumn" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         {header}
+        <SmartArchiveHost
+          triggerSlot={smartArchiveSlot}
+          triggerAppearance={header && !isClientOperationsModule ? 'light' : 'navy'}
+          triggerClassName={header ? '' : 'nx-smart-archive-trigger--shell'}
+        />
         <main
           className={
             isWorkEngineQueuePage

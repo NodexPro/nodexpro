@@ -21,10 +21,12 @@ export const CLIENT_OPERATIONS_HEADER_TITLE_KEY = 'clientOperations.moduleTitle'
 export function ClientOperationsAppHeader({
   searchSlotRef,
   workspaceSlotRef,
+  smartArchiveSlotRef,
   greetingText = null,
 }: {
   searchSlotRef: (el: HTMLDivElement | null) => void;
   workspaceSlotRef: (el: HTMLDivElement | null) => void;
+  smartArchiveSlotRef?: (el: HTMLDivElement | null) => void;
   /** Employee workspace top line (backend-composed, e.g. "היי, <first name>"). Falls back to the module title. */
   greetingText?: string | null;
 }) {
@@ -33,6 +35,7 @@ export function ClientOperationsAppHeader({
   return (
     <header className="nx-co-app-header" data-testid="client-operations-app-header">
       <div className="nx-co-app-header__title-wrap">
+        <div ref={smartArchiveSlotRef} data-testid="smart-archive-header-slot" />
         <span className="nx-co-app-header__title-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" focusable="false">
             <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />

@@ -7,6 +7,7 @@ import { assertCanAccessClientFromContext } from '../client-operations/organizat
 import { assertDocumentClientAccess } from './document-client-access.js';
 import { assertSafeDocumentStorageKey, sha256Hex } from './document-direct-upload.pure.js';
 import { applyOfficeStorageUsageDelta } from './document-storage-ledger.service.js';
+import { enqueueSmartArchiveExtractJob } from './smart-archive-index.service.js';
 
 const BUCKET = 'document-files';
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -163,6 +164,13 @@ export async function uploadDocument(
     usedBytes: fileSize,
     documentCount: 1,
     versionBytes: fileSize,
+  }).catch(() => undefined);
+  await enqueueSmartArchiveExtractJob({
+    organizationId: orgId,
+    sourceKind: 'hub',
+    recordId: doc.id,
+    versionId: version.id,
+    fileAssetId: version.file_asset_id ?? undefined,
   }).catch(() => undefined);
 
   return { document: doc, version };
@@ -395,6 +403,13 @@ export async function commitDocumentFromStoredObject(
     action: AUDIT_ACTIONS.DOCUMENT_CREATED,
     payload: { version_id: version.id },
   });
+  await enqueueSmartArchiveExtractJob({
+    organizationId: orgId,
+    sourceKind: 'hub',
+    recordId: doc.id,
+    versionId: version.id,
+    fileAssetId: fileAsset.id as string,
+  }).catch(() => undefined);
   return { document: doc, version, file_asset_id: fileAsset.id as string };
 }
 
@@ -488,5 +503,12 @@ export async function commitNewVersionFromStoredObject(
     action: AUDIT_ACTIONS.DOCUMENT_VERSION_UPLOADED,
     payload: { document_id: documentId, version_number: nextVersion },
   });
+  await enqueueSmartArchiveExtractJob({
+    organizationId: orgId,
+    sourceKind: 'hub',
+    recordId: documentId,
+    versionId: version.id as string,
+    fileAssetId: fileAsset.id as string,
+  }).catch(() => undefined);
   return { id: version.id as string, file_asset_id: fileAsset.id as string };
 }

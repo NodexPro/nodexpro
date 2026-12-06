@@ -11,7 +11,10 @@ import {
   sha256Hex,
 } from './document-direct-upload.pure.js';
 import { config } from '../../config.js';
+import { isFileAssetDownloadable } from '../../shared/document-malware-scan.pure.js';
+import { documentScanRequired } from '../../shared/document-malware-scan.service.js';
 import { releaseOfficeStorageQuarantineOnce } from './document-storage-ledger.service.js';
+import { enqueueSmartArchiveExtractJob, processSmartArchiveJobs } from './smart-archive-index.service.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -200,6 +203,15 @@ async function processOne(session: ProcessingSession, nowMs: number): Promise<'p
       quarantineBytes: -buf.length,
     }).catch(() => undefined);
   }
+  if (session.completed_document_id && isFileAssetDownloadable(availability, documentScanRequired())) {
+    await enqueueSmartArchiveExtractJob({
+      organizationId: session.organization_id,
+      sourceKind: 'hub',
+      recordId: session.completed_document_id,
+      versionId: session.completed_version_id,
+      fileAssetId: session.file_asset_id,
+    }).catch(() => undefined);
+  }
   return 'processed';
 }
 
@@ -230,7 +242,9 @@ export function startDocumentProcessingWorker(expectedMode: 'embedded' | 'standa
   if (config.documentProcessingWorkerMode !== expectedMode) return;
   if (processingTimer) return;
   processingTimer = setInterval(() => {
-    void processDocumentUploadJobs().catch(() => undefined);
+    void processDocumentUploadJobs()
+      .then(() => processSmartArchiveJobs())
+      .catch(() => undefined);
   }, 15_000);
   processingTimer.unref?.();
 }

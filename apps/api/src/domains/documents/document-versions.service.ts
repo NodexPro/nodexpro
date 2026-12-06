@@ -4,6 +4,7 @@ import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { assertDocumentClientAccess } from './document-client-access.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
+import { enqueueSmartArchiveExtractJob } from './smart-archive-index.service.js';
 
 const BUCKET = 'document-files';
 const SIGNED_URL_EXPIRES_SEC = 60;
@@ -144,7 +145,7 @@ export async function restoreDocumentVersion(
   if ((doc as { is_archived?: boolean }).is_archived) throw badRequest('Cannot restore a version of an archived document');
   const { data: version } = await supabaseAdmin
     .from('document_versions')
-    .select('id, version_number, is_current')
+    .select('id, version_number, is_current, file_asset_id')
     .eq('id', versionId)
     .eq('document_id', documentId)
     .eq('organization_id', orgId)
@@ -185,5 +186,12 @@ export async function restoreDocumentVersion(
     action: AUDIT_ACTIONS.DOCUMENT_VERSION_RESTORED,
     payload: { document_id: documentId, version_number: (version as { version_number: number }).version_number },
   });
+  await enqueueSmartArchiveExtractJob({
+    organizationId: orgId,
+    sourceKind: 'hub',
+    recordId: documentId,
+    versionId: versionId,
+    fileAssetId: (version as { file_asset_id?: string | null }).file_asset_id ?? null,
+  }).catch(() => undefined);
   return version;
 }

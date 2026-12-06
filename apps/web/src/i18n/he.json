@@ -3,7 +3,37 @@
   "topBar": {
     "selectOrg": "בחר ארגון",
     "signOut": "התנתק",
-    "language": "שפה"
+    "language": "שפה",
+    "smartArchive": "ארכיון חכם"
+  },
+  "smartArchive": {
+    "title": "ארכיון חכם",
+    "placeholder": "חיפוש מסמכים, לקוחות, מזהים, תקופות…",
+    "clear": "ניקוי החיפוש",
+    "search": "חיפוש",
+    "filters": "סינון",
+    "client": "לקוח",
+    "year": "שנה",
+    "period": "תקופת דיווח",
+    "documentType": "סוג מסמך",
+    "folder": "תיקייה",
+    "all": "הכל",
+    "previousVersions": "כולל גרסאות קודמות",
+    "count": "מסמכים זמינים",
+    "loading": "מחפש…",
+    "preview": "תצוגה",
+    "download": "הורדה",
+    "openArchive": "מעבר לארכיון",
+    "version": "גרסה",
+    "current": "נוכחית",
+    "previous": "קודמת",
+    "uploaded": "הועלה",
+    "documentDate": "תאריך מסמך",
+    "close": "סגירה",
+    "page": "עמוד",
+    "next": "הבא",
+    "prev": "הקודם",
+    "openShortcut": "פתיחת ארכיון חכם"
   },
   "nav": {
     "dashboard": "לוח בקרה",

@@ -1,5 +1,37 @@
 {
   "lang": "ru",
+  "topBar": {
+    "smartArchive": "Умный архив"
+  },
+  "smartArchive": {
+    "title": "Умный архив",
+    "placeholder": "Поиск документов, клиентов, идентификаторов, периодов…",
+    "clear": "Очистить поиск",
+    "search": "Поиск",
+    "filters": "Фильтры",
+    "client": "Клиент",
+    "year": "Год",
+    "period": "Отчётный период",
+    "documentType": "Тип документа",
+    "folder": "Папка",
+    "all": "Все",
+    "previousVersions": "Включить предыдущие версии",
+    "count": "Доступные документы",
+    "loading": "Поиск…",
+    "preview": "Просмотр",
+    "download": "Скачать",
+    "openArchive": "Открыть в архиве",
+    "version": "Версия",
+    "current": "Актуальная",
+    "previous": "Предыдущая",
+    "uploaded": "Загружен",
+    "documentDate": "Дата документа",
+    "close": "Закрыть",
+    "page": "Страница",
+    "next": "Далее",
+    "prev": "Назад",
+    "openShortcut": "Открыть умный архив"
+  },
   "nav": {
     "dashboard": "Панель",
     "settings": "Настройки",

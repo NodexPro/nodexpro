@@ -139,6 +139,8 @@ export const orgClientFileRemove = (orgId: string, clientId: string, fileAssetId
 export const orgTags = (orgId: string) => `/organizations/${orgId}/tags`;
 
 export const orgDocuments = (orgId: string) => `/organizations/${orgId}/documents`;
+export const orgSmartArchive = (orgId: string, params?: URLSearchParams) =>
+  `/organizations/${orgId}/documents/smart-archive${params && [...params.keys()].length ? `?${params.toString()}` : ''}`;
 export const orgDocumentsForClient = (orgId: string, clientId: string) => `/organizations/${orgId}/documents?linkedToClientId=${clientId}`;
 export const orgDocumentsUpload = (orgId: string) => `/organizations/${orgId}/documents/upload`;
 export const orgDocumentDirectUploadBegin = (orgId: string) =>

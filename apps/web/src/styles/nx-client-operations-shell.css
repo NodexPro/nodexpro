@@ -234,6 +234,11 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
   justify-self: start;
 }
 
+.nx-co-app-header__title-wrap [data-testid='smart-archive-header-slot'] {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
 .nx-co-app-header__title-icon {
   width: 34px;
   height: 34px;

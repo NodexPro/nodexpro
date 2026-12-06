@@ -13,6 +13,9 @@ import * as documentUploadService from './document-upload.service.js';
 import * as documentLinksService from './document-links.service.js';
 import * as documentCardService from './document-card.service.js';
 import * as documentsCommands from './documents-commands.service.js';
+import { getSmartArchiveAggregate } from './smart-archive.service.js';
+import { processSmartArchiveJobs } from './smart-archive-index.service.js';
+import { rateLimit } from '../../middleware/rate-limit.js';
 
 const router = Router();
 
@@ -64,6 +67,30 @@ router.post(
     try {
       if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
       return res.json(await documentsCommands.executeCompleteDocumentDirectUploadCommand(req.context!, req.params.id, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+router.get(
+  '/:id/documents/smart-archive',
+  authMiddleware,
+  requireOrg,
+  requirePermission('documents:read', 'clients:read'),
+  rateLimit({
+    windowMs: 60_000,
+    max: 40,
+    keyGenerator: (req) => `${req.context?.user.id ?? req.ip}:${req.params.id}`,
+    message: 'Too many search requests. Please try again later.',
+    code: 'TOO_MANY_REQUESTS',
+  }),
+  async (req, res, next) => {
+    try {
+      if (req.params.id !== req.context!.organizationId) {
+        return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+      }
+      return res.json(await getSmartArchiveAggregate(req.context!, req.params.id, req.query as Record<string, unknown>));
     } catch (e) {
       next(e);
     }
@@ -220,7 +247,9 @@ function assertInternalCronSecret(req: Request): void {
 internal.post('/internal/processing/run', async (req, res, next) => {
   try {
     assertInternalCronSecret(req);
-    return res.json({ ok: true, ...(await processDocumentUploadJobs()) });
+    const upload = await processDocumentUploadJobs();
+    const archive = await processSmartArchiveJobs();
+    return res.json({ ok: true, ...upload, smart_archive: archive });
   } catch (e) {
     next(e);
   }

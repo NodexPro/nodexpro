@@ -16,6 +16,7 @@ import {
 import { beginAttempt, finalizeAttempt, listAttempts, sendEmail } from '../delivery/index.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
+import { enqueueSmartArchiveExtractJob } from '../documents/smart-archive-index.service.js';
 
 const BUCKET = CLIENT_DOCUMENT_STORAGE_BUCKET;
 const MAX_B64 = 12_000_000;
@@ -892,15 +893,21 @@ export async function executeClientDocumentsTabCommand(ctx: RequestContext, clie
         payload.display_label_he == null || payload.display_label_he === ''
           ? null
           : String(payload.display_label_he);
-      const { error } = await supabaseAdmin.from('client_documents').insert({
+      const { data: inserted, error } = await supabaseAdmin.from('client_documents').insert({
         organization_id: orgId,
         client_id: clientId,
         folder_id: folderId,
         file_asset_id: fileAssetId,
         display_label_he,
         uploaded_by_user_id: ctx.user.id,
-      });
+      }).select('id').single();
       if (error) throw new AppError(500, error.message ?? 'document insert failed', 'SUPABASE_ERROR');
+      await enqueueSmartArchiveExtractJob({
+        organizationId: orgId,
+        sourceKind: 'workspace',
+        recordId: String((inserted as { id?: string } | null)?.id ?? ''),
+        fileAssetId,
+      }).catch(() => undefined);
       await auditDocuments(ctx, orgId, clientId, cmd, { folder_id: folderId, file_asset_id: fileAssetId });
       break;
     }

@@ -3,7 +3,37 @@
   "topBar": {
     "selectOrg": "Select organization",
     "signOut": "Sign out",
-    "language": "Language"
+    "language": "Language",
+    "smartArchive": "Smart Archive"
+  },
+  "smartArchive": {
+    "title": "Smart Archive",
+    "placeholder": "Search documents, clients, IDs, periods…",
+    "clear": "Clear search",
+    "search": "Search",
+    "filters": "Filters",
+    "client": "Client",
+    "year": "Year",
+    "period": "Reporting period",
+    "documentType": "Document type",
+    "folder": "Folder",
+    "all": "All",
+    "previousVersions": "Include previous versions",
+    "count": "Available documents",
+    "loading": "Searching…",
+    "preview": "Preview",
+    "download": "Download",
+    "openArchive": "Open in archive",
+    "version": "Version",
+    "current": "Current",
+    "previous": "Previous",
+    "uploaded": "Uploaded",
+    "documentDate": "Document date",
+    "close": "Close",
+    "page": "Page",
+    "next": "Next",
+    "prev": "Previous",
+    "openShortcut": "Open Smart Archive"
   },
   "nav": {
     "dashboard": "Dashboard",
