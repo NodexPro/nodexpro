@@ -69,6 +69,7 @@ import { securityActionForStatus } from './shared/security-event.pure.js';
 import { apiSecurityMiddleware } from './middleware/api-security.js';
 import { legacyHttpObserveMiddleware } from './middleware/legacy-http-observe.js';
 import { startLegacyHttpObservationRetentionScheduler } from './shared/legacy-http-observe.service.js';
+import { startDocumentUploadSessionSweeper } from './domains/documents/document-direct-upload.service.js';
 import { UPLOAD_JSON_MAX_BYTES } from './shared/api-security.pure.js';
 import { isPrivateOrReservedIp } from './shared/request-source.pure.js';
 import { isCloudflareIp, isVercelIp } from './shared/trusted-proxy.pure.js';
@@ -329,4 +330,5 @@ app.listen(config.port, () => {
   );
   startLegacyHttpObservationRetentionScheduler();
   startPerformanceObservabilityRuntime();
+  startDocumentUploadSessionSweeper();
 });

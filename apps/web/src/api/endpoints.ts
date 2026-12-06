@@ -141,6 +141,12 @@ export const orgTags = (orgId: string) => `/organizations/${orgId}/tags`;
 export const orgDocuments = (orgId: string) => `/organizations/${orgId}/documents`;
 export const orgDocumentsForClient = (orgId: string, clientId: string) => `/organizations/${orgId}/documents?linkedToClientId=${clientId}`;
 export const orgDocumentsUpload = (orgId: string) => `/organizations/${orgId}/documents/upload`;
+export const orgDocumentDirectUploadBegin = (orgId: string) =>
+  `/organizations/${orgId}/documents/commands/begin_document_direct_upload`;
+export const orgDocumentDirectUploadComplete = (orgId: string) =>
+  `/organizations/${orgId}/documents/commands/complete_document_direct_upload`;
+export const orgDocumentRestoreVersionCommand = (orgId: string, documentId: string) =>
+  `/organizations/${orgId}/documents/${documentId}/commands/restore_document_version`;
 export const orgDocument = (orgId: string, documentId: string) => `/organizations/${orgId}/documents/${documentId}`;
 export const orgDocumentUpdateCommand = (orgId: string, documentId: string) =>
   `/organizations/${orgId}/documents/${documentId}/commands/update_document`;

@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiJson } from '../api/client';
-import { orgDocuments, orgDocumentsUpload } from '../api/endpoints';
+import { orgDocuments } from '../api/endpoints';
+import { uploadOrganizationDocumentFile } from '../lib/document-direct-upload.client';
 import { useI18n } from '../i18n/I18nProvider';
 import { GlassFilePicker } from '../components/glass/GlassFilePicker';
 import '../styles/nx-glass-surface.css';
@@ -58,17 +59,6 @@ export function Documents() {
     return label === key ? code : label;
   };
 
-  const fileToBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = reader.result as string;
-        resolve(dataUrl.includes(',') ? dataUrl.split(',')[1] : '');
-      };
-      reader.onerror = () => reject(new Error(t('documents.errors.readFile')));
-      reader.readAsDataURL(file);
-    });
-
   useEffect(() => {
     if (!orgId) {
       setLoading(false);
@@ -105,19 +95,10 @@ export function Documents() {
     setUploading(true);
     setError('');
     try {
-      const fileBase64 = await fileToBase64(selectedFile);
-      const result = await apiJson<{ document: { id: string } }>(orgDocumentsUpload(orgId), {
-        method: 'POST',
-        body: JSON.stringify({
-          file_name: selectedFile.name,
-          mime_type: selectedFile.type || null,
-          file_size: selectedFile.size,
-          file_base64: fileBase64,
-        }),
-      });
+      const result = await uploadOrganizationDocumentFile({ orgId, file: selectedFile });
       setShowUpload(false);
       setSelectedFile(null);
-      navigate(`/documents/${result.document.id}`);
+      navigate(`/documents/${result.document_id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('documents.errors.uploadFailed'));
     } finally {

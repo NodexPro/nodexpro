@@ -51,7 +51,7 @@ test('Documents list cards reuse Dashboard Deep Ocean glass without restyling mo
 test('Documents toolbar and table layout tokens stay in place', () => {
   assert.match(docsCss, /\.nx-documents--deep-ocean \.nx-glass-toolbar \.nx-glass-btn,[\s\S]*padding:\s*8px 16px/);
   assert.match(docsCss, /\.nx-documents--deep-ocean \.nx-glass-toolbar \.nx-glass-input \{[\s\S]*height:\s*34px/);
-  assert.match(docsSrc, /orgDocumentsUpload\(orgId\)/);
+  assert.match(docsSrc, /uploadOrganizationDocumentFile/);
   assert.match(docsSrc, /includeArchived/);
 });
 

@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDirectUploadUnavailable } from '../src/lib/document-direct-upload.pure.ts';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const helper = readFileSync(join(dir, '../src/lib/document-direct-upload.client.ts'), 'utf8');
+const documents = readFileSync(join(dir, '../src/pages/Documents.tsx'), 'utf8');
+const card = readFileSync(join(dir, '../src/pages/DocumentCard.tsx'), 'utf8');
+
+test('direct upload falls back to legacy base64 only when the session API is unavailable', () => {
+  assert.equal(isDirectUploadUnavailable({ code: 'DIRECT_UPLOAD_UNAVAILABLE' }), true);
+  assert.equal(isDirectUploadUnavailable({ code: 'FILE_TOO_LARGE' }), false);
+  assert.equal(isDirectUploadUnavailable({ code: 'UPLOAD_FLOOD' }), false);
+  assert.match(helper, /file_base64/);
+  assert.match(helper, /orgDocumentsUpload/);
+  assert.match(helper, /method: 'PUT'/);
+  assert.doesNotMatch(helper, /localStorage|indexedDB|serviceWorker/i);
+  assert.match(documents, /uploadOrganizationDocumentFile/);
+  assert.match(card, /restore_document_version|orgDocumentRestoreVersionCommand/);
+  assert.match(card, /uploadOrganizationDocumentFile/);
+});

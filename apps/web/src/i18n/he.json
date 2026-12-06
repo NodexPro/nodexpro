@@ -795,6 +795,7 @@
     "versionHistory": "היסטוריית גרסאות",
     "current": "נוכחית",
     "addVersion": "הוספת גרסה",
+    "restore": "שחזור גרסה זו",
     "linkedTo": "מקושר אל",
     "primary": "ראשי",
     "remove": "הסרה",
@@ -837,7 +838,8 @@
       "archiveFailed": "העברה לארכיון נכשלה",
       "addLinkFailed": "הוספת הקישור נכשלה",
       "removeLinkFailed": "הסרת הקישור נכשלה",
-      "uploadVersionFailed": "העלאת הגרסה נכשלה"
+      "uploadVersionFailed": "העלאת הגרסה נכשלה",
+      "restoreFailed": "שחזור הגרסה נכשל"
     }
   },
   "auth": {

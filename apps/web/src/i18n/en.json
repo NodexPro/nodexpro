@@ -795,6 +795,7 @@
     "versionHistory": "Version history",
     "current": "Current",
     "addVersion": "Add version",
+    "restore": "Restore this version",
     "linkedTo": "Linked to",
     "primary": "Primary",
     "remove": "Remove",
@@ -837,7 +838,8 @@
       "archiveFailed": "Failed to archive",
       "addLinkFailed": "Failed to add link",
       "removeLinkFailed": "Failed to remove link",
-      "uploadVersionFailed": "Failed to upload version"
+      "uploadVersionFailed": "Failed to upload version",
+      "restoreFailed": "Failed to restore version"
     }
   },
   "auth": {

@@ -92,6 +92,7 @@ export const OWNER_SECURITY_COPY = {
   uploadScanNotConfigured: 'Malware scanning is not configured. Files are not labeled clean.',
   uploadScanRequired: 'Malware scanning is required. Unavailable scanner fails closed.',
   uploadScanOptional: 'Malware scanning is optional for this environment.',
+  documentStorageHealth: 'Document storage health (pending uploads / pending scans).',
   rateLimitEnabled: 'Distributed API rate limiting is enabled for authentication and sensitive routes.',
   releaseContainment: 'Release / unblock',
   containment: 'Containment',

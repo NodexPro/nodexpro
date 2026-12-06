@@ -11,6 +11,7 @@ import { buildPermanentMfaPanel } from '../auth/privileged-mfa.service.js';
 import { readSecurityContainmentEnabled, releaseSecurityContainment } from '../../shared/security-containment.service.js';
 import { edgeProtectionAggregate } from '../../shared/edge-protection.pure.js';
 import { documentScanAggregate } from '../../shared/document-malware-scan.service.js';
+import { documentStorageObservabilitySnapshot } from '../documents/document-direct-upload.service.js';
 import { createHash } from 'node:crypto';
 import { groupSecurityJournalRows } from '../../shared/failed-login-policy.pure.js';
 
@@ -190,6 +191,7 @@ export async function buildOwnerSecurityEventsAggregate(
       coversApi: true,
     }),
     upload_scanning: documentScanAggregate(),
+    document_storage: await documentStorageObservabilitySnapshot(),
     distributed_rate_limit: { status: 'enabled' as const },
     active_incidents: incidents.filter((incident) => incident.status === 'active'),
     incident_history: incidents,

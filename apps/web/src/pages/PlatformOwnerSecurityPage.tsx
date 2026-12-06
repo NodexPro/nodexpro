@@ -72,6 +72,7 @@ interface SecurityEventsAggregate {
     covers_api: boolean;
   };
   upload_scanning?: { status: 'not_configured' | 'required' | 'optional' | 'unavailable' };
+  document_storage?: { pending_upload_sessions: number; pending_scans: number };
   distributed_rate_limit?: { status: 'enabled' };
   active_incidents?: SecurityIncident[];
   incident_history?: SecurityIncident[];
@@ -414,6 +415,9 @@ export function PlatformOwnerSecurityPage() {
                   : data.upload_scanning?.status === 'optional'
                     ? copy.uploadScanOptional
                     : copy.uploadScanNotConfigured}
+              </p>
+              <p data-testid="owner-document-storage">
+                {copy.documentStorageHealth} {data.document_storage?.pending_upload_sessions ?? 0} / {data.document_storage?.pending_scans ?? 0}
               </p>
               <p data-testid="owner-distributed-rate-limit">{copy.rateLimitEnabled}</p>
               {data.test_delivery ? (

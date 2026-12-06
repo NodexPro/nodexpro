@@ -6,11 +6,13 @@ import {
   orgDocument,
   orgDocumentFull,
   orgDocumentUpdateCommand,
+  orgDocumentRestoreVersionCommand,
   orgDocumentVersions,
   orgDocumentOpen,
   orgDocumentLinks,
   orgClients,
 } from '../api/endpoints';
+import { uploadOrganizationDocumentFile } from '../lib/document-direct-upload.client';
 import { useI18n } from '../i18n/I18nProvider';
 import { GlassFilePicker } from '../components/glass/GlassFilePicker';
 import '../styles/nx-glass-surface.css';
@@ -258,39 +260,37 @@ export function DocumentCard() {
     }
   };
 
-  const fileToBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = reader.result as string;
-        resolve(dataUrl.includes(',') ? dataUrl.split(',')[1] : '');
-      };
-      reader.onerror = () => reject(new Error(t('documents.errors.readFile')));
-      reader.readAsDataURL(file);
-    });
-
   const uploadNewVersion = async (e: FormEvent) => {
     e.preventDefault();
     if (!orgId || !documentId || !newVersionFile || !canWrite) return;
     setUploadingVersion(true);
     setError('');
     try {
-      const fileBase64 = await fileToBase64(newVersionFile);
-      await apiJson(orgDocumentVersions(orgId, documentId), {
-        method: 'POST',
-        body: JSON.stringify({
-          file_name: newVersionFile.name,
-          mime_type: newVersionFile.type || null,
-          file_size: newVersionFile.size,
-          file_base64: fileBase64,
-        }),
-      });
+      const uploaded = await uploadOrganizationDocumentFile({ orgId, file: newVersionFile, documentId });
       setNewVersionFile(null);
-      refetchVersions();
+      if (uploaded.card && uploaded.card.document) {
+        applyDocumentCard(uploaded.card as { document: Document; versions: Version[]; links: Link[]; activity: Activity[] });
+      } else {
+        refetchVersions();
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : t('documents.errors.uploadVersionFailed'));
     } finally {
       setUploadingVersion(false);
+    }
+  };
+
+  const restoreVersion = async (versionId: string) => {
+    if (!orgId || !documentId || !canWrite) return;
+    setError('');
+    try {
+      const card = await apiJson<{ document: Document; versions: Version[]; links: Link[]; activity: Activity[] }>(
+        orgDocumentRestoreVersionCommand(orgId, documentId),
+        { method: 'POST', body: JSON.stringify({ version_id: versionId }) },
+      );
+      applyDocumentCard(card);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('documents.errors.restoreFailed'));
     }
   };
 
@@ -401,6 +401,11 @@ export function DocumentCard() {
               <button type="button" className="nx-glass-btn nx-glass-btn--secondary" onClick={() => openFile(v.id)}>
                 {t('documents.open')}
               </button>
+              {canWrite && !v.is_current && (
+                <button type="button" className="nx-glass-btn nx-glass-btn--secondary" onClick={() => restoreVersion(v.id)}>
+                  {t('documents.restore')}
+                </button>
+              )}
             </li>
           ))}
         </ul>

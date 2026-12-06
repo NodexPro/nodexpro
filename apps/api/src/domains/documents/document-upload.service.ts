@@ -5,6 +5,7 @@ import type { RequestContext } from '../../shared/context.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertCanAccessClientFromContext } from '../client-operations/organization-client-access.js';
 import { assertDocumentClientAccess } from './document-client-access.js';
+import { assertSafeDocumentStorageKey, sha256Hex } from './document-direct-upload.pure.js';
 
 const BUCKET = 'document-files';
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -75,6 +76,7 @@ export async function uploadDocument(
       file_size: fileSize,
       uploaded_by: ctx.user.id,
       access_level: 'organization',
+      storage_bucket: BUCKET,
       scan_status: guarded.scanStatus,
     })
     .select('id')
@@ -107,6 +109,7 @@ export async function uploadDocument(
       original_file_name: fileName,
       mime_type: mimeType,
       file_size: fileSize,
+      checksum: sha256Hex(buf),
       upload_source: 'manual',
       created_by: ctx.user.id,
       is_current: true,
@@ -204,6 +207,7 @@ export async function uploadNewVersion(
       file_size: fileSize,
       uploaded_by: ctx.user.id,
       access_level: 'organization',
+      storage_bucket: BUCKET,
       scan_status: guarded.scanStatus,
     })
     .select('id')
@@ -218,7 +222,11 @@ export async function uploadNewVersion(
     .limit(1);
   const nextVersion = prevVersions?.length ? ((prevVersions[0] as { version_number: number }).version_number + 1) : 1;
 
-  await supabaseAdmin.from('document_versions').update({ is_current: false }).eq('document_id', documentId);
+  await supabaseAdmin
+    .from('document_versions')
+    .update({ is_current: false })
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId);
 
   const { data: version, error: versionError } = await supabaseAdmin
     .from('document_versions')
@@ -230,6 +238,7 @@ export async function uploadNewVersion(
       original_file_name: fileName,
       mime_type: mimeType,
       file_size: fileSize,
+      checksum: sha256Hex(buf),
       upload_source: 'manual',
       created_by: ctx.user.id,
       is_current: true,
@@ -259,4 +268,212 @@ export async function uploadNewVersion(
   });
 
   return version;
+}
+
+export type StoredDocumentObjectInput = {
+  storageKey: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  checksum: string;
+  scanStatus: string;
+  title?: string | null;
+  documentTypeCode?: string;
+  primaryClientId?: string | null;
+};
+
+export async function commitDocumentFromStoredObject(
+  ctx: RequestContext,
+  orgId: string,
+  input: StoredDocumentObjectInput,
+): Promise<{ document: { id: string }; version: { id: string }; file_asset_id: string }> {
+  assertOrg(ctx, orgId);
+  assertPermission(ctx, 'documents:write');
+  const keyGuard = assertSafeDocumentStorageKey({
+    organizationId: orgId,
+    storageKey: input.storageKey,
+  });
+  if (!keyGuard.ok) throw badRequest(keyGuard.reason);
+  const { data: fileAsset, error: fileError } = await supabaseAdmin
+    .from('file_assets')
+    .insert({
+      organization_id: orgId,
+      storage_provider: 'supabase',
+      storage_key: input.storageKey,
+      file_name: input.fileName,
+      mime_type: input.mimeType,
+      file_size: input.fileSize,
+      uploaded_by: ctx.user.id,
+      access_level: 'organization',
+      storage_bucket: BUCKET,
+      scan_status: input.scanStatus,
+    })
+    .select('id')
+    .single();
+  if (fileError || !fileAsset) throw new Error('Failed to create file asset');
+
+  const { data: doc, error: docError } = await supabaseAdmin
+    .from('documents')
+    .insert({
+      organization_id: orgId,
+      title: input.title ?? input.fileName,
+      document_type_code: input.documentTypeCode ?? 'other',
+      primary_client_id: input.primaryClientId ?? null,
+      lifecycle_state: 'uploaded',
+      status: 'active',
+      source_type: 'manual',
+      created_by: ctx.user.id,
+    })
+    .select()
+    .single();
+  if (docError || !doc) throw new Error('Failed to create document');
+
+  const { data: version, error: versionError } = await supabaseAdmin
+    .from('document_versions')
+    .insert({
+      organization_id: orgId,
+      document_id: doc.id,
+      version_number: 1,
+      file_asset_id: fileAsset.id,
+      original_file_name: input.fileName,
+      mime_type: input.mimeType,
+      file_size: input.fileSize,
+      checksum: input.checksum,
+      upload_source: 'manual',
+      created_by: ctx.user.id,
+      is_current: true,
+    })
+    .select()
+    .single();
+  if (versionError || !version) throw new Error('Failed to create document version');
+
+  await supabaseAdmin.from('documents').update({ current_version_id: version.id }).eq('id', doc.id).eq('organization_id', orgId);
+  await supabaseAdmin.from('document_status_history').insert({
+    organization_id: orgId,
+    document_id: doc.id,
+    to_status: 'active',
+    changed_by: ctx.user.id,
+    source_type: 'system',
+  });
+  await supabaseAdmin.from('document_activity_timeline').insert({
+    organization_id: orgId,
+    document_id: doc.id,
+    event_type: 'uploaded',
+    source_module: 'documents',
+    actor_user_id: ctx.user.id,
+    payload_json: { version_id: version.id, file_name: input.fileName },
+  });
+  const searchText = [input.fileName, input.title, doc.document_type_code].filter(Boolean).join(' ');
+  const normalized = searchText.toLowerCase().replace(/\s+/g, ' ').trim();
+  await supabaseAdmin.from('document_search_index').upsert(
+    {
+      organization_id: orgId,
+      document_id: doc.id,
+      search_text: searchText,
+      normalized_search_text: normalized,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'organization_id,document_id' },
+  );
+  await writeAudit({
+    organizationId: orgId,
+    actorUserId: ctx.user.id,
+    entityType: 'document',
+    entityId: doc.id,
+    action: AUDIT_ACTIONS.DOCUMENT_CREATED,
+    payload: { version_id: version.id },
+  });
+  return { document: doc, version, file_asset_id: fileAsset.id as string };
+}
+
+export async function commitNewVersionFromStoredObject(
+  ctx: RequestContext,
+  orgId: string,
+  documentId: string,
+  input: StoredDocumentObjectInput,
+): Promise<{ id: string; file_asset_id: string }> {
+  assertOrg(ctx, orgId);
+  assertPermission(ctx, 'documents:write');
+  const { data: doc } = await supabaseAdmin
+    .from('documents')
+    .select('id, is_archived, primary_client_id')
+    .eq('id', documentId)
+    .eq('organization_id', orgId)
+    .single();
+  if (!doc) throw forbidden('Document not found');
+  await assertDocumentClientAccess(ctx, (doc as { primary_client_id?: string | null }).primary_client_id);
+  if ((doc as { is_archived?: boolean }).is_archived) throw badRequest('Cannot add version to archived document');
+  const keyGuard = assertSafeDocumentStorageKey({
+    organizationId: orgId,
+    storageKey: input.storageKey,
+  });
+  if (!keyGuard.ok) throw badRequest(keyGuard.reason);
+
+  const { data: fileAsset, error: fileError } = await supabaseAdmin
+    .from('file_assets')
+    .insert({
+      organization_id: orgId,
+      storage_provider: 'supabase',
+      storage_key: input.storageKey,
+      file_name: input.fileName,
+      mime_type: input.mimeType,
+      file_size: input.fileSize,
+      uploaded_by: ctx.user.id,
+      access_level: 'organization',
+      storage_bucket: BUCKET,
+      scan_status: input.scanStatus,
+    })
+    .select('id')
+    .single();
+  if (fileError || !fileAsset) throw new Error('Failed to create file asset');
+
+  const { data: prevVersions } = await supabaseAdmin
+    .from('document_versions')
+    .select('version_number')
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId)
+    .order('version_number', { ascending: false })
+    .limit(1);
+  const nextVersion = prevVersions?.length ? ((prevVersions[0] as { version_number: number }).version_number + 1) : 1;
+  await supabaseAdmin
+    .from('document_versions')
+    .update({ is_current: false })
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId);
+  const { data: version, error: versionError } = await supabaseAdmin
+    .from('document_versions')
+    .insert({
+      organization_id: orgId,
+      document_id: documentId,
+      version_number: nextVersion,
+      file_asset_id: fileAsset.id,
+      original_file_name: input.fileName,
+      mime_type: input.mimeType,
+      file_size: input.fileSize,
+      checksum: input.checksum,
+      upload_source: 'manual',
+      created_by: ctx.user.id,
+      is_current: true,
+    })
+    .select()
+    .single();
+  if (versionError || !version) throw new Error('Failed to create document version');
+  await supabaseAdmin.from('documents').update({ current_version_id: version.id }).eq('id', documentId).eq('organization_id', orgId);
+  await supabaseAdmin.from('document_activity_timeline').insert({
+    organization_id: orgId,
+    document_id: documentId,
+    event_type: 'version_added',
+    source_module: 'documents',
+    actor_user_id: ctx.user.id,
+    payload_json: { version_id: version.id, version_number: nextVersion, file_name: input.fileName },
+  });
+  await writeAudit({
+    organizationId: orgId,
+    actorUserId: ctx.user.id,
+    entityType: 'document_version',
+    entityId: version.id,
+    action: AUDIT_ACTIONS.DOCUMENT_VERSION_UPLOADED,
+    payload: { document_id: documentId, version_number: nextVersion },
+  });
+  return { id: version.id as string, file_asset_id: fileAsset.id as string };
 }

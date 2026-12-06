@@ -100,6 +100,7 @@ export async function attachFileToClient(
     const storageKey = `${orgId}/${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let fileSize = body.file_size ?? null;
     let detectedMime: string | null = null;
+    let scanStatus: string | undefined;
 
     if (body.file_base64) {
       await ensureBucketExists();
@@ -116,6 +117,7 @@ export async function attachFileToClient(
       });
       fileSize = buf.length;
       detectedMime = guarded.mime;
+      scanStatus = guarded.scanStatus;
       const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET_CLIENT_FILES).upload(storageKey, buf, {
         contentType: guarded.mime,
         upsert: false,
@@ -134,6 +136,7 @@ export async function attachFileToClient(
         file_size: fileSize,
         uploaded_by: ctx.user.id,
         access_level: 'organization',
+        ...(scanStatus ? { scan_status: scanStatus } : {}),
       })
       .select('id')
       .single();

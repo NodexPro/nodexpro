@@ -9,6 +9,7 @@ const billingSrc = readFileSync(join(dir, '../src/pages/Billing.tsx'), 'utf8');
 const modulesSrc = readFileSync(join(dir, '../src/pages/Modules.tsx'), 'utf8');
 const documentsSrc = readFileSync(join(dir, '../src/pages/Documents.tsx'), 'utf8');
 const documentCardSrc = readFileSync(join(dir, '../src/pages/DocumentCard.tsx'), 'utf8');
+const directUploadSrc = readFileSync(join(dir, '../src/lib/document-direct-upload.client.ts'), 'utf8');
 const settingsSrc = readFileSync(join(dir, '../src/pages/Settings.tsx'), 'utf8');
 const layoutSrc = readFileSync(join(dir, '../src/templates/template-1/TemplateLayout.tsx'), 'utf8');
 const glassCss = readFileSync(join(dir, '../src/styles/nx-glass-surface.css'), 'utf8');
@@ -59,8 +60,8 @@ test('Settings uses AppShell content width without a global sidebar change', () 
 });
 
 test('Documents keep upload/archive contracts and only restyle the file picker', () => {
-  assert.match(documentsSrc, /orgDocumentsUpload\(orgId\)/);
-  assert.match(documentsSrc, /file_base64/);
+  assert.match(documentsSrc, /uploadOrganizationDocumentFile/);
+  assert.match(directUploadSrc, /file_base64/);
   assert.match(documentsSrc, /GlassFilePicker/);
   assert.match(documentCardSrc, /\/archive'/);
   assert.match(documentCardSrc, /orgDocumentUpdateCommand/);

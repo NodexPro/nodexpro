@@ -111,6 +111,7 @@ export const AUDIT_ACTIONS = {
   DOCUMENT_VIEWED: 'document.viewed',
   DOCUMENT_SENSITIVE_VIEWED: 'document.sensitive_viewed',
   DOCUMENT_VERSION_UPLOADED: 'document_version.uploaded',
+  DOCUMENT_VERSION_RESTORED: 'document_version.restored',
   DOCUMENT_VERSION_VIEWED: 'document_version.viewed',
   DOCUMENT_LINKED: 'document.linked',
   DOCUMENT_UNLINKED: 'document.unlinked',

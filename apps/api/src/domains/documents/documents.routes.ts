@@ -36,6 +36,36 @@ router.post('/:id/documents/upload', authMiddleware, requireOrg, requirePermissi
   }
 });
 
+router.post(
+  '/:id/documents/commands/begin_document_direct_upload',
+  authMiddleware,
+  requireOrg,
+  requirePermission('documents:write'),
+  async (req, res, next) => {
+    try {
+      if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+      return res.status(201).json(await documentsCommands.executeBeginDocumentDirectUploadCommand(req.context!, req.params.id, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+router.post(
+  '/:id/documents/commands/complete_document_direct_upload',
+  authMiddleware,
+  requireOrg,
+  requirePermission('documents:write'),
+  async (req, res, next) => {
+    try {
+      if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+      return res.json(await documentsCommands.executeCompleteDocumentDirectUploadCommand(req.context!, req.params.id, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
 router.get('/:id/documents/:documentId', authMiddleware, requireOrg, requirePermission('documents:read'), async (req, res, next) => {
   try {
     if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
@@ -69,6 +99,28 @@ router.post('/:id/documents/:documentId/commands/update_document', authMiddlewar
     next(e);
   }
 });
+
+router.post(
+  '/:id/documents/:documentId/commands/restore_document_version',
+  authMiddleware,
+  requireOrg,
+  requirePermission('documents:write'),
+  async (req, res, next) => {
+    try {
+      if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+      return res.json(
+        await documentsCommands.executeRestoreDocumentVersionCommand(
+          req.context!,
+          req.params.id,
+          req.params.documentId,
+          req.body ?? {},
+        ),
+      );
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 
 router.post('/:id/documents/:documentId/archive', authMiddleware, requireOrg, requirePermission('documents:archive'), async (req, res, next) => {
   try {

@@ -124,3 +124,63 @@ export async function getDocumentOpenUrl(
 
   return { url: signed.signedUrl };
 }
+
+export async function restoreDocumentVersion(
+  ctx: RequestContext,
+  orgId: string,
+  documentId: string,
+  versionId: string,
+) {
+  assertOrg(ctx, orgId);
+  assertPermission(ctx, 'documents:write');
+  const { data: doc } = await supabaseAdmin
+    .from('documents')
+    .select('id, is_archived, primary_client_id, current_version_id')
+    .eq('id', documentId)
+    .eq('organization_id', orgId)
+    .single();
+  if (!doc) throw forbidden('Document not found');
+  await assertDocumentClientAccess(ctx, (doc as { primary_client_id?: string | null }).primary_client_id);
+  if ((doc as { is_archived?: boolean }).is_archived) throw badRequest('Cannot restore a version of an archived document');
+  const { data: version } = await supabaseAdmin
+    .from('document_versions')
+    .select('id, version_number, is_current')
+    .eq('id', versionId)
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!version) throw forbidden('Version not found');
+  await supabaseAdmin
+    .from('document_versions')
+    .update({ is_current: false })
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId);
+  await supabaseAdmin
+    .from('document_versions')
+    .update({ is_current: true })
+    .eq('id', versionId)
+    .eq('document_id', documentId)
+    .eq('organization_id', orgId);
+  await supabaseAdmin
+    .from('documents')
+    .update({ current_version_id: versionId })
+    .eq('id', documentId)
+    .eq('organization_id', orgId);
+  await supabaseAdmin.from('document_activity_timeline').insert({
+    organization_id: orgId,
+    document_id: documentId,
+    event_type: 'version_restored',
+    source_module: 'documents',
+    actor_user_id: ctx.user.id,
+    payload_json: { version_id: versionId, version_number: (version as { version_number: number }).version_number },
+  });
+  await writeAudit({
+    organizationId: orgId,
+    actorUserId: ctx.user.id,
+    entityType: 'document_version',
+    entityId: versionId,
+    action: AUDIT_ACTIONS.DOCUMENT_VERSION_RESTORED,
+    payload: { document_id: documentId, version_number: (version as { version_number: number }).version_number },
+  });
+  return version;
+}

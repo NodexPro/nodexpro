@@ -73,7 +73,7 @@ test('Create Client required asterisk stays inline with its label text', () => {
 
 test('Dashboard modal search is a complete glass field on one desktop toolbar', () => {
   assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-dashboard-breakdown__toolbar\s*\{[^}]*flex-direction:\s*row/);
-  assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-dashboard-breakdown__search\s*\{[^}]*height:\s*36px/);
+  assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-dashboard-breakdown__search\s*\{[^}]*height:\s*32px/);
   assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-dashboard-breakdown__search\s*\{[^}]*overflow:\s*visible/);
   assert.match(oceanCss, /\.nx-account-deep-ocean \.nx-dashboard-breakdown__search\s*\{[^}]*flex:\s*1 1 12rem/);
   assert.match(oceanCss, /@media \(max-width: 640px\)[\s\S]*flex-direction:\s*column/);

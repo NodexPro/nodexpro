@@ -55,7 +55,7 @@ test('4-6. Documents Deep Ocean controls keep upload and type filter contracts',
   const documents = read('../src/pages/Documents.tsx');
   const css = read('../src/styles/nx-documents.css');
   assert.match(documents, /nx-documents--deep-ocean/);
-  assert.match(documents, /orgDocumentsUpload\(orgId\)/);
+  assert.match(documents, /uploadOrganizationDocumentFile/);
   assert.match(documents, /documentType/);
   assert.match(documents, /includeArchived/);
   assert.match(documents, /t\('documents\.allTypes'\)/);
