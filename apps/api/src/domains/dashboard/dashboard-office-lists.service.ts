@@ -691,7 +691,7 @@ export async function getOfficeReportingClientsAggregate(
   const requestedTab = String(query?.reporting_period_key ?? '').trim();
   const requestedDue = String(query?.filing_due_date ?? '').trim().slice(0, 10);
   const officeControl = isOfficeControlReportingCategory(categoryKey);
-  if (!officeControl && (!requestedTab || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDue))) {
+  if (bucket === 'upcoming' && !officeControl && (!requestedTab || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDue))) {
     return emptyList(copy.reporting_clients_title, copy.reporting_clients_empty, categoryKey, copy, columns);
   }
   const today = jerusalemDayWindow(new Date()).date;
@@ -709,14 +709,14 @@ export async function getOfficeReportingClientsAggregate(
     workStartPeriodKey: loaded.workStartPeriodKey,
   });
   const bucketRows = bucket === 'overdue' ? summaries.overdue : summaries.upcoming;
-  const summary = officeControl
-    ? bucketRows.find((row) => row.category_key === categoryKey)
-    : bucketRows.find(
-        (row) =>
-          row.category_key === categoryKey &&
-          row.nearest_reporting_period_key === requestedTab &&
-          row.nearest_filing_due_date === requestedDue,
-      );
+  const summary = bucketRows.find((row) => row.category_key === categoryKey);
+  if (
+    bucket === 'upcoming' &&
+    !officeControl &&
+    (summary?.nearest_reporting_period_key !== requestedTab || summary?.nearest_filing_due_date !== requestedDue)
+  ) {
+    return emptyList(copy.reporting_clients_title, copy.reporting_clients_empty, categoryKey, copy, columns);
+  }
   const nameById = new Map(loaded.liveClients.map((client) => [client.client_id, client.display_name]));
   const facts = (summary?.facts ?? []).map((fact) => ({
     ...fact,

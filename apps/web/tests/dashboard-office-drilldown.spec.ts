@@ -116,9 +116,13 @@ test('upcoming reports render backend groups and open authorized applicable-clie
   assert.match(listsSrc, /key: 'clients'/);
   assert.match(listsSrc, /key: 'due'/);
   assert.match(listsSrc, /formatDashboardOperationalTabDisplay/);
+  assert.match(listsSrc, /bucket === 'upcoming' && !officeControl/);
+  assert.match(reportingSrc, /summarizePeriodicFacts/);
   assert.match(dashSrc, /reporting_period_display_he/);
   assert.match(dashSrc, /searchParams\.set\('reporting_period_key'/);
   assert.match(dashSrc, /searchParams\.set\('filing_due_date'/);
+  assert.match(dashCss, /\.nx-dashboard-deadlines-table-wrap \{[\s\S]*overflow: visible/);
+  assert.doesNotMatch(dashCss, /\.nx-dashboard-deadlines-table-wrap \{[\s\S]*max-height: 220px/);
   assert.doesNotMatch(listsSrc, /reporting_applicability/);
   assert.doesNotMatch(listsSrc, /reporting_office_control/);
   assert.match(reportingSrc, /projectDashboardOfficeControlDeadlines/);

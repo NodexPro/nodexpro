@@ -643,7 +643,7 @@ export function Dashboard() {
                             clients: row.clients_count != null ? String(row.clients_count) : '—',
                           };
                           return (
-                            <tr key={`${row.category_key ?? row.type_he}-${row.reporting_period_key ?? ''}-${row.filing_due_date ?? ''}-${key}-${i}`}>
+                            <tr key={`${row.category_key ?? row.type_he}-${key}-${i}`}>
                               {(office.deadlines.columns ?? []).map((col) => (
                                 <td key={col.key}>
                                   {clickable ? (

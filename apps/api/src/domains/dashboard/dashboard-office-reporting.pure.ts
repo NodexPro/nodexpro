@@ -662,6 +662,11 @@ export function isDashboardReportingUpcomingWindow(due: string, today: string): 
   return day <= end;
 }
 
+function factsOnNearestDue(facts: DashboardReportingObligationFact[]): DashboardReportingObligationFact[] {
+  const nearestDue = [...facts].sort(compareFacts)[0]?.filing_due_date;
+  return nearestDue ? facts.filter((fact) => fact.filing_due_date === nearestDue) : [];
+}
+
 function summarizeOfficeControlFacts(
   category: DashboardReportingCategory,
   facts: DashboardReportingObligationFact[],
@@ -672,33 +677,21 @@ function summarizeOfficeControlFacts(
     const due = fact.filing_due_date.slice(0, 10);
     return wanted === 'overdue' ? due < today : due >= today;
   });
-  const included =
-    wanted === 'upcoming'
-      ? inBucket.filter((fact) => fact.filing_due_date === [...inBucket].sort(compareFacts)[0]?.filing_due_date)
-      : inBucket;
-  return uniqueClientSummary(category, included);
+  return uniqueClientSummary(category, wanted === 'upcoming' ? factsOnNearestDue(inBucket) : inBucket);
 }
 
-function groupPeriodicFacts(
+/** One compact row per reporting category: nearest upcoming due, or all overdue facts. */
+function summarizePeriodicFacts(
   category: DashboardReportingCategory,
   facts: DashboardReportingObligationFact[],
   wanted: 'upcoming' | 'overdue',
   today: string,
-): DashboardReportingCategorySummary[] {
+): DashboardReportingCategorySummary {
   const inBucket = facts.filter((fact) => {
     const due = fact.filing_due_date.slice(0, 10);
     return wanted === 'overdue' ? due < today : isDashboardReportingUpcomingWindow(due, today);
   });
-  const byGroup = new Map<string, DashboardReportingObligationFact[]>();
-  for (const fact of inBucket) {
-    const key = `${fact.operational_tab_key ?? ''}::${fact.filing_due_date}`;
-    const list = byGroup.get(key);
-    if (list) list.push(fact);
-    else byGroup.set(key, [fact]);
-  }
-  return [...byGroup.values()]
-    .map((groupFacts) => uniqueClientSummary(category, groupFacts))
-    .filter((row) => row.clients_count > 0);
+  return uniqueClientSummary(category, wanted === 'upcoming' ? factsOnNearestDue(inBucket) : inBucket);
 }
 
 function sortReportingSummaries(
@@ -745,8 +738,10 @@ export function buildDashboardReportingSummaries(input: {
       if (over.clients_count > 0) overdue.push(over);
       continue;
     }
-    upcoming.push(...groupPeriodicFacts(category, facts, 'upcoming', today));
-    overdue.push(...groupPeriodicFacts(category, facts, 'overdue', today));
+    const up = summarizePeriodicFacts(category, facts, 'upcoming', today);
+    const over = summarizePeriodicFacts(category, facts, 'overdue', today);
+    if (up.clients_count > 0) upcoming.push(up);
+    if (over.clients_count > 0) overdue.push(over);
   }
   return {
     upcoming: sortReportingSummaries(upcoming),

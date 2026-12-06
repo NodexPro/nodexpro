@@ -590,8 +590,8 @@ button.nx-dashboard-card--kpi:hover,
 }
 
 .nx-dashboard-deadlines-table-wrap {
-  overflow: auto;
-  max-height: 220px;
+  overflow: visible;
+  max-height: none;
 }
 
 .nx-dashboard-deadlines-table {

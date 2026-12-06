@@ -385,7 +385,7 @@ test('office-control overdue is before today; nearest unfiled future date is the
   assert.equal(summaries.upcoming.find((row) => row.category_key === 'annual_report')?.nearest_filing_due_date, '2026-10-18');
 });
 
-test('upcoming lists every unfiled type+tab+due group inside the 60-day window', () => {
+test('upcoming keeps one row per category for the nearest due inside the 60-day window', () => {
   const second = { ...monthlyRegular, client_id: 'c-later-vat', display_name: 'Later' };
   const summaries = buildDashboardReportingSummaries({
     today: '2026-10-18',
@@ -397,32 +397,34 @@ test('upcoming lists every unfiled type+tab+due group inside the 60-day window',
     filings: [{ client_id: 'c-later-vat', category_key: 'vat', reporting_period_key: '2026-10' }],
   });
   const vatGroups = summaries.upcoming.filter((row) => row.category_key === 'vat');
-  assert.equal(vatGroups.length, 2);
-  const october = vatGroups.find((row) => row.nearest_reporting_period_key === '2026-10');
-  const november = vatGroups.find((row) => row.nearest_reporting_period_key === '2026-11');
-  assert.deepEqual(october?.client_ids, ['c-monthly']);
-  assert.equal(october?.nearest_filing_due_date, '2026-11-15');
-  assert.deepEqual(november?.client_ids, ['c-monthly', 'c-later-vat']);
-  assert.equal(november?.nearest_filing_due_date, '2026-12-15');
+  assert.equal(vatGroups.length, 1);
+  assert.deepEqual(vatGroups[0]?.client_ids, ['c-monthly']);
+  assert.equal(vatGroups[0]?.nearest_filing_due_date, '2026-11-15');
+  assert.equal(vatGroups[0]?.nearest_reporting_period_key, '2026-10');
+  assert.equal(vatGroups[0]?.facts.every((fact) => fact.filing_due_date === '2026-11-15'), true);
+  assert.equal(vatGroups[0]?.facts.some((fact) => fact.client_id === 'c-later-vat'), false);
 });
 
-test('overdue keeps a separate type+tab+due group for every unfiled period', () => {
+test('overdue keeps one row per category with unique clients and every overdue period in facts', () => {
+  const second = { ...monthlyRegular, client_id: 'c-other', display_name: 'Other' };
   const summaries = buildDashboardReportingSummaries({
     today: '2026-12-01',
-    clients: [monthlyRegular],
+    clients: [monthlyRegular, second],
     entries: [
       { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-09', filing_due_date: '2026-10-17' },
       { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-10', filing_due_date: '2026-11-15' },
     ],
+    filings: [{ client_id: 'c-other', category_key: 'vat', reporting_period_key: '2026-09' }],
   });
   const vatOverdue = summaries.overdue.filter((row) => row.category_key === 'vat');
-  assert.equal(vatOverdue.length, 2);
+  assert.equal(vatOverdue.length, 1);
   assert.equal(vatOverdue[0]?.nearest_filing_due_date, '2026-10-17');
   assert.equal(vatOverdue[0]?.nearest_reporting_period_key, '2026-09');
-  assert.equal(vatOverdue[0]?.clients_count, 1);
-  assert.equal(vatOverdue[1]?.nearest_filing_due_date, '2026-11-15');
-  assert.equal(vatOverdue[1]?.nearest_reporting_period_key, '2026-10');
-  assert.equal(vatOverdue[1]?.clients_count, 1);
+  assert.equal(vatOverdue[0]?.clients_count, 2);
+  assert.deepEqual(vatOverdue[0]?.client_ids, ['c-monthly', 'c-other']);
+  assert.equal(vatOverdue[0]?.facts.length, 3);
+  assert.equal(vatOverdue[0]?.facts.filter((fact) => fact.client_id === 'c-monthly').length, 2);
+  assert.equal(vatOverdue[0]?.facts.filter((fact) => fact.client_id === 'c-other').length, 1);
 });
 
 test('filed office-control reports are excluded from both buckets, including open instances with submitted_on', () => {
@@ -518,6 +520,7 @@ test('changing an office-control date or filing status recalculates unique clien
   });
   assert.equal(before.overdue.find((row) => row.category_key === 'annual_report')?.clients_count, 1);
   assert.deepEqual(before.overdue.find((row) => row.category_key === 'annual_report')?.client_ids, ['c-1']);
+  assert.equal(before.overdue.find((row) => row.category_key === 'annual_report')?.facts.length, 2);
   assert.equal(before.upcoming.find((row) => row.category_key === 'capital_declaration')?.clients_count, 1);
   assert.equal(clientsIn(before.upcoming, 'annual_report'), 0);
 
@@ -586,22 +589,81 @@ test('bi-monthly VAT groups on the even Client Operations tab, not a month range
   assert.equal(formatDashboardOperationalTabDisplay(vatUpcoming[0]?.nearest_reporting_period_key), '12.26');
 });
 
-test('regular and detailed VAT with different dues stay separate rows under the same VAT label key', () => {
+test('regular, detailed, monthly and bi-monthly VAT collapse into one upcoming VAT row at the nearest due', () => {
   const summaries = buildDashboardReportingSummaries({
     today: '2026-12-05',
-    clients: [monthlyRegular, detailedVat],
+    clients: [monthlyRegular, detailedVat, biMonthlyRegular],
     entries: [
       { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-11', filing_due_date: '2026-12-15' },
       { obligation_key: 'vat_detailed', reporting_period_key: '2026-11', filing_due_date: '2026-12-23' },
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-12', filing_due_date: '2027-01-18' },
     ],
   });
   const vatUpcoming = summaries.upcoming.filter((row) => row.category_key === 'vat');
-  assert.equal(vatUpcoming.length, 2);
+  assert.equal(vatUpcoming.length, 1);
   assert.deepEqual(vatUpcoming[0]?.client_ids, ['c-monthly']);
   assert.equal(vatUpcoming[0]?.nearest_filing_due_date, '2026-12-15');
-  assert.deepEqual(vatUpcoming[1]?.client_ids, ['c-pcn']);
-  assert.equal(vatUpcoming[1]?.nearest_filing_due_date, '2026-12-23');
-  assert.equal(vatUpcoming.every((row) => row.nearest_reporting_period_key === '2026-11'), true);
+  assert.equal(vatUpcoming[0]?.nearest_reporting_period_key, '2026-11');
+  assert.equal(vatUpcoming[0]?.facts.length, 1);
+  assert.equal(vatUpcoming[0]?.facts[0]?.client_id, 'c-monthly');
+});
+
+test('income-tax advance frequencies collapse into one upcoming advances row', () => {
+  const monthlyAdvance = {
+    ...monthlyRegular,
+    client_id: 'c-adv-m',
+    display_name: 'Adv monthly',
+    vat_type: 'no',
+    vat_due_type: 'not_relevant',
+    vat_frequency: 'not_relevant',
+    income_tax_advance_enabled: true,
+    income_tax_advance_frequency: 'monthly',
+  };
+  const biMonthlyAdvance = {
+    ...monthlyAdvance,
+    client_id: 'c-adv-bi',
+    display_name: 'Adv bi',
+    income_tax_advance_frequency: 'bi_monthly',
+  };
+  const summaries = buildDashboardReportingSummaries({
+    today: '2026-12-05',
+    clients: [monthlyAdvance, biMonthlyAdvance],
+    entries: [
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-11', filing_due_date: '2026-12-15' },
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-12', filing_due_date: '2027-01-18' },
+    ],
+  });
+  const rows = summaries.upcoming.filter((row) => row.category_key === 'income_tax_advances');
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0]?.client_ids, ['c-adv-m']);
+  assert.equal(rows[0]?.nearest_filing_due_date, '2026-12-15');
+  assert.equal(rows[0]?.nearest_reporting_period_key, '2026-11');
+  assert.equal(rows[0]?.facts.every((fact) => fact.filing_due_date === '2026-12-15'), true);
+});
+
+test('each reporting block has at most one row per category', () => {
+  const summaries = buildDashboardReportingSummaries({
+    today: '2026-12-05',
+    clients: [monthlyRegular, detailedVat, biMonthlyRegular, deductionsMonthly],
+    entries: [
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-09', filing_due_date: '2026-10-17' },
+      { obligation_key: 'vat_regular_income_tax_advances', reporting_period_key: '2026-11', filing_due_date: '2026-12-15' },
+      { obligation_key: 'vat_detailed', reporting_period_key: '2026-11', filing_due_date: '2026-12-23' },
+      { obligation_key: 'income_tax_deductions', reporting_period_key: '2026-10', filing_due_date: '2026-11-16' },
+      { obligation_key: 'income_tax_deductions', reporting_period_key: '2026-11', filing_due_date: '2026-12-16' },
+    ],
+    officeControlDeadlines: [
+      { client_id: 'c-annual', category_key: 'annual_report', operational_target_date: '2026-10-01', filed: false, tax_year: 2024 },
+      { client_id: 'c-annual', category_key: 'annual_report', operational_target_date: '2026-11-01', filed: false, tax_year: 2025 },
+      { client_id: 'c-cap', category_key: 'capital_declaration', operational_target_date: '2026-12-20', filed: false, instance_id: 'cap-1' },
+    ],
+  });
+  const upcomingKeys = summaries.upcoming.map((row) => row.category_key);
+  const overdueKeys = summaries.overdue.map((row) => row.category_key);
+  assert.equal(upcomingKeys.length, new Set(upcomingKeys).size);
+  assert.equal(overdueKeys.length, new Set(overdueKeys).size);
+  assert.equal(summaries.upcoming.length <= 6, true);
+  assert.equal(summaries.overdue.length <= 6, true);
 });
 
 test('national insurance has no groups when the Reporting Calendar has no NI rows', () => {
