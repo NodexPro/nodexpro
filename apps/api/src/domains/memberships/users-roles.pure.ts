@@ -9,6 +9,10 @@
  */
 
 import {
+  canManageTargetMemberGrants,
+  roleHasOfficeAdministration,
+} from '../client-operations/organization-client-access.pure.js';
+import {
   allClientsSummaryFor,
   allOfficeModulesSummaryFor,
   invitationStatusLabelFor,
@@ -137,7 +141,7 @@ export function resolveInvitationStatus(
 }
 
 export type ClientAccessProjection = {
-  /** false for Owner/Admin: office-wide access, nothing to configure. */
+  /** false for Owner: office-wide access, nothing to configure. */
   applicable: boolean;
   mode: 'all' | 'selected';
   selected_count: number;
@@ -223,24 +227,35 @@ export function computeMemberActions(params: {
   targetUserId: string;
 }): MemberActions {
   const actorRole = String(params.actorRoleCode ?? '').trim().toLowerCase();
-  const actorIsOffice = actorRole === 'owner' || actorRole === 'admin';
-  if (!actorIsOffice) return { ...NO_ACTIONS };
+  if (!roleHasOfficeAdministration(actorRole)) return { ...NO_ACTIONS };
 
   const targetRole = String(params.targetRoleCode ?? '').trim().toLowerCase();
   const targetActive = String(params.targetStatus ?? '').trim().toLowerCase() === 'active';
   const isSelf = params.targetUserId === params.actorUserId;
-  const targetIsEmployee = targetRole === 'staff' || targetRole === 'viewer';
   const targetIsRoleChangeable = targetRole === 'staff' || targetRole === 'admin' || targetRole === 'viewer';
-
   const canWriteMembers = params.actorCanWriteMembers;
   const canRevoke = params.actorCanRevokeAccess;
+  const canWriteGrants =
+    canWriteMembers &&
+    targetActive &&
+    canManageTargetMemberGrants({
+      actorRoleCode: actorRole,
+      actorUserId: params.actorUserId,
+      targetRoleCode: targetRole,
+      targetUserId: params.targetUserId,
+    });
 
   return {
     // Only an Owner edits the Owner's profile.
     edit_profile: canWriteMembers && targetActive && (targetRole !== 'owner' || actorRole === 'owner'),
-    manage_clients: canWriteMembers && targetActive && targetIsEmployee,
-    manage_modules: canWriteMembers && targetActive && targetIsEmployee,
-    close_access: canRevoke && targetActive && targetRole !== 'owner' && !isSelf,
+    manage_clients: canWriteGrants,
+    manage_modules: canWriteGrants,
+    close_access:
+      canRevoke &&
+      targetActive &&
+      targetRole !== 'owner' &&
+      !isSelf &&
+      (actorRole === 'owner' || targetRole === 'staff' || targetRole === 'viewer'),
     change_role:
       actorRole === 'owner' && canWriteMembers && targetActive && targetIsRoleChangeable && !isSelf,
   };

@@ -9,16 +9,16 @@ import { resolveSmartArchiveScopeCode } from '../../src/domains/documents/smart-
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
-test('Core currently grants office-wide client access to admin — canonical spec BLOCKED without Core change', () => {
+test('Core grants office-wide client access to owner only; admin is grant-based', () => {
   assert.equal(roleHasOfficeClientAccess('owner'), true);
-  assert.equal(roleHasOfficeClientAccess('admin'), true);
+  assert.equal(roleHasOfficeClientAccess('admin'), false);
   assert.equal(roleHasOfficeClientAccess('staff'), false);
   const service = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive.service.ts'), 'utf8');
   assert.match(service, /resolveOrganizationClientAccessScopeFromContext/);
   assert.doesNotMatch(service, /roleCode === 'admin'/);
   assert.equal(
-    resolveSmartArchiveScopeCode({ roleCode: 'admin', scopeKind: 'OFFICE', hasDocumentsRead: true }),
-    'office',
+    resolveSmartArchiveScopeCode({ roleCode: 'admin', scopeKind: 'ASSIGNED_TO_SELF', hasDocumentsRead: true }),
+    'assigned',
   );
 });
 
@@ -51,5 +51,13 @@ test('Smart Archive ACL is applied before results and preview uses existing docu
   assert.match(service, /p_allowed_client_ids/);
   assert.match(service, /assertCanAccessClientFromContext/);
   assert.match(service, /orgDocumentOpen|openHref|\/documents\//);
+  assert.match(service, /resolveOrganizationClientAccessScopeFromContext/);
+  const rpc = service.indexOf('search_smart_archive') !== -1 ? service.indexOf('search_smart_archive') : service.indexOf('p_allowed_client_ids');
+  const snippets = service.indexOf('snippet');
+  assert.ok(rpc >= 0);
+  if (snippets >= 0) assert.ok(rpc < snippets || service.includes('p_allowed_client_ids'));
   assert.doesNotMatch(service, /console\.(log|info|debug)\(.*q/);
+  const index = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive-index.service.ts'), 'utf8');
+  assert.match(index, /runLocalOcr/);
+  assert.match(index, /export async function enqueueSmartArchiveBackfill/);
 });

@@ -55,7 +55,7 @@ test('HTTP middleware sanitizes Postgres messages and strips pg_* details', () =
 
 test('create_core_client is an allowed_action gated by office role + clients:write', () => {
   assert.match(caseSrc, /actions\.push\('create_core_client'\)/);
-  assert.match(caseSrc, /roleHasOfficeClientAccess\(ctx\.membership\?\.roleCode\)/);
+  assert.match(caseSrc, /roleHasOfficeAdministration\(ctx\.membership\?\.roleCode\)/);
   assert.match(caseSrc, /permissions\.includes\('clients:write'\)/);
   assert.match(caseSrc, /coalesceContactField/);
   assert.match(caseSrc, /email: client\.email \?\? null/);

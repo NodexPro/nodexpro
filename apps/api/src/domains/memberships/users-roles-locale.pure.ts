@@ -9,7 +9,7 @@
  * (IL → he). It must not drive the page after an explicit language exists.
  */
 
-export type UsersRolesLocale = 'en' | 'he';
+export type UsersRolesLocale = 'en' | 'he' | 'ru';
 export type UsersRolesDirection = 'ltr' | 'rtl';
 
 export type UsersRolesPresentation = { locale: UsersRolesLocale; direction: UsersRolesDirection };
@@ -24,6 +24,20 @@ const DEFAULT_PRESENTATION: UsersRolesPresentation = { locale: 'en', direction: 
 export function resolveUsersRolesPresentation(countryCode: string | null | undefined): UsersRolesPresentation {
   const code = String(countryCode ?? '').trim().toUpperCase().slice(0, 2);
   return COUNTRY_PRESENTATION[code] ?? DEFAULT_PRESENTATION;
+}
+
+/** Users & Roles screen locale from the persisted UI language. Does not change OfficeUiLanguage. */
+export function resolveUsersRolesLocale(persisted: string | null | undefined): UsersRolesLocale {
+  const code = String(persisted ?? '').trim().toLowerCase();
+  if (code === 'he' || code.startsWith('he-')) return 'he';
+  if (code === 'ru' || code.startsWith('ru-')) return 'ru';
+  return 'en';
+}
+
+function pickLocaleText(locale: UsersRolesLocale, text: { en: string; he: string; ru: string }): string {
+  if (locale === 'he') return text.he;
+  if (locale === 'ru') return text.ru;
+  return text.en;
 }
 
 export type UsersRolesText = Record<string, string>;
@@ -186,7 +200,82 @@ const HE: UsersRolesText = {
   staff_seats_pay: 'תשלום',
 };
 
-export const USERS_ROLES_TEXT: Readonly<Record<UsersRolesLocale, UsersRolesText>> = { en: EN, he: HE };
+const RU: UsersRolesText = {
+  title: 'Пользователи и права',
+  lead: 'Команда офиса: кто они и к каким клиентам и разделам системы у них есть доступ.',
+  invite_member: 'Пригласить участника',
+  select_organization: 'Выберите организацию.',
+  loading: 'Загрузка…',
+  something_went_wrong: 'Что-то пошло не так. Попробуйте ещё раз.',
+  name: 'Имя',
+  role: 'Роль',
+  clients: 'Клиенты',
+  modules: 'Модули',
+  start_date: 'Дата начала',
+  status: 'Статус',
+  you: 'Вы',
+  no_members: 'Пока нет участников команды.',
+  actions: 'Действия',
+  number_short: '№',
+  owner_section: 'Владелец',
+  edit_details: 'Изменить данные',
+  manage_clients: 'Клиенты',
+  manage_modules: 'Модули',
+  close_access: 'Закрыть доступ',
+  invitations: 'Приглашения',
+  email: 'Эл. почта',
+  send_invitation: 'Отправить приглашение',
+  sending: 'Отправка…',
+  cancel: 'Отмена',
+  resend: 'Отправить снова',
+  no_invitations: 'Нет ожидающих приглашений.',
+  last_sent: 'Последняя отправка',
+  first_name: 'Имя',
+  last_name: 'Фамилия',
+  phone: 'Телефон',
+  save: 'Сохранить',
+  saving: 'Сохранение…',
+  close: 'Закрыть',
+  client_access_label: 'Доступ к клиентам',
+  all_clients: 'Все клиенты',
+  all_clients_hint: 'Все текущие клиенты и все клиенты, которых вы добавите позже.',
+  selected_clients: 'Выбранные клиенты',
+  selected_clients_hint: 'Только клиенты, отмеченные ниже. Новые клиенты не добавляются автоматически.',
+  search_placeholder: 'Поиск по имени или идентификатору',
+  selected_count: 'Выбрано: {count}',
+  clients_list_label: 'Клиенты',
+  no_clients_found: 'Клиенты не найдены.',
+  catalog_truncated: 'Показаны только первые клиенты. Используйте поиск, чтобы сузить список.',
+  modules_intro: 'Выберите, к каким разделам системы может входить этот сотрудник.',
+  modules_list_label: 'Модули',
+  no_modules_available: 'Для сотрудников пока нет доступных модулей.',
+  close_access_intro:
+    'Этот сотрудник больше не сможет войти в офис. История, документы и прошлые работы остаются без изменений.',
+  closing: 'Закрытие…',
+  staff_seats_title: 'Лицензии сотрудников',
+  staff_seats_included: 'Включено',
+  staff_seats_additional: 'Дополнительно',
+  staff_seats_occupied: 'Занято',
+  staff_seats_available: 'Доступно',
+  staff_seats_owner_note: 'Владелец офиса включён в базовую подписку.',
+  staff_seats_current_rate: 'Текущий тариф офиса',
+  staff_seats_current_rate_note: 'Тариф, уже согласованный для дополнительных мест этого офиса. Это не цена новой покупки.',
+  staff_seats_next_seat: 'Прайс нового места',
+  staff_seats_next_seat_note: 'Каталожная цена Platform Owner за покупку ещё одного места. Платная лицензия не создаётся без подтверждённой оплаты.',
+  staff_seats_add: 'Добавить место',
+  staff_seats_buy_in_billing: 'Купить дополнительные места в Биллинг → Лицензии сотрудников',
+  staff_seats_checkout_unavailable: 'Оплата пока недоступна. Платная лицензия не создаётся без подтверждённой оплаты.',
+  staff_seats_qty: 'Количество',
+  staff_seats_unit: 'Цена за единицу (нетто)',
+  staff_seats_net: 'Нетто',
+  staff_seats_vat: 'НДС',
+  staff_seats_total: 'Итого',
+  staff_seats_create_intent: 'Создать заявку',
+  staff_seats_cancel_intent: 'Отменить неоплаченную заявку',
+  staff_seats_pay: 'Оплатить',
+};
+
+export const USERS_ROLES_TEXT: Readonly<Record<UsersRolesLocale, UsersRolesText>> = { en: EN, he: HE, ru: RU };
 
 export type UsersRolesUi = UsersRolesPresentation & { text: UsersRolesText };
 
@@ -202,54 +291,55 @@ export function buildUsersRolesUi(locale: UsersRolesLocale): UsersRolesUi {
 
 export function roleLabelFor(roleCode: string, locale: UsersRolesLocale): string {
   const code = String(roleCode ?? '').trim().toLowerCase();
-  const he = locale === 'he';
   switch (code) {
     case 'owner':
-      return he ? 'בעלים' : 'Owner';
+      return pickLocaleText(locale, { en: 'Owner', he: 'בעלים', ru: 'Владелец' });
     case 'admin':
-      return he ? 'מנהל' : 'Administrator';
+      return pickLocaleText(locale, { en: 'Administrator', he: 'מנהל', ru: 'Администратор' });
     case 'staff':
-      return he ? 'עובד' : 'Employee';
+      return pickLocaleText(locale, { en: 'Employee', he: 'עובד', ru: 'Сотрудник' });
     case 'viewer':
-      return he ? 'צופה' : 'Viewer';
+      return pickLocaleText(locale, { en: 'Viewer', he: 'צופה', ru: 'Наблюдатель' });
     default:
-      return he ? 'חבר צוות' : 'Member';
+      return pickLocaleText(locale, { en: 'Member', he: 'חבר צוות', ru: 'Участник' });
   }
 }
 
 export function memberStatusLabelFor(code: 'active' | 'invited' | 'access_closed', locale: UsersRolesLocale): string {
-  const he = locale === 'he';
-  if (code === 'active') return he ? 'פעיל' : 'Active';
-  if (code === 'invited') return he ? 'הוזמן' : 'Invited';
-  return he ? 'גישה סגורה' : 'Access closed';
+  if (code === 'active') return pickLocaleText(locale, { en: 'Active', he: 'פעיל', ru: 'Активен' });
+  if (code === 'invited') return pickLocaleText(locale, { en: 'Invited', he: 'הוזמן', ru: 'Приглашён' });
+  return pickLocaleText(locale, { en: 'Access closed', he: 'גישה סגורה', ru: 'Доступ закрыт' });
 }
 
 export function invitationStatusLabelFor(code: 'invited' | 'accepted' | 'expired' | 'cancelled', locale: UsersRolesLocale): string {
-  const he = locale === 'he';
-  if (code === 'invited') return he ? 'הוזמן' : 'Invited';
-  if (code === 'accepted') return he ? 'התקבלה' : 'Accepted';
-  if (code === 'expired') return he ? 'פג תוקף' : 'Expired';
-  return he ? 'בוטלה' : 'Cancelled';
+  if (code === 'invited') return pickLocaleText(locale, { en: 'Invited', he: 'הוזמן', ru: 'Приглашён' });
+  if (code === 'accepted') return pickLocaleText(locale, { en: 'Accepted', he: 'התקבלה', ru: 'Принято' });
+  if (code === 'expired') return pickLocaleText(locale, { en: 'Expired', he: 'פג תוקף', ru: 'Истекло' });
+  return pickLocaleText(locale, { en: 'Cancelled', he: 'בוטלה', ru: 'Отменено' });
 }
 
 export function allClientsSummaryFor(locale: UsersRolesLocale): string {
-  return locale === 'he' ? 'כל הלקוחות' : 'All clients';
+  return pickLocaleText(locale, { en: 'All clients', he: 'כל הלקוחות', ru: 'Все клиенты' });
 }
 
 export function selectedClientsSummaryFor(count: number, locale: UsersRolesLocale): string {
-  return locale === 'he' ? `לקוחות נבחרים · ${count}` : `Selected clients · ${count}`;
+  return pickLocaleText(locale, {
+    en: `Selected clients · ${count}`,
+    he: `לקוחות נבחרים · ${count}`,
+    ru: `Выбранные клиенты · ${count}`,
+  });
 }
 
 export function noAccessSummaryFor(locale: UsersRolesLocale): string {
-  return locale === 'he' ? 'אין גישה' : 'No access';
+  return pickLocaleText(locale, { en: 'No access', he: 'אין גישה', ru: 'Нет доступа' });
 }
 
 export function allOfficeModulesSummaryFor(locale: UsersRolesLocale): string {
-  return locale === 'he' ? 'כל מודולי המשרד' : 'All office modules';
+  return pickLocaleText(locale, { en: 'All office modules', he: 'כל מודולי המשרד', ru: 'Все модули офиса' });
 }
 
 export function noModulesSummaryFor(locale: UsersRolesLocale): string {
-  return locale === 'he' ? 'אין מודולים' : 'No modules';
+  return pickLocaleText(locale, { en: 'No modules', he: 'אין מודולים', ru: 'Нет модулей' });
 }
 
 /** "Sent 2026-10-01 · 3×" — composed by the backend so the screen only renders it. */
@@ -257,13 +347,23 @@ export function invitationSentSummaryFor(
   params: { lastSentDate: string | null; sendCount: number },
   locale: UsersRolesLocale,
 ): string {
-  const head = params.lastSentDate ? (locale === 'he' ? `נשלח ${params.lastSentDate}` : `Sent ${params.lastSentDate}`) : '';
+  const head = params.lastSentDate
+    ? pickLocaleText(locale, {
+        en: `Sent ${params.lastSentDate}`,
+        he: `נשלח ${params.lastSentDate}`,
+        ru: `Отправлено ${params.lastSentDate}`,
+      })
+    : '';
   const tail = params.sendCount > 1 ? ` · ${params.sendCount}×` : '';
   return `${head}${tail}`;
 }
 
 export function cancelInvitationConfirmFor(email: string, locale: UsersRolesLocale): string {
-  return locale === 'he' ? `לבטל את ההזמנה עבור ${email}?` : `Cancel the invitation for ${email}?`;
+  return pickLocaleText(locale, {
+    en: `Cancel the invitation for ${email}?`,
+    he: `לבטל את ההזמנה עבור ${email}?`,
+    ru: `Отменить приглашение для ${email}?`,
+  });
 }
 
 /** Close-access blocker sentence. Counts come from the backend close-access blockers. */
@@ -279,6 +379,12 @@ export function closeAccessBlockedMessageFor(
     if (clients > 0) parts.push(clients === 1 ? 'לקוח אחד באחריות העובד' : `${clients} לקוחות באחריות העובד`);
     if (todos > 0) parts.push(todos === 1 ? 'משימה פתוחה אחת המשויכת לעובד' : `${todos} משימות פתוחות המשויכות לעובד`);
     return `לעובד עדיין יש ${parts.join(' ו')}. יש להעביר אותם לאחריות אחרת ואז לסגור את הגישה.`;
+  }
+  if (locale === 'ru') {
+    const parts: string[] = [];
+    if (clients > 0) parts.push(clients === 1 ? 'один клиент в ответственности сотрудника' : `${clients} клиентов в ответственности сотрудника`);
+    if (todos > 0) parts.push(todos === 1 ? 'одна открытая задача, назначенная сотруднику' : `${todos} открытых задач, назначенных сотруднику`);
+    return `У сотрудника ещё есть ${parts.join(' и ')}. Сначала передайте их другому ответственному, затем закройте доступ.`;
   }
   const parts: string[] = [];
   if (clients > 0) parts.push(`${clients} ${clients === 1 ? 'client' : 'clients'} handled by this employee`);

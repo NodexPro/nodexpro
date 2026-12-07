@@ -37,14 +37,13 @@ function officeScope(role: 'owner' | 'admin'): OrganizationClientAccessScope {
   };
 }
 
-test('1-2 Owner and Admin office scope sees every client id', () => {
-  for (const role of ['owner', 'admin'] as const) {
-    assert.equal(roleHasOfficeClientAccess(role), true);
-    const scope = officeScope(role);
-    assert.equal(clientIdIsAuthorized(scope, 'c1'), true);
-    assert.equal(clientIdIsAuthorized(scope, 'future'), true);
-    assert.deepEqual(filterAuthorizedClientIds(scope, ['c1', 'c2']), ['c1', 'c2']);
-  }
+test('1-2 Owner office scope sees every client id; Admin is not OFFICE', () => {
+  assert.equal(roleHasOfficeClientAccess('owner'), true);
+  assert.equal(roleHasOfficeClientAccess('admin'), false);
+  const scope = officeScope('owner');
+  assert.equal(clientIdIsAuthorized(scope, 'c1'), true);
+  assert.equal(clientIdIsAuthorized(scope, 'future'), true);
+  assert.deepEqual(filterAuthorizedClientIds(scope, ['c1', 'c2']), ['c1', 'c2']);
 });
 
 test('3-5 Staff and Viewer SELECTED see only grants; empty sees zero', () => {
@@ -159,7 +158,7 @@ test('26-27 Staff and Viewer cannot inspect office or another subject', () => {
   assert.equal(canInspectOrganizationWorkspaces('staff'), false);
   assert.equal(canInspectOrganizationWorkspaces('viewer'), false);
   assert.equal(canInspectOrganizationWorkspaces('owner'), true);
-  assert.equal(canInspectOrganizationWorkspaces('admin'), true);
+  assert.equal(canInspectOrganizationWorkspaces('admin'), false);
 });
 
 test('28-31 backfill is SELECTED for active staff/viewer, empty when unassigned, never ALL, no owner row', () => {

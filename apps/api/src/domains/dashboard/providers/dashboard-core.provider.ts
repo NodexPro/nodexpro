@@ -5,7 +5,7 @@ import type { DashboardOverviewPartial } from '../dashboard-overview.types.js';
 import type { DashboardProvider } from '../dashboard-provider.js';
 import { getTrialState } from '../../trial/trial.service.js';
 import { resolveOrganizationClientAccessScopeFromContext } from '../../client-operations/organization-client-access.js';
-import { roleHasOfficeClientAccess } from '../../client-operations/organization-client-access.pure.js';
+import { roleHasOfficeAdministration } from '../../client-operations/organization-client-access.pure.js';
 
 function monthKeyUTC(d: Date): string {
   const y = d.getUTCFullYear();
@@ -115,7 +115,7 @@ export const dashboardCoreProvider: DashboardProvider = {
 
     const newClientsByMonth = months.map((m) => ({ month: m, count: countsByMonth.get(m) ?? 0 }));
 
-    const officeAdmin = roleHasOfficeClientAccess(membership.roleCode);
+    const officeAdmin = roleHasOfficeAdministration(membership.roleCode);
     const canCreateClient = officeAdmin && membership.permissions.includes('clients:write');
     const canUploadDocument = membership.permissions.includes('documents:write');
     const canInviteMember =

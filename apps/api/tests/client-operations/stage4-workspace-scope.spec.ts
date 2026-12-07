@@ -25,14 +25,13 @@ function readSrc(...parts: string[]): string {
   return readFileSync(join(srcRoot, ...parts), 'utf8');
 }
 
-test('A/B — Owner and Admin default workspace is OFFICE', () => {
+test('A/B — Owner default workspace is OFFICE; Admin uses MY (grant-based clients)', () => {
   assert.equal(defaultWorkspaceScopeKind('owner'), 'OFFICE');
-  assert.equal(defaultWorkspaceScopeKind('admin'), 'OFFICE');
+  assert.equal(defaultWorkspaceScopeKind('admin'), 'MY');
   assert.equal(canInspectOrganizationWorkspaces('owner'), true);
-  assert.equal(canInspectOrganizationWorkspaces('admin'), true);
-  // RBAC decision: reuse Stage 3 office-access roles (owner+admin), not a new permission string.
+  assert.equal(canInspectOrganizationWorkspaces('admin'), false);
   assert.equal(roleHasOfficeClientAccess('owner'), true);
-  assert.equal(roleHasOfficeClientAccess('admin'), true);
+  assert.equal(roleHasOfficeClientAccess('admin'), false);
 });
 
 test('C/D — Staff and Viewer default workspace is MY (fail-closed)', () => {

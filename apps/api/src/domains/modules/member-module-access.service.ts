@@ -1,14 +1,19 @@
 /**
- * Stage 5.4 — Staff/Viewer member module grants.
- * Owner/Admin skip the grant. A grant never activates an organization module.
+ * Stage 5.4 — member module grants for admin/staff/viewer.
+ * Owner skips the grant. A grant never activates an organization module.
  */
 
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AppError, badRequest, forbidden } from '../../shared/errors.js';
-import { roleHasOfficeClientAccess } from '../client-operations/organization-client-access.pure.js';
+import {
+  canManageTargetMemberGrants,
+  roleHasOfficeAdministration,
+  roleHasOfficeClientAccess,
+  roleUsesMemberGrantPolicy,
+} from '../client-operations/organization-client-access.pure.js';
 import { resolveMemberDisplayName } from '../memberships/users-roles.pure.js';
-import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
+import { resolveUsersRolesLocale } from '../memberships/users-roles-locale.pure.js';
 import { userFacingModuleDisplayName } from './user-facing-module-label.pure.js';
 import { filterSessionEnabledModuleCodes, resolveEntitlement } from './entitlement.service.js';
 import { resolveModuleEntitlementCode } from '../../shared/module-entitlement.pure.js';
@@ -50,7 +55,7 @@ function mapRpcError(message: string): AppError {
     return badRequest('Target membership is not active', 'MEMBER_MODULE_ACCESS_TARGET_INACTIVE');
   }
   if (message.includes('MEMBER_MODULE_ACCESS_TARGET_ROLE')) {
-    return forbidden('Module access applies to Staff and Viewer only', 'MEMBER_MODULE_ACCESS_TARGET_ROLE');
+    return forbidden('Module access applies to grant-configurable members only', 'MEMBER_MODULE_ACCESS_TARGET_ROLE');
   }
   if (message.includes('MEMBER_MODULE_ACCESS_UNKNOWN_MODULE')) {
     return badRequest('Unknown module', 'MEMBER_MODULE_ACCESS_UNKNOWN_MODULE');
@@ -109,7 +114,7 @@ export async function setMemberModuleAccess(
   body: unknown,
 ): Promise<MemberModuleAccessAggregate> {
   if (ctx.organizationId !== orgId) throw forbidden('Organization context required');
-  if (!roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+  if (!roleHasOfficeAdministration(ctx.membership?.roleCode)) {
     throw forbidden('Only Owner or Admin may set module access', 'MEMBER_MODULE_ACCESS_FORBIDDEN');
   }
   const targetId = String(membershipId ?? '').trim().toLowerCase();
@@ -170,7 +175,7 @@ export type MemberModuleAssignabilityAggregate = {
   role_code: string;
   /** Presentation only: structured name, else users.full_name, else email. */
   member_display_name: string;
-  /** false for Owner/Admin and inactive members: module grants do not apply. */
+  /** false for Owner and inactive members: module grants do not apply. */
   applicable: boolean;
   modules: ModuleAssignabilityProjection[];
 };
@@ -185,7 +190,7 @@ export async function buildMemberModuleAssignabilityAggregate(
   membershipId: string,
 ): Promise<MemberModuleAssignabilityAggregate> {
   if (ctx.organizationId !== orgId) throw forbidden('Organization context required');
-  if (!roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+  if (!roleHasOfficeAdministration(ctx.membership?.roleCode)) {
     throw forbidden('Only Owner or Admin may read module access', 'MEMBER_MODULE_ACCESS_FORBIDDEN');
   }
   const targetId = String(membershipId ?? '').trim().toLowerCase();
@@ -199,6 +204,17 @@ export async function buildMemberModuleAssignabilityAggregate(
     .maybeSingle();
   if (targetError) throw targetError;
   if (!target) throw forbidden('Member not found');
+  if (
+    target.status !== 'active' ||
+    !canManageTargetMemberGrants({
+      actorRoleCode: ctx.membership?.roleCode,
+      actorUserId: ctx.user.id,
+      targetRoleCode: String(target.role_code),
+      targetUserId: String(target.user_id),
+    })
+  ) {
+    throw badRequest('Module access applies to active grant-configurable members only', 'MEMBER_MODULE_ACCESS_TARGET_ROLE');
+  }
   const { data: profile } = await supabaseAdmin
     .from('organization_member_profiles')
     .select('first_name, last_name')
@@ -229,10 +245,10 @@ export async function buildMemberModuleAssignabilityAggregate(
     modules: catalog.filter((row) => activeIds.has(row.id)).map((row) => ({ moduleId: row.id, code: row.code })),
   });
 
-  const memberStaffOrViewer = target.status === 'active' && ['staff', 'viewer'].includes(String(target.role_code));
-  const effective = memberStaffOrViewer
-    ? await loadEnabledMemberModuleIdSet(orgId, String(target.user_id))
-    : new Set<string>();
+  const effective = await loadEnabledMemberModuleIdSet(orgId, String(target.user_id), {
+    membershipId: targetId,
+    roleCode: String(target.role_code),
+  });
 
   return {
     aggregate_key: 'member_module_assignability',
@@ -240,13 +256,13 @@ export async function buildMemberModuleAssignabilityAggregate(
     membership_id: targetId,
     role_code: String(target.role_code),
     member_display_name: memberDisplayName,
-    applicable: memberStaffOrViewer,
+    applicable: true,
     modules: catalog.map((row) =>
       projectModuleAssignability({
         row,
         organizationEntitled: activeIds.has(row.id) && entitledCodes.has(row.code),
         memberEnabled: effective.has(row.id),
-        locale: resolvePersistedUiLanguage(ctx.user.uiLanguage),
+        locale: resolveUsersRolesLocale(ctx.user.uiLanguage),
       }),
     ),
   };
@@ -305,7 +321,7 @@ async function loadExplicitMemberModuleGrantIdSet(
 ): Promise<Set<string>> {
   const knownId = String(opts?.membershipId ?? '').trim();
   const role = String(opts?.roleCode ?? '').trim().toLowerCase();
-  let membershipId = UUID_RE.test(knownId) && (role === 'staff' || role === 'viewer') ? knownId : '';
+  let membershipId = UUID_RE.test(knownId) && roleUsesMemberGrantPolicy(role) ? knownId : '';
   if (!membershipId) {
     const { data: membership, error: membershipError } = await supabaseAdmin
       .from('organization_memberships')
@@ -313,7 +329,7 @@ async function loadExplicitMemberModuleGrantIdSet(
       .eq('organization_id', organizationId)
       .eq('user_id', userId)
       .eq('status', 'active')
-      .in('role_code', ['staff', 'viewer'])
+      .in('role_code', ['admin', 'staff', 'viewer'])
       .maybeSingle();
     if (membershipError) throw membershipError;
     membershipId = String(membership?.id ?? '').trim();
@@ -331,8 +347,8 @@ async function loadExplicitMemberModuleGrantIdSet(
 }
 
 /**
- * Staff/Viewer require an enabled grant on this module id.
- * Owner/Admin return without a row. Revoked membership has no active row, so deny.
+ * Grant-policy members require an enabled grant on this module id.
+ * Owner returns without a row. Revoked membership has no active row, so deny.
  */
 export async function assertStaffViewerMayUseModule(
   ctx: RequestContext,
@@ -375,14 +391,14 @@ async function loadStaffViewerGrantedModuleIds(ctx: RequestContext): Promise<Set
       .eq('organization_id', ctx.organizationId)
       .eq('user_id', ctx.user.id)
       .eq('status', 'active')
-      .in('role_code', ['staff', 'viewer'])
+      .in('role_code', ['admin', 'staff', 'viewer'])
       .maybeSingle();
     if (membershipError) throw membershipError;
     if (!membership?.id) {
       throw forbidden('Membership is not active', 'MEMBERSHIP_INACTIVE');
     }
     membershipId = String(membership.id);
-  } else if (!['staff', 'viewer'].includes(roleCode)) {
+  } else if (!roleUsesMemberGrantPolicy(roleCode)) {
     throw forbidden('Membership is not active', 'MEMBERSHIP_INACTIVE');
   }
 

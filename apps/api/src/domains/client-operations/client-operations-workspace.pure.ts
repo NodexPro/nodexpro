@@ -27,7 +27,7 @@ export type ClientOperationsWorkspaceRequested = {
 };
 
 export function canInspectOrganizationWorkspaces(roleCode: string | null | undefined): boolean {
-  // V1: Owner + Admin may inspect OFFICE / MY / STAFF (paid operational management).
+  // Owner-only OFFICE/STAFF inspection. Admin uses MY plus granted clients — not other staff workspaces.
   return roleHasOfficeClientAccess(roleCode);
 }
 

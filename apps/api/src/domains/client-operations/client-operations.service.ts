@@ -193,6 +193,7 @@ import {
   assertCanAccessClientFromContext,
   canManageClientHandlerAssignment,
   resolveOrganizationClientAccessScopeFromContext,
+  roleHasOfficeAdministration,
   roleHasOfficeClientAccess,
   type OrganizationClientAccessScope,
 } from './organization-client-access.js';
@@ -557,13 +558,13 @@ function buildRegistryAllowedActions(ctx: RequestContext): string[] {
     actions.push('complete_client_operations_incomplete_work_years');
     actions.push('save_client_operations_historical_sheet');
     actions.push('undo_client_operations_historical_sheet');
-    if (roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+    if (roleHasOfficeAdministration(ctx.membership?.roleCode)) {
       actions.push('confirm_client_operations_legacy_work_start');
     }
   }
   // Core create_client — same gate as POST /organizations/:id/clients. CO UI opens the
   // existing workspace modal; it does not invent a second create command.
-  if (roleHasOfficeClientAccess(ctx.membership?.roleCode) && permissions.includes('clients:write')) {
+  if (roleHasOfficeAdministration(ctx.membership?.roleCode) && permissions.includes('clients:write')) {
     actions.push('create_core_client');
   }
   return actions;
@@ -933,7 +934,7 @@ export async function listClientOperationsRegistry(
       work_year: materialization.period.work_year
         ? {
             ...materialization.period.work_year,
-            can_confirm_legacy_work_start: roleHasOfficeClientAccess(ctx.membership?.roleCode),
+            can_confirm_legacy_work_start: roleHasOfficeAdministration(ctx.membership?.roleCode),
           }
         : materialization.period.work_year,
     },

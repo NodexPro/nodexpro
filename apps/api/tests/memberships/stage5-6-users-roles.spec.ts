@@ -39,6 +39,7 @@ import {
 import {
   buildUsersRolesUi,
   closeAccessBlockedMessageFor,
+  resolveUsersRolesLocale,
   resolveUsersRolesPresentation,
   USERS_ROLES_TEXT,
 } from '../../src/domains/memberships/users-roles-locale.pure.js';
@@ -83,15 +84,22 @@ test('2. Admin manages employees but cannot close access; Staff/Viewer get no ac
   }
 });
 
-test('3. Owner/Admin targets: no client/module checkboxes; Admin cannot edit the Owner; Owner cannot be closed', () => {
+test('3. Owner can grant admin clients/modules; Admin cannot self-elevate or manage other admins', () => {
   const ownerOnAdmin = computeMemberActions({ ...OWNER, ...target('admin') });
-  assert.equal(ownerOnAdmin.manage_clients, false);
-  assert.equal(ownerOnAdmin.manage_modules, false);
+  assert.equal(ownerOnAdmin.manage_clients, true);
+  assert.equal(ownerOnAdmin.manage_modules, true);
   assert.equal(ownerOnAdmin.edit_profile, true);
   assert.equal(ownerOnAdmin.close_access, true);
   assert.equal(ownerOnAdmin.change_role, true);
   const adminOnOwner = computeMemberActions({ ...ADMIN, ...target('owner') });
   assert.equal(adminOnOwner.edit_profile, false);
+  assert.equal(adminOnOwner.manage_clients, false);
+  const adminOnAdmin = computeMemberActions({ ...ADMIN, ...target('admin', 'active', 'u-other-admin') });
+  assert.equal(adminOnAdmin.manage_clients, false);
+  assert.equal(adminOnAdmin.manage_modules, false);
+  const adminOnSelf = computeMemberActions({ ...ADMIN, ...target('admin', 'active', 'u-admin') });
+  assert.equal(adminOnSelf.manage_clients, false);
+  assert.equal(adminOnSelf.manage_modules, false);
   const ownerOnOwner = computeMemberActions({ ...OWNER, ...target('owner', 'active', 'u-owner') });
   assert.equal(ownerOnOwner.close_access, false);
 });
@@ -392,10 +400,15 @@ test('25. Users & Roles presentation follows persisted UI language, not organiza
   assert.equal(he.direction, 'rtl');
   assert.equal(he.text.title, 'משתמשים והרשאות');
   assert.equal(buildUsersRolesUi('en').text.title, 'Users & Roles');
+  assert.equal(resolveUsersRolesLocale('ru'), 'ru');
+  assert.equal(resolveUsersRolesLocale('he'), 'he');
+  assert.equal(resolveUsersRolesLocale('en'), 'en');
+  assert.equal(buildUsersRolesUi('ru').text.title, 'Пользователи и права');
+  assert.equal(resolveRoleLabel('admin', 'ru'), 'Администратор');
 
   const agg = api('domains/memberships/users-roles-aggregate.service.ts');
-  assert.match(agg, /resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)/);
-  assert.match(agg, /buildUsersRolesUi\(resolvePersistedUiLanguage/);
+  assert.match(agg, /resolveUsersRolesLocale\(ctx\.user\.uiLanguage\)/);
+  assert.match(agg, /buildUsersRolesUi\(resolveUsersRolesLocale/);
   assert.doesNotMatch(agg, /buildUsersRolesUi\(orgRow\?\.country_code\)/);
   for (const rel of ['pages/UsersRoles.tsx', 'components/users-roles/UsersRolesModals.tsx']) {
     const src = web(rel);
@@ -405,11 +418,14 @@ test('25. Users & Roles presentation follows persisted UI language, not organiza
   assert.match(web('components/users-roles/UsersRolesModals.tsx'), /dir=\{props\.ui\.direction\}/);
 });
 
-test('26. Hebrew and English dictionaries are complete, and the screens only use keys that exist', () => {
+test('26. Hebrew, English and Russian dictionaries are complete, and the screens only use keys that exist', () => {
   const en = Object.keys(USERS_ROLES_TEXT.en).sort();
   const he = Object.keys(USERS_ROLES_TEXT.he).sort();
+  const ru = Object.keys(USERS_ROLES_TEXT.ru).sort();
   assert.deepEqual(he, en);
+  assert.deepEqual(ru, en);
   for (const value of Object.values(USERS_ROLES_TEXT.he)) assert.ok(value.trim().length > 0);
+  for (const value of Object.values(USERS_ROLES_TEXT.ru)) assert.ok(value.trim().length > 0);
 
   const expectedHe: Record<string, string> = {
     title: 'משתמשים והרשאות',
@@ -575,4 +591,24 @@ test('30. Employee seats come from the users-roles aggregate, not a second GET o
   assert.equal(USERS_ROLES_TEXT.he.staff_seats_title, 'רישיונות עובדים');
   assert.equal(USERS_ROLES_TEXT.he.staff_seats_add, 'הוספת מקום');
   assert.match(agg, /loadOrganizationAssignableModuleNames\(orgId, locale\)/);
+});
+
+test('31. Migration 254 fail-closes existing admins without granting ALL clients or modules', () => {
+  const sql = readRepo('supabase/migrations/254_admin_grant_based_rbac.sql');
+  assert.match(sql, /v_target_role not in \('staff', 'viewer', 'admin'\)/);
+  assert.match(sql, /v_target_role = 'admin' and v_actor_role is distinct from 'owner'/);
+  assert.match(sql, /v_target_user = p_actor_user_id/);
+  const backfill = sql.slice(sql.indexOf('-- Existing admins'));
+  assert.match(backfill, /role_code = 'admin'/);
+  assert.match(backfill, /'selected'/);
+  assert.match(backfill, /prior_automatic_office_not_explicit_grant/);
+  assert.doesNotMatch(backfill, /'all'/);
+  assert.doesNotMatch(backfill, /organization_member_module_access/);
+  const agg = api('domains/memberships/users-roles-aggregate.service.ts');
+  assert.match(agg, /roleUsesMemberGrantPolicy/);
+  assert.match(agg, /canManageTargetMemberGrants/);
+  const rbac = api('domains/memberships/memberships-rbac.service.ts');
+  assert.match(rbac, /ensureFailClosedSelectedClientAccessIfMissing/);
+  assert.match(rbac, /targetRole === 'admin' && roleCode !== 'admin'/);
+  assert.doesNotMatch(rbac, /access_mode:\s*'all'/);
 });

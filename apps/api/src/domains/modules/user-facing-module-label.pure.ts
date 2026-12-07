@@ -12,7 +12,9 @@ export function userFacingModuleDisplayName(
 ): string {
   const key = String(code ?? '').trim().toLowerCase();
   if (key === 'client-operations' || key === 'client_operations') {
-    return locale === 'he' ? 'ניהול לקוחות' : 'Client Management';
+    if (locale === 'he') return 'ניהול לקוחות';
+    if (locale === 'ru') return 'Управление клиентами';
+    return 'Client Management';
   }
   const name = String(fallback ?? '').trim();
   return name || key || 'Module';

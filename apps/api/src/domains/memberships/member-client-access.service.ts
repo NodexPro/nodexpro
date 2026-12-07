@@ -36,7 +36,7 @@ function mapRpcError(message: string): AppError {
     return badRequest('Target membership is not active', 'MEMBER_CLIENT_ACCESS_TARGET_INACTIVE');
   }
   if (message.includes('MEMBER_CLIENT_ACCESS_TARGET_ROLE')) {
-    return forbidden('Client access policy applies to Staff and Viewer only', 'MEMBER_CLIENT_ACCESS_TARGET_ROLE');
+    return forbidden('Client access policy applies to grant-configurable members only', 'MEMBER_CLIENT_ACCESS_TARGET_ROLE');
   }
   if (message.includes('MEMBER_CLIENT_ACCESS_MODE')) {
     return badRequest('access_mode must be all or selected', 'MEMBER_CLIENT_ACCESS_MODE');

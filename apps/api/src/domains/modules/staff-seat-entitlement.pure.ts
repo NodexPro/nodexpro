@@ -407,20 +407,18 @@ export function formatStaffSeatPriceLabel(input: {
   currency: string;
   billingPeriod: string;
   vatPercentLabel: string;
-  locale: 'he' | 'en';
+  locale: 'he' | 'en' | 'ru';
 }): string {
   const amount = input.amountWithVat.toFixed(2);
-  const period =
-    input.billingPeriod === 'year'
-      ? input.locale === 'he'
-        ? 'לשנה'
-        : '/ year'
-      : input.locale === 'he'
-        ? 'לחודש'
-        : '/ month';
   if (input.locale === 'he') {
+    const period = input.billingPeriod === 'year' ? 'לשנה' : 'לחודש';
     return `${amount} ${input.currency} ${period} כולל מע״מ ${input.vatPercentLabel}`;
   }
+  if (input.locale === 'ru') {
+    const period = input.billingPeriod === 'year' ? '/ год' : '/ месяц';
+    return `${amount} ${input.currency} ${period} включая НДС ${input.vatPercentLabel}`;
+  }
+  const period = input.billingPeriod === 'year' ? '/ year' : '/ month';
   return `${amount} ${input.currency} ${period} incl. VAT ${input.vatPercentLabel}`;
 }
 
@@ -438,7 +436,7 @@ export function buildStaffSeatWorkspaceBlock(input: {
   billing_period: string;
   vat_rate: number;
   vat_percent_label: string;
-  locale: 'he' | 'en';
+  locale: 'he' | 'en' | 'ru';
   current_rate_note: string;
   next_seat_note: string;
   checkout_available: boolean;

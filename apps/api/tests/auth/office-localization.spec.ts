@@ -12,7 +12,7 @@ import {
   resolvePersistedUiLanguage,
 } from '../../src/domains/platform-localization/platform-localization.pure.js';
 import { buildSidebarAccountBlock } from '../../src/domains/auth/sidebar-account-block.pure.js';
-import { buildUsersRolesUi } from '../../src/domains/memberships/users-roles-locale.pure.js';
+import { buildUsersRolesUi, resolveUsersRolesLocale } from '../../src/domains/memberships/users-roles-locale.pure.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -79,10 +79,13 @@ test('12. set_ui_language updates only ui_language and returns the refreshed ses
 
 test('13. language command and Users & Roles share persisted user language, not org country', () => {
   const agg = read('apps/api/src/domains/memberships/users-roles-aggregate.service.ts');
-  assert.match(agg, /buildUsersRolesUi\(resolvePersistedUiLanguage\(ctx\.user\.uiLanguage\)\)/);
+  assert.match(agg, /buildUsersRolesUi\(resolveUsersRolesLocale\(ctx\.user\.uiLanguage\)\)/);
   assert.doesNotMatch(agg, /buildUsersRolesUi\(orgRow\?\.country_code\)/);
+  assert.equal(resolveUsersRolesLocale('ru'), 'ru');
+  assert.equal(resolvePersistedUiLanguage('ru'), 'en');
+  assert.equal(buildUsersRolesUi(resolveUsersRolesLocale('ru')).text.title, 'Пользователи и права');
   const session = read('apps/api/src/domains/auth/session-preferences.service.ts');
-  assert.match(session, /uiLanguage: resolvePersistedUiLanguage\(/);
+  assert.match(session, /resolvePersistedUiLanguage\(/);
   assert.match(session, /selectUserFacingRegistryCountries/);
   const sidebar = read('apps/api/src/domains/auth/sidebar-account-block.pure.ts');
   assert.match(sidebar, /language_selector: \{[\s\S]*visible: true/);

@@ -13,6 +13,7 @@ import { sendInvitationEmail } from '../../shared/email.service.js';
 import { updateUserStoredActiveOrganizationId } from '../auth/active-organization.service.js';
 import { syncLegacyOrganizationUserFromCanonical } from './organization-membership-access.js';
 import { assertNoCloseAccessBlockers } from './member-close-access-blockers.service.js';
+import { ensureFailClosedSelectedClientAccessIfMissing } from '../client-operations/organization-client-access.js';
 import {
   activateMembershipWithStaffSeatGuard,
   changeMembershipRoleWithStaffSeatGuard,
@@ -377,6 +378,14 @@ export async function changeUserRoleRbac(
       newRoleCode: roleCode,
       actorUserId: ctx.user.id,
     });
+    if (targetRole === 'admin' && roleCode !== 'admin') {
+      await ensureFailClosedSelectedClientAccessIfMissing({
+        organizationId: orgId,
+        membershipId: memberId,
+        userId: targetUserId,
+        actorUserId: ctx.user.id,
+      });
+    }
     await syncLegacyOrganizationUserFromCanonical({
       organizationId: orgId,
       userId: targetUserId,

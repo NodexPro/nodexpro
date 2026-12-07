@@ -37,7 +37,7 @@ import {
   resolveWorkYearLandingPeriodKey,
   SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND,
 } from './client-operations-work-year.pure.js';
-import { roleHasOfficeClientAccess } from './organization-client-access.pure.js';
+import { roleHasOfficeAdministration } from './organization-client-access.pure.js';
 import {
   insertOpenedWorkYearPeriodKeys,
   loadOfficeWorkStartPeriodKey,
@@ -780,7 +780,7 @@ export async function executeClientOperationsRegistryCommand(
       existingWorkStartPeriodKey,
     });
     if (!decision.ok && decision.code === 'OFFICE_ALREADY_HAS_PERIODS') {
-      if (!roleHasOfficeClientAccess(ctx.membership?.roleCode)) {
+      if (!roleHasOfficeAdministration(ctx.membership?.roleCode)) {
         throw forbidden(
           'Only Owner or Admin may confirm legacy office work start',
           'LEGACY_WORK_START_CONFIRMATION_FORBIDDEN',

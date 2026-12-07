@@ -5,12 +5,13 @@
  * Responsibility remains client_operational_profiles.assigned_handler_user_id
  * and is not an authorization input.
  *
- * - OFFICE — Owner/Admin, all org clients
- * - MEMBER_ALL — Staff/Viewer policy all (current and future; archived excluded by readers)
- * - ASSIGNED_TO_SELF — Staff/Viewer selected grants, or fail closed to assigned-only empty set
+ * - OFFICE — Owner only, all org clients
+ * - MEMBER_ALL — Admin/Staff/Viewer policy all (current and future; archived excluded by readers)
+ * - ASSIGNED_TO_SELF — Admin/Staff/Viewer selected grants, or fail closed to assigned-only empty set
  */
 
 import { supabaseAdmin } from '../../db/client.js';
+import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { forbidden } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
 import {
@@ -18,10 +19,14 @@ import {
   buildClientAccessScopeKey,
   canManageClientHandlerAssignment,
   canManageMemberClientAccess,
+  canManageTargetMemberGrants,
   clientIdIsAuthorized,
   filterAuthorizedClientIds,
   normalizeMemberClientAccessCommand,
+  roleHasOfficeAdministration,
   roleHasOfficeClientAccess,
+  roleIsOwner,
+  roleUsesMemberGrantPolicy,
   scopeForMemberClientPolicy,
   type MemberClientAccessMode,
   type OrganizationClientAccessScope,
@@ -37,7 +42,11 @@ export {
   clientIdIsAuthorized,
   filterAuthorizedClientIds,
   normalizeMemberClientAccessCommand,
+  roleHasOfficeAdministration,
   roleHasOfficeClientAccess,
+  roleIsOwner,
+  roleUsesMemberGrantPolicy,
+  canManageTargetMemberGrants,
   scopeForMemberClientPolicy,
 };
 
@@ -83,7 +92,7 @@ export async function resolveOrganizationClientAccessScope(params: {
     };
   }
 
-  // Staff/Viewer/unknown: policy table only. Missing policy is fail closed to assigned-only.
+  // Admin/Staff/Viewer/unknown: policy table only. Missing policy is fail closed to assigned-only.
   // Do not fall back to assigned_handler_user_id.
   // The grants read does not depend on the policy read (same org + user keys), so both start together: one network
   // round trip instead of two in a row for `selected` members. The grants are only USED — and their failure only
@@ -138,7 +147,7 @@ export async function resolveOrganizationClientAccessScope(params: {
   });
 }
 
-/** Null means unrestricted (Owner/Admin or Staff/Viewer ALL). An array is the allow-list. */
+/** Null means unrestricted (Owner OFFICE, or grant-policy ALL). An array is the allow-list. */
 export async function authorizedClientIdsForViewer(params: {
   organizationId: string;
   userId: string;
@@ -217,5 +226,50 @@ export async function assertCanAccessClientFromContext(
     roleCode: ctx.membership?.roleCode ?? null,
     clientId,
     scope,
+  });
+}
+
+/**
+ * Demote path: if the membership has no client-access policy row, insert selected/empty.
+ * Does not grant clients, does not set access_mode=all, does not copy prior OFFICE.
+ */
+export async function ensureFailClosedSelectedClientAccessIfMissing(params: {
+  organizationId: string;
+  membershipId: string;
+  userId: string;
+  actorUserId: string;
+}): Promise<void> {
+  const { data, error } = await supabaseAdmin
+    .from('organization_member_client_access')
+    .select('membership_id')
+    .eq('organization_id', params.organizationId)
+    .eq('membership_id', params.membershipId)
+    .maybeSingle();
+  if (error) throw new Error(error.message ?? 'Failed to load client access policy');
+  if (data) return;
+
+  const { error: insertError } = await supabaseAdmin.from('organization_member_client_access').insert({
+    organization_id: params.organizationId,
+    membership_id: params.membershipId,
+    user_id: params.userId,
+    access_mode: 'selected',
+    created_by_user_id: params.actorUserId,
+    updated_by_user_id: params.actorUserId,
+  });
+  if (insertError) throw new Error(insertError.message ?? 'Failed to insert client access policy');
+
+  await writeAudit({
+    organizationId: params.organizationId,
+    actorUserId: params.actorUserId,
+    entityType: 'organization_membership',
+    entityId: params.membershipId,
+    action: AUDIT_ACTIONS.MEMBER_CLIENT_ACCESS_SET,
+    payload: {
+      target_user_id: params.userId,
+      target_membership_id: params.membershipId,
+      new_access_mode: 'selected',
+      new_selected_count: 0,
+      reason: 'role_demote_fail_closed',
+    },
   });
 }

@@ -21,14 +21,53 @@ export type OrganizationClientAccessScope = {
   authorized_client_ids: string[] | null;
 };
 
+export function roleIsOwner(roleCode: string | null | undefined): boolean {
+  return String(roleCode ?? '').trim().toLowerCase() === 'owner';
+}
+
+/**
+ * Office-wide client/document/module data access. Owner only.
+ * Admin is grant-based: the role no longer implies OFFICE.
+ */
 export function roleHasOfficeClientAccess(roleCode: string | null | undefined): boolean {
+  return roleIsOwner(roleCode);
+}
+
+/** Users & Roles, billing, org module catalog, create-client capability. Owner or Admin. */
+export function roleHasOfficeAdministration(roleCode: string | null | undefined): boolean {
   const code = String(roleCode ?? '').trim().toLowerCase();
   return code === 'owner' || code === 'admin';
 }
 
+/** Admin/Staff/Viewer: client and module visibility come from explicit grants, not the role. */
+export function roleUsesMemberGrantPolicy(roleCode: string | null | undefined): boolean {
+  const code = String(roleCode ?? '').trim().toLowerCase();
+  return code === 'admin' || code === 'staff' || code === 'viewer';
+}
+
 /** Owner/Admin may assign/reassign/unassign responsible handlers. */
 export function canManageClientHandlerAssignment(roleCode: string | null | undefined): boolean {
-  return roleHasOfficeClientAccess(roleCode);
+  return roleHasOfficeAdministration(roleCode);
+}
+
+/**
+ * Owner may grant clients/modules to admin/staff/viewer.
+ * Admin may grant clients/modules to staff/viewer only — never self, never another admin.
+ */
+export function canManageTargetMemberGrants(params: {
+  actorRoleCode: string | null | undefined;
+  actorUserId: string;
+  targetRoleCode: string | null | undefined;
+  targetUserId: string;
+}): boolean {
+  const actor = String(params.actorRoleCode ?? '').trim().toLowerCase();
+  const target = String(params.targetRoleCode ?? '').trim().toLowerCase();
+  if (!roleHasOfficeAdministration(actor)) return false;
+  if (target === 'owner') return false;
+  if (!roleUsesMemberGrantPolicy(target)) return false;
+  if (String(params.actorUserId ?? '') === String(params.targetUserId ?? '')) return false;
+  if (target === 'admin') return actor === 'owner';
+  return true;
 }
 
 export function buildClientAccessScopeKey(params: {
@@ -41,8 +80,8 @@ export function buildClientAccessScopeKey(params: {
 }
 
 /**
- * Visibility decision for a non-office member.
- * Owner/Admin are not decided here — the resolver returns OFFICE before this.
+ * Visibility decision for a grant-policy member (admin/staff/viewer).
+ * Owner is not decided here — the resolver returns OFFICE before this.
  * Missing or invalid policy is fail closed to assigned-only empty set.
  * Handler assignment is not an input.
  */
@@ -104,7 +143,7 @@ export function backfillStaffViewerClientAccess(params: {
 }
 
 export function canManageMemberClientAccess(roleCode: string | null | undefined): boolean {
-  return roleHasOfficeClientAccess(roleCode);
+  return roleHasOfficeAdministration(roleCode);
 }
 
 const MEMBER_CLIENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

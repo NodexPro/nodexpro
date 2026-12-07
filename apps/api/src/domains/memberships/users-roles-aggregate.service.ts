@@ -19,13 +19,14 @@ import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { RBAC_PERMISSIONS, requireRbacPermission } from '../rbac/rbac.service.js';
 import {
   resolveOrganizationClientAccessScope,
-  roleHasOfficeClientAccess,
+  roleHasOfficeAdministration,
+  roleUsesMemberGrantPolicy,
+  canManageTargetMemberGrants,
 } from '../client-operations/organization-client-access.js';
 import {
   loadEnabledMemberModuleIdSet,
   loadOrganizationAssignableModuleNames,
 } from '../modules/member-module-access.service.js';
-import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
 import { changeUserRoleRbac, listInvitesRbac, revokeUserAccessRbac } from './memberships-rbac.service.js';
 import { loadCloseAccessBlockers } from './member-close-access-blockers.service.js';
 import { resolveStaffSeatEntitlement } from '../modules/staff-seat-entitlement.service.js';
@@ -39,6 +40,7 @@ import {
   closeAccessBlockedMessageFor,
   invitationSentSummaryFor,
   noAccessSummaryFor,
+  resolveUsersRolesLocale,
   type UsersRolesUi,
 } from './users-roles-locale.pure.js';
 import {
@@ -127,7 +129,7 @@ export type UsersRolesAggregate = {
 
 function assertOfficeActor(ctx: RequestContext, orgId: string): void {
   if (ctx.organizationId !== orgId || !ctx.membership) throw forbidden('Organization context required');
-  if (!roleHasOfficeClientAccess(ctx.membership.roleCode)) {
+  if (!roleHasOfficeAdministration(ctx.membership.roleCode)) {
     throw forbidden('Only Owner or Admin may manage members');
   }
 }
@@ -171,7 +173,7 @@ export async function buildUsersRolesAggregate(
   const actorRole = ctx.membership?.roleCode ?? '';
 
   const asOfDate = new Date().toISOString().slice(0, 10);
-  const ui = buildUsersRolesUi(resolvePersistedUiLanguage(ctx.user.uiLanguage));
+  const ui = buildUsersRolesUi(resolveUsersRolesLocale(ctx.user.uiLanguage));
   const locale = ui.locale;
   const [orgRes, membershipsRes, profilesRes, assignableModules, staffSeatTruth, vatResolution, openIntent] = await Promise.all([
     supabaseAdmin.from('organizations').select('timezone, country_code').eq('id', orgId).maybeSingle(),
@@ -208,7 +210,7 @@ export async function buildUsersRolesAggregate(
     memberships.map(async (m): Promise<UsersRolesMemberRow> => {
       const user = supabaseEmbedOne(m.users);
       const profile = profileByMembership.get(m.id);
-      const isEmployee = m.role_code === 'staff' || m.role_code === 'viewer';
+      const isGrantConfigurable = roleUsesMemberGrantPolicy(m.role_code);
       const isActive = m.status === 'active';
       const actions = computeMemberActions({
         actorRoleCode: actorRole,
@@ -223,7 +225,7 @@ export async function buildUsersRolesAggregate(
       // Client access: the same resolver that enforces visibility. Closed members show nothing to manage.
       let clientAccess: ClientAccessProjection;
       let moduleAccess: ModuleAccessProjection;
-      if (isEmployee && isActive) {
+      if (isGrantConfigurable && isActive) {
         const scope = await resolveOrganizationClientAccessScope({
           organizationId: orgId,
           viewerUserId: m.user_id,
@@ -238,7 +240,10 @@ export async function buildUsersRolesAggregate(
                 activeGrantCount: scope.authorized_client_ids.length,
                 locale,
               });
-        const effective = await loadEnabledMemberModuleIdSet(orgId, m.user_id);
+        const effective = await loadEnabledMemberModuleIdSet(orgId, m.user_id, {
+          membershipId: m.id,
+          roleCode: m.role_code,
+        });
         moduleAccess = buildModuleAccessProjection({
           applicable: true,
           enabledModules: [...assignableModules.entries()]
@@ -246,7 +251,7 @@ export async function buildUsersRolesAggregate(
             .map(([module_id, name]) => ({ module_id, name })),
           locale,
         });
-      } else if (isEmployee) {
+      } else if (isGrantConfigurable) {
         clientAccess = { applicable: false, mode: 'selected', selected_count: 0, summary: noAccessSummaryFor(locale) };
         moduleAccess = { applicable: false, enabled_modules: [], summary: noAccessSummaryFor(locale) };
       } else {
@@ -554,8 +559,16 @@ export async function buildMemberClientAccessEditorAggregate(
   assertOfficeActor(ctx, orgId);
   requireRbacPermission(ctx, orgId, RBAC_PERMISSIONS.view_users);
   const target = await loadTargetMembership(orgId, membershipId);
-  if (target.status !== 'active' || !['staff', 'viewer'].includes(target.role_code)) {
-    throw badRequest('Client access applies to active employees only', 'MEMBER_CLIENT_ACCESS_TARGET_ROLE');
+  if (
+    target.status !== 'active' ||
+    !canManageTargetMemberGrants({
+      actorRoleCode: ctx.membership?.roleCode,
+      actorUserId: ctx.user.id,
+      targetRoleCode: target.role_code,
+      targetUserId: target.user_id,
+    })
+  ) {
+    throw badRequest('Client access applies to active grant-configurable members only', 'MEMBER_CLIENT_ACCESS_TARGET_ROLE');
   }
 
   // The four reads below are independent of each other (all depend only on the target membership),

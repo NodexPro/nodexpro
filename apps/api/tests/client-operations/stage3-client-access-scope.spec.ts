@@ -11,6 +11,7 @@ import {
   canManageClientHandlerAssignment,
   clientIdIsAuthorized,
   filterAuthorizedClientIds,
+  roleHasOfficeAdministration,
   roleHasOfficeClientAccess,
   type OrganizationClientAccessScope,
 } from '../../src/domains/client-operations/organization-client-access.pure.js';
@@ -35,9 +36,11 @@ function scope(partial: Partial<OrganizationClientAccessScope> & Pick<Organizati
   };
 }
 
-test('A/B — Owner and Admin have OFFICE scope roles', () => {
+test('A/B — Owner has OFFICE client access; Admin administers but is grant-based', () => {
   assert.equal(roleHasOfficeClientAccess('owner'), true);
-  assert.equal(roleHasOfficeClientAccess('admin'), true);
+  assert.equal(roleHasOfficeClientAccess('admin'), false);
+  assert.equal(roleHasOfficeAdministration('owner'), true);
+  assert.equal(roleHasOfficeAdministration('admin'), true);
   assert.equal(canManageClientHandlerAssignment('owner'), true);
   assert.equal(canManageClientHandlerAssignment('admin'), true);
 });

@@ -397,7 +397,7 @@ test('21 — GET registry no longer writes snapshots', () => {
   assert.match(registryService, /startPhase1FacetInputs/);
   assert.match(registryService, /loadOfficeWorkStartPeriodKey/);
   assert.match(registryService, /previousIncompletePeriodKeys/);
-  assert.match(registryService, /can_confirm_legacy_work_start: roleHasOfficeClientAccess/);
+  assert.match(registryService, /can_confirm_legacy_work_start: roleHasOfficeAdministration/);
   assert.match(registryService, /confirm_client_operations_legacy_work_start/);
   const getRegistry = read('../../src/domains/client-operations/client-operations.routes.ts');
   const getSlice = getRegistry.slice(

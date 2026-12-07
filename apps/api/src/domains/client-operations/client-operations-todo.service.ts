@@ -16,6 +16,7 @@ import {
   assertCanAccessClientFromContext,
   clientIdIsAuthorized,
   resolveOrganizationClientAccessScope,
+  roleHasOfficeAdministration,
   roleHasOfficeClientAccess,
   type OrganizationClientAccessScope,
 } from './organization-client-access.js';
@@ -330,7 +331,7 @@ function taskAllowedActions(params: {
   if (!taskMatchesWorkspaceProjection(task, workspace, materializationAccess)) return [];
 
   const role = ctx.membership?.roleCode ?? null;
-  const isOfficeManager = roleHasOfficeClientAccess(role);
+  const isOfficeManager = roleHasOfficeAdministration(role);
   const isAssignee = task.assigned_to_user_id === ctx.user.id;
   if (!isOfficeManager && !isAssignee) return [];
 
@@ -906,7 +907,7 @@ function assertCanMutateTodo(params: {
   if (!taskMatchesWorkspaceProjection(task, workspace, materializationAccess)) {
     throw forbidden('ToDo not found');
   }
-  const isOfficeManager = roleHasOfficeClientAccess(ctx.membership?.roleCode);
+  const isOfficeManager = roleHasOfficeAdministration(ctx.membership?.roleCode);
   const isAssignee = task.assigned_to_user_id === ctx.user.id;
   if (!isOfficeManager && !isAssignee) {
     throw forbidden('ToDo not found');

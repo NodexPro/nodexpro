@@ -8,7 +8,7 @@ import type { RequestContext } from '../../../shared/context.js';
 import type { DashboardOverviewPartial } from '../dashboard-overview.types.js';
 import type { DashboardProvider } from '../dashboard-provider.js';
 import { resolveOrganizationClientAccessScopeFromContext } from '../../client-operations/organization-client-access.js';
-import { roleHasOfficeClientAccess } from '../../client-operations/organization-client-access.pure.js';
+import { roleHasOfficeAdministration } from '../../client-operations/organization-client-access.pure.js';
 import { resolveCountryContext } from '../../country-pack/country-pack-resolver.service.js';
 import { resolveLegalValue } from '../../country-pack/legal-value.service.js';
 import {
@@ -546,7 +546,7 @@ export const dashboardOfficeProvider: DashboardProvider = {
       weUnavailable = copy.we_unavailable;
     }
 
-    const officeAdmin = roleHasOfficeClientAccess(membership.roleCode);
+    const officeAdmin = roleHasOfficeAdministration(membership.roleCode);
     const canCreateClient = officeAdmin && membership.permissions.includes('clients:write');
     const canUploadDocument = membership.permissions.includes('documents:write');
 

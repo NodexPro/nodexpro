@@ -10,7 +10,7 @@ import {
   pageNumberFromExtractedContent,
 } from '../../src/domains/documents/document-text-extract.pure.js';
 import { classifyOcrAvailability, shouldAttemptOcr } from '../../src/domains/documents/document-ocr.pure.js';
-import { probeLocalOcr } from '../../src/domains/documents/document-ocr.service.js';
+import { findPdfRasterizer, probeLocalOcr, runLocalOcr } from '../../src/domains/documents/document-ocr.service.js';
 import {
   buildSmartArchiveSnippet,
   documentMatchesSmartArchiveQuery,
@@ -173,6 +173,29 @@ test('OCR availability is honest when Tesseract is missing', () => {
   const probe = probeLocalOcr();
   if (!probe.available) {
     assert.ok(probe.reason === 'binary_missing' || probe.reason === 'languages_missing');
+  }
+  const rasterizer = findPdfRasterizer();
+  const ocr = readFileSync(join(root, 'apps/api/src/domains/documents/document-ocr.service.ts'), 'utf8');
+  assert.match(ocr, /pdftoppm/);
+  assert.match(ocr, /pdf_rasterizer_missing/);
+  if (!probe.available) {
+    const ran = runLocalOcr({
+      bytes: Buffer.from('%PDF-1.4\n', 'latin1'),
+      mimeType: 'application/pdf',
+      fileName: 'scan.pdf',
+      contentStatus: 'pending_ocr',
+    });
+    assert.equal(ran.ok, false);
+    assert.ok(ran.reason === 'binary_missing' || ran.reason === 'languages_missing');
+  } else if (!rasterizer) {
+    const ran = runLocalOcr({
+      bytes: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n', 'latin1'),
+      mimeType: 'application/pdf',
+      fileName: 'scan.pdf',
+      contentStatus: 'pending_ocr',
+    });
+    assert.equal(ran.ok, false);
+    assert.ok(ran.reason === 'pdf_rasterizer_missing' || ran.reason === 'failed');
   }
 });
 
