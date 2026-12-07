@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { apiJson } from '../../api/client';
@@ -42,6 +42,7 @@ type SmartArchiveAggregate = {
       document_date: string | null;
       uploaded_at: string | null;
       snippet_parts: SnippetPart[] | null;
+      page_number: number | null;
       version_number: number | null;
       version_status: string | null;
       actions: { preview: boolean; download: boolean; open_href: string };
@@ -50,13 +51,12 @@ type SmartArchiveAggregate = {
   suggestions: Array<{ label: string; kind: string }>;
 };
 
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M16.2 16.2 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
+type SmartArchiveApi = { open: () => void };
+
+const SmartArchiveContext = createContext<SmartArchiveApi>({ open: () => undefined });
+
+export function useSmartArchive(): SmartArchiveApi {
+  return useContext(SmartArchiveContext);
 }
 
 function FileGlyph({ kind }: { kind: string }) {
@@ -78,39 +78,7 @@ function Highlight({ parts }: { parts: SnippetPart[] }) {
   );
 }
 
-export function SmartArchiveTrigger({
-  onOpen,
-  appearance = 'navy',
-  className = '',
-}: {
-  onOpen: () => void;
-  appearance?: 'navy' | 'light';
-  className?: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <button
-      type="button"
-      className={`nx-smart-archive-trigger${appearance === 'light' ? ' nx-smart-archive-trigger--light' : ''}${className ? ` ${className}` : ''}`}
-      onClick={onOpen}
-      aria-label={t('smartArchive.openShortcut')}
-      title={t('smartArchive.title')}
-      data-testid="smart-archive-trigger"
-    >
-      <SearchIcon />
-    </button>
-  );
-}
-
-export function SmartArchiveHost({
-  triggerAppearance = 'navy',
-  triggerClassName,
-  triggerSlot,
-}: {
-  triggerAppearance?: 'navy' | 'light';
-  triggerClassName?: string;
-  triggerSlot?: HTMLElement | null;
-}) {
+export function SmartArchiveHost({ children }: { children?: ReactNode }) {
   const auth = useAuth();
   const { t, lang } = useI18n();
   const navigate = useNavigate();
@@ -203,10 +171,6 @@ export function SmartArchiveHost({
     return () => window.clearTimeout(handle);
   }, [draft, open, submitted, load]);
 
-  const trigger = (
-    <SmartArchiveTrigger onOpen={() => setOpen(true)} appearance={triggerAppearance} className={triggerClassName} />
-  );
-
   const openExisting = async (item: SmartArchiveAggregate['results']['items'][number], mode: 'preview' | 'open') => {
     if (!orgId) return;
     if (mode === 'open') {
@@ -233,12 +197,8 @@ export function SmartArchiveHost({
   };
 
   return (
-    <>
-      {triggerSlot
-        ? createPortal(trigger, triggerSlot)
-        : (triggerClassName ?? '').includes('shell')
-          ? trigger
-          : null}
+    <SmartArchiveContext.Provider value={{ open: () => setOpen(true) }}>
+      {children}
       {open
         ? createPortal(
             <div className="nx-smart-archive-overlay" role="presentation" dir={dir} lang={lang} onClick={close}>
@@ -386,6 +346,11 @@ export function SmartArchiveHost({
                               {item.version_status === 'previous' ? ` · ${t('smartArchive.previous')}` : ` · ${t('smartArchive.current')}`}
                             </span>
                           ) : null}
+                          {item.page_number != null ? (
+                            <span>
+                              {t('smartArchive.page')} {item.page_number}
+                            </span>
+                          ) : null}
                         </div>
                         {item.snippet_parts?.length ? (
                           <p className="nx-smart-archive-result__meta">
@@ -434,6 +399,6 @@ export function SmartArchiveHost({
             document.body,
           )
         : null}
-    </>
+    </SmartArchiveContext.Provider>
   );
 }

@@ -87,8 +87,10 @@ export function MemberProfileModal(props: {
   const [first, setFirst] = useState(member.profile.first_name ?? '');
   const [last, setLast] = useState(member.profile.last_name ?? '');
   const [phone, setPhone] = useState(member.profile.phone ?? '');
+  const [roleCode, setRoleCode] = useState(member.role.code);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const roleOptions = member.role_options ?? [];
 
   const save = async () => {
     setBusy(true);
@@ -98,6 +100,7 @@ export function MemberProfileModal(props: {
         first_name: first,
         last_name: last,
         phone,
+        ...(roleOptions.length ? { role_code: roleCode } : {}),
       });
       props.onSaved(aggregate);
     } catch (e) {
@@ -145,6 +148,18 @@ export function MemberProfileModal(props: {
             onChange={(e) => setPhone(e.target.value)}
           />
         </label>
+        {roleOptions.length ? (
+          <label className="nx-ur-field nx-ur-field--wide">
+            <span>{t('role')}</span>
+            <select value={roleCode} onChange={(e) => setRoleCode(e.target.value)}>
+              {roleOptions.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
     </ModalShell>
   );

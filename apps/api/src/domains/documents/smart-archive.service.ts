@@ -92,6 +92,7 @@ export type SmartArchiveResultItem = {
   document_date: string | null;
   uploaded_at: string | null;
   snippet_parts: Array<{ text: string; highlight: boolean }> | null;
+  page_number: number | null;
   version_number: number | null;
   version_status: string | null;
   actions: { preview: boolean; download: boolean; open_href: string };
@@ -178,7 +179,10 @@ function mapItem(
     period_key: row.period_key ? String(row.period_key) : null,
     document_date: row.document_date ? String(row.document_date) : null,
     uploaded_at: row.uploaded_at ? String(row.uploaded_at) : null,
-    snippet_parts: buildSmartArchiveSnippet(row.content_excerpt, query),
+    ...(() => {
+      const snippet = buildSmartArchiveSnippet(row.content_excerpt, query);
+      return { snippet_parts: snippet?.parts ?? null, page_number: snippet?.page_number ?? null };
+    })(),
     version_number: typeof row.version_number === 'number' ? row.version_number : null,
     version_status: row.version_status ? String(row.version_status) : null,
     actions: {

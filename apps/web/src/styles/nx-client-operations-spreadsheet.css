@@ -2783,7 +2783,7 @@ button.nx-co-sheet__ni-clip:disabled {
   align-items: center;
   flex: 1 1 220px;
   min-width: 140px;
-  max-width: min(560px, 46vw);
+  max-width: min(522px, calc(46vw - 38px));
 }
 
 .nx-co-sheet__formula-bar-input {

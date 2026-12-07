@@ -195,7 +195,7 @@ export type MemberActions = {
   manage_clients: boolean;
   manage_modules: boolean;
   close_access: boolean;
-  /** Role change stays display-only until a named, ACL-aware command exists. */
+  /** Owner-only: staff ↔ admin (and viewer) on an existing membership, never a new account. */
   change_role: boolean;
 };
 
@@ -230,6 +230,7 @@ export function computeMemberActions(params: {
   const targetActive = String(params.targetStatus ?? '').trim().toLowerCase() === 'active';
   const isSelf = params.targetUserId === params.actorUserId;
   const targetIsEmployee = targetRole === 'staff' || targetRole === 'viewer';
+  const targetIsRoleChangeable = targetRole === 'staff' || targetRole === 'admin' || targetRole === 'viewer';
 
   const canWriteMembers = params.actorCanWriteMembers;
   const canRevoke = params.actorCanRevokeAccess;
@@ -240,8 +241,24 @@ export function computeMemberActions(params: {
     manage_clients: canWriteMembers && targetActive && targetIsEmployee,
     manage_modules: canWriteMembers && targetActive && targetIsEmployee,
     close_access: canRevoke && targetActive && targetRole !== 'owner' && !isSelf,
-    change_role: false,
+    change_role:
+      actorRole === 'owner' && canWriteMembers && targetActive && targetIsRoleChangeable && !isSelf,
   };
+}
+
+export type MemberRoleOption = { code: string; label: string };
+
+/** Backend-owned options for the existing edit-details modal. Empty when change_role is false. */
+export function memberRoleOptionsFor(params: {
+  changeRole: boolean;
+  currentRoleCode: string;
+  locale: UsersRolesLocale;
+}): MemberRoleOption[] {
+  if (!params.changeRole) return [];
+  const codes = ['staff', 'admin'];
+  const current = String(params.currentRoleCode ?? '').trim().toLowerCase();
+  if (current && !codes.includes(current) && current !== 'owner') codes.unshift(current);
+  return codes.map((code) => ({ code, label: roleLabelFor(code, params.locale) }));
 }
 
 export type CloseAccessBlockers = {

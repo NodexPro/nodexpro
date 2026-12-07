@@ -33,6 +33,7 @@ import {
   isClientOperationsFormulaBarEditable,
 } from '../../lib/client-operations-formula-bar.pure';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSmartArchive } from '../smart-archive/SmartArchiveHost';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
   beginExclusiveSubmit,
@@ -1147,6 +1148,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [modalInitialTab, setModalInitialTab] = useState<string | undefined>(undefined);
   const auth = useAuth();
   const { t, lang } = useI18n();
+  const smartArchive = useSmartArchive();
   const orgId = auth.status === 'authenticated' ? auth.me.activeOrganizationId : null;
   const [showCreateClient, setShowCreateClient] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -5231,6 +5233,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           </button>
 
           {/* Create-client lives on /clients — keep Core command + modal, hide this toolbar button. */}
+
+          <button
+            type="button"
+            data-testid="smart-archive-trigger"
+            className="nx-co-sheet__btn nx-co-sheet__btn--icon"
+            title={t('smartArchive.title')}
+            aria-label={t('smartArchive.title')}
+            onClick={() => smartArchive.open()}
+          >
+            <svg className="nx-co-sheet__toolbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="8" cy="12" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <circle cx="16" cy="12" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M11.4 12h1.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <path d="M5.2 10.4 3.8 9.2M18.8 10.4l1.4-1.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
 
           {/* ── Print ── */}
           <button

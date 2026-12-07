@@ -26,7 +26,7 @@ import {
   loadOrganizationAssignableModuleNames,
 } from '../modules/member-module-access.service.js';
 import { resolvePersistedUiLanguage } from '../platform-localization/platform-localization.pure.js';
-import { listInvitesRbac, revokeUserAccessRbac } from './memberships-rbac.service.js';
+import { changeUserRoleRbac, listInvitesRbac, revokeUserAccessRbac } from './memberships-rbac.service.js';
 import { loadCloseAccessBlockers } from './member-close-access-blockers.service.js';
 import { resolveStaffSeatEntitlement } from '../modules/staff-seat-entitlement.service.js';
 import { buildStaffSeatWorkspaceBlock, type StaffSeatWorkspaceBlock } from '../modules/staff-seat-entitlement.pure.js';
@@ -46,6 +46,7 @@ import {
   buildModuleAccessProjection,
   computeMemberActions,
   hasCloseAccessBlockers,
+  memberRoleOptionsFor,
   normalizeMemberProfileInput,
   resolveInvitationStatus,
   resolveMemberDisplayName,
@@ -84,6 +85,8 @@ export type UsersRolesMemberRow = {
   close_access: { blockers: CloseAccessBlockers; blocked: boolean; message: string | null } | null;
   is_self: boolean;
   available_actions: MemberActions;
+  /** Empty unless the Owner may change this member's role from the edit-details modal. */
+  role_options: Array<{ code: string; label: string }>;
   /**
    * 1-based position in the ordered employee list (active first, closed last). DISPLAY ORDER ONLY:
    * recomputed on every read, never stored, never an identity / foreign key / audit key.
@@ -286,6 +289,11 @@ export async function buildUsersRolesAggregate(
         close_access: closeAccess,
         is_self: m.user_id === ctx.user.id,
         available_actions: actions,
+        role_options: memberRoleOptionsFor({
+          changeRole: actions.change_role,
+          currentRoleCode: m.role_code,
+          locale,
+        }),
         display_number: null,
       };
     }),
@@ -477,6 +485,11 @@ export async function setMemberProfile(
         after: { first_name: after.first_name, last_name: after.last_name, phone: maskPhone(after.phone) },
       },
     });
+  }
+
+  const requestedRole = String((body as { role_code?: unknown }).role_code ?? '').trim().toLowerCase();
+  if (requestedRole && requestedRole !== target.role_code) {
+    await changeUserRoleRbac(ctx, orgId, target.id, requestedRole);
   }
 
   return buildUsersRolesAggregate(ctx, orgId);

@@ -66,7 +66,7 @@ test('1. Owner manages employees', () => {
     manage_clients: true,
     manage_modules: true,
     close_access: true,
-    change_role: false,
+    change_role: true,
   });
 });
 
@@ -76,6 +76,7 @@ test('2. Admin manages employees but cannot close access; Staff/Viewer get no ac
   assert.equal(admin.manage_modules, true);
   assert.equal(admin.edit_profile, true);
   assert.equal(admin.close_access, false);
+  assert.equal(admin.change_role, false);
   for (const actor of [STAFF, VIEWER]) {
     const none = computeMemberActions({ ...actor, ...target('staff') });
     assert.ok(Object.values(none).every((v) => v === false));
@@ -88,6 +89,7 @@ test('3. Owner/Admin targets: no client/module checkboxes; Admin cannot edit the
   assert.equal(ownerOnAdmin.manage_modules, false);
   assert.equal(ownerOnAdmin.edit_profile, true);
   assert.equal(ownerOnAdmin.close_access, true);
+  assert.equal(ownerOnAdmin.change_role, true);
   const adminOnOwner = computeMemberActions({ ...ADMIN, ...target('owner') });
   assert.equal(adminOnOwner.edit_profile, false);
   const ownerOnOwner = computeMemberActions({ ...OWNER, ...target('owner', 'active', 'u-owner') });
@@ -147,6 +149,7 @@ test('8. Start date is date-only (organization timezone) and membership status i
   assert.deepEqual(resolveMemberStatus('invited'), { code: 'invited', label: 'Invited' });
   assert.deepEqual(resolveMemberStatus('revoked'), { code: 'access_closed', label: 'Access closed' });
   assert.equal(resolveRoleLabel('staff'), 'Employee');
+  assert.equal(resolveRoleLabel('admin'), 'Administrator');
   assert.equal(resolveInvitationStatus('pending').label, 'Invited');
 });
 
@@ -282,13 +285,25 @@ test('16. Aggregate separates pending invitations from members and has no self-p
   assert.doesNotMatch(svc, /set_my_member_profile/);
 });
 
-test('17. Role change stays display-only: no UI action, backend flag false, old route still office-guarded', () => {
-  assert.equal(computeMemberActions({ ...OWNER, ...target('staff') }).change_role, false);
+test('17. Owner can change staff/admin role on the existing membership; owner/self stay locked', () => {
+  assert.equal(computeMemberActions({ ...OWNER, ...target('staff') }).change_role, true);
+  assert.equal(computeMemberActions({ ...OWNER, ...target('admin') }).change_role, true);
+  assert.equal(computeMemberActions({ ...OWNER, ...target('owner') }).change_role, false);
+  assert.equal(computeMemberActions({ ...OWNER, ...target('staff', 'active', 'u-owner') }).change_role, false);
+  assert.equal(computeMemberActions({ ...ADMIN, ...target('staff') }).change_role, false);
   const routes = api('domains/memberships/memberships.routes.ts');
   assert.match(routes, /const withChangeRole = \[[^\]]*requireOfficeAdministration[^\]]*requirePermission\('change_user_role', 'members:write'\)/s);
+  const rbac = api('domains/memberships/memberships-rbac.service.ts');
+  assert.match(rbac, /Only the Owner may change member roles/);
+  assert.match(rbac, /Cannot modify owner/);
   const page = web('pages/UsersRoles.tsx');
   assert.doesNotMatch(page, /\/role['"`]/);
-  assert.doesNotMatch(page, /change_role/);
+  const modal = web('components/users-roles/UsersRolesModals.tsx');
+  assert.match(modal, /role_options/);
+  assert.match(modal, /role_code/);
+  const aggregate = api('domains/memberships/users-roles-aggregate.service.ts');
+  assert.match(aggregate, /changeUserRoleRbac/);
+  assert.match(aggregate, /role_options/);
 });
 
 // Migration 187 contract (database behaviour is validated on disposable PostgreSQL).

@@ -48,6 +48,7 @@ export type UsersRolesMemberRow = {
   } | null;
   is_self: boolean;
   available_actions: UsersRolesMemberActions;
+  role_options: Array<{ code: string; label: string }>;
   /** Display order only (backend-recomputed on every read); null for the owner. Never an identity. */
   display_number: number | null;
 };
@@ -159,6 +160,7 @@ export type MemberProfilePayload = {
   first_name: string;
   last_name: string;
   phone: string;
+  role_code?: string;
 };
 
 export const fetchUsersRolesAggregate = (orgId: string, init?: RequestInit) =>

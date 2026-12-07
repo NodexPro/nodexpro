@@ -7,6 +7,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import { isFileAssetDownloadable } from '../../shared/document-malware-scan.pure.js';
 import { documentScanRequired } from '../../shared/document-malware-scan.service.js';
 import { sha256Hex } from './document-direct-upload.pure.js';
+import { runLocalOcr } from './document-ocr.service.js';
 import { extractDocumentTextLayer } from './document-text-extract.pure.js';
 import type { SmartArchiveContentStatus } from './smart-archive.pure.js';
 
@@ -182,6 +183,20 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
     fileName: asset.file_name,
     bytes,
   });
+  let contentText = extracted.text;
+  let contentStatus = extracted.status;
+  if (contentStatus === 'pending_ocr') {
+    const ocr = runLocalOcr({
+      bytes,
+      mimeType: asset.mime_type,
+      fileName: asset.file_name,
+      contentStatus,
+    });
+    if (ocr.ok) {
+      contentText = ocr.text;
+      contentStatus = 'extracted';
+    }
+  }
   await reprojectSmartArchiveMetadata({
     organizationId: job.organization_id,
     sourceKind: job.source_kind,
@@ -192,12 +207,60 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
     sourceKind: job.source_kind,
     recordId: job.record_id,
     versionId: job.version_id,
-    contentText: extracted.text,
-    contentStatus: extracted.status,
+    contentText,
+    contentStatus,
     sha,
   });
-  await finishJob(job.id, extracted.status === 'failed' ? 'failed' : 'done');
+  await finishJob(
+    job.id,
+    contentStatus === 'failed' ? 'failed' : 'done',
+    contentStatus === 'pending_ocr' ? { errorCode: 'ocr_unavailable' } : undefined,
+  );
   return 'processed';
+}
+
+/** Idempotent enqueue for already-stored versions. Does not copy binaries. Do not run production backfill here. */
+export async function enqueueSmartArchiveBackfill(input: {
+  organizationId: string;
+  limit?: number;
+}): Promise<{ queued: number }> {
+  const limit = Math.min(Math.max(Number(input.limit ?? 40) || 40, 1), 200);
+  const { data, error } = await supabaseAdmin
+    .from('document_versions')
+    .select('id, document_id, file_asset_id, documents!inner(organization_id)')
+    .eq('documents.organization_id', input.organizationId)
+    .not('file_asset_id', 'is', null)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+  if (error || !data) return { queued: 0 };
+  let queued = 0;
+  for (const row of data as Array<{ id: string; document_id: string; file_asset_id: string | null }>) {
+    await enqueueSmartArchiveExtractJob({
+      organizationId: input.organizationId,
+      sourceKind: 'hub',
+      recordId: row.document_id,
+      versionId: row.id,
+      fileAssetId: row.file_asset_id,
+    });
+    queued += 1;
+  }
+  const workspace = await supabaseAdmin
+    .from('client_documents')
+    .select('id, file_asset_id')
+    .eq('organization_id', input.organizationId)
+    .not('file_asset_id', 'is', null)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+  for (const row of (workspace.data ?? []) as Array<{ id: string; file_asset_id: string | null }>) {
+    await enqueueSmartArchiveExtractJob({
+      organizationId: input.organizationId,
+      sourceKind: 'workspace',
+      recordId: row.id,
+      fileAssetId: row.file_asset_id,
+    });
+    queued += 1;
+  }
+  return { queued };
 }
 
 export async function processSmartArchiveJobs(nowMs = Date.now()): Promise<{ processed: number; skipped: number; dead: number }> {

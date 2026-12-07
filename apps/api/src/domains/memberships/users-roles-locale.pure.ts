@@ -207,7 +207,7 @@ export function roleLabelFor(roleCode: string, locale: UsersRolesLocale): string
     case 'owner':
       return he ? 'בעלים' : 'Owner';
     case 'admin':
-      return he ? 'מנהל' : 'Admin';
+      return he ? 'מנהל' : 'Administrator';
     case 'staff':
       return he ? 'עובד' : 'Employee';
     case 'viewer':

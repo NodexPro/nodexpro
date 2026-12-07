@@ -87,9 +87,6 @@ export function TemplateLayout({
     (el: HTMLDivElement | null) => setCoHeaderWorkspaceSlot(el),
     [],
   );
-  const [smartArchiveSlot, setSmartArchiveSlot] = useState<HTMLElement | null>(null);
-  const smartArchiveSlotRef = useCallback((el: HTMLDivElement | null) => setSmartArchiveSlot(el), []);
-
   let header: React.ReactNode = null;
   if (!isWorkEngineQueuePage) {
     // Users & Roles and Dashboard render no header strip (account / org / language live in the sidebar).
@@ -97,7 +94,6 @@ export function TemplateLayout({
       <ClientOperationsAppHeader
         searchSlotRef={coHeaderSearchSlotRef}
         workspaceSlotRef={coHeaderWorkspaceSlotRef}
-        smartArchiveSlotRef={smartArchiveSlotRef}
         greetingText={sidebarAccountBlock.workspace_greeting?.text ?? null}
       />
     ) : (
@@ -107,7 +103,6 @@ export function TemplateLayout({
         onSelectOrg={onSelectOrg}
         user={user}
         onSignOut={onSignOut}
-        smartArchiveSlotRef={smartArchiveSlotRef}
       />
     );
   }
@@ -128,12 +123,8 @@ export function TemplateLayout({
         onLogout={onSignOut}
       />
       <div className="t1-shellColumn" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <SmartArchiveHost>
         {header}
-        <SmartArchiveHost
-          triggerSlot={smartArchiveSlot}
-          triggerAppearance={header && !isClientOperationsModule ? 'light' : 'navy'}
-          triggerClassName={header ? '' : 'nx-smart-archive-trigger--shell'}
-        />
         <main
           className={
             isWorkEngineQueuePage
@@ -165,6 +156,7 @@ export function TemplateLayout({
             </ClientOperationsHeaderSearchSlotContext.Provider>
           </div>
         </main>
+        </SmartArchiveHost>
       </div>
     </div>
   );

@@ -10,20 +10,35 @@ function read(rel: string): string {
   return readFileSync(join(root, rel), 'utf8');
 }
 
-test('Smart Archive is a global chrome control and does not persist search locally', () => {
+test('Smart Archive trigger is the glasses button next to Print in Client Operations', () => {
   const layout = read('src/templates/template-1/TemplateLayout.tsx');
   const host = read('src/components/smart-archive/SmartArchiveHost.tsx');
   const header = read('src/templates/template-1/components/AppHeader.tsx');
-  const co = read('src/templates/template-1/components/ClientOperationsAppHeader.tsx');
+  const coHeader = read('src/templates/template-1/components/ClientOperationsAppHeader.tsx');
+  const view = read('src/components/client-operations/ClientOperationsRegistryView.tsx');
+  const css = read('src/styles/nx-client-operations-spreadsheet.css');
   assert.match(layout, /SmartArchiveHost/);
-  assert.match(header, /smartArchiveSlotRef/);
-  assert.match(co, /smartArchiveSlotRef/);
+  assert.match(layout, /<SmartArchiveHost>/);
+  assert.doesNotMatch(header, /smartArchiveSlotRef/);
+  assert.doesNotMatch(coHeader, /smartArchiveSlotRef/);
+  assert.doesNotMatch(header, /smart-archive-header-slot/);
+  assert.doesNotMatch(coHeader, /smart-archive-header-slot/);
+  assert.match(view, /data-testid="smart-archive-trigger"/);
+  assert.match(view, /nx-co-sheet__btn nx-co-sheet__btn--icon/);
+  assert.match(view, /smartArchive\.title/);
+  const triggerAt = view.indexOf('data-testid="smart-archive-trigger"');
+  const printAt = view.indexOf('data-testid="print-control"');
+  assert.ok(triggerAt > 0 && printAt > triggerAt);
+  assert.ok(printAt - triggerAt < 1200);
+  assert.match(css, /max-width: min\(522px, calc\(46vw - 38px\)\)/);
+  assert.match(host, /useSmartArchive/);
   assert.match(host, /orgSmartArchive/);
   assert.match(host, /orgDocumentOpen/);
   assert.match(host, /orgClientFileOpen/);
   assert.doesNotMatch(host, /localStorage|sessionStorage|indexedDB/i);
   assert.match(host, /Escape/);
   assert.match(host, /smart-archive-scope/);
+  assert.match(host, /page_number/);
 });
 
 test('Smart Archive chrome exists in HE/EN/RU', () => {
@@ -37,7 +52,10 @@ test('Smart Archive chrome exists in HE/EN/RU', () => {
 
 test('frontend does not compute access scope or empty-state copy', () => {
   const host = read('src/components/smart-archive/SmartArchiveHost.tsx');
+  const modal = read('src/components/users-roles/UsersRolesModals.tsx');
   assert.match(host, /model\.scope\.label/);
   assert.match(host, /empty_state\.label/);
   assert.doesNotMatch(host, /none_full|ASSIGNED_TO_SELF|authorizedClientIds/);
+  assert.match(modal, /role_options/);
+  assert.match(modal, /t\('role'\)/);
 });

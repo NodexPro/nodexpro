@@ -367,8 +367,8 @@ export async function changeUserRoleRbac(
   if (targetUserId === ctx.user.id) throw badRequest('Cannot change your own role');
 
   const actorMembership = (await supabaseAdmin.from('organization_memberships').select('role_code').eq('organization_id', orgId).eq('user_id', ctx.user.id).eq('status', 'active').single()).data;
-  const actorRole = (actorMembership as { role_code: string } | null)?.role_code;
-  if (actorRole === 'admin' && targetRole === 'owner') throw forbidden('Admin cannot modify owner');
+  const actorRole = ctx.membership?.roleCode ?? (actorMembership as { role_code: string } | null)?.role_code;
+  if (actorRole !== 'owner') throw forbidden('Only the Owner may change member roles');
 
   if (member) {
     await changeMembershipRoleWithStaffSeatGuard({

@@ -280,6 +280,8 @@ export function scoreSmartArchiveMatch(query: SmartArchiveParsedQuery, input: Sm
     score += 15;
   }
   if (query.tokens.some((token) => content.includes(token))) score += 10;
+  const contentDigits = digitsOnly(input.contentText ?? '');
+  if (query.digitTokens.some((d) => content.includes(d) || contentDigits.includes(d))) score += 40;
   return score;
 }
 
@@ -289,30 +291,44 @@ export function documentMatchesSmartArchiveQuery(query: SmartArchiveParsedQuery,
 }
 
 export type SmartArchiveSnippetPart = { text: string; highlight: boolean };
+export type SmartArchiveSnippet = { parts: SmartArchiveSnippetPart[]; page_number: number | null };
 
 function escapeSnippetText(text: string): string {
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
 }
 
+function pageNumberAtIndex(content: string, hitIndex: number): number | null {
+  const before = content.slice(0, Math.max(0, hitIndex));
+  const marks = [...before.matchAll(/\f(\d+)\n/g)];
+  if (!marks.length) return null;
+  const value = Number(marks[marks.length - 1][1]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function buildSmartArchiveSnippet(
   content: string | null | undefined,
   query: SmartArchiveParsedQuery,
-): SmartArchiveSnippetPart[] | null {
-  const source = escapeSnippetText(String(content ?? ''));
-  if (!source.trim() || (!query.tokens.length && !query.digitTokens.length)) return null;
-  const lower = source.toLowerCase();
+): SmartArchiveSnippet | null {
+  const original = String(content ?? '');
+  if (!original.trim() || (!query.tokens.length && !query.digitTokens.length)) return null;
   const needles = [...query.tokens, ...query.digitTokens].filter((token) => token.length >= 2);
-  let hit = -1;
+  const lowerOriginal = original.toLowerCase();
+  let originalHit = -1;
   let hitLen = 0;
   for (const needle of needles) {
-    const at = lower.indexOf(needle.toLowerCase());
+    const at = lowerOriginal.indexOf(needle.toLowerCase());
     if (at >= 0) {
-      hit = at;
+      originalHit = at;
       hitLen = needle.length;
       break;
     }
   }
-  if (hit < 0) return null;
+  if (originalHit < 0) return null;
+  const page_number = pageNumberAtIndex(original, originalHit);
+  const display = original.replace(/\f\d+\n/g, '');
+  const removedBefore = (original.slice(0, originalHit).match(/\f\d+\n/g) ?? []).reduce((sum, mark) => sum + mark.length, 0);
+  const hit = Math.max(0, originalHit - removedBefore);
+  const source = escapeSnippetText(display);
   const start = Math.max(0, hit - SMART_ARCHIVE_SNIPPET_RADIUS);
   const end = Math.min(source.length, hit + hitLen + SMART_ARCHIVE_SNIPPET_RADIUS);
   const slice = source.slice(start, end);
@@ -325,7 +341,7 @@ export function buildSmartArchiveSnippet(
   parts.push({ text: slice.slice(localHit, localHit + hitLen), highlight: true });
   if (localHit + hitLen < slice.length) parts.push({ text: slice.slice(localHit + hitLen), highlight: false });
   if (suffix) parts.push({ text: suffix, highlight: false });
-  return parts.filter((part) => part.text.length > 0);
+  return { parts: parts.filter((part) => part.text.length > 0), page_number };
 }
 
 export function highlightTitle(title: string, query: SmartArchiveParsedQuery): SmartArchiveSnippetPart[] {

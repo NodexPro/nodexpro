@@ -7,14 +7,12 @@ export function AppHeader({
   onSelectOrg,
   user,
   onSignOut,
-  smartArchiveSlotRef,
 }: {
   organizations: { id: string; name: string }[];
   activeOrganizationId: string | null;
   onSelectOrg: (id: string) => Promise<void> | void;
   user: { email: string; fullName: string | null };
   onSignOut: () => Promise<void> | void;
-  smartArchiveSlotRef?: (el: HTMLDivElement | null) => void;
 }) {
   const { t } = useI18n();
   const [orgOpen, setOrgOpen] = useState(false);
@@ -100,7 +98,6 @@ export function AppHeader({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-        <div ref={smartArchiveSlotRef} data-testid="smart-archive-header-slot" />
         <div style={{ position: 'relative' }}>
           <button
             type="button"
