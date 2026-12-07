@@ -153,7 +153,7 @@ export async function setMemberModuleAccess(
   };
 }
 
-async function loadModuleCatalog(): Promise<ModuleCatalogRow[]> {
+export async function loadModuleCatalog(): Promise<ModuleCatalogRow[]> {
   const { data, error } = await supabaseAdmin
     .from('modules')
     .select('id, code, name, is_active, is_system, nav_path');
@@ -166,6 +166,35 @@ async function loadModuleCatalog(): Promise<ModuleCatalogRow[]> {
     is_system: Boolean(row.is_system),
     nav_path: (row.nav_path as string | null) ?? null,
   }));
+}
+
+const MODULE_GRANT_PAGE = 1000;
+const MODULE_GRANT_MAX = 10000;
+
+/** Org-scoped enabled module grants, keyed by membership id. One paged read. */
+export async function loadOrganizationMemberModuleGrantSets(
+  organizationId: string,
+): Promise<Map<string, Set<string>>> {
+  const grantsByMembershipId = new Map<string, Set<string>>();
+  for (let from = 0; from < MODULE_GRANT_MAX; from += MODULE_GRANT_PAGE) {
+    const { data, error } = await supabaseAdmin
+      .from('organization_member_module_access')
+      .select('membership_id, module_id')
+      .eq('organization_id', organizationId)
+      .eq('enabled', true)
+      .range(from, from + MODULE_GRANT_PAGE - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    for (const row of page) {
+      const membershipId = String((row as { membership_id: string }).membership_id);
+      const moduleId = String((row as { module_id: string }).module_id);
+      const set = grantsByMembershipId.get(membershipId) ?? new Set<string>();
+      set.add(moduleId);
+      grantsByMembershipId.set(membershipId, set);
+    }
+    if (page.length < MODULE_GRANT_PAGE) break;
+  }
+  return grantsByMembershipId;
 }
 
 export type MemberModuleAssignabilityAggregate = {

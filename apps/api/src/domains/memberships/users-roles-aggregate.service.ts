@@ -18,15 +18,19 @@ import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { RBAC_PERMISSIONS, requireRbacPermission } from '../rbac/rbac.service.js';
 import {
+  loadOrganizationMemberClientAccessBundle,
   resolveOrganizationClientAccessScope,
+  resolveOrganizationClientAccessScopeFromBundle,
   roleHasOfficeAdministration,
   roleUsesMemberGrantPolicy,
   canManageTargetMemberGrants,
 } from '../client-operations/organization-client-access.js';
 import {
-  loadEnabledMemberModuleIdSet,
+  loadModuleCatalog,
   loadOrganizationAssignableModuleNames,
+  loadOrganizationMemberModuleGrantSets,
 } from '../modules/member-module-access.service.js';
+import { deriveEffectiveMemberModuleIds } from '../modules/member-module-assignability.pure.js';
 import { changeUserRoleRbac, listInvitesRbac, revokeUserAccessRbac } from './memberships-rbac.service.js';
 import { loadCloseAccessBlockers } from './member-close-access-blockers.service.js';
 import { resolveStaffSeatEntitlement } from '../modules/staff-seat-entitlement.service.js';
@@ -175,7 +179,18 @@ export async function buildUsersRolesAggregate(
   const asOfDate = new Date().toISOString().slice(0, 10);
   const ui = buildUsersRolesUi(resolveUsersRolesLocale(ctx.user.uiLanguage));
   const locale = ui.locale;
-  const [orgRes, membershipsRes, profilesRes, assignableModules, staffSeatTruth, vatResolution, openIntent] = await Promise.all([
+  const [
+    orgRes,
+    membershipsRes,
+    profilesRes,
+    assignableModules,
+    staffSeatTruth,
+    vatResolution,
+    openIntent,
+    clientAccessBundle,
+    moduleGrantsByMembership,
+    moduleCatalog,
+  ] = await Promise.all([
     supabaseAdmin.from('organizations').select('timezone, country_code').eq('id', orgId).maybeSingle(),
     supabaseAdmin
       .from('organization_memberships')
@@ -191,6 +206,9 @@ export async function buildUsersRolesAggregate(
     // TEMPORARY_COUNTRY_PACK_PENDING: statutory VAT from Country Pack legal values (IL fallback inside resolver).
     resolveIncomeDraftVatForOrg(orgId, 'IL', asOfDate).catch(() => incomeDraftVatFallbackResolution()),
     loadOpenStaffSeatPurchaseIntent(orgId),
+    loadOrganizationMemberClientAccessBundle(orgId),
+    loadOrganizationMemberModuleGrantSets(orgId),
+    loadModuleCatalog(),
   ]);
   if (membershipsRes.error) throw membershipsRes.error;
   if (profilesRes.error) throw profilesRes.error;
@@ -222,12 +240,11 @@ export async function buildUsersRolesAggregate(
         targetUserId: m.user_id,
       });
 
-      // Client access: the same resolver that enforces visibility. Closed members show nothing to manage.
+      // Client/module access: same resolver rules, from org-scoped policy/grant batches.
       let clientAccess: ClientAccessProjection;
       let moduleAccess: ModuleAccessProjection;
       if (isGrantConfigurable && isActive) {
-        const scope = await resolveOrganizationClientAccessScope({
-          organizationId: orgId,
+        const scope = resolveOrganizationClientAccessScopeFromBundle(clientAccessBundle, {
           viewerUserId: m.user_id,
           roleCode: m.role_code,
         });
@@ -240,10 +257,8 @@ export async function buildUsersRolesAggregate(
                 activeGrantCount: scope.authorized_client_ids.length,
                 locale,
               });
-        const effective = await loadEnabledMemberModuleIdSet(orgId, m.user_id, {
-          membershipId: m.id,
-          roleCode: m.role_code,
-        });
+        const granted = moduleGrantsByMembership.get(m.id) ?? new Set<string>();
+        const effective = granted.size === 0 ? new Set<string>() : deriveEffectiveMemberModuleIds(moduleCatalog, granted);
         moduleAccess = buildModuleAccessProjection({
           applicable: true,
           enabledModules: [...assignableModules.entries()]

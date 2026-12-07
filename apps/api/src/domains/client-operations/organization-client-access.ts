@@ -162,15 +162,133 @@ export async function authorizedClientIdsForViewer(params: {
   return scope.authorized_client_ids;
 }
 
+const viewerScopeByContext = new WeakMap<RequestContext, Promise<OrganizationClientAccessScope>>();
+
+/**
+ * Viewer client-access scope for THIS request. Reuses Core membership/role on ctx.
+ * Not a cache of rights across requests.
+ */
 export async function resolveOrganizationClientAccessScopeFromContext(
   ctx: RequestContext,
 ): Promise<OrganizationClientAccessScope> {
   const organizationId = ctx.organizationId;
   if (!organizationId) throw forbidden('Organization context required');
-  return resolveOrganizationClientAccessScope({
+  const existing = viewerScopeByContext.get(ctx);
+  if (existing) return existing;
+  const promise = resolveOrganizationClientAccessScope({
     organizationId,
     viewerUserId: ctx.user.id,
     roleCode: ctx.membership?.roleCode ?? null,
+  });
+  viewerScopeByContext.set(ctx, promise);
+  return promise;
+}
+
+const ORG_ACCESS_PAGE = 1000;
+const ORG_ACCESS_MAX = 10000;
+
+async function loadOrgPagedRows<T>(
+  table: 'organization_member_client_access' | 'organization_member_client_grants',
+  select: string,
+  organizationId: string,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; from < ORG_ACCESS_MAX; from += ORG_ACCESS_PAGE) {
+    const { data, error } = await supabaseAdmin
+      .from(table)
+      .select(select)
+      .eq('organization_id', organizationId)
+      .range(from, from + ORG_ACCESS_PAGE - 1);
+    if (error) throw new Error(error.message ?? `Failed to load ${table}`);
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < ORG_ACCESS_PAGE) break;
+  }
+  return rows;
+}
+
+export type OrganizationMemberClientAccessBundle = {
+  organizationId: string;
+  accessModeByUserId: Map<string, string>;
+  grantClientIdsByUserId: Map<string, string[]>;
+  liveClientIds: Set<string>;
+};
+
+/** One org-scoped policies query + one grants query + live clients for granted ids. */
+export async function loadOrganizationMemberClientAccessBundle(
+  organizationId: string,
+): Promise<OrganizationMemberClientAccessBundle> {
+  const orgId = String(organizationId ?? '').trim();
+  const [policyRows, grantRows] = await Promise.all([
+    loadOrgPagedRows<{ user_id: string; access_mode: string }>(
+      'organization_member_client_access',
+      'user_id, access_mode',
+      orgId,
+    ),
+    loadOrgPagedRows<{ user_id: string; client_id: string }>(
+      'organization_member_client_grants',
+      'user_id, client_id',
+      orgId,
+    ),
+  ]);
+  const accessModeByUserId = new Map<string, string>();
+  for (const row of policyRows) {
+    accessModeByUserId.set(String(row.user_id), String(row.access_mode ?? '').trim().toLowerCase());
+  }
+  const grantClientIdsByUserId = new Map<string, string[]>();
+  const grantIds = new Set<string>();
+  for (const row of grantRows) {
+    const userId = String(row.user_id);
+    const clientId = String(row.client_id ?? '').trim();
+    if (!clientId) continue;
+    grantIds.add(clientId);
+    const list = grantClientIdsByUserId.get(userId) ?? [];
+    list.push(clientId);
+    grantClientIdsByUserId.set(userId, list);
+  }
+  const liveClientIds = new Set<string>();
+  const grantIdList = [...grantIds];
+  for (let i = 0; i < grantIdList.length; i += 200) {
+    const chunk = grantIdList.slice(i, i + 200);
+    const { data, error } = await supabaseAdmin
+      .from('clients')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('is_archived', false)
+      .in('id', chunk);
+    if (error) throw new Error(error.message ?? 'Failed to load granted clients');
+    for (const row of data ?? []) liveClientIds.add(String((row as { id: string }).id));
+  }
+  return { organizationId: orgId, accessModeByUserId, grantClientIdsByUserId, liveClientIds };
+}
+
+export function resolveOrganizationClientAccessScopeFromBundle(
+  bundle: OrganizationMemberClientAccessBundle,
+  params: { viewerUserId: string; roleCode: string | null | undefined },
+): OrganizationClientAccessScope {
+  const viewer_user_id = String(params.viewerUserId ?? '').trim();
+  const role_code = String(params.roleCode ?? '').trim().toLowerCase();
+  if (roleHasOfficeClientAccess(role_code)) {
+    return {
+      organization_id: bundle.organizationId,
+      viewer_user_id,
+      role_code,
+      kind: 'OFFICE',
+      access_scope_key: buildClientAccessScopeKey({ kind: 'OFFICE', viewerUserId: viewer_user_id }),
+      authorized_client_ids: null,
+    };
+  }
+  const accessMode = bundle.accessModeByUserId.get(viewer_user_id) ?? '';
+  const grantedActiveClientIds =
+    accessMode === 'selected'
+      ? (bundle.grantClientIdsByUserId.get(viewer_user_id) ?? []).filter((id) => bundle.liveClientIds.has(id))
+      : [];
+  return scopeForMemberClientPolicy({
+    organizationId: bundle.organizationId,
+    viewerUserId: viewer_user_id,
+    roleCode: role_code,
+    accessMode,
+    grantedActiveClientIds,
   });
 }
 

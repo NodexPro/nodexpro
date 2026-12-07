@@ -14,7 +14,7 @@ import * as documentLinksService from './document-links.service.js';
 import * as documentCardService from './document-card.service.js';
 import * as documentsCommands from './documents-commands.service.js';
 import { getSmartArchiveAggregate } from './smart-archive.service.js';
-import { processSmartArchiveJobs } from './smart-archive-index.service.js';
+import { processSmartArchiveJobs, runSmartArchiveIndexCommand } from './smart-archive-index.service.js';
 import { rateLimit } from '../../middleware/rate-limit.js';
 
 const router = Router();
@@ -259,6 +259,23 @@ internal.post('/internal/storage-backfill', async (req, res, next) => {
     assertInternalCronSecret(req);
     const apply = (req.body as { apply?: unknown } | undefined)?.apply === true;
     return res.json({ ok: true, ...(await previewOrApplyOfficeStorageUsageBackfill(apply)) });
+  } catch (e) {
+    next(e);
+  }
+});
+internal.post('/internal/smart-archive-index', async (req, res, next) => {
+  try {
+    assertInternalCronSecret(req);
+    const body = (req.body ?? {}) as { organization_id?: unknown; apply?: unknown; kind?: unknown };
+    const kind = body.kind === 'reproject' || body.kind === 'extract' ? body.kind : 'both';
+    return res.json({
+      ok: true,
+      ...(await runSmartArchiveIndexCommand({
+        organizationId: String(body.organization_id ?? ''),
+        apply: body.apply === true,
+        kind,
+      })),
+    });
   } catch (e) {
     next(e);
   }

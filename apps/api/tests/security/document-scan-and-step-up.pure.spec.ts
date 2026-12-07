@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideMalwareScanGate, isFileAssetDownloadable, parseClamAvResponse } from '../../src/shared/document-malware-scan.pure.js';
+import {
+  decideMalwareScanGate,
+  isFileAssetDownloadable,
+  isFileAssetIndexableForExtract,
+  parseClamAvResponse,
+} from '../../src/shared/document-malware-scan.pure.js';
 import { classifySensitiveCommand, decideSensitiveCommandStepUp } from '../../src/shared/step-up-auth.pure.js';
 
 test('required scanner fails closed and never labels an unscanned file clean', () => {
@@ -20,6 +25,11 @@ test('required scanner fails closed and never labels an unscanned file clean', (
   assert.equal(isFileAssetDownloadable('not_configured', false), true);
   assert.equal(isFileAssetDownloadable('not_configured', true), false);
   assert.equal(isFileAssetDownloadable('clean', true), true);
+  assert.equal(isFileAssetIndexableForExtract('clean'), true);
+  assert.equal(isFileAssetIndexableForExtract('not_configured'), false);
+  assert.equal(isFileAssetIndexableForExtract(''), false);
+  assert.equal(isFileAssetIndexableForExtract(null), false);
+  assert.equal(isFileAssetIndexableForExtract('pending'), false);
   assert.equal(parseClamAvResponse('stream: OK').infected, false);
   assert.equal(parseClamAvResponse('stream: Eicar-Test-Signature FOUND').infected, true);
 });

@@ -11,8 +11,6 @@ import {
   sha256Hex,
 } from './document-direct-upload.pure.js';
 import { config } from '../../config.js';
-import { isFileAssetDownloadable } from '../../shared/document-malware-scan.pure.js';
-import { documentScanRequired } from '../../shared/document-malware-scan.service.js';
 import { releaseOfficeStorageQuarantineOnce } from './document-storage-ledger.service.js';
 import { enqueueSmartArchiveExtractJob, processSmartArchiveJobs } from './smart-archive-index.service.js';
 
@@ -203,7 +201,7 @@ async function processOne(session: ProcessingSession, nowMs: number): Promise<'p
       quarantineBytes: -buf.length,
     }).catch(() => undefined);
   }
-  if (session.completed_document_id && isFileAssetDownloadable(availability, documentScanRequired())) {
+  if (session.completed_document_id) {
     await enqueueSmartArchiveExtractJob({
       organizationId: session.organization_id,
       sourceKind: 'hub',

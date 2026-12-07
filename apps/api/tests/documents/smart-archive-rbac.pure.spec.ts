@@ -52,7 +52,7 @@ test('Smart Archive ACL is applied before results and preview uses existing docu
   assert.match(service, /assertCanAccessClientFromContext/);
   assert.match(service, /orgDocumentOpen|openHref|\/documents\//);
   assert.match(service, /resolveOrganizationClientAccessScopeFromContext/);
-  const rpc = service.indexOf('search_smart_archive') !== -1 ? service.indexOf('search_smart_archive') : service.indexOf('p_allowed_client_ids');
+  const rpc = service.indexOf("rpc('smart_archive_search'");
   const snippets = service.indexOf('snippet');
   assert.ok(rpc >= 0);
   if (snippets >= 0) assert.ok(rpc < snippets || service.includes('p_allowed_client_ids'));
@@ -60,4 +60,6 @@ test('Smart Archive ACL is applied before results and preview uses existing docu
   const index = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive-index.service.ts'), 'utf8');
   assert.match(index, /runLocalOcr/);
   assert.match(index, /export async function enqueueSmartArchiveBackfill/);
+  const access = readFileSync(join(root, 'apps/api/src/domains/client-operations/organization-client-access.ts'), 'utf8');
+  assert.match(access, /viewerScopeByContext/);
 });

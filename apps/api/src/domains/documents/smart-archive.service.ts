@@ -193,9 +193,13 @@ function mapItem(
   };
 }
 
-async function probeClientVisibility(ctx: RequestContext, clientId: string): Promise<boolean> {
+async function probeClientVisibility(
+  ctx: RequestContext,
+  clientId: string,
+  scope: Awaited<ReturnType<typeof resolveOrganizationClientAccessScopeFromContext>>,
+): Promise<boolean> {
   try {
-    await assertCanAccessClientFromContext(ctx, clientId);
+    await assertCanAccessClientFromContext(ctx, clientId, scope);
     return true;
   } catch {
     return false;
@@ -488,7 +492,7 @@ export async function getSmartArchiveAggregate(
   let clientFilterVisible = false;
   let canSearchClientDocuments = hasDocumentsRead;
   if (clientId) {
-    clientFilterVisible = await probeClientVisibility(ctx, clientId);
+    clientFilterVisible = await probeClientVisibility(ctx, clientId, scope);
     if (!clientFilterVisible) {
       canSearchClientDocuments = false;
     } else if (scope.authorized_client_ids && !scope.authorized_client_ids.includes(clientId)) {

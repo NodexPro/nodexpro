@@ -202,10 +202,21 @@ test('OCR availability is honest when Tesseract is missing', () => {
 test('backfill helper exists and restore re-enqueues extract jobs', () => {
   const index = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive-index.service.ts'), 'utf8');
   assert.match(index, /export async function enqueueSmartArchiveBackfill/);
+  assert.match(index, /export async function runSmartArchiveIndexCommand/);
+  assert.match(index, /isFileAssetIndexableForExtract/);
+  assert.doesNotMatch(index, /isFileAssetDownloadable/);
   assert.match(index, /runLocalOcr/);
   const versions = readFileSync(join(root, 'apps/api/src/domains/documents/document-versions.service.ts'), 'utf8');
   assert.match(versions, /enqueueSmartArchiveExtractJob/);
   const worker = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive-index.service.ts'), 'utf8');
   assert.match(worker, /skipped_unscanned/);
   assert.match(worker, /ocr_unavailable/);
+  const routes = readFileSync(join(root, 'apps/api/src/domains/documents/documents.routes.ts'), 'utf8');
+  assert.match(routes, /\/internal\/smart-archive-index/);
+  assert.match(routes, /runSmartArchiveIndexCommand/);
+  const sql = readFileSync(join(root, 'supabase/migrations/255_smart_archive_index_batch.sql'), 'utf8');
+  assert.match(sql, /scan_status = 'clean'/);
+  assert.match(sql, /reproject_metadata/);
+  assert.match(sql, /v_kind not in \('reproject_metadata', 'extract_text'\)/);
+  assert.doesNotMatch(sql, /job_kind,\s*'ocr_placeholder'/);
 });

@@ -4,8 +4,8 @@
  */
 
 import { supabaseAdmin } from '../../db/client.js';
-import { isFileAssetDownloadable } from '../../shared/document-malware-scan.pure.js';
-import { documentScanRequired } from '../../shared/document-malware-scan.service.js';
+import { isFileAssetIndexableForExtract } from '../../shared/document-malware-scan.pure.js';
+import { badRequest } from '../../shared/errors.js';
 import { sha256Hex } from './document-direct-upload.pure.js';
 import { runLocalOcr } from './document-ocr.service.js';
 import { extractDocumentTextLayer } from './document-text-extract.pure.js';
@@ -30,12 +30,13 @@ function isMissingRelation(error: { message?: string } | null | undefined): bool
   return /schema cache|does not exist|Could not find the table|Could not find the function/i.test(String(error?.message ?? ''));
 }
 
-export async function enqueueSmartArchiveExtractJob(input: {
+async function enqueueSmartArchiveJob(input: {
   organizationId: string;
   sourceKind: 'hub' | 'workspace';
   recordId: string;
   versionId?: string | null;
   fileAssetId?: string | null;
+  jobKind: 'reproject_metadata' | 'extract_text';
 }): Promise<void> {
   const { error } = await supabaseAdmin.rpc('smart_archive_enqueue_job', {
     p_organization_id: input.organizationId,
@@ -43,7 +44,7 @@ export async function enqueueSmartArchiveExtractJob(input: {
     p_record_id: input.recordId,
     p_version_id: input.versionId ?? null,
     p_file_asset_id: input.fileAssetId ?? null,
-    p_job_kind: 'extract_text',
+    p_job_kind: input.jobKind,
   });
   if (error && !isMissingRelation(error)) {
     await supabaseAdmin.from('document_smart_archive_jobs').insert({
@@ -52,10 +53,21 @@ export async function enqueueSmartArchiveExtractJob(input: {
       record_id: input.recordId,
       version_id: input.versionId ?? null,
       file_asset_id: input.fileAssetId ?? null,
-      job_kind: 'extract_text',
+      job_kind: input.jobKind,
       status: 'queued',
     }).then(() => undefined, () => undefined);
   }
+}
+
+export async function enqueueSmartArchiveExtractJob(input: {
+  organizationId: string;
+  sourceKind: 'hub' | 'workspace';
+  recordId: string;
+  versionId?: string | null;
+  fileAssetId?: string | null;
+}): Promise<void> {
+  await enqueueSmartArchiveJob({ ...input, jobKind: 'reproject_metadata' });
+  await enqueueSmartArchiveJob({ ...input, jobKind: 'extract_text' });
 }
 
 export async function reprojectSmartArchiveMetadata(input: {
@@ -146,7 +158,7 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
     await finishJob(job.id, 'skipped', { errorCode: 'missing_asset' });
     return 'skipped';
   }
-  if (!isFileAssetDownloadable(asset.scan_status, documentScanRequired())) {
+  if (!isFileAssetIndexableForExtract(asset.scan_status)) {
     await upsertContent({
       organizationId: job.organization_id,
       sourceKind: job.source_kind,
@@ -219,48 +231,142 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
   return 'processed';
 }
 
-/** Idempotent enqueue for already-stored versions. Does not copy binaries. Do not run production backfill here. */
-export async function enqueueSmartArchiveBackfill(input: {
-  organizationId: string;
-  limit?: number;
-}): Promise<{ queued: number }> {
-  const limit = Math.min(Math.max(Number(input.limit ?? 40) || 40, 1), 200);
-  const { data, error } = await supabaseAdmin
+const INDEX_ORG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function rpcIndexBatch(organizationId: string, jobKind: 'reproject_metadata' | 'extract_text', limit: number): Promise<number | null> {
+  const { data, error } = await supabaseAdmin.rpc('smart_archive_enqueue_index_batch', {
+    p_organization_id: organizationId,
+    p_job_kind: jobKind,
+    p_limit: limit,
+  });
+  if (error) {
+    if (isMissingRelation(error)) return null;
+    throw new Error('Smart Archive index enqueue failed');
+  }
+  return Number(data ?? 0);
+}
+
+async function enqueueCleanExtractFallback(organizationId: string, limit: number): Promise<number> {
+  let queued = 0;
+  const hub = await supabaseAdmin
     .from('document_versions')
-    .select('id, document_id, file_asset_id, documents!inner(organization_id)')
-    .eq('documents.organization_id', input.organizationId)
+    .select('id, document_id, file_asset_id, file_assets!inner(scan_status), documents!inner(organization_id)')
+    .eq('documents.organization_id', organizationId)
+    .eq('file_assets.scan_status', 'clean')
     .not('file_asset_id', 'is', null)
     .order('created_at', { ascending: true })
     .limit(limit);
-  if (error || !data) return { queued: 0 };
-  let queued = 0;
-  for (const row of data as Array<{ id: string; document_id: string; file_asset_id: string | null }>) {
-    await enqueueSmartArchiveExtractJob({
-      organizationId: input.organizationId,
+  for (const row of (hub.data ?? []) as Array<{ id: string; document_id: string; file_asset_id: string | null }>) {
+    await enqueueSmartArchiveJob({
+      organizationId,
       sourceKind: 'hub',
       recordId: row.document_id,
       versionId: row.id,
       fileAssetId: row.file_asset_id,
+      jobKind: 'extract_text',
     });
     queued += 1;
   }
   const workspace = await supabaseAdmin
     .from('client_documents')
-    .select('id, file_asset_id')
-    .eq('organization_id', input.organizationId)
+    .select('id, file_asset_id, file_assets!inner(scan_status)')
+    .eq('organization_id', organizationId)
+    .eq('file_assets.scan_status', 'clean')
     .not('file_asset_id', 'is', null)
     .order('created_at', { ascending: true })
     .limit(limit);
   for (const row of (workspace.data ?? []) as Array<{ id: string; file_asset_id: string | null }>) {
-    await enqueueSmartArchiveExtractJob({
-      organizationId: input.organizationId,
+    await enqueueSmartArchiveJob({
+      organizationId,
       sourceKind: 'workspace',
       recordId: row.id,
       fileAssetId: row.file_asset_id,
+      jobKind: 'extract_text',
     });
     queued += 1;
   }
-  return { queued };
+  return queued;
+}
+
+async function enqueueReprojectFallback(organizationId: string, limit: number): Promise<number> {
+  let queued = 0;
+  const hub = await supabaseAdmin
+    .from('documents')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('is_archived', false)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+  for (const row of (hub.data ?? []) as Array<{ id: string }>) {
+    await enqueueSmartArchiveJob({
+      organizationId,
+      sourceKind: 'hub',
+      recordId: row.id,
+      jobKind: 'reproject_metadata',
+    });
+    queued += 1;
+  }
+  const workspace = await supabaseAdmin
+    .from('client_documents')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+  for (const row of (workspace.data ?? []) as Array<{ id: string }>) {
+    await enqueueSmartArchiveJob({
+      organizationId,
+      sourceKind: 'workspace',
+      recordId: row.id,
+      jobKind: 'reproject_metadata',
+    });
+    queued += 1;
+  }
+  return queued;
+}
+
+/**
+ * Protected index command for an existing office archive.
+ * Metadata reproject does not read binaries. extract_text is queued only for scan_status=clean.
+ */
+export async function runSmartArchiveIndexCommand(input: {
+  organizationId: string;
+  apply: boolean;
+  kind?: 'reproject' | 'extract' | 'both';
+  limit?: number;
+}): Promise<{ applied: boolean; reproject_queued: number; extract_queued: number }> {
+  const organizationId = String(input.organizationId ?? '').trim();
+  if (!INDEX_ORG_RE.test(organizationId)) throw badRequest('organization_id is required');
+  const kind = input.kind === 'reproject' || input.kind === 'extract' ? input.kind : 'both';
+  const limit = Math.min(Math.max(Number(input.limit ?? 40) || 40, 1), 200);
+  if (!input.apply) {
+    return { applied: false, reproject_queued: 0, extract_queued: 0 };
+  }
+  let reprojectQueued = 0;
+  let extractQueued = 0;
+  if (kind === 'reproject' || kind === 'both') {
+    const rpc = await rpcIndexBatch(organizationId, 'reproject_metadata', limit);
+    reprojectQueued = rpc ?? (await enqueueReprojectFallback(organizationId, limit));
+  }
+  if (kind === 'extract' || kind === 'both') {
+    const rpc = await rpcIndexBatch(organizationId, 'extract_text', limit);
+    extractQueued = rpc ?? (await enqueueCleanExtractFallback(organizationId, limit));
+  }
+  return { applied: true, reproject_queued: reprojectQueued, extract_queued: extractQueued };
+}
+
+/** Idempotent enqueue for already-stored versions. Does not copy binaries. Extract only for clean scans. */
+export async function enqueueSmartArchiveBackfill(input: {
+  organizationId: string;
+  limit?: number;
+}): Promise<{ queued: number }> {
+  const result = await runSmartArchiveIndexCommand({
+    organizationId: input.organizationId,
+    apply: true,
+    kind: 'both',
+    limit: input.limit,
+  });
+  return { queued: result.reproject_queued + result.extract_queued };
 }
 
 export async function processSmartArchiveJobs(nowMs = Date.now()): Promise<{ processed: number; skipped: number; dead: number }> {

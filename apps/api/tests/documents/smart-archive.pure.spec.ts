@@ -148,6 +148,16 @@ test('migration 253 is a projection and does not copy binaries or add elasticsea
   assert.match(sql, /Does not copy binaries/);
 });
 
+test('migration 255 queues extract only for clean scans and reproject without binaries', () => {
+  const sql = readFileSync(join(root, 'supabase/migrations/255_smart_archive_index_batch.sql'), 'utf8');
+  assert.match(sql, /smart_archive_enqueue_index_batch/);
+  assert.match(sql, /scan_status = 'clean'/);
+  assert.match(sql, /reproject_metadata/);
+  assert.match(sql, /v_kind not in \('reproject_metadata', 'extract_text'\)/);
+  assert.doesNotMatch(sql, /job_kind,\s*'ocr_placeholder'/);
+  assert.doesNotMatch(sql, /elasticsearch|opensearch/i);
+});
+
 test('search aggregate filters through Core client allow-list before results', () => {
   const source = readFileSync(join(root, 'apps/api/src/domains/documents/smart-archive.service.ts'), 'utf8');
   assert.match(source, /resolveOrganizationClientAccessScopeFromContext/);

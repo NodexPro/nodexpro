@@ -612,3 +612,20 @@ test('31. Migration 254 fail-closes existing admins without granting ALL clients
   assert.match(rbac, /targetRole === 'admin' && roleCode !== 'admin'/);
   assert.doesNotMatch(rbac, /access_mode:\s*'all'/);
 });
+
+test('32. Users & Roles loads member policies and grants in org-scoped batches, not per employee', () => {
+  const agg = api('domains/memberships/users-roles-aggregate.service.ts');
+  const build = agg.slice(agg.indexOf('export async function buildUsersRolesAggregate'));
+  const mapStart = build.indexOf('memberships.map');
+  assert.ok(mapStart > 0);
+  const memberMap = build.slice(mapStart, build.indexOf('rows.sort'));
+  assert.match(build, /loadOrganizationMemberClientAccessBundle\(orgId\)/);
+  assert.match(build, /loadOrganizationMemberModuleGrantSets\(orgId\)/);
+  assert.match(memberMap, /resolveOrganizationClientAccessScopeFromBundle/);
+  assert.doesNotMatch(memberMap, /resolveOrganizationClientAccessScope\s*\(/);
+  assert.doesNotMatch(memberMap, /loadEnabledMemberModuleIdSet/);
+  const access = api('domains/client-operations/organization-client-access.ts');
+  assert.match(access, /organization_member_client_access/);
+  assert.match(access, /organization_member_client_grants/);
+  assert.match(access, /viewerScopeByContext/);
+});
