@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   decideMalwareScanGate,
+  decideStoredAssetScanUpdate,
   isFileAssetDownloadable,
   isFileAssetIndexableForExtract,
   parseClamAvResponse,
@@ -32,6 +33,9 @@ test('required scanner fails closed and never labels an unscanned file clean', (
   assert.equal(isFileAssetIndexableForExtract('pending'), false);
   assert.equal(parseClamAvResponse('stream: OK').infected, false);
   assert.equal(parseClamAvResponse('stream: Eicar-Test-Signature FOUND').infected, true);
+  assert.equal(decideStoredAssetScanUpdate(null), null);
+  assert.equal(decideStoredAssetScanUpdate({ infected: false }), 'clean');
+  assert.equal(decideStoredAssetScanUpdate({ infected: true }), 'blocked');
 });
 
 test('step-up is required only when a factor already exists', () => {

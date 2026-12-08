@@ -4,7 +4,14 @@
  */
 
 import { supabaseAdmin } from '../../db/client.js';
-import { isFileAssetIndexableForExtract } from '../../shared/document-malware-scan.pure.js';
+import {
+  decideStoredAssetScanUpdate,
+  isFileAssetIndexableForExtract,
+} from '../../shared/document-malware-scan.pure.js';
+import {
+  documentScannerReady,
+  scanBufferWithConfiguredEngine,
+} from '../../shared/document-malware-scan.service.js';
 import { badRequest } from '../../shared/errors.js';
 import { sha256Hex } from './document-direct-upload.pure.js';
 import { runLocalOcr } from './document-ocr.service.js';
@@ -13,6 +20,8 @@ import type { SmartArchiveContentStatus } from './smart-archive.pure.js';
 
 const FAIR_BATCH = 4;
 const MAX_ATTEMPTS = 8;
+const LEGACY_SCAN_BATCH = 1;
+const LEGACY_SCAN_MAX_BYTES = 12 * 1024 * 1024;
 
 type ClaimedJob = {
   id: string;
@@ -367,6 +376,171 @@ export async function enqueueSmartArchiveBackfill(input: {
     limit: input.limit,
   });
   return { queued: result.reproject_queued + result.extract_queued };
+}
+
+async function enqueueExtractForFileAsset(orgId: string, fileAssetId: string): Promise<number> {
+  let queued = 0;
+  const hub = await supabaseAdmin
+    .from('document_versions')
+    .select('id, document_id, documents!inner(organization_id)')
+    .eq('file_asset_id', fileAssetId)
+    .eq('documents.organization_id', orgId)
+    .limit(8);
+  for (const row of (hub.data ?? []) as Array<{ id: string; document_id: string }>) {
+    await enqueueSmartArchiveJob({
+      organizationId: orgId,
+      sourceKind: 'hub',
+      recordId: row.document_id,
+      versionId: row.id,
+      fileAssetId,
+      jobKind: 'extract_text',
+    });
+    queued += 1;
+  }
+  const workspace = await supabaseAdmin
+    .from('client_documents')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('file_asset_id', fileAssetId)
+    .is('deleted_at', null)
+    .limit(8);
+  for (const row of (workspace.data ?? []) as Array<{ id: string }>) {
+    await enqueueSmartArchiveJob({
+      organizationId: orgId,
+      sourceKind: 'workspace',
+      recordId: row.id,
+      fileAssetId,
+      jobKind: 'extract_text',
+    });
+    queued += 1;
+  }
+  return queued;
+}
+
+/**
+ * Scan previously stored not_configured files with the real ClamAV/HTTP engine.
+ * Never writes scan_status=clean without a scanner verdict. Does not change binaries.
+ */
+export async function processSmartArchiveLegacyScans(organizationId?: string): Promise<{
+  scanner_ready: boolean;
+  scanned: number;
+  clean: number;
+  blocked: number;
+  skipped: number;
+  extract_queued: number;
+}> {
+  const ready = await documentScannerReady();
+  if (!ready) {
+    return { scanner_ready: false, scanned: 0, clean: 0, blocked: 0, skipped: 0, extract_queued: 0 };
+  }
+  let pendingQuery = supabaseAdmin
+    .from('file_assets')
+    .select('id, organization_id, storage_bucket, storage_key')
+    .eq('scan_status', 'not_configured')
+    .is('archived_at', null)
+    .order('id', { ascending: true })
+    .limit(LEGACY_SCAN_BATCH);
+  if (organizationId) pendingQuery = pendingQuery.eq('organization_id', organizationId);
+  const pending = await pendingQuery;
+  const rows = (pending.data ?? []) as Array<{
+    id: string;
+    organization_id: string;
+    storage_bucket: string | null;
+    storage_key: string;
+  }>;
+  if (!rows.length) {
+    return { scanner_ready: true, scanned: 0, clean: 0, blocked: 0, skipped: 0, extract_queued: 0 };
+  }
+  let scanned = 0;
+  let clean = 0;
+  let blocked = 0;
+  let skipped = 0;
+  let extractQueued = 0;
+  for (const asset of rows) {
+    const bucket = asset.storage_bucket || 'document-files';
+    const downloaded = await supabaseAdmin.storage.from(bucket).download(asset.storage_key);
+    if (downloaded.error || !downloaded.data) {
+      skipped += 1;
+      continue;
+    }
+    const bytes = Buffer.from(await downloaded.data.arrayBuffer());
+    if (bytes.length > LEGACY_SCAN_MAX_BYTES) {
+      skipped += 1;
+      continue;
+    }
+    const verdict = await scanBufferWithConfiguredEngine(bytes);
+    const nextStatus = decideStoredAssetScanUpdate(verdict);
+    if (!nextStatus) {
+      skipped += 1;
+      continue;
+    }
+    const updated = await supabaseAdmin
+      .from('file_assets')
+      .update({ scan_status: nextStatus })
+      .eq('id', asset.id)
+      .eq('organization_id', asset.organization_id)
+      .eq('scan_status', 'not_configured');
+    if (updated.error) {
+      skipped += 1;
+      continue;
+    }
+    scanned += 1;
+    if (nextStatus === 'blocked') {
+      blocked += 1;
+      continue;
+    }
+    clean += 1;
+    extractQueued += await enqueueExtractForFileAsset(asset.organization_id, asset.id);
+  }
+  return { scanner_ready: true, scanned, clean, blocked, skipped, extract_queued: extractQueued };
+}
+
+export async function runSmartArchiveScanCommand(input: {
+  organizationId: string;
+  apply: boolean;
+  limit?: number;
+}): Promise<{
+  applied: boolean;
+  scanner_ready: boolean;
+  scanned: number;
+  clean: number;
+  blocked: number;
+  skipped: number;
+  extract_queued: number;
+}> {
+  const organizationId = String(input.organizationId ?? '').trim();
+  if (!INDEX_ORG_RE.test(organizationId)) throw badRequest('organization_id is required');
+  const ready = await documentScannerReady();
+  if (!input.apply || !ready) {
+    return {
+      applied: false,
+      scanner_ready: ready,
+      scanned: 0,
+      clean: 0,
+      blocked: 0,
+      skipped: 0,
+      extract_queued: 0,
+    };
+  }
+  const limit = Math.min(Math.max(Number(input.limit ?? 8) || 8, 1), 40);
+  let scanned = 0;
+  let clean = 0;
+  let blocked = 0;
+  let skipped = 0;
+  let extractQueued = 0;
+  for (let i = 0; i < limit; i += 1) {
+    const tick = await processSmartArchiveLegacyScans(organizationId);
+    if (!tick.scanner_ready) {
+      return { applied: true, scanner_ready: false, scanned, clean, blocked, skipped, extract_queued: extractQueued };
+    }
+    if (tick.scanned + tick.skipped === 0) break;
+    scanned += tick.scanned;
+    clean += tick.clean;
+    blocked += tick.blocked;
+    skipped += tick.skipped;
+    extractQueued += tick.extract_queued;
+  }
+  return { applied: true, scanner_ready: true, scanned, clean, blocked, skipped, extract_queued: extractQueued };
 }
 
 export async function processSmartArchiveJobs(nowMs = Date.now()): Promise<{ processed: number; skipped: number; dead: number }> {

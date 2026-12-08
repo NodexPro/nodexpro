@@ -124,11 +124,26 @@ export type SmartArchiveParsedQuery = {
   raw: string;
   normalized: string;
   tokens: string[];
+  compactTokens: string[];
   digitTokens: string[];
   periodKeys: string[];
   years: number[];
   exactIdentifier: string | null;
 };
+
+export function compactSmartArchiveText(raw: unknown): string {
+  return normalizeSmartArchiveText(raw).replace(/\s+/g, '');
+}
+
+export function compactSmartArchiveTokens(tokens: string[]): string[] {
+  const compactAll = compactSmartArchiveText(tokens.join(' '));
+  const pairs: string[] = [];
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    const joined = `${tokens[i]}${tokens[i + 1]}`;
+    if (joined.length >= 4) pairs.push(joined);
+  }
+  return [...new Set([compactAll, ...pairs].filter((token) => token.length >= 4))];
+}
 
 function expandHebrewSynonyms(token: string): string[] {
   const map: Record<string, string[]> = {
@@ -188,8 +203,10 @@ export function parseSmartArchiveQuery(raw: unknown): SmartArchiveParsedQuery {
   const { periodKeys, years } = collectPeriods(sliced.replace(/-/g, '.'));
   const baseTokens = normalized.split(' ').filter((token) => token.length > 0);
   const tokens = [...new Set(baseTokens.flatMap(expandHebrewSynonyms).filter((token) => token.length > 0))];
+  const compactTokens = compactSmartArchiveTokens(tokens);
+  const searchTokens = [...new Set([...tokens, ...compactTokens])];
   const digitTokens = [...new Set(
-    [digitsOnly(sliced), ...tokens.map(digitsOnly)]
+    [digitsOnly(sliced), ...searchTokens.map(digitsOnly)]
       .filter((d) => d.length >= 2)
       .flatMap((d) => [d, stripLeadingZeros(d)].filter((item) => item.length >= 2)),
   )];
@@ -197,7 +214,8 @@ export function parseSmartArchiveQuery(raw: unknown): SmartArchiveParsedQuery {
   return {
     raw: sliced,
     normalized,
-    tokens,
+    tokens: searchTokens,
+    compactTokens,
     digitTokens,
     periodKeys,
     years,
@@ -249,10 +267,19 @@ export function buildSmartArchiveSearchBlob(input: SmartArchiveMatchInput): stri
   );
 }
 
+function haystackHasNeedle(haystack: string, compactHaystack: string, needle: string): boolean {
+  if (!needle) return false;
+  if (haystack.includes(needle)) return true;
+  const compactNeedle = compactSmartArchiveText(needle);
+  return compactNeedle.length >= 2 && compactHaystack.includes(compactNeedle);
+}
+
 export function scoreSmartArchiveMatch(query: SmartArchiveParsedQuery, input: SmartArchiveMatchInput): number {
   if (!query.normalized && !query.digitTokens.length && !query.periodKeys.length) return 0;
   const blob = buildSmartArchiveSearchBlob(input);
   const content = normalizeSmartArchiveText(input.contentText ?? '');
+  const compactBlob = compactSmartArchiveText(blob);
+  const compactContent = compactSmartArchiveText(content);
   const taxDigits = digitsOnly(input.taxId);
   const taxStripped = stripLeadingZeros(taxDigits);
   let score = 0;
@@ -267,21 +294,23 @@ export function scoreSmartArchiveMatch(query: SmartArchiveParsedQuery, input: Sm
     if (nameTokens.length && nameTokens.every((token) => name.includes(token))) score += 80;
   }
   const title = normalizeSmartArchiveText([input.title, input.fileName].filter(Boolean).join(' '));
-  if (query.tokens.some((token) => title.includes(token))) score += 60;
+  if (query.tokens.some((token) => title.includes(token) || compactSmartArchiveText(title).includes(compactSmartArchiveText(token)))) {
+    score += 60;
+  }
   const period = normalizeSmartArchiveText([input.periodKey, input.documentType, input.folderName].filter(Boolean).join(' '));
   if (query.periodKeys.some((key) => period.includes(normalizeSmartArchiveText(key)) || blob.includes(normalizeSmartArchiveText(key)))) {
     score += 50;
   }
   if (query.years.some((year) => input.year === year || blob.includes(String(year)))) score += 20;
   const allNeedles = [...query.tokens, ...query.digitTokens.map((d) => d.toLowerCase())];
-  if (allNeedles.length && allNeedles.every((token) => blob.includes(token) || content.includes(token))) {
+  if (allNeedles.length && allNeedles.every((token) => haystackHasNeedle(blob, compactBlob, token) || haystackHasNeedle(content, compactContent, token))) {
     score += 25;
-  } else if (allNeedles.some((token) => blob.includes(token))) {
+  } else if (allNeedles.some((token) => haystackHasNeedle(blob, compactBlob, token))) {
     score += 15;
   }
-  if (query.tokens.some((token) => content.includes(token))) score += 10;
+  if (query.tokens.some((token) => haystackHasNeedle(content, compactContent, token))) score += 10;
   const contentDigits = digitsOnly(input.contentText ?? '');
-  if (query.digitTokens.some((d) => content.includes(d) || contentDigits.includes(d))) score += 40;
+  if (query.digitTokens.some((d) => content.includes(d) || contentDigits.includes(d) || compactContent.includes(d))) score += 40;
   return score;
 }
 
@@ -295,6 +324,16 @@ export type SmartArchiveSnippet = { parts: SmartArchiveSnippetPart[]; page_numbe
 
 function escapeSnippetText(text: string): string {
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+
+function indexInOriginalFromCompact(original: string, compactIndex: number): number {
+  let compact = 0;
+  for (let i = 0; i < original.length; i += 1) {
+    if (/[\s־–—−-]/.test(original[i] ?? '')) continue;
+    if (compact === compactIndex) return i;
+    compact += 1;
+  }
+  return 0;
 }
 
 function pageNumberAtIndex(content: string, hitIndex: number): number | null {
@@ -321,6 +360,19 @@ export function buildSmartArchiveSnippet(
       originalHit = at;
       hitLen = needle.length;
       break;
+    }
+  }
+  if (originalHit < 0) {
+    const compactOriginal = lowerOriginal.replace(/[\s־–—−-]+/g, '');
+    for (const needle of needles) {
+      const compactNeedle = compactSmartArchiveText(needle);
+      if (compactNeedle.length < 2) continue;
+      const compactAt = compactOriginal.indexOf(compactNeedle);
+      if (compactAt >= 0) {
+        originalHit = indexInOriginalFromCompact(lowerOriginal, compactAt);
+        hitLen = Math.max(needle.length, compactNeedle.length);
+        break;
+      }
     }
   }
   if (originalHit < 0) return null;

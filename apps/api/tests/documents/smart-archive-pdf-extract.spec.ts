@@ -95,6 +95,38 @@ test('pdf-lib English text layer is extracted and searchable without metadata', 
   );
 });
 
+test('OpenAI receipt body is searchable when the filename is unrelated', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText('OpenAI Receipt', { x: 48, y: 720, size: 14, font });
+  page.drawText('Manual purchase', { x: 48, y: 700, size: 12, font });
+  page.drawText('Invoice number 5TRYFDZS-0001', { x: 48, y: 680, size: 12, font });
+  const bytes = Buffer.from(await doc.save());
+  const extracted = extractDocumentTextLayer({
+    mimeType: 'application/pdf',
+    fileName: 'scan-file-8831.pdf',
+    bytes,
+  });
+  assert.equal(extracted.status, 'extracted');
+  const unrelated = {
+    clientName: 'Unrelated Client',
+    legalName: null,
+    taxId: '000000000',
+    title: 'scan-file-8831.pdf',
+    documentType: 'receipt',
+    documentCode: null,
+    folderName: 'general',
+    periodKey: null,
+    year: null,
+    fileName: 'scan-file-8831.pdf',
+    contentText: extracted.text,
+  };
+  for (const query of ['Open AI', 'OpenAI', 'openai', 'Receipt', '5TRYFDZS-0001', 'Manual purchase']) {
+    assert.equal(documentMatchesSmartArchiveQuery(parseSmartArchiveQuery(query), unrelated), true, query);
+  }
+});
+
 test('1. word present only inside the PDF is found', () => {
   matchOnlyInsidePdf('1 0 obj\n<< /Type /Page >>\nendobj\nstream\nBT (UniqueArchiveToken) Tj ET\nendstream\n', 'UniqueArchiveToken');
 });
@@ -213,7 +245,13 @@ test('backfill helper exists and restore re-enqueues extract jobs', () => {
   assert.match(worker, /ocr_unavailable/);
   const routes = readFileSync(join(root, 'apps/api/src/domains/documents/documents.routes.ts'), 'utf8');
   assert.match(routes, /\/internal\/smart-archive-index/);
+  assert.match(routes, /\/internal\/smart-archive-scan/);
   assert.match(routes, /runSmartArchiveIndexCommand/);
+  assert.match(routes, /runSmartArchiveScanCommand/);
+  assert.match(index, /processSmartArchiveLegacyScans/);
+  assert.match(index, /decideStoredAssetScanUpdate/);
+  const sql257 = readFileSync(join(root, 'supabase/migrations/257_smart_archive_content_search.sql'), 'utf8');
+  assert.match(sql257, /smart_archive_compact/);
   const sql = readFileSync(join(root, 'supabase/migrations/255_smart_archive_index_batch.sql'), 'utf8');
   assert.match(sql, /scan_status = 'clean'/);
   assert.match(sql, /reproject_metadata/);

@@ -1,0 +1,20 @@
+---
+description: Release 07A Smart Archive leftovers are mandatory before commercial launch. Do not fake scan/OCR or apply 257 until ClamAV exists.
+alwaysApply: true
+---
+
+# 07A — обязательные блокеры коммерческого запуска
+
+Production Smart Archive (дизайн, RPC 256, RBAC) **не менять**. Не ослаблять `scan_status === 'clean'`. Не подделывать clean. Не слать документы во внешний OCR. Docker / доп. Render — только после явного согласования.
+
+Код полнотекстового поиска и миграция `257_smart_archive_content_search.sql` **сохранены и не применены**. Не применять 257 и не деплоить API/Web по 07A без отдельного разрешения.
+
+До коммерческого запуска **обязательно закрыть** (не начинать сами, пока текущий этап — Backup Engine):
+
+1. Изолированный Document Processing Worker (`DOCUMENT_PROCESSING_WORKER_MODE=standalone`), не в процессе API бухгалтеров.
+2. ClamAV + Tesseract `heb/eng/rus` + Poppler (или ImageMagick raster) на worker; пакеты должны переживать redeploy.
+3. Безопасная индексация существующих (`not_configured` → реальный scan → extract) и новых документов; индекс — проекция, не новая правда.
+4. Расширение Smart Archive на все модули через ту же проекцию и Core ACL: `entity_file_links`, Income PDF, DocFlow. Не три новых архива.
+5. Production-проверка поиска по телу и OCR (OpenAI / Open AI / скан / фото), tenant/RBAC, версии.
+
+Архитектура: Core → Commands → Aggregate → UI. Не дублировать extract/RPC/дизайн.

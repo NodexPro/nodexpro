@@ -14,7 +14,12 @@ import * as documentLinksService from './document-links.service.js';
 import * as documentCardService from './document-card.service.js';
 import * as documentsCommands from './documents-commands.service.js';
 import { getSmartArchiveAggregate } from './smart-archive.service.js';
-import { processSmartArchiveJobs, runSmartArchiveIndexCommand } from './smart-archive-index.service.js';
+import {
+  processSmartArchiveJobs,
+  processSmartArchiveLegacyScans,
+  runSmartArchiveIndexCommand,
+  runSmartArchiveScanCommand,
+} from './smart-archive-index.service.js';
 import { rateLimit } from '../../middleware/rate-limit.js';
 
 const router = Router();
@@ -248,8 +253,9 @@ internal.post('/internal/processing/run', async (req, res, next) => {
   try {
     assertInternalCronSecret(req);
     const upload = await processDocumentUploadJobs();
+    const scan = await processSmartArchiveLegacyScans();
     const archive = await processSmartArchiveJobs();
-    return res.json({ ok: true, ...upload, smart_archive: archive });
+    return res.json({ ok: true, ...upload, smart_archive_scan: scan, smart_archive: archive });
   } catch (e) {
     next(e);
   }
@@ -274,6 +280,22 @@ internal.post('/internal/smart-archive-index', async (req, res, next) => {
         organizationId: String(body.organization_id ?? ''),
         apply: body.apply === true,
         kind,
+      })),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+internal.post('/internal/smart-archive-scan', async (req, res, next) => {
+  try {
+    assertInternalCronSecret(req);
+    const body = (req.body ?? {}) as { organization_id?: unknown; apply?: unknown; limit?: unknown };
+    return res.json({
+      ok: true,
+      ...(await runSmartArchiveScanCommand({
+        organizationId: String(body.organization_id ?? ''),
+        apply: body.apply === true,
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
       })),
     });
   } catch (e) {

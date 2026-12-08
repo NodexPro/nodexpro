@@ -12,7 +12,11 @@ import {
 } from './document-direct-upload.pure.js';
 import { config } from '../../config.js';
 import { releaseOfficeStorageQuarantineOnce } from './document-storage-ledger.service.js';
-import { enqueueSmartArchiveExtractJob, processSmartArchiveJobs } from './smart-archive-index.service.js';
+import {
+  enqueueSmartArchiveExtractJob,
+  processSmartArchiveJobs,
+  processSmartArchiveLegacyScans,
+} from './smart-archive-index.service.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -241,6 +245,7 @@ export function startDocumentProcessingWorker(expectedMode: 'embedded' | 'standa
   if (processingTimer) return;
   processingTimer = setInterval(() => {
     void processDocumentUploadJobs()
+      .then(() => processSmartArchiveLegacyScans())
       .then(() => processSmartArchiveJobs())
       .catch(() => undefined);
   }, 15_000);

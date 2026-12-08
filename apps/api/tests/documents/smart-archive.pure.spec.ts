@@ -20,6 +20,29 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
+test('Open AI, OpenAI, and openai match the same receipt body without using the filename', () => {
+  const receipt = {
+    clientName: 'Unrelated Client',
+    legalName: null,
+    taxId: '000000000',
+    title: 'scan-file-8831.pdf',
+    documentType: 'receipt',
+    documentCode: null,
+    folderName: 'general',
+    periodKey: null,
+    year: 2024,
+    fileName: 'scan-file-8831.pdf',
+    contentText: 'OpenAI Receipt\nManual purchase\nInvoice number 5TRYFDZS-0001',
+  };
+  for (const query of ['Open AI', 'OpenAI', 'openai', 'Receipt', '5TRYFDZS-0001', 'Manual purchase']) {
+    assert.equal(documentMatchesSmartArchiveQuery(parseSmartArchiveQuery(query), receipt), true, query);
+  }
+  assert.equal(documentMatchesSmartArchiveQuery(parseSmartArchiveQuery('OpenAI'), { ...receipt, contentText: 'Paid to Open AI' }), true);
+  assert.equal(documentMatchesSmartArchiveQuery(parseSmartArchiveQuery('OpenAI'), { ...receipt, contentText: null }), false);
+  const parsed = parseSmartArchiveQuery('Open AI');
+  assert.ok(parsed.tokens.includes('openai') || parsed.compactTokens.includes('openai'));
+});
+
 test('normalizes Hebrew gershayim, quotes, hyphens, and case without mutating identifiers', () => {
   assert.equal(normalizeSmartArchiveText('מע״מ 11.26'), 'מעמ 11 26');
   assert.equal(normalizeSmartArchiveText('מע"מ 11/2026'), 'מעמ 11 2026');
