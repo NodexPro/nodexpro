@@ -9,8 +9,14 @@
   "smartArchive": {
     "title": "Smart Archive",
     "placeholder": "Search documents, clients, IDs, periods…",
+    "idleHint": "Enter a client name, ID, document title, period, or type, then search. The archive does not load documents until you search.",
     "clear": "Clear search",
     "search": "Search",
+    "types": {
+      "workspace": "Workspace",
+      "form_106": "Form 106",
+      "vat_report": "VAT report"
+    },
     "filters": "Filters",
     "client": "Client",
     "year": "Year",

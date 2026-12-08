@@ -30,6 +30,9 @@ test('Smart Archive trigger is the glasses button next to Print in Client Operat
   const printAt = view.indexOf('data-testid="print-control"');
   assert.ok(triggerAt > 0 && printAt > triggerAt);
   assert.ok(printAt - triggerAt < 1200);
+  const triggerSlice = view.slice(triggerAt, printAt);
+  assert.match(triggerSlice, /<rect /);
+  assert.match(triggerSlice, /<path d="M10\.5 11\.7/);
   assert.match(css, /max-width: min\(522px, calc\(46vw - 38px\)\)/);
   assert.match(host, /useSmartArchive/);
   assert.match(host, /orgSmartArchive/);
@@ -42,12 +45,15 @@ test('Smart Archive trigger is the glasses button next to Print in Client Operat
 });
 
 test('Smart Archive chrome exists in HE/EN/RU', () => {
-  const en = JSON.parse(read('src/i18n/en.json')) as { smartArchive: { title: string } };
-  const he = JSON.parse(read('src/i18n/he.json')) as { smartArchive: { title: string } };
-  const ru = JSON.parse(read('src/i18n/ru.json')) as { smartArchive: { title: string } };
+  const en = JSON.parse(read('src/i18n/en.json')) as { smartArchive: { title: string; idleHint: string } };
+  const he = JSON.parse(read('src/i18n/he.json')) as { smartArchive: { title: string; idleHint: string } };
+  const ru = JSON.parse(read('src/i18n/ru.json')) as { smartArchive: { title: string; idleHint: string } };
   assert.equal(en.smartArchive.title, 'Smart Archive');
   assert.equal(he.smartArchive.title, 'ארכיון חכם');
   assert.equal(ru.smartArchive.title, 'Умный архив');
+  assert.ok(en.smartArchive.idleHint.length > 20);
+  assert.ok(he.smartArchive.idleHint.length > 20);
+  assert.ok(ru.smartArchive.idleHint.length > 20);
 });
 
 test('frontend does not compute access scope or empty-state copy', () => {
@@ -58,4 +64,24 @@ test('frontend does not compute access scope or empty-state copy', () => {
   assert.doesNotMatch(host, /none_full|ASSIGNED_TO_SELF|authorizedClientIds/);
   assert.match(modal, /role_options/);
   assert.match(modal, /t\('role'\)/);
+});
+
+test('Smart Archive opens idle and does not auto-search or suggest titles', () => {
+  const host = read('src/components/smart-archive/SmartArchiveHost.tsx');
+  const archiveCss = read('src/styles/nx-smart-archive.css');
+  assert.match(host, /hasActiveSearch/);
+  assert.match(host, /smart-archive-idle/);
+  assert.match(host, /smartArchive\.idleHint/);
+  assert.doesNotMatch(host, /suggestions_only/);
+  assert.doesNotMatch(host, /model\?\.suggestions/);
+  assert.doesNotMatch(host, /setTimeout\(\(\) => \{\s*if \(draft\.trim\(\)\.length >= 2/);
+  assert.match(host, /ac\.abort\(\)/);
+  assert.match(host, /signal: ac\.signal/);
+  assert.match(host, /client-field-label/);
+  assert.match(host, /archiveTypeLabel/);
+  assert.match(host, /documents\.types\./);
+  assert.match(host, /nx-workspace-modal/);
+  assert.match(host, /nx-btn-secondary/);
+  assert.match(archiveCss, /font-family: Arial/);
+  assert.match(archiveCss, /transform: none/);
 });

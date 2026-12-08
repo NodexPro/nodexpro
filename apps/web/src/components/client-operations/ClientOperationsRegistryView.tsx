@@ -5243,10 +5243,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             onClick={() => smartArchive.open()}
           >
             <svg className="nx-co-sheet__toolbar-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <circle cx="8" cy="12" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="16" cy="12" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M11.4 12h1.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              <path d="M5.2 10.4 3.8 9.2M18.8 10.4l1.4-1.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <rect x="1.7" y="8.3" width="8.8" height="7.6" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.7" />
+              <rect x="13.5" y="8.3" width="8.8" height="7.6" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M10.5 11.7c.55-1.05 2.45-1.05 3 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              <path d="M1.7 10.2.55 8.55M22.3 10.2l1.15-1.65" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
             </svg>
           </button>
 
