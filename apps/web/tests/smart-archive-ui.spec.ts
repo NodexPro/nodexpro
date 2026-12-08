@@ -82,6 +82,17 @@ test('Smart Archive opens idle and does not auto-search or suggest titles', () =
   assert.match(host, /documents\.types\./);
   assert.match(host, /nx-workspace-modal/);
   assert.match(host, /nx-btn-secondary/);
+  assert.match(host, /nx-workspace-logo/);
+  assert.match(host, /nodexpro-logo\.png/);
+  assert.match(host, /nx-workspace-logo-text-pro/);
+  assert.match(host, /CLIENT_FIELD_CONTROL_STYLE/);
+  assert.match(host, /appearance: 'none'/);
+  assert.match(host, /background: 'transparent'/);
+  assert.doesNotMatch(host, /nx-accounting-editor-modal/);
+  assert.doesNotMatch(host, /nx-btn-primary/);
   assert.match(archiveCss, /font-family: Arial/);
   assert.match(archiveCss, /transform: none/);
+  assert.match(archiveCss, /background: transparent !important/);
+  assert.match(archiveCss, /appearance: none/);
+  assert.match(archiveCss, /color-scheme: dark/);
 });

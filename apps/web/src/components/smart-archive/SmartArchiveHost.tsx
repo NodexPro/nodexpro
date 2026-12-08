@@ -1,12 +1,30 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { apiJson } from '../../api/client';
 import { orgClientFileOpen, orgDocumentOpen, orgSmartArchive } from '../../api/endpoints';
 import { useAuth } from '../../contexts/AuthContext';
 import { useI18n } from '../../i18n/I18nProvider';
+import logoSrc from '../../templates/template-1/assets/nodexpro-logo.png';
 import '../../styles/nx-workspace-modal-premium.css';
+import '../../styles/nx-premium-check.css';
 import '../../styles/nx-smart-archive.css';
+
+/** Same control chrome as ClientWorkspacePanel client-card fields. */
+const CLIENT_FIELD_CONTROL_STYLE: CSSProperties = {
+  border: 'none',
+  background: 'transparent',
+  boxShadow: 'none',
+  padding: 0,
+  width: '100%',
+  outline: 'none',
+  font: 'inherit',
+};
+
+const CLIENT_SELECT_CONTROL_STYLE: CSSProperties = {
+  ...CLIENT_FIELD_CONTROL_STYLE,
+  appearance: 'none',
+};
 
 type SnippetPart = { text: string; highlight: boolean };
 
@@ -75,6 +93,23 @@ function Highlight({ parts }: { parts: SnippetPart[] }) {
         part.highlight ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>,
       )}
     </>
+  );
+}
+
+function ArchiveField({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={className ? `client-field ${className}` : 'client-field'}>
+      <div className="client-field-label">{label}</div>
+      <div className="client-field-box">{children}</div>
+    </div>
   );
 }
 
@@ -277,7 +312,7 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
         ? createPortal(
             <div className="nx-modal-overlay nx-smart-archive-overlay" role="presentation" dir={dir} lang={lang} onClick={close}>
               <div
-                className="nx-modal nx-workspace-modal nx-accounting-editor-modal nx-smart-archive-modal"
+                className="nx-modal nx-workspace-modal nx-smart-archive-modal"
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="smart-archive-title"
@@ -288,10 +323,15 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
                 <div className="nx-workspace-panel-root">
                   <div className="nx-workspace-header">
                     <div className="nx-workspace-header-left">
-                      <h2 id="smart-archive-title" className="nx-smart-archive-modal__title">
+                      <img className="nx-workspace-logo" src={logoSrc} alt="" />
+                      <span className="nx-workspace-logo-text" aria-hidden="true">
+                        Nodex<span className="nx-workspace-logo-text-pro">Pro</span>
+                      </span>
+                      <h2 id="smart-archive-title" className="nx-workspace-title">
                         {t('smartArchive.title')}
                       </h2>
                     </div>
+                    <div className="nx-workspace-header-right" aria-hidden="true" />
                     <button type="button" className="nx-workspace-close" onClick={close} aria-label={t('smartArchive.close')} title={t('smartArchive.close')}>
                       ×
                     </button>
@@ -308,24 +348,21 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
                           applyIdleIfCleared({ submitted: draft });
                         }}
                       >
-                        <div className="client-field nx-smart-archive-search-field">
-                          <label className="client-field-label" htmlFor="smart-archive-query">
-                            {t('smartArchive.search')}
-                          </label>
-                          <div className="client-field-box">
-                            <input
-                              id="smart-archive-query"
-                              ref={inputRef}
-                              value={draft}
-                              onChange={(event) => setDraft(event.target.value)}
-                              placeholder={t('smartArchive.placeholder')}
-                              maxLength={200}
-                              aria-label={t('smartArchive.search')}
-                              data-testid="smart-archive-query"
-                              autoComplete="off"
-                            />
-                          </div>
-                        </div>
+                        <ArchiveField label={t('smartArchive.search')} className="nx-smart-archive-search-field">
+                          <input
+                            id="smart-archive-query"
+                            ref={inputRef}
+                            className="client-field-box-input"
+                            value={draft}
+                            onChange={(event) => setDraft(event.target.value)}
+                            placeholder={t('smartArchive.placeholder')}
+                            maxLength={200}
+                            aria-label={t('smartArchive.search')}
+                            data-testid="smart-archive-query"
+                            autoComplete="off"
+                            style={CLIENT_FIELD_CONTROL_STYLE}
+                          />
+                        </ArchiveField>
                         {draft || hasActiveSearch ? (
                           <button
                             type="button"
@@ -338,7 +375,7 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
                             {t('smartArchive.clear')}
                           </button>
                         ) : null}
-                        <button type="submit" className="nx-btn nx-btn-primary nx-btn-taxes-compact">
+                        <button type="submit" className="nx-btn nx-btn-secondary nx-btn-taxes-compact">
                           {t('smartArchive.search')}
                         </button>
                       </form>
@@ -350,123 +387,108 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
                         </p>
                       ) : null}
                       <div className="nx-smart-archive-filters client-profile-grid">
-                        <div className="client-field">
-                          <label className="client-field-label" htmlFor="smart-archive-filter-client">
-                            {t('smartArchive.client')}
-                          </label>
-                          <div className="client-field-box">
-                            <select
-                              id="smart-archive-filter-client"
-                              value={clientId}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setClientId(value);
-                                setPage(1);
-                                applyIdleIfCleared({ clientId: value });
-                              }}
-                              aria-label={t('smartArchive.client')}
-                            >
-                              <option value="">{t('smartArchive.all')}</option>
-                              {(model?.filters.options.clients ?? []).map((item) => (
-                                <option key={item.id} value={item.id}>{item.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                        <div className="client-field">
-                          <label className="client-field-label" htmlFor="smart-archive-filter-year">
-                            {t('smartArchive.year')}
-                          </label>
-                          <div className="client-field-box">
-                            <select
-                              id="smart-archive-filter-year"
-                              value={year}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setYear(value);
-                                setPage(1);
-                                applyIdleIfCleared({ year: value });
-                              }}
-                              aria-label={t('smartArchive.year')}
-                            >
-                              <option value="">{t('smartArchive.all')}</option>
-                              {(model?.filters.options.years ?? []).map((item) => (
-                                <option key={item} value={item}>{item}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                        <div className="client-field">
-                          <label className="client-field-label" htmlFor="smart-archive-filter-period">
-                            {t('smartArchive.period')}
-                          </label>
-                          <div className="client-field-box">
-                            <select
-                              id="smart-archive-filter-period"
-                              value={periodKey}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setPeriodKey(value);
-                                setPage(1);
-                                applyIdleIfCleared({ periodKey: value });
-                              }}
-                              aria-label={t('smartArchive.period')}
-                            >
-                              <option value="">{t('smartArchive.all')}</option>
-                              {(model?.filters.options.periods ?? []).map((item) => (
-                                <option key={item} value={item}>{item}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                        <div className="client-field">
-                          <label className="client-field-label" htmlFor="smart-archive-filter-type">
-                            {t('smartArchive.documentType')}
-                          </label>
-                          <div className="client-field-box">
-                            <select
-                              id="smart-archive-filter-type"
-                              value={documentType}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setDocumentType(value);
-                                setPage(1);
-                                applyIdleIfCleared({ documentType: value });
-                              }}
-                              aria-label={t('smartArchive.documentType')}
-                            >
-                              <option value="">{t('smartArchive.all')}</option>
-                              {(model?.filters.options.document_types ?? []).map((item) => (
-                                <option key={item} value={item}>{archiveTypeLabel(t, item)}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                        <div className="client-field">
-                          <label className="client-field-label" htmlFor="smart-archive-filter-folder">
-                            {t('smartArchive.folder')}
-                          </label>
-                          <div className="client-field-box">
-                            <select
-                              id="smart-archive-filter-folder"
-                              value={folderId}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setFolderId(value);
-                                setPage(1);
-                                applyIdleIfCleared({ folderId: value });
-                              }}
-                              aria-label={t('smartArchive.folder')}
-                            >
-                              <option value="">{t('smartArchive.all')}</option>
-                              {(model?.filters.options.folders ?? []).map((item) => (
-                                <option key={item.id} value={item.id}>{item.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                        <label className="client-field nx-smart-archive-previous" htmlFor="smart-archive-filter-previous">
-                          <span className="client-field-label">{t('smartArchive.previousVersions')}</span>
+                        <ArchiveField label={t('smartArchive.client')}>
+                          <select
+                            id="smart-archive-filter-client"
+                            className="client-field-box-input"
+                            value={clientId}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setClientId(value);
+                              setPage(1);
+                              applyIdleIfCleared({ clientId: value });
+                            }}
+                            aria-label={t('smartArchive.client')}
+                            style={CLIENT_SELECT_CONTROL_STYLE}
+                          >
+                            <option value="">{t('smartArchive.all')}</option>
+                            {(model?.filters.options.clients ?? []).map((item) => (
+                              <option key={item.id} value={item.id}>{item.label}</option>
+                            ))}
+                          </select>
+                        </ArchiveField>
+                        <ArchiveField label={t('smartArchive.year')}>
+                          <select
+                            id="smart-archive-filter-year"
+                            className="client-field-box-input"
+                            value={year}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setYear(value);
+                              setPage(1);
+                              applyIdleIfCleared({ year: value });
+                            }}
+                            aria-label={t('smartArchive.year')}
+                            style={CLIENT_SELECT_CONTROL_STYLE}
+                          >
+                            <option value="">{t('smartArchive.all')}</option>
+                            {(model?.filters.options.years ?? []).map((item) => (
+                              <option key={item} value={item}>{item}</option>
+                            ))}
+                          </select>
+                        </ArchiveField>
+                        <ArchiveField label={t('smartArchive.period')}>
+                          <select
+                            id="smart-archive-filter-period"
+                            className="client-field-box-input"
+                            value={periodKey}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setPeriodKey(value);
+                              setPage(1);
+                              applyIdleIfCleared({ periodKey: value });
+                            }}
+                            aria-label={t('smartArchive.period')}
+                            style={CLIENT_SELECT_CONTROL_STYLE}
+                          >
+                            <option value="">{t('smartArchive.all')}</option>
+                            {(model?.filters.options.periods ?? []).map((item) => (
+                              <option key={item} value={item}>{item}</option>
+                            ))}
+                          </select>
+                        </ArchiveField>
+                        <ArchiveField label={t('smartArchive.documentType')}>
+                          <select
+                            id="smart-archive-filter-type"
+                            className="client-field-box-input"
+                            value={documentType}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setDocumentType(value);
+                              setPage(1);
+                              applyIdleIfCleared({ documentType: value });
+                            }}
+                            aria-label={t('smartArchive.documentType')}
+                            style={CLIENT_SELECT_CONTROL_STYLE}
+                          >
+                            <option value="">{t('smartArchive.all')}</option>
+                            {(model?.filters.options.document_types ?? []).map((item) => (
+                              <option key={item} value={item}>{archiveTypeLabel(t, item)}</option>
+                            ))}
+                          </select>
+                        </ArchiveField>
+                        <ArchiveField label={t('smartArchive.folder')}>
+                          <select
+                            id="smart-archive-filter-folder"
+                            className="client-field-box-input"
+                            value={folderId}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setFolderId(value);
+                              setPage(1);
+                              applyIdleIfCleared({ folderId: value });
+                            }}
+                            aria-label={t('smartArchive.folder')}
+                            style={CLIENT_SELECT_CONTROL_STYLE}
+                          >
+                            <option value="">{t('smartArchive.all')}</option>
+                            {(model?.filters.options.folders ?? []).map((item) => (
+                              <option key={item.id} value={item.id}>{item.label}</option>
+                            ))}
+                          </select>
+                        </ArchiveField>
+                        <div className="client-field nx-smart-archive-previous">
+                          <div className="client-field-label">{t('smartArchive.previousVersions')}</div>
                           <input
                             id="smart-archive-filter-previous"
                             type="checkbox"
@@ -477,95 +499,95 @@ export function SmartArchiveHost({ children }: { children?: ReactNode }) {
                               setPage(1);
                             }}
                           />
-                        </label>
+                        </div>
                       </div>
-                    </div>
-                    {idle ? (
-                      <p className="nx-smart-archive-idle" data-testid="smart-archive-idle">
-                        {t('smartArchive.idleHint')}
-                      </p>
-                    ) : null}
-                    {loading ? <div className="nx-smart-archive-loading">{t('smartArchive.loading')}</div> : null}
-                    {error ? <div className="nx-smart-archive-empty">{error}</div> : null}
-                    {!loading && model ? (
-                      <div className="nx-smart-archive-count">
-                        {t('smartArchive.count')}: {model.results.total}
-                      </div>
-                    ) : null}
-                    {!loading && model?.results.empty_state ? (
-                      <div className="nx-smart-archive-empty" data-testid="smart-archive-empty">
-                        {model.results.empty_state.label}
-                      </div>
-                    ) : null}
-                    {!idle
-                      ? (model?.results.items ?? []).map((item) => (
-                          <article key={item.result_key} className="nx-smart-archive-result">
-                            <FileGlyph kind={item.file_kind} />
-                            <div className="nx-smart-archive-result__body">
-                              <p className="nx-smart-archive-result__title">
-                                <Highlight parts={item.title_parts.length ? item.title_parts : [{ text: item.title, highlight: false }]} />
-                              </p>
-                              <div className="nx-smart-archive-result__meta">
-                                {item.client_name ? <span>{item.client_name}</span> : null}
-                                {item.document_type ? <span>{archiveTypeLabel(t, item.document_type)}</span> : null}
-                                {item.folder_name ? <span>{item.folder_name}</span> : null}
-                                {item.period_key ? <span>{item.period_key}</span> : null}
-                                {item.document_date ? <span>{t('smartArchive.documentDate')}: {item.document_date}</span> : null}
-                                {item.uploaded_at ? <span>{t('smartArchive.uploaded')}: {item.uploaded_at.slice(0, 10)}</span> : null}
-                                {item.version_number != null ? (
-                                  <span>
-                                    {t('smartArchive.version')} {item.version_number}
-                                    {item.version_status === 'previous' ? ` · ${t('smartArchive.previous')}` : ` · ${t('smartArchive.current')}`}
-                                  </span>
-                                ) : null}
-                                {item.page_number != null ? (
-                                  <span>
-                                    {t('smartArchive.page')} {item.page_number}
-                                  </span>
+                      {idle ? (
+                        <p className="nx-smart-archive-idle" data-testid="smart-archive-idle">
+                          {t('smartArchive.idleHint')}
+                        </p>
+                      ) : null}
+                      {loading ? <div className="nx-smart-archive-loading">{t('smartArchive.loading')}</div> : null}
+                      {error ? <div className="nx-smart-archive-empty">{error}</div> : null}
+                      {!loading && model ? (
+                        <div className="nx-smart-archive-count">
+                          {t('smartArchive.count')}: {model.results.total}
+                        </div>
+                      ) : null}
+                      {!loading && model?.results.empty_state ? (
+                        <div className="nx-smart-archive-empty" data-testid="smart-archive-empty">
+                          {model.results.empty_state.label}
+                        </div>
+                      ) : null}
+                      {!idle
+                        ? (model?.results.items ?? []).map((item) => (
+                            <article key={item.result_key} className="nx-smart-archive-result">
+                              <FileGlyph kind={item.file_kind} />
+                              <div className="nx-smart-archive-result__body">
+                                <p className="nx-smart-archive-result__title">
+                                  <Highlight parts={item.title_parts.length ? item.title_parts : [{ text: item.title, highlight: false }]} />
+                                </p>
+                                <div className="nx-smart-archive-result__meta">
+                                  {item.client_name ? <span>{item.client_name}</span> : null}
+                                  {item.document_type ? <span>{archiveTypeLabel(t, item.document_type)}</span> : null}
+                                  {item.folder_name ? <span>{item.folder_name}</span> : null}
+                                  {item.period_key ? <span>{item.period_key}</span> : null}
+                                  {item.document_date ? <span>{t('smartArchive.documentDate')}: {item.document_date}</span> : null}
+                                  {item.uploaded_at ? <span>{t('smartArchive.uploaded')}: {item.uploaded_at.slice(0, 10)}</span> : null}
+                                  {item.version_number != null ? (
+                                    <span>
+                                      {t('smartArchive.version')} {item.version_number}
+                                      {item.version_status === 'previous' ? ` · ${t('smartArchive.previous')}` : ` · ${t('smartArchive.current')}`}
+                                    </span>
+                                  ) : null}
+                                  {item.page_number != null ? (
+                                    <span>
+                                      {t('smartArchive.page')} {item.page_number}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {item.snippet_parts?.length ? (
+                                  <p className="nx-smart-archive-result__snippet">
+                                    <Highlight parts={item.snippet_parts} />
+                                  </p>
                                 ) : null}
                               </div>
-                              {item.snippet_parts?.length ? (
-                                <p className="nx-smart-archive-result__snippet">
-                                  <Highlight parts={item.snippet_parts} />
-                                </p>
-                              ) : null}
-                            </div>
-                            <div className="nx-smart-archive-result__actions">
-                              {item.actions.preview ? (
-                                <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'preview')}>
-                                  {t('smartArchive.preview')}
+                              <div className="nx-smart-archive-result__actions">
+                                {item.actions.preview ? (
+                                  <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'preview')}>
+                                    {t('smartArchive.preview')}
+                                  </button>
+                                ) : null}
+                                {item.actions.download ? (
+                                  <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'preview')}>
+                                    {t('smartArchive.download')}
+                                  </button>
+                                ) : null}
+                                <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'open')}>
+                                  {t('smartArchive.openArchive')}
                                 </button>
-                              ) : null}
-                              {item.actions.download ? (
-                                <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'preview')}>
-                                  {t('smartArchive.download')}
-                                </button>
-                              ) : null}
-                              <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={() => void openExisting(item, 'open')}>
-                                {t('smartArchive.openArchive')}
-                              </button>
-                            </div>
-                          </article>
-                        ))
-                      : null}
-                    {model && !idle && model.results.total > model.results.page_size ? (
-                      <div className="nx-smart-archive-pager">
-                        <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                          {t('smartArchive.prev')}
-                        </button>
-                        <span>
-                          {t('smartArchive.page')} {model.results.page}
-                        </span>
-                        <button
-                          type="button"
-                          className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                          disabled={page * model.results.page_size >= model.results.total}
-                          onClick={() => setPage((p) => p + 1)}
-                        >
-                          {t('smartArchive.next')}
-                        </button>
-                      </div>
-                    ) : null}
+                              </div>
+                            </article>
+                          ))
+                        : null}
+                      {model && !idle && model.results.total > model.results.page_size ? (
+                        <div className="nx-smart-archive-pager">
+                          <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                            {t('smartArchive.prev')}
+                          </button>
+                          <span>
+                            {t('smartArchive.page')} {model.results.page}
+                          </span>
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+                            disabled={page * model.results.page_size >= model.results.total}
+                            onClick={() => setPage((p) => p + 1)}
+                          >
+                            {t('smartArchive.next')}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               </div>
