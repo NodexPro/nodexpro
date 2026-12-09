@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  OPEN_RESTORE_LIMITATIONS,
+  allowedActionsForBackup,
+  backupToneForEngine,
+  backupToneForIntegrity,
+  backupToneForRunStatus,
+  backupToneForSsd,
+  isBackupEngineFresh,
+  isBackupNonceReplay,
+  isBackupTimestampFresh,
+  isOwnerBackupCommand,
+  parseDailyAt,
+  restoreReadinessFromLimitations,
+  sanitizeBackupReport,
+} from '../../src/domains/owner-backup-recovery/owner-backup-recovery.pure.js';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+
+test('owner backup commands are named and closed', () => {
+  assert.equal(isOwnerBackupCommand('backup.create'), true);
+  assert.equal(isOwnerBackupCommand('backup.verify'), true);
+  assert.equal(isOwnerBackupCommand('rm -rf'), false);
+  assert.equal(isOwnerBackupCommand('powershell'), false);
+});
+
+test('status tones match COMPLETE / PARTIAL / FAILED / missing', () => {
+  assert.equal(backupToneForRunStatus('COMPLETE'), 'ok');
+  assert.equal(backupToneForRunStatus('PARTIAL'), 'warning');
+  assert.equal(backupToneForRunStatus('FAILED'), 'error');
+  assert.equal(backupToneForRunStatus(null), 'unknown');
+  assert.equal(backupToneForSsd('ABSENT'), 'warning');
+  assert.equal(backupToneForSsd('COPIED'), 'ok');
+  assert.equal(backupToneForIntegrity('verified'), 'ok');
+  assert.equal(backupToneForEngine({ available: false, lastSeenAt: null }), 'unknown');
+});
+
+test('engine freshness and replay protection', () => {
+  const now = Date.parse('2026-12-09T08:00:00.000Z');
+  assert.equal(isBackupEngineFresh(new Date(now - 30_000).toISOString(), now), true);
+  assert.equal(isBackupEngineFresh(new Date(now - 180_000).toISOString(), now), false);
+  assert.equal(isBackupTimestampFresh(Math.floor(now / 1000), now), true);
+  assert.equal(isBackupTimestampFresh(Math.floor((now - 200_000) / 1000), now), false);
+  assert.equal(isBackupNonceReplay({ nonce: 'abc', lastNonce: 'abc', lastNonceAt: null, timestampUnix: 1 }), true);
+  assert.equal(isBackupNonceReplay({ nonce: 'abc', lastNonce: 'zzz', lastNonceAt: null, timestampUnix: 1 }), false);
+});
+
+test('offline engine disables create/verify/sync without faking success', () => {
+  const actions = allowedActionsForBackup({ engineAvailable: false, schemaReady: true, pendingJob: false });
+  const create = actions.find((row) => row.action_key === 'backup.create');
+  assert.equal(create?.enabled, false);
+  assert.match(String(create?.disabled_reason), /not available/);
+});
+
+test('sanitizeBackupReport strips secrets and keeps metadata', () => {
+  const clean = sanitizeBackupReport({
+    status: 'COMPLETE',
+    archive_name: 'NodexPro_FullLogical_x.tar.nxb1',
+    backup_key: 'secret',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_xxx',
+    duration_sec: 623,
+    warnings: ['SSD_STATUS=ABSENT'],
+  });
+  assert.equal(clean.status, 'COMPLETE');
+  assert.equal(clean.duration_sec, 623);
+  assert.equal(clean.backup_key, undefined);
+  assert.equal(clean.SUPABASE_SERVICE_ROLE_KEY, undefined);
+});
+
+test('COMPLETE archive does not mean restore is proven', () => {
+  const readiness = restoreReadinessFromLimitations(OPEN_RESTORE_LIMITATIONS);
+  assert.equal(readiness.code, 'limited');
+  assert.equal(readiness.tone, 'warning');
+  assert.equal(parseDailyAt('02:30'), '02:30');
+  assert.equal(parseDailyAt('25:00'), null);
+});
+
+test('routes and UI do not restore production or execute powershell', () => {
+  const routes = readFileSync(join(dir, '../../src/routes/owner-country-pack.routes.ts'), 'utf8');
+  const ui = readFileSync(join(dir, '../../../web/src/pages/OwnerBackupRecoverySection.tsx'), 'utf8');
+  const agent = readFileSync(join(dir, '../../src/domains/owner-backup-recovery/backup-engine.agent.routes.ts'), 'utf8');
+  const service = readFileSync(join(dir, '../../src/domains/owner-backup-recovery/owner-backup-recovery.service.ts'), 'utf8');
+  assert.match(routes, /backup-recovery/);
+  assert.match(routes, /isOwnerBackupCommand/);
+  assert.match(routes, /assertOwnerOrAuditFailure/);
+  assert.doesNotMatch(ui, /restore into production|Restore production/i);
+  assert.doesNotMatch(ui, /powershell/i);
+  assert.doesNotMatch(agent, /child_process|powershell|spawn/);
+  assert.doesNotMatch(service, /child_process|powershell|spawn/);
+  assert.doesNotMatch(service, /runStatus === 'COMPLETE' \? 'verified'/);
+  assert.match(service, /BACKUP_ENGINE_OFFLINE/);
+  assert.match(service, /writeAudit/);
+  assert.match(service, /integrity_status === 'verified'/);
+});
+
+test('legal control does not embed backup aggregate', () => {
+  const legal = readFileSync(join(dir, '../../src/domains/country-pack/country-pack-read-models.service.ts'), 'utf8');
+  const shell = readFileSync(join(dir, '../../../web/src/pages/PlatformOwnerShell.tsx'), 'utf8');
+  const panel = readFileSync(join(dir, '../../../web/src/pages/PlatformOwnerLegalControl.tsx'), 'utf8');
+  assert.doesNotMatch(legal, /buildOwnerBackupRecoveryAggregate/);
+  assert.match(shell, /section=backup/);
+  assert.match(panel, /OwnerBackupRecoverySection/);
+});

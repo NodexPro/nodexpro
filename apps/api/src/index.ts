@@ -34,6 +34,7 @@ import {
 } from './shared/sensitive-logging.pure.js';
 import { clientOperationsModuleRouter } from './domains/client-operations/client-operations.routes.js';
 import { ownerCountryPackRoutes } from './routes/owner-country-pack.routes.js';
+import { backupEngineAgentRoutes } from './domains/owner-backup-recovery/backup-engine.agent.routes.js';
 import { ownerPasswordRecoveryRoutes } from './routes/owner-password-recovery.routes.js';
 import { docflowRoutes } from './routes/docflow.routes.js';
 import { workEngineRoutes } from './domains/work-engine/work-engine.routes.js';
@@ -222,6 +223,7 @@ app.use('/api/v1/m/example', exampleModuleRouter);
 app.use('/api/v1/m/client-operations', clientOperationsModuleRouter);
 app.use('/api/v1/owner/password-recovery', ownerPasswordRecoveryRoutes);
 app.use('/api/v1/owner', ownerCountryPackRoutes);
+app.use('/api/v1/internal/backup-engine', backupEngineAgentRoutes);
 app.use('/api/v1/docflow', docflowRoutes);
 app.use('/api/v1/work-engine', workEngineRoutes);
 app.use('/api/v1/income', incomeRoutes);

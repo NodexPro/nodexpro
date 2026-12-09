@@ -517,6 +517,7 @@ export const OWNER = {
   languages: '/owner/languages',
   payments: '/owner/payments',
   systemHealth: '/owner/system-health',
+  backupRecovery: '/owner/backup-recovery',
   command: '/owner/command',
   countrySettings: (organizationId: string) => `/owner/country-settings/${organizationId}`,
   countryDiagnostics: (organizationId: string) => `/owner/country-diagnostics/${organizationId}`,

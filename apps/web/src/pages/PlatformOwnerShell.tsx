@@ -6,6 +6,7 @@ export const PLATFORM_OWNER_NAV = [
   { to: '/platform-owner/taxes', label: 'Taxes / מיסים', end: true },
   { to: '/platform-owner/modules', label: 'Modules', end: false },
   { to: '/platform-owner/legal-control?section=system', label: 'System', end: true },
+  { to: '/platform-owner/legal-control?section=backup', label: 'Backup & Recovery', end: true },
   { to: '/platform-owner/legal-control?section=clients', label: 'Clients', end: true },
   {
     to: '/platform-owner/legal-control?section=invoice_document_builder',
@@ -40,6 +41,7 @@ function navActive(pathname: string, search: string, item: (typeof PLATFORM_OWNE
   if (!pathname.startsWith('/platform-owner/legal-control')) return false;
   const section = new URLSearchParams(search).get('section');
   if (item.to.includes('section=system')) return section === 'system';
+  if (item.to.includes('section=backup')) return section === 'backup';
   if (item.to.includes('section=clients')) return section === 'clients';
   if (item.to.includes('section=invoice_document_builder')) return section === 'invoice_document_builder';
   return !section || section === 'legal';

@@ -19,6 +19,7 @@ import {
   OperationalReminderWorkflowWizard,
 } from './operational-reminder-owner-forms';
 import { OwnerSystemHealthSection } from './OwnerSystemHealthSection';
+import { OwnerBackupRecoverySection } from './OwnerBackupRecoverySection';
 
 function isForbidden(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
@@ -164,6 +165,7 @@ function findDraftVersionIdForTemplate(
 export function PlatformOwnerLegalControl() {
   const [searchParams] = useSearchParams();
   if (searchParams.get('section') === 'system') return <OwnerSystemHealthSection />;
+  if (searchParams.get('section') === 'backup') return <OwnerBackupRecoverySection />;
   return <PlatformOwnerLegalControlMain />;
 }
 

@@ -61,6 +61,11 @@ import {
   executeOwnerPaymentCommand,
   isOwnerPaymentCommand,
 } from '../domains/payments/payment-infrastructure.service.js';
+import {
+  buildOwnerBackupRecoveryAggregate,
+  executeOwnerBackupCommand,
+} from '../domains/owner-backup-recovery/owner-backup-recovery.service.js';
+import { isOwnerBackupCommand } from '../domains/owner-backup-recovery/owner-backup-recovery.pure.js';
 
 const router = Router();
 
@@ -379,6 +384,16 @@ router.post('/commands/release_security_containment', async (req: Request, res: 
   }
 });
 
+router.get('/backup-recovery', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const ctx = req.context as RequestContext;
+    await assertOwnerOrAuditFailure(ctx, req);
+    return res.json(await buildOwnerBackupRecoveryAggregate(ctx));
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.get('/system-health', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const ctx = req.context as RequestContext;
@@ -550,6 +565,11 @@ router.post('/command', async (req: Request, res: Response, next: NextFunction) 
 
     if (isOwnerPaymentCommand(commandName)) {
       const out = await executeOwnerPaymentCommand(ctx, commandName, payload as Record<string, unknown>);
+      return res.json(out);
+    }
+
+    if (isOwnerBackupCommand(commandName)) {
+      const out = await executeOwnerBackupCommand(ctx, commandName, payload as Record<string, unknown>);
       return res.json(out);
     }
 

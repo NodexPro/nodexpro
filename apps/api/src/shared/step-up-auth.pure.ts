@@ -2,7 +2,12 @@ export type StepUpCommandClass = 'privileged_owner' | 'membership_write' | 'ordi
 
 export function classifySensitiveCommand(path: string): StepUpCommandClass {
   const value = String(path ?? '');
-  if (value.includes('/owner/') && /activate_platform_owner_mfa|release_security_containment|revoke_security_sessions/.test(value)) {
+  if (
+    value.includes('/owner/') &&
+    /activate_platform_owner_mfa|release_security_containment|revoke_security_sessions|backup\.(create|verify|sync_ssd|set_schedule|register_engine)|\/owner\/command$/.test(
+      value,
+    )
+  ) {
     return 'privileged_owner';
   }
   if (/change_user_role|revoke_user_access|close_member|invite/.test(value)) return 'membership_write';
