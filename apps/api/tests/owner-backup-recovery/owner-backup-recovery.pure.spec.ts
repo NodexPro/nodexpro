@@ -17,6 +17,13 @@ import {
   parseDailyAt,
   restoreReadinessFromLimitations,
   sanitizeBackupReport,
+  backupCostForecast,
+  backupStoragePolicy,
+  decideRenderCronTrigger,
+  isBackupEngineReadyForCommands,
+  isBackupMissed,
+  isCloudBackupEngineLabel,
+  RENDER_CRON_API_KEY_POLICY,
 } from '../../src/domains/owner-backup-recovery/owner-backup-recovery.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -79,6 +86,34 @@ test('COMPLETE archive does not mean restore is proven', () => {
   assert.equal(parseDailyAt('25:00'), null);
 });
 
+test('cloud cron engine can accept commands without a 120s heartbeat', () => {
+  const now = Date.parse('2026-12-09T08:00:00.000Z');
+  assert.equal(isCloudBackupEngineLabel('render-cron-frankfurt'), true);
+  assert.equal(
+    isBackupEngineReadyForCommands({
+      registered: true,
+      hostLabel: 'render-cron-frankfurt',
+      lastSeenAt: new Date(now - 15 * 60_000).toISOString(),
+      nowMs: now,
+    }),
+    true,
+  );
+  assert.equal(
+    isBackupEngineReadyForCommands({
+      registered: true,
+      hostLabel: 'OWNER-PC',
+      lastSeenAt: new Date(now - 15 * 60_000).toISOString(),
+      nowMs: now,
+    }),
+    false,
+  );
+  assert.equal(decideRenderCronTrigger({ activeRun: true, wantImmediate: true }), 'queue_only');
+  assert.equal(isBackupMissed({ lastCompleteAt: '2026-12-07T00:00:00.000Z', nowMs: now }), true);
+  assert.equal(backupStoragePolicy().auto_delete, false);
+  assert.equal(backupCostForecast({ archiveBytes: 20_000_000, kitBytes: 90_000_000 }).render_cron_usd, 1);
+  assert.match(RENDER_CRON_API_KEY_POLICY.preferred, /unset/);
+});
+
 test('routes and UI do not restore production or execute powershell', () => {
   const routes = readFileSync(join(dir, '../../src/routes/owner-country-pack.routes.ts'), 'utf8');
   const ui = readFileSync(join(dir, '../../../web/src/pages/OwnerBackupRecoverySection.tsx'), 'utf8');
@@ -91,8 +126,11 @@ test('routes and UI do not restore production or execute powershell', () => {
   assert.doesNotMatch(ui, /powershell/i);
   assert.doesNotMatch(agent, /child_process|powershell|spawn/);
   assert.doesNotMatch(service, /child_process|powershell|spawn/);
+  assert.doesNotMatch(service, /pg_dump|Create-FullLogicalBackup/);
   assert.doesNotMatch(service, /runStatus === 'COMPLETE' \? 'verified'/);
   assert.match(service, /BACKUP_ENGINE_OFFLINE/);
+  assert.match(service, /maybeTriggerIdleCron/);
+  assert.match(service, /activeRun/);
   assert.match(service, /writeAudit/);
   assert.match(service, /integrity_status === 'verified'/);
 });

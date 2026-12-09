@@ -14,13 +14,17 @@ type Aggregate = {
   components?: Record<string, { ok?: boolean; tone?: Tone }>;
   integrity?: { status?: string; tone?: Tone };
   ssd?: { status?: string; tone?: Tone; last_synced_at?: string | null; label?: string };
-  engine?: { available?: boolean; tone?: Tone; last_seen_at?: string | null; label?: string };
+  engine?: { available?: boolean; tone?: Tone; last_seen_at?: string | null; label?: string; kind?: string };
   restore_readiness?: { code?: string; tone?: Tone; label?: string };
   pending_job?: { id?: string; command?: string; status?: string } | null;
   history?: Array<Record<string, unknown>>;
   limitations?: Array<{ code?: string; label?: string }>;
   allowed_actions?: Action[];
-  pairing?: { code?: string; expires_at?: string };
+  pairing?: { code?: string; expires_at?: string; engine_token?: string };
+  cloud_store?: { status?: string; tone?: Tone; label?: string; object_key?: string | null };
+  missed?: { missed?: boolean; tone?: Tone; label?: string };
+  storage_policy?: { keep_days?: number; auto_delete?: boolean; label?: string };
+  cost_forecast?: { total_usd?: number; label?: string };
 };
 
 const TONE_BG: Record<Tone, string> = {
@@ -63,7 +67,7 @@ export function OwnerBackupRecoverySection() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [scheduleAt, setScheduleAt] = useState('02:30');
-  const [pairing, setPairing] = useState<{ code: string; expires_at: string } | null>(null);
+  const [pairing, setPairing] = useState<{ code: string; expires_at: string; engine_token?: string } | null>(null);
 
   async function load() {
     const data = await apiJson<Aggregate>(OWNER.backupRecovery);
@@ -95,7 +99,13 @@ export function OwnerBackupRecoverySection() {
       });
       setAggregate(out);
       if (out.schedule?.daily_at) setScheduleAt(out.schedule.daily_at);
-      if (out.pairing?.code) setPairing({ code: out.pairing.code, expires_at: out.pairing.expires_at ?? '' });
+      if (out.pairing?.code) {
+        setPairing({
+          code: out.pairing.code,
+          expires_at: out.pairing.expires_at ?? '',
+          engine_token: out.pairing.engine_token,
+        });
+      }
     } catch (e) {
       setError(userFacingApiMessage(e));
       try {
@@ -115,7 +125,7 @@ export function OwnerBackupRecoverySection() {
     <div className="nx-owner-modules">
       <h1 className="nx-owner-modules__title">Backup & Recovery</h1>
       <p className="nx-owner-modules__subtitle">
-        Status from the local Backup Engine. Secrets and archive contents never appear here.
+        Status from the Backup Engine aggregate. Secrets and archive contents never appear here.
       </p>
       {error ? <p className="nx-owner-modules__subtitle">{error}</p> : null}
 
@@ -124,6 +134,8 @@ export function OwnerBackupRecoverySection() {
         <StatusCard title="Backup Engine" tone={toneOf(aggregate?.engine?.tone)} text={aggregate?.engine?.label ?? '—'} />
         <StatusCard title="Integrity" tone={toneOf(aggregate?.integrity?.tone)} text={aggregate?.integrity?.status ?? 'unknown'} />
         <StatusCard title="SSD" tone={toneOf(aggregate?.ssd?.tone)} text={aggregate?.ssd?.label ?? 'SSD status unknown'} />
+        <StatusCard title="Cloudflare R2" tone={toneOf(aggregate?.cloud_store?.tone)} text={aggregate?.cloud_store?.label ?? '—'} />
+        <StatusCard title="Missed window" tone={toneOf(aggregate?.missed?.tone)} text={aggregate?.missed?.label ?? '—'} />
         <StatusCard title="Restore readiness" tone={toneOf(aggregate?.restore_readiness?.tone)} text={aggregate?.restore_readiness?.label ?? '—'} />
       </div>
 
@@ -157,6 +169,14 @@ export function OwnerBackupRecoverySection() {
             <th>Pending job</th>
             <td>{aggregate?.pending_job ? `${aggregate.pending_job.command} (${aggregate.pending_job.status})` : 'none'}</td>
           </tr>
+          <tr>
+            <th>Retention</th>
+            <td>{aggregate?.storage_policy?.label ?? '—'}</td>
+          </tr>
+          <tr>
+            <th>Cost forecast</th>
+            <td>{aggregate?.cost_forecast?.label ?? '—'}</td>
+          </tr>
         </tbody>
       </table>
 
@@ -188,7 +208,13 @@ export function OwnerBackupRecoverySection() {
       </div>
       {pairing?.code ? (
         <p className="nx-owner-modules__subtitle">
-          Pairing code for this computer (valid until {pairing.expires_at}): <strong>{pairing.code}</strong>
+          Pairing code (valid until {pairing.expires_at}): <strong>{pairing.code}</strong>
+          {pairing.engine_token ? (
+            <>
+              {' '}
+              Render Cron env BACKUP_ENGINE_TOKEN (shown once): <strong>{pairing.engine_token}</strong>
+            </>
+          ) : null}
         </p>
       ) : null}
 
@@ -210,7 +236,7 @@ export function OwnerBackupRecoverySection() {
               <td colSpan={6}>No backup runs recorded.</td>
             </tr>
           ) : (
-            (aggregate.history ?? []).map((row) => (
+            (aggregate?.history ?? []).map((row) => (
               <tr key={String(row.id)}>
                 <td>{String(row.started_at ?? '—')}</td>
                 <td>

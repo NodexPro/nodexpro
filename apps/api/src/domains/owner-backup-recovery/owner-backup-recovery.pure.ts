@@ -81,6 +81,93 @@ export function isBackupEngineFresh(lastSeenAt: string | null | undefined, nowMs
   return nowMs - seen <= maxAgeMs;
 }
 
+export const CLOUD_BACKUP_ENGINE_LABEL = 'render-cron-frankfurt';
+export const BACKUP_RETENTION_DAYS = 30;
+export const BACKUP_AUTO_DELETE_ENABLED = false;
+export const RENDER_CRON_MIN_USD = 1;
+export const R2_FREE_GB = 10;
+export const R2_STORAGE_USD_PER_GB = 0.015;
+export const RENDER_HOBBY_BANDWIDTH_GB = 5;
+export const RENDER_BANDWIDTH_USD_PER_GB = 0.15;
+export const RENDER_CRON_1C2G_USD_PER_MIN = 0.00058;
+
+export const RENDER_CRON_API_KEY_POLICY = {
+  list_runs: 'Services Read on the existing workspace only',
+  trigger_run: 'POST /v1/cron-jobs/{id}/runs requires Services Read & write and cancels any active run — do not call it while a run is pending',
+  never_grant: ['environment variables', 'postgres', 'all resources'],
+  preferred: 'leave BACKUP_RENDER_API_KEY unset; Owner queues jobs and the Cron poll claims them',
+} as const;
+
+export function isCloudBackupEngineLabel(label: string | null | undefined): boolean {
+  return String(label ?? '').startsWith('render-cron');
+}
+
+export function isBackupEngineReadyForCommands(input: {
+  registered: boolean;
+  hostLabel: string | null | undefined;
+  lastSeenAt: string | null | undefined;
+  nowMs: number;
+}): boolean {
+  if (!input.registered) return false;
+  if (isCloudBackupEngineLabel(input.hostLabel)) return true;
+  return isBackupEngineFresh(input.lastSeenAt, input.nowMs);
+}
+
+export function decideRenderCronTrigger(input: { activeRun: boolean; wantImmediate: boolean }): 'queue_only' | 'trigger' {
+  if (input.activeRun) return 'queue_only';
+  if (input.wantImmediate) return 'trigger';
+  return 'queue_only';
+}
+
+export function isBackupMissed(input: { lastCompleteAt: string | null | undefined; nowMs: number; maxAgeMs?: number }): boolean {
+  const maxAgeMs = input.maxAgeMs ?? 36 * 60 * 60 * 1000;
+  if (!input.lastCompleteAt) return false;
+  const last = Date.parse(input.lastCompleteAt);
+  if (!Number.isFinite(last)) return false;
+  return input.nowMs - last > maxAgeMs;
+}
+
+export function backupStoragePolicy(): {
+  keep_days: number;
+  auto_delete: boolean;
+  store: string;
+  extra_copy: string;
+  label: string;
+} {
+  return {
+    keep_days: BACKUP_RETENTION_DAYS,
+    auto_delete: BACKUP_AUTO_DELETE_ENABLED,
+    store: 'cloudflare_r2_eu',
+    extra_copy: 'sandisk_on_demand',
+    label: 'Keep R2 archives at least 30 days (Bucket Lock). Automatic deletion is off. SANDISK is an extra on-demand copy.',
+  };
+}
+
+export function backupCostForecast(input: { archiveBytes: number | null | undefined; kitBytes: number | null | undefined }): {
+  r2_storage_usd: number;
+  render_cron_usd: number;
+  render_bandwidth_usd: number;
+  total_usd: number;
+  gb_month: number;
+  label: string;
+} {
+  const perDay = Math.max(0, Number(input.archiveBytes ?? 0)) + Math.max(0, Number(input.kitBytes ?? 0));
+  const gbMonth = (perDay * BACKUP_RETENTION_DAYS) / 1_000_000_000;
+  const r2 = gbMonth <= R2_FREE_GB ? 0 : Math.ceil(gbMonth - R2_FREE_GB) * R2_STORAGE_USD_PER_GB;
+  const cron = RENDER_CRON_MIN_USD;
+  const egressGb = (perDay * 30) / 1_000_000_000;
+  const bandwidth = egressGb <= RENDER_HOBBY_BANDWIDTH_GB ? 0 : (egressGb - RENDER_HOBBY_BANDWIDTH_GB) * RENDER_BANDWIDTH_USD_PER_GB;
+  const total = cron + r2 + bandwidth;
+  return {
+    r2_storage_usd: Number(r2.toFixed(4)),
+    render_cron_usd: cron,
+    render_bandwidth_usd: Number(bandwidth.toFixed(4)),
+    total_usd: Number(total.toFixed(4)),
+    gb_month: Number(gbMonth.toFixed(4)),
+    label: `About $${total.toFixed(2)}/mo at current archive size (Render Cron min $1, R2 free through ${R2_FREE_GB} GB, Hobby bandwidth ${RENDER_HOBBY_BANDWIDTH_GB} GB shared with the API).`,
+  };
+}
+
 export function isBackupTimestampFresh(timestampUnix: number, nowMs: number, maxSkewMs = 120_000): boolean {
   if (!Number.isFinite(timestampUnix) || timestampUnix <= 0) return false;
   const tsMs = timestampUnix < 1e12 ? timestampUnix * 1000 : timestampUnix;
@@ -149,8 +236,12 @@ export function sanitizeBackupReport(input: Record<string, unknown> | null | und
       out.warnings = value.map((row) => String(row)).filter((row) => !SECRET_VALUE.test(row)).slice(0, 20);
       continue;
     }
-    if (['status', 'ssd_status', 'integrity_status', 'archive_name', 'kit_name', 'archive_sha256', 'kit_sha256'].includes(key)) {
-      out[key] = typeof value === 'string' ? value.slice(0, 128) : value;
+    if (['status', 'ssd_status', 'integrity_status', 'archive_name', 'kit_name', 'archive_sha256', 'kit_sha256', 'r2_object_key', 'kit_r2_object_key'].includes(key)) {
+      out[key] = typeof value === 'string' ? value.slice(0, 256) : value;
+      continue;
+    }
+    if (key === 'r2_verified' && typeof value === 'boolean') {
+      out[key] = value;
       continue;
     }
     if (['duration_sec', 'archive_bytes', 'kit_bytes', 'storage_file_count'].includes(key)) {
@@ -172,7 +263,7 @@ export function allowedActionsForBackup(input: {
 }): Array<{ action_key: OwnerBackupCommand; label: string; enabled: boolean; disabled_reason: string | null }> {
   const engineOk = input.engineAvailable && input.schemaReady;
   const busy = input.pendingJob;
-  const offline = !input.engineAvailable ? 'Backup Engine is not available on the owner PC.' : null;
+  const offline = !input.engineAvailable ? 'Backup Engine is not registered or not available.' : null;
   const schema = !input.schemaReady ? 'Backup Recovery schema is not applied.' : null;
   const pending = busy ? 'A backup job is already in progress.' : null;
   const block = schema ?? offline;

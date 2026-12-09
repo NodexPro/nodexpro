@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { createR2Client, putAndVerify } from '../src/r2.mjs';
+import { withRetry } from '../src/retry.mjs';
+import { tryAcquireBackupLock } from '../src/lock.mjs';
+import { decideRenderCronTrigger, isBackupMissed, isDailyBackupDue } from '../src/schedule.mjs';
+import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar } from '../src/dump.mjs';
+import { verifyNxHmac } from '../src/nxb1.mjs';
+
+test('Render Trigger Run is never selected while a cron run is active', () => {
+  assert.equal(decideRenderCronTrigger({ activeRun: true, wantImmediate: true }), 'queue_only');
+  assert.equal(decideRenderCronTrigger({ activeRun: false, wantImmediate: true }), 'trigger');
+  assert.equal(decideRenderCronTrigger({ activeRun: false, wantImmediate: false }), 'queue_only');
+});
+
+test('daily due and missed windows', () => {
+  const now = new Date('2026-12-09T08:00:00.000Z');
+  assert.equal(
+    isDailyBackupDue({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now, lastCompleteAt: '2026-12-08T00:30:00.000Z' }),
+    true,
+  );
+  assert.equal(
+    isDailyBackupDue({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now, lastCompleteAt: '2026-12-09T00:31:00.000Z' }),
+    false,
+  );
+  assert.equal(isBackupMissed({ lastCompleteAt: '2026-12-07T00:00:00.000Z', now: now.getTime() }), true);
+  assert.equal(isBackupMissed({ lastCompleteAt: now.toISOString(), now: now.getTime() }), false);
+});
+
+test('retry eventually succeeds', async () => {
+  let n = 0;
+  const value = await withRetry(async () => {
+    n += 1;
+    if (n < 3) throw new Error('transient');
+    return 'ok';
+  }, { attempts: 3, baseMs: 1 });
+  assert.equal(value, 'ok');
+  assert.equal(n, 3);
+});
+
+test('mutex skips the second acquirer', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nx-lock-'));
+  const path = join(dir, 'engine.lock');
+  const first = await tryAcquireBackupLock(path);
+  assert.equal(first.held, true);
+  const second = await tryAcquireBackupLock(path);
+  assert.equal(second.held, false);
+  await first.release();
+  const third = await tryAcquireBackupLock(path);
+  assert.equal(third.held, true);
+  await third.release();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored object', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nx-eng-'));
+  const key = randomBytes(32);
+  const env = {
+    SUPABASE_URL: 'https://ttysmceteiknzputejvc.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'dry-key',
+    CLIENT_DATA_ENCRYPTION_KEY: 'dry-client-key',
+  };
+  try {
+    const logical = await createLogicalArchive({ workRoot: dir, key, env, dryRun: true, now: new Date('2026-12-09T08:04:00Z') });
+    assert.equal(logical.workName, 'NodexPro_FullLogical_2026-12-09_08-04');
+    assert.equal(verifyNxHmac(logical.archiveBuf, key), true);
+    const listing = inspectNxb1Tar(logical.archiveBuf, key);
+    assert.equal(listing.hmac_ok, true);
+    assert.equal(listing.has_public_dump, true);
+    assert.equal(listing.has_auth_dump, true);
+    assert.equal(listing.has_secrets_envelope, true);
+
+    const kit = await createDrKitArchive({
+      workRoot: dir,
+      key,
+      logicalDir: logical.workDir,
+      env,
+      dryRun: true,
+      now: new Date('2026-12-09T08:04:00Z'),
+    });
+    assert.match(kit.kitName, /^NodexPro_DR_Kit_2026-12-09_08-04\.tar\.nxb1$/);
+    assert.equal(verifyNxHmac(kit.kitBuf, key), true);
+
+    const r2root = join(dir, 'r2');
+    const r2 = createR2Client({ BACKUP_R2_MODE: 'fs', BACKUP_R2_FS_ROOT: r2root, R2_BUCKET: 'nodexpro-backups' });
+    const uploaded = await putAndVerify(r2, `logical/${logical.workName}.tar.nxb1`, logical.archiveBuf, (buf) => verifyNxHmac(buf, key));
+    const stored = await readFile(join(r2root, 'nodexpro-backups', uploaded.key));
+    assert.equal(stored.length, logical.archiveBuf.length);
+    assert.ok(stored.equals(logical.archiveBuf));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -18,4 +18,8 @@ test('Backup & Recovery UI is render-only from aggregate', () => {
   assert.doesNotMatch(ui, /restore production|Restore to production/i);
   assert.match(ui, /nx-btn nx-btn-taxes-compact/);
   assert.match(ui, /Restore readiness/);
+  assert.match(ui, /Cloudflare R2/);
+  assert.match(ui, /cost_forecast/);
+  assert.match(ui, /storage_policy/);
+  assert.doesNotMatch(ui, /pg_dump|BACKUP_KEY/);
 });

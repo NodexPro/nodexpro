@@ -4,17 +4,24 @@ import { assertPlatformOwner } from '../../shared/platform-owner.js';
 import { writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden, unauthorized } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
+import { config } from '../../config.js';
 import {
   OPEN_RESTORE_LIMITATIONS,
   allowedActionsForBackup,
+  backupCostForecast,
+  backupStoragePolicy,
   backupToneForEngine,
   backupToneForIntegrity,
   backupToneForRunStatus,
   backupToneForSsd,
+  decideRenderCronTrigger,
   isAgentJobCommand,
   isBackupEngineFresh,
+  isBackupEngineReadyForCommands,
+  isBackupMissed,
   isBackupNonceReplay,
   isBackupTimestampFresh,
+  isCloudBackupEngineLabel,
   isOwnerBackupCommand,
   nextDailyRunIso,
   parseDailyAt,
@@ -61,13 +68,17 @@ export type OwnerBackupRecoveryAggregate = {
   components: Record<string, { ok: boolean; tone: string }>;
   integrity: { status: string; tone: string };
   ssd: { status: string; tone: string; last_synced_at: string | null; label: string };
-  engine: { available: boolean; tone: string; last_seen_at: string | null; label: string };
+  engine: { available: boolean; tone: string; last_seen_at: string | null; label: string; kind: string };
   restore_readiness: { code: string; tone: string; label: string };
   pending_job: { id: string; command: string; status: string; created_at: string } | null;
   history: Array<Record<string, unknown>>;
   limitations: Array<{ code: string; label: string }>;
   allowed_actions: ReturnType<typeof allowedActionsForBackup>;
-  pairing?: { code: string; expires_at: string };
+  pairing?: { code: string; expires_at: string; engine_token?: string };
+  cloud_store: { status: string; tone: string; label: string; object_key: string | null };
+  missed: { missed: boolean; tone: string; label: string };
+  storage_policy: ReturnType<typeof backupStoragePolicy>;
+  cost_forecast: ReturnType<typeof backupCostForecast>;
 };
 
 export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Promise<OwnerBackupRecoveryAggregate> {
@@ -88,7 +99,7 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
   const runs = await supabaseAdmin
     .from('platform_backup_runs')
     .select(
-      'id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, storage_file_count, components, warnings, error_text',
+      'id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, kit_name, kit_bytes, kit_sha256, storage_file_count, components, warnings, error_text',
     )
     .order('started_at', { ascending: false })
     .limit(20);
@@ -101,7 +112,14 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
 
   const agent = (agents.data ?? [])[0] ?? null;
   const lastSeen = agent?.last_seen_at ? String(agent.last_seen_at) : null;
-  const engineAvailable = isBackupEngineFresh(lastSeen, now, ENGINE_FRESH_MS);
+  const hostLabel = agent?.host_label ? String(agent.host_label) : null;
+  const cloud = isCloudBackupEngineLabel(hostLabel);
+  const engineAvailable = isBackupEngineReadyForCommands({
+    registered: Boolean(agent),
+    hostLabel,
+    lastSeenAt: lastSeen,
+    nowMs: now,
+  });
   const dailyAt = String(settings.data?.daily_at ?? '02:30:00').slice(0, 5);
   const timezone = String(settings.data?.timezone ?? 'Asia/Jerusalem');
   const history = (runs.data ?? []) as Array<Record<string, unknown>>;
@@ -111,6 +129,11 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
   const pending = (jobs.data ?? [])[0] ?? null;
   const overallStatus = last ? String(last.status) : 'unknown';
   const restore = restoreReadinessFromLimitations(OPEN_RESTORE_LIMITATIONS);
+  const lastCompleteAt = lastSuccess ? String(lastSuccess.finished_at ?? lastSuccess.started_at ?? '') : null;
+  const missed = isBackupMissed({ lastCompleteAt, nowMs: now });
+  const r2Verified = components.r2_verified === true;
+  const r2Key = typeof last?.archive_name === 'string' ? String(last.archive_name) : null;
+  const onlineNow = isBackupEngineFresh(lastSeen, now, cloud ? 20 * 60_000 : ENGINE_FRESH_MS);
 
   return {
     aggregate_key: 'owner_backup_recovery_aggregate',
@@ -151,9 +174,10 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
     },
     engine: {
       available: engineAvailable,
-      tone: backupToneForEngine({ available: engineAvailable, lastSeenAt: lastSeen }),
+      tone: backupToneForEngine({ available: onlineNow || (cloud && Boolean(agent)), lastSeenAt: lastSeen }),
       last_seen_at: lastSeen,
-      label: engineAvailable ? 'Backup Engine is online' : lastSeen ? 'Backup Engine is offline' : 'Backup Engine is not registered',
+      kind: cloud ? 'render_cron' : agent ? 'owner_pc' : 'unknown',
+      label: engineLabel({ cloud, onlineNow, registered: Boolean(agent), lastSeen }),
     },
     restore_readiness: restore,
     pending_job: pending
@@ -180,6 +204,26 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
       schemaReady: true,
       pendingJob: Boolean(pending),
     }),
+    cloud_store: {
+      status: r2Verified ? 'verified' : last ? 'unknown' : 'unknown',
+      tone: r2Verified ? 'ok' : last ? 'unknown' : 'unknown',
+      label: r2Verified
+        ? 'Cloudflare R2 EU copy verified after upload'
+        : last
+          ? 'Cloudflare R2 copy is not verified on the last run'
+          : 'No R2 copy recorded yet',
+      object_key: r2Key,
+    },
+    missed: {
+      missed,
+      tone: missed ? 'error' : 'ok',
+      label: missed ? 'Scheduled backup window was missed.' : 'No missed backup window.',
+    },
+    storage_policy: backupStoragePolicy(),
+    cost_forecast: backupCostForecast({
+      archiveBytes: lastSuccess ? Number(lastSuccess.archive_bytes ?? 0) : 0,
+      kitBytes: lastSuccess ? Number((lastSuccess as { kit_bytes?: number }).kit_bytes ?? 0) : 0,
+    }),
   };
 }
 
@@ -201,7 +245,7 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
     },
     integrity: { status: 'unknown', tone: 'unknown' },
     ssd: { status: 'ABSENT', tone: 'unknown', last_synced_at: null, label: 'SSD status unknown' },
-    engine: { available: false, tone: 'unknown', last_seen_at: null, label: 'Backup Engine is not available' },
+    engine: { available: false, tone: 'unknown', last_seen_at: null, label: 'Backup Engine is not available', kind: 'unknown' },
     restore_readiness: restore,
     pending_job: null,
     history: [],
@@ -210,7 +254,19 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
       ...OPEN_RESTORE_LIMITATIONS.map((row) => ({ code: row.code, label: row.label })),
     ],
     allowed_actions: allowedActionsForBackup({ engineAvailable: false, schemaReady: false, pendingJob: false }),
+    cloud_store: { status: 'unknown', tone: 'unknown', label: 'No R2 copy recorded yet', object_key: null },
+    missed: { missed: false, tone: 'unknown', label: 'Backup Recovery schema is not applied' },
+    storage_policy: backupStoragePolicy(),
+    cost_forecast: backupCostForecast({ archiveBytes: 0, kitBytes: 0 }),
   };
+}
+
+function engineLabel(input: { cloud: boolean; onlineNow: boolean; registered: boolean; lastSeen: string | null }): string {
+  if (!input.registered) return 'Backup Engine is not registered';
+  if (input.cloud && input.onlineNow) return 'Backup Engine (Render Cron, Frankfurt) is scheduled';
+  if (input.cloud) return 'Backup Engine (Render Cron, Frankfurt) is registered';
+  if (input.onlineNow) return 'Backup Engine is online';
+  return 'Backup Engine is offline';
 }
 
 function componentView(value: unknown): { ok: boolean; tone: 'ok' | 'error' | 'unknown' } {
@@ -242,28 +298,36 @@ export async function executeOwnerBackupCommand(
   if (command === 'backup.register_engine') {
     const pairing = randomBytes(5).toString('hex');
     const pairingHash = sha256Hex(pairing);
+    const engineToken = randomBytes(32).toString('hex');
     const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const existing = await supabaseAdmin.from('platform_backup_agents').select('id').is('revoked_at', null).limit(1);
     if (existing.error) throw new AppError(500, 'Backup Engine could not be registered', 'BACKUP_UNAVAILABLE');
+    const tokenHash = sha256Hex(engineToken);
     if ((existing.data ?? []).length > 0) {
       const upd = await supabaseAdmin
         .from('platform_backup_agents')
-        .update({ pairing_hash: pairingHash, pairing_expires_at: expires })
+        .update({
+          pairing_hash: pairingHash,
+          pairing_expires_at: expires,
+          token_hash: tokenHash,
+          host_label: 'render-cron-frankfurt',
+        })
         .eq('id', existing.data![0].id);
       if (upd.error) throw new AppError(500, 'Backup Engine could not be registered', 'BACKUP_UNAVAILABLE');
     } else {
       const ins = await supabaseAdmin.from('platform_backup_agents').insert({
-        label: 'owner-pc',
-        token_hash: sha256Hex(randomBytes(32).toString('hex')),
+        label: 'render-cron-frankfurt',
+        token_hash: tokenHash,
         pairing_hash: pairingHash,
         pairing_expires_at: expires,
+        host_label: 'render-cron-frankfurt',
         registered_by: ctx.user.id,
       });
       if (ins.error) throw new AppError(500, 'Backup Engine could not be registered', 'BACKUP_UNAVAILABLE');
     }
-    await auditBackup(ctx, 'backup.register_engine', { pairing_issued: true });
+    await auditBackup(ctx, 'backup.register_engine', { pairing_issued: true, engine_kind: 'render_cron' });
     const refreshed = await buildOwnerBackupRecoveryAggregate(ctx);
-    return { ...refreshed, pairing: { code: pairing, expires_at: expires } };
+    return { ...refreshed, pairing: { code: pairing, expires_at: expires, engine_token: engineToken } };
   }
 
   if (command === 'backup.set_schedule') {
@@ -284,13 +348,14 @@ export async function executeOwnerBackupCommand(
 
   if (!isAgentJobCommand(command)) throw badRequest('Unknown backup command');
   if (!current.engine.available) {
-    throw new AppError(409, 'Backup Engine is not available on the owner PC', 'BACKUP_ENGINE_OFFLINE');
+    throw new AppError(409, 'Backup Engine is not registered or not available', 'BACKUP_ENGINE_OFFLINE');
   }
   if (current.pending_job) {
     throw conflict('A backup job is already in progress', 'BACKUP_JOB_PENDING');
   }
   await enqueueJob(ctx, command, sanitizeBackupReport(payload));
-  await auditBackup(ctx, command, { queued: true });
+  const trigger = await maybeTriggerIdleCron(command === 'backup.create' || command === 'backup.verify');
+  await auditBackup(ctx, command, { queued: true, cron_trigger: trigger });
   return buildOwnerBackupRecoveryAggregate(ctx);
 }
 
@@ -307,6 +372,82 @@ async function enqueueJob(ctx: RequestContext, command: OwnerBackupCommand, payl
     throw conflict('A backup job is already in progress', 'BACKUP_JOB_PENDING');
   }
   if (ins.error) throw new AppError(500, 'Backup job could not be queued', 'BACKUP_UNAVAILABLE');
+}
+
+async function renderCronHasActiveRun(apiKey: string, cronJobId: string): Promise<boolean> {
+  const res = await fetch(`https://api.render.com/v1/cron-jobs/${encodeURIComponent(cronJobId)}/runs?limit=5`, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+  });
+  if (!res.ok) return true;
+  const body = (await res.json()) as Array<{ status?: string; finishedAt?: string | null }> | { items?: Array<{ status?: string; finishedAt?: string | null }> };
+  const rows = Array.isArray(body) ? body : body.items ?? [];
+  return rows.some((row) => {
+    const status = String(row.status ?? '');
+    return (status === 'pending' || status === 'running') && !row.finishedAt;
+  });
+}
+
+export async function maybeTriggerIdleCron(wantImmediate: boolean): Promise<'queue_only' | 'trigger' | 'unset'> {
+  const apiKey = process.env.BACKUP_RENDER_API_KEY?.trim() || null;
+  const cronJobId = process.env.BACKUP_RENDER_CRON_JOB_ID?.trim() || null;
+  if (!apiKey || !cronJobId) return 'unset';
+  const activeRun = await renderCronHasActiveRun(apiKey, cronJobId);
+  const decision = decideRenderCronTrigger({ activeRun, wantImmediate });
+  if (decision !== 'trigger') return decision;
+  const res = await fetch(`https://api.render.com/v1/cron-jobs/${encodeURIComponent(cronJobId)}/runs`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+  });
+  if (!res.ok) return 'queue_only';
+  return 'trigger';
+}
+
+async function notifyOwnerBackupEvent(kind: 'failed' | 'missed', payload: Record<string, unknown>): Promise<void> {
+  const to = config.platformOwner.email;
+  if (!to) return;
+  if (kind === 'missed') {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const recent = await supabaseAdmin
+      .from('platform_backup_runs')
+      .select('id')
+      .eq('error_text', 'MISSED_BACKUP_WINDOW')
+      .gte('started_at', since)
+      .limit(1);
+    if ((recent.data ?? []).length > 0) return;
+    await supabaseAdmin.from('platform_backup_runs').insert({
+      started_at: new Date().toISOString(),
+      finished_at: new Date().toISOString(),
+      status: 'FAILED',
+      integrity_status: 'unknown',
+      ssd_status: 'ABSENT',
+      error_text: 'MISSED_BACKUP_WINDOW',
+      warnings: ['scheduled backup window missed'],
+      components: {},
+    });
+  }
+  try {
+    const { getOwnerEmailProviderConfigGlobal } = await import('../../shared/owner-email-provider-config.service.js');
+    const { createEmailDeliveryAdapter } = await import('../../shared/email-delivery.adapter.js');
+    const provider = await getOwnerEmailProviderConfigGlobal();
+    if (!provider?.isConfigured) return;
+    const adapter = createEmailDeliveryAdapter(provider);
+    const subject = kind === 'missed' ? 'NodexPro backup window missed' : 'NodexPro backup failed';
+    const text =
+      kind === 'missed'
+        ? 'A scheduled NodexPro backup window was missed. Open Platform Owner → Backup & Recovery.'
+        : `A NodexPro backup run failed. Open Platform Owner → Backup & Recovery.`;
+    await adapter.sendEmail({ to, subject, text, html: `<p>${text}</p>` });
+    await writeAudit({
+      organizationId: null,
+      actorUserId: null,
+      entityType: 'platform_backup',
+      entityId: null,
+      action: 'backup.engine_report',
+      payload: { owner_notified: kind, ...payload },
+    });
+  } catch {
+    /* notification must not block engine report */
+  }
 }
 
 export type BackupAgentAuth = {
@@ -388,9 +529,40 @@ export async function pairBackupEngine(pairingCode: string, hostLabel: string | 
   return { token };
 }
 
-export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{ ok: true }> {
+export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{
+  ok: true;
+  schedule: { daily_at: string; timezone: string };
+  last_complete_at: string | null;
+  last_r2_object_key: string | null;
+}> {
   await supabaseAdmin.from('platform_backup_agents').update({ last_seen_at: new Date().toISOString() }).eq('id', agent.id);
-  return { ok: true };
+  const settings = await supabaseAdmin.from('platform_backup_settings').select('daily_at, timezone').eq('id', 1).maybeSingle();
+  const lastComplete = await supabaseAdmin
+    .from('platform_backup_runs')
+    .select('finished_at, started_at, archive_name, components')
+    .eq('status', 'COMPLETE')
+    .order('started_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const lastCompleteAt = lastComplete.data ? String(lastComplete.data.finished_at ?? lastComplete.data.started_at ?? '') : null;
+  const r2Key =
+    lastComplete.data?.components && typeof lastComplete.data.components === 'object'
+      ? String((lastComplete.data.components as Record<string, unknown>).r2_object_key ?? lastComplete.data.archive_name ?? '')
+      : lastComplete.data?.archive_name
+        ? String(lastComplete.data.archive_name)
+        : null;
+  if (isBackupMissed({ lastCompleteAt, nowMs: Date.now() })) {
+    await notifyOwnerBackupEvent('missed', { last_complete_at: lastCompleteAt }).catch(() => undefined);
+  }
+  return {
+    ok: true,
+    schedule: {
+      daily_at: String(settings.data?.daily_at ?? '02:30:00').slice(0, 5),
+      timezone: String(settings.data?.timezone ?? 'Asia/Jerusalem'),
+    },
+    last_complete_at: lastCompleteAt,
+    last_r2_object_key: r2Key || null,
+  };
 }
 
 export async function claimBackupJob(agent: BackupAgentAuth): Promise<{ job: Record<string, unknown> | null }> {
@@ -423,22 +595,23 @@ export async function claimBackupJob(agent: BackupAgentAuth): Promise<{ job: Rec
 export async function reportBackupJob(agent: BackupAgentAuth, body: Record<string, unknown>): Promise<{ ok: true }> {
   const jobId = String(body.job_id ?? '').trim();
   const jobStatus = String(body.job_status ?? '').trim();
-  if (!jobId) throw badRequest('job_id is required');
   if (jobStatus !== 'done' && jobStatus !== 'failed') throw badRequest('job_status must be done or failed');
   const report = sanitizeBackupReport(body);
-  const upd = await supabaseAdmin
-    .from('platform_backup_jobs')
-    .update({ status: jobStatus, completed_at: new Date().toISOString(), error_code: jobStatus === 'failed' ? 'ENGINE_FAILED' : null })
-    .eq('id', jobId)
-    .eq('claimed_by_agent_id', agent.id)
-    .eq('status', 'claimed');
-  if (upd.error) throw badRequest('Backup job could not be updated');
+  if (jobId) {
+    const upd = await supabaseAdmin
+      .from('platform_backup_jobs')
+      .update({ status: jobStatus, completed_at: new Date().toISOString(), error_code: jobStatus === 'failed' ? 'ENGINE_FAILED' : null })
+      .eq('id', jobId)
+      .eq('claimed_by_agent_id', agent.id)
+      .eq('status', 'claimed');
+    if (upd.error) throw badRequest('Backup job could not be updated');
+  }
 
   const startedAt = String(report.started_at ?? new Date().toISOString());
   const finishedAt = String(report.finished_at ?? new Date().toISOString());
   const runStatus = report.status === 'COMPLETE' || report.status === 'PARTIAL' || report.status === 'FAILED' ? report.status : jobStatus === 'failed' ? 'FAILED' : 'PARTIAL';
   const ins = await supabaseAdmin.from('platform_backup_runs').insert({
-    job_id: jobId,
+    job_id: jobId || null,
     started_at: startedAt,
     finished_at: finishedAt,
     duration_sec: report.duration_sec ?? null,
@@ -454,12 +627,20 @@ export async function reportBackupJob(agent: BackupAgentAuth, body: Record<strin
     kit_bytes: report.kit_bytes ?? null,
     kit_sha256: report.kit_sha256 ?? null,
     storage_file_count: report.storage_file_count ?? null,
-    components: report.components ?? {},
+    components: {
+      ...((report.components as Record<string, unknown> | undefined) ?? {}),
+      r2_verified: report.r2_verified === true,
+      r2_object_key: report.r2_object_key ?? null,
+      kit_r2_object_key: report.kit_r2_object_key ?? null,
+    },
     warnings: report.warnings ?? [],
     error_text: typeof body.error_text === 'string' ? body.error_text.slice(0, 500) : null,
   });
   if (ins.error && !isMissingRelation(ins.error)) {
     throw new AppError(500, 'Backup run could not be recorded', 'BACKUP_UNAVAILABLE');
+  }
+  if (runStatus === 'FAILED' || (Array.isArray(report.warnings) && report.warnings.some((row) => String(row).includes('scheduled_window_missed')))) {
+    await notifyOwnerBackupEvent(runStatus === 'FAILED' ? 'failed' : 'missed', { job_status: jobStatus, run_status: runStatus });
   }
   await writeAudit({
     organizationId: null,
