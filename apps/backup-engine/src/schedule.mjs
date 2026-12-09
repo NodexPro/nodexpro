@@ -1,3 +1,7 @@
+export const BACKUP_AUTO_ATTEMPTS_MAX = 3;
+export const BACKUP_CLAIM_STALE_MS = 4 * 60 * 60 * 1000;
+export const BACKUP_CRON_SCHEDULE = '7,37 * * * *';
+
 export function parseDailyAt(value) {
   const raw = String(value ?? '').trim();
   const match = raw.match(/^([01]\d|2[0-3]):([0-5]\d)/);
@@ -5,7 +9,7 @@ export function parseDailyAt(value) {
   return `${match[1]}:${match[2]}`;
 }
 
-export function isDailyBackupDue(input) {
+export function isDailyWindowOpen(input) {
   const dailyAt = parseDailyAt(input.dailyAt) ?? '02:30';
   const [hour, minute] = dailyAt.split(':').map((part) => Number(part));
   const now = input.now instanceof Date ? input.now : new Date(input.now);
@@ -13,12 +17,7 @@ export function isDailyBackupDue(input) {
   const localMs = now.getTime() + offsetMin * 60_000;
   const local = new Date(localMs);
   const windowStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), hour, minute, 0, 0);
-  if (localMs < windowStart) return false;
-  if (!input.lastCompleteAt) return true;
-  const last = Date.parse(input.lastCompleteAt);
-  if (!Number.isFinite(last)) return true;
-  const lastLocal = last + offsetMin * 60_000;
-  return lastLocal < windowStart;
+  return localMs >= windowStart;
 }
 
 export function isBackupMissed(input) {
@@ -34,4 +33,52 @@ export function decideRenderCronTrigger(input) {
   if (input.activeRun) return 'queue_only';
   if (input.wantImmediate) return 'trigger';
   return 'queue_only';
+}
+
+export function isAutomaticBackupRun(row) {
+  if (String(row?.error_text ?? '') === 'MISSED_BACKUP_WINDOW') return false;
+  const trigger = String(row?.trigger ?? '');
+  if (trigger === 'manual' || trigger === 'notice') return false;
+  if (trigger === 'automatic') return true;
+  return !row?.job_id;
+}
+
+export function decideAutomaticBackupCycle(input) {
+  const max = BACKUP_AUTO_ATTEMPTS_MAX;
+  const finished = (input.autoRunsToday ?? []).filter((row) => ['COMPLETE', 'PARTIAL', 'FAILED'].includes(String(row.status)));
+  const jobAttempt = Number(input.autoJob?.attempt ?? 0);
+  const attempts = Math.max(finished.length, jobAttempt, 0);
+  if (finished.length > 0) {
+    return { action: 'skip', reason: 'cycle_closed', attempt: finished.length, cycle_closed: true, notify_exhausted: false };
+  }
+  if (input.pendingManualCreate) {
+    return { action: 'skip', reason: 'manual_pending', attempt: attempts, cycle_closed: false, notify_exhausted: false };
+  }
+  const job = input.autoJob;
+  if (job?.status === 'queued') {
+    return { action: 'claim_existing', reason: 'queued', attempt: Math.max(jobAttempt, 1), cycle_closed: false, notify_exhausted: false };
+  }
+  if (job?.status === 'claimed') {
+    const claimedAt = Date.parse(String(job.claimed_at ?? ''));
+    const nowMs = input.now instanceof Date ? input.now.getTime() : Number(input.now ?? Date.now());
+    const staleNow = Number.isFinite(claimedAt) && nowMs - claimedAt > (input.staleMs ?? BACKUP_CLAIM_STALE_MS);
+    if (!staleNow) {
+      return { action: 'skip', reason: 'running', attempt: Math.max(jobAttempt, 1), cycle_closed: false, notify_exhausted: false };
+    }
+    const nextAttempt = Math.max(jobAttempt, 1) + 1;
+    if (nextAttempt > max) {
+      return { action: 'skip', reason: 'attempts_exhausted', attempt: max, cycle_closed: true, notify_exhausted: true };
+    }
+    return { action: 'requeue', reason: 'stale_claimed', attempt: nextAttempt, cycle_closed: false, notify_exhausted: false };
+  }
+  if (job?.status === 'done' || job?.status === 'failed' || job?.status === 'expired') {
+    return { action: 'skip', reason: 'cycle_closed', attempt: Math.max(attempts, 1), cycle_closed: true, notify_exhausted: false };
+  }
+  if (attempts >= max) {
+    return { action: 'skip', reason: 'attempts_exhausted', attempt: attempts, cycle_closed: true, notify_exhausted: true };
+  }
+  if (!isDailyWindowOpen(input)) {
+    return { action: 'skip', reason: 'window_closed', attempt: attempts, cycle_closed: false, notify_exhausted: false };
+  }
+  return { action: 'enqueue', reason: 'daily_due', attempt: 1, cycle_closed: false, notify_exhausted: false };
 }

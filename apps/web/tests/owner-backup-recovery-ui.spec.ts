@@ -21,5 +21,7 @@ test('Backup & Recovery UI is render-only from aggregate', () => {
   assert.match(ui, /Cloudflare R2/);
   assert.match(ui, /cost_forecast/);
   assert.match(ui, /storage_policy/);
+  assert.match(ui, /growth_warning/);
+  assert.match(ui, /automatic_cycle/);
   assert.doesNotMatch(ui, /pg_dump|BACKUP_KEY/);
 });

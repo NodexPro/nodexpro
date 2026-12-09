@@ -25,6 +25,8 @@ type Aggregate = {
   missed?: { missed?: boolean; tone?: Tone; label?: string };
   storage_policy?: { keep_days?: number; auto_delete?: boolean; label?: string };
   cost_forecast?: { total_usd?: number; label?: string };
+  growth_warning?: { tone?: Tone; label?: string };
+  automatic_cycle?: { cycle_closed?: boolean; attempts_used?: number; attempts_max?: number; poll?: string; label?: string };
 };
 
 const TONE_BG: Record<Tone, string> = {
@@ -136,6 +138,8 @@ export function OwnerBackupRecoverySection() {
         <StatusCard title="SSD" tone={toneOf(aggregate?.ssd?.tone)} text={aggregate?.ssd?.label ?? 'SSD status unknown'} />
         <StatusCard title="Cloudflare R2" tone={toneOf(aggregate?.cloud_store?.tone)} text={aggregate?.cloud_store?.label ?? '—'} />
         <StatusCard title="Missed window" tone={toneOf(aggregate?.missed?.tone)} text={aggregate?.missed?.label ?? '—'} />
+        <StatusCard title="Automatic cycle" tone={aggregate?.automatic_cycle?.cycle_closed ? 'ok' : 'warning'} text={aggregate?.automatic_cycle?.label ?? '—'} />
+        <StatusCard title="R2 growth" tone={toneOf(aggregate?.growth_warning?.tone)} text={aggregate?.growth_warning?.label ?? '—'} />
         <StatusCard title="Restore readiness" tone={toneOf(aggregate?.restore_readiness?.tone)} text={aggregate?.restore_readiness?.label ?? '—'} />
       </div>
 
@@ -176,6 +180,14 @@ export function OwnerBackupRecoverySection() {
           <tr>
             <th>Cost forecast</th>
             <td>{aggregate?.cost_forecast?.label ?? '—'}</td>
+          </tr>
+          <tr>
+            <th>R2 growth</th>
+            <td>{aggregate?.growth_warning?.label ?? '—'}</td>
+          </tr>
+          <tr>
+            <th>Automatic cycle</th>
+            <td>{aggregate?.automatic_cycle?.label ?? '—'}</td>
           </tr>
         </tbody>
       </table>

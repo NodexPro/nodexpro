@@ -43,3 +43,50 @@ test('dry Backup Engine encrypts, uploads to fs R2, verifies HMAC, and skips a s
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('idle tick does not dump, upload, or synthesize a backup when no job is claimed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nx-idle-'));
+  const keyHex = randomBytes(32).toString('hex');
+  const origFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    const href = String(url);
+    if (href.endsWith('/heartbeat')) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem' },
+          last_complete_at: '2026-12-07T00:00:00.000Z',
+          automatic: { cycle_closed: true, reason: 'cycle_closed', missed: true, attempts_used: 1, attempts_max: 3 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (href.endsWith('/claim')) {
+      return new Response(JSON.stringify({ job: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`unexpected fetch ${href}`);
+  };
+  try {
+    const out = await runBackupEngine({
+      BACKUP_ENGINE_DRY_RUN: '0',
+      BACKUP_ENGINE_TOKEN: 'test-token',
+      BACKUP_ENGINE_API_BASE: 'http://backup-engine.test/api/v1/internal/backup-engine',
+      BACKUP_KEY_HEX: keyHex,
+      BACKUP_R2_MODE: 'fs',
+      BACKUP_R2_FS_ROOT: join(dir, 'r2'),
+      R2_BUCKET: 'nodexpro-backups',
+      BACKUP_ENGINE_LOCK_PATH: join(dir, 'engine.lock'),
+    });
+    assert.equal(out.skipped, false);
+    assert.equal(out.ran, 0);
+    assert.equal(urls.some((url) => url.endsWith('/heartbeat')), true);
+    assert.equal(urls.some((url) => url.endsWith('/claim')), true);
+    assert.equal(urls.some((url) => url.includes('/report')), false);
+    await assert.rejects(() => readdir(join(dir, 'r2', 'nodexpro-backups', 'logical')));
+  } finally {
+    globalThis.fetch = origFetch;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

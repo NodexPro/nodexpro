@@ -18,11 +18,17 @@ import {
   restoreReadinessFromLimitations,
   sanitizeBackupReport,
   backupCostForecast,
+  backupGrowthWarning,
   backupStoragePolicy,
+  decideAutomaticBackupCycle,
   decideRenderCronTrigger,
+  isAutomaticBackupRun,
   isBackupEngineReadyForCommands,
   isBackupMissed,
   isCloudBackupEngineLabel,
+  isDailyWindowOpen,
+  BACKUP_AUTO_ATTEMPTS_MAX,
+  BACKUP_CRON_SCHEDULE,
   RENDER_CRON_API_KEY_POLICY,
 } from '../../src/domains/owner-backup-recovery/owner-backup-recovery.pure.js';
 
@@ -112,6 +118,68 @@ test('cloud cron engine can accept commands without a 120s heartbeat', () => {
   assert.equal(backupStoragePolicy().auto_delete, false);
   assert.equal(backupCostForecast({ archiveBytes: 20_000_000, kitBytes: 90_000_000 }).render_cron_usd, 1);
   assert.match(RENDER_CRON_API_KEY_POLICY.preferred, /unset/);
+  assert.equal(BACKUP_CRON_SCHEDULE, '7,37 * * * *');
+  assert.match(backupGrowthWarning({ gbMonth: 3, autoDelete: false }).label, /Automatic deletion is off/);
+});
+
+test('one automatic cycle per day regardless of COMPLETE PARTIAL FAILED', () => {
+  const now = new Date('2026-12-09T08:00:00.000Z');
+  const base = {
+    dailyAt: '02:30',
+    timezoneOffsetMinutes: 120,
+    now,
+    autoJob: null,
+    pendingManualCreate: false,
+  };
+  assert.equal(isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now }), true);
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [] }).action, 'enqueue');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'COMPLETE' }] }).action, 'skip');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'PARTIAL' }] }).reason, 'cycle_closed');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'FAILED' }] }).cycle_closed, true);
+  assert.equal(
+    decideAutomaticBackupCycle({
+      ...base,
+      now: new Date('2026-12-09T00:00:00.000Z'),
+      autoRunsToday: [],
+    }).reason,
+    'window_closed',
+  );
+  assert.equal(isAutomaticBackupRun({ error_text: 'MISSED_BACKUP_WINDOW', job_id: null }), false);
+  assert.equal(isBackupMissed({ lastCompleteAt: '2026-12-07T00:00:00.000Z', nowMs: now.getTime() }), true);
+  assert.equal(
+    decideAutomaticBackupCycle({
+      ...base,
+      autoRunsToday: [],
+      pendingManualCreate: true,
+    }).reason,
+    'manual_pending',
+  );
+});
+
+test('stale claimed automatic job retries up to 3 then notifies and stops', () => {
+  const now = new Date('2026-12-09T08:00:00.000Z');
+  const stale = new Date(now.getTime() - 5 * 60 * 60 * 1000).toISOString();
+  const fresh = new Date(now.getTime() - 60_000).toISOString();
+  const base = { dailyAt: '02:30', timezoneOffsetMinutes: 120, now, autoRunsToday: [], pendingManualCreate: false };
+  assert.equal(
+    decideAutomaticBackupCycle({ ...base, autoJob: { status: 'claimed', claimed_at: fresh, attempt: 1 } }).reason,
+    'running',
+  );
+  assert.deepEqual(
+    decideAutomaticBackupCycle({ ...base, autoJob: { status: 'claimed', claimed_at: stale, attempt: 1 } }),
+    { action: 'requeue', reason: 'stale_claimed', attempt: 2, cycle_closed: false, notify_exhausted: false },
+  );
+  const exhausted = decideAutomaticBackupCycle({
+    ...base,
+    autoJob: { status: 'claimed', claimed_at: stale, attempt: BACKUP_AUTO_ATTEMPTS_MAX },
+  });
+  assert.equal(exhausted.action, 'skip');
+  assert.equal(exhausted.notify_exhausted, true);
+  assert.equal(exhausted.cycle_closed, true);
+  assert.equal(
+    decideAutomaticBackupCycle({ ...base, autoJob: { status: 'queued', attempt: 2 } }).action,
+    'claim_existing',
+  );
 });
 
 test('routes and UI do not restore production or execute powershell', () => {
@@ -127,11 +195,17 @@ test('routes and UI do not restore production or execute powershell', () => {
   assert.doesNotMatch(agent, /child_process|powershell|spawn/);
   assert.doesNotMatch(service, /child_process|powershell|spawn/);
   assert.doesNotMatch(service, /pg_dump|Create-FullLogicalBackup/);
+  const runner = readFileSync(join(dir, '../../../backup-engine/src/run.mjs'), 'utf8');
+  assert.doesNotMatch(runner, /due \|\| missed/);
+  assert.match(runner, /IDLE=no claimed job/);
   assert.doesNotMatch(service, /runStatus === 'COMPLETE' \? 'verified'/);
   assert.match(service, /BACKUP_ENGINE_OFFLINE/);
   assert.match(service, /maybeTriggerIdleCron/);
+  assert.match(service, /ensureAutomaticBackupJob/);
   assert.match(service, /activeRun/);
   assert.match(service, /writeAudit/);
+  assert.match(service, /BACKUP_JOB_PENDING/);
+  assert.doesNotMatch(service, /due \|\| missed/);
   assert.match(service, /integrity_status === 'verified'/);
 });
 

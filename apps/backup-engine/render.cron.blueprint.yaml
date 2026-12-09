@@ -7,8 +7,10 @@
 #   Hobby bandwidth 5 GB then $0.15/GB
 #   Cron has no persistent disk (plaintext temps die with the container)
 #
-# Schedule: 7,22,37,52 * * * *  (UTC, off the hour). Daily dump is decided by
-# platform_backup_settings.daily_at — idle ticks exit in seconds.
+# Schedule: 7,37 * * * *  (UTC, every 30 minutes). Daily dump is decided by
+# platform_backup_jobs + platform_backup_runs on the API — idle ticks exit
+# without pg_dump or R2 upload. Manual Owner jobs are claimed on the next poll
+# (max 30 minutes unless BACKUP_RENDER_API_KEY is set and idle).
 #
 # Do not use Dashboard "Trigger Run" while a backup is active: Render cancels
 # the running job. Owner UI queues backup.create; this process claims it.
@@ -29,7 +31,7 @@ services:
     runtime: docker
     dockerfilePath: ./apps/backup-engine/Dockerfile
     dockerContext: ./apps/backup-engine
-    schedule: "7,22,37,52 * * * *"
+    schedule: "7,37 * * * *"
     envVars:
       - key: BACKUP_ENGINE_API_BASE
         value: https://nodexpro.onrender.com/api/v1/internal/backup-engine

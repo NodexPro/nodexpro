@@ -8,14 +8,22 @@ import { config } from '../../config.js';
 import {
   OPEN_RESTORE_LIMITATIONS,
   allowedActionsForBackup,
+  automaticIdempotencyKey,
   backupCostForecast,
+  backupDayStartIso,
+  backupGrowthWarning,
   backupStoragePolicy,
   backupToneForEngine,
   backupToneForIntegrity,
   backupToneForRunStatus,
   backupToneForSsd,
+  BACKUP_AUTO_ATTEMPTS_MAX,
+  BACKUP_CLAIM_STALE_MS,
+  BACKUP_CRON_SCHEDULE,
+  decideAutomaticBackupCycle,
   decideRenderCronTrigger,
   isAgentJobCommand,
+  isAutomaticBackupRun,
   isBackupEngineFresh,
   isBackupEngineReadyForCommands,
   isBackupMissed,
@@ -79,6 +87,14 @@ export type OwnerBackupRecoveryAggregate = {
   missed: { missed: boolean; tone: string; label: string };
   storage_policy: ReturnType<typeof backupStoragePolicy>;
   cost_forecast: ReturnType<typeof backupCostForecast>;
+  growth_warning: ReturnType<typeof backupGrowthWarning>;
+  automatic_cycle: {
+    cycle_closed: boolean;
+    attempts_used: number;
+    attempts_max: number;
+    poll: string;
+    label: string;
+  };
 };
 
 export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Promise<OwnerBackupRecoveryAggregate> {
@@ -99,16 +115,16 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
   const runs = await supabaseAdmin
     .from('platform_backup_runs')
     .select(
-      'id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, kit_name, kit_bytes, kit_sha256, storage_file_count, components, warnings, error_text',
+      'id, job_id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, kit_name, kit_bytes, kit_sha256, storage_file_count, components, warnings, error_text',
     )
     .order('started_at', { ascending: false })
     .limit(20);
   const jobs = await supabaseAdmin
     .from('platform_backup_jobs')
-    .select('id, command, status, created_at')
+    .select('id, command, status, created_at, claimed_at, payload, idempotency_key')
     .in('status', ['queued', 'claimed'])
     .order('created_at', { ascending: false })
-    .limit(1);
+    .limit(5);
 
   const agent = (agents.data ?? [])[0] ?? null;
   const lastSeen = agent?.last_seen_at ? String(agent.last_seen_at) : null;
@@ -126,7 +142,41 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
   const last = history[0] ?? null;
   const lastSuccess = history.find((row) => String(row.status) === 'COMPLETE') ?? null;
   const components = (last?.components && typeof last.components === 'object' ? last.components : {}) as Record<string, unknown>;
-  const pending = (jobs.data ?? [])[0] ?? null;
+  const openJobs = jobs.data ?? [];
+  const pending = openJobs[0] ?? null;
+  const nowDate = new Date(now);
+  const dayStart = backupDayStartIso(nowDate, JERUSALEM_OFFSET_MINUTES);
+  const autoRunsToday = history.filter((row) => {
+    const started = String(row.started_at ?? '');
+    if (started < dayStart) return false;
+    const comps = row.components && typeof row.components === 'object' ? (row.components as Record<string, unknown>) : {};
+    return isAutomaticBackupRun({
+      trigger: typeof comps.trigger === 'string' ? comps.trigger : null,
+      job_id: row.job_id ? String(row.job_id) : null,
+      error_text: row.error_text ? String(row.error_text) : null,
+    });
+  });
+  const autoJobRow = openJobs.find((row) => jobTrigger(row) === 'automatic' && String(row.command) === 'backup.create') ?? null;
+  const pendingManualCreate = openJobs.some((row) => String(row.command) === 'backup.create' && jobTrigger(row) === 'manual');
+  const autoDecision = decideAutomaticBackupCycle({
+    dailyAt,
+    timezoneOffsetMinutes: JERUSALEM_OFFSET_MINUTES,
+    now: nowDate,
+    autoRunsToday: autoRunsToday.map((row) => ({ status: String(row.status ?? '') })),
+    autoJob: autoJobRow
+      ? {
+          status: String(autoJobRow.status),
+          claimed_at: autoJobRow.claimed_at ? String(autoJobRow.claimed_at) : null,
+          attempt: jobAttempt(autoJobRow),
+        }
+      : null,
+    pendingManualCreate,
+  });
+  const forecast = backupCostForecast({
+    archiveBytes: lastSuccess ? Number(lastSuccess.archive_bytes ?? 0) : 0,
+    kitBytes: lastSuccess ? Number((lastSuccess as { kit_bytes?: number }).kit_bytes ?? 0) : 0,
+  });
+  const growth = backupGrowthWarning({ gbMonth: forecast.gb_month, autoDelete: backupStoragePolicy().auto_delete });
   const overallStatus = last ? String(last.status) : 'unknown';
   const restore = restoreReadinessFromLimitations(OPEN_RESTORE_LIMITATIONS);
   const lastCompleteAt = lastSuccess ? String(lastSuccess.finished_at ?? lastSuccess.started_at ?? '') : null;
@@ -220,10 +270,17 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
       label: missed ? 'Scheduled backup window was missed.' : 'No missed backup window.',
     },
     storage_policy: backupStoragePolicy(),
-    cost_forecast: backupCostForecast({
-      archiveBytes: lastSuccess ? Number(lastSuccess.archive_bytes ?? 0) : 0,
-      kitBytes: lastSuccess ? Number((lastSuccess as { kit_bytes?: number }).kit_bytes ?? 0) : 0,
-    }),
+    cost_forecast: forecast,
+    growth_warning: growth,
+    automatic_cycle: {
+      cycle_closed: autoDecision.cycle_closed,
+      attempts_used: autoDecision.attempt,
+      attempts_max: BACKUP_AUTO_ATTEMPTS_MAX,
+      poll: BACKUP_CRON_SCHEDULE,
+      label: autoDecision.cycle_closed
+        ? `Automatic cycle closed for today (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts).`
+        : `Automatic cycle open (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts). Poll ${BACKUP_CRON_SCHEDULE} UTC.`,
+    },
   };
 }
 
@@ -258,7 +315,32 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
     missed: { missed: false, tone: 'unknown', label: 'Backup Recovery schema is not applied' },
     storage_policy: backupStoragePolicy(),
     cost_forecast: backupCostForecast({ archiveBytes: 0, kitBytes: 0 }),
+    growth_warning: backupGrowthWarning({ gbMonth: 0, autoDelete: false }),
+    automatic_cycle: {
+      cycle_closed: true,
+      attempts_used: 0,
+      attempts_max: BACKUP_AUTO_ATTEMPTS_MAX,
+      poll: BACKUP_CRON_SCHEDULE,
+      label: 'Backup Recovery schema is not applied',
+    },
   };
+}
+
+function jobPayload(row: { payload?: unknown }): Record<string, unknown> {
+  return row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload) ? (row.payload as Record<string, unknown>) : {};
+}
+
+function jobTrigger(row: { payload?: unknown; idempotency_key?: unknown }): 'automatic' | 'manual' {
+  const payload = jobPayload(row);
+  if (payload.trigger === 'automatic') return 'automatic';
+  if (payload.trigger === 'manual') return 'manual';
+  if (String(row.idempotency_key ?? '').startsWith('backup.create:auto:')) return 'automatic';
+  return 'manual';
+}
+
+function jobAttempt(row: { payload?: unknown }): number {
+  const n = Number(jobPayload(row).attempt);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 1;
 }
 
 function engineLabel(input: { cloud: boolean; onlineNow: boolean; registered: boolean; lastSeen: string | null }): string {
@@ -360,10 +442,10 @@ export async function executeOwnerBackupCommand(
 }
 
 async function enqueueJob(ctx: RequestContext, command: OwnerBackupCommand, payload: Record<string, unknown>) {
-  const idempotencyKey = `${command}:${Math.floor(Date.now() / 30_000)}`;
+  const idempotencyKey = `${command}:manual:${Math.floor(Date.now() / 30_000)}`;
   const ins = await supabaseAdmin.from('platform_backup_jobs').insert({
     command,
-    payload,
+    payload: { ...payload, trigger: 'manual' },
     status: 'queued',
     idempotency_key: idempotencyKey,
     requested_by: ctx.user.id,
@@ -422,7 +504,7 @@ async function notifyOwnerBackupEvent(kind: 'failed' | 'missed', payload: Record
       ssd_status: 'ABSENT',
       error_text: 'MISSED_BACKUP_WINDOW',
       warnings: ['scheduled backup window missed'],
-      components: {},
+      components: { trigger: 'notice' },
     });
   }
   try {
@@ -534,6 +616,13 @@ export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{
   schedule: { daily_at: string; timezone: string };
   last_complete_at: string | null;
   last_r2_object_key: string | null;
+  automatic: {
+    cycle_closed: boolean;
+    attempts_used: number;
+    attempts_max: number;
+    reason: string;
+    missed: boolean;
+  };
 }> {
   await supabaseAdmin.from('platform_backup_agents').update({ last_seen_at: new Date().toISOString() }).eq('id', agent.id);
   const settings = await supabaseAdmin.from('platform_backup_settings').select('daily_at, timezone').eq('id', 1).maybeSingle();
@@ -551,9 +640,11 @@ export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{
       : lastComplete.data?.archive_name
         ? String(lastComplete.data.archive_name)
         : null;
-  if (isBackupMissed({ lastCompleteAt, nowMs: Date.now() })) {
+  const missed = isBackupMissed({ lastCompleteAt, nowMs: Date.now() });
+  if (missed) {
     await notifyOwnerBackupEvent('missed', { last_complete_at: lastCompleteAt }).catch(() => undefined);
   }
+  const automatic = await ensureAutomaticBackupJob(String(settings.data?.daily_at ?? '02:30:00').slice(0, 5));
   return {
     ok: true,
     schedule: {
@@ -562,7 +653,105 @@ export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{
     },
     last_complete_at: lastCompleteAt,
     last_r2_object_key: r2Key || null,
+    automatic: {
+      cycle_closed: automatic.cycle_closed,
+      attempts_used: automatic.attempt,
+      attempts_max: BACKUP_AUTO_ATTEMPTS_MAX,
+      reason: automatic.reason,
+      missed,
+    },
   };
+}
+
+async function ensureAutomaticBackupJob(dailyAt: string): Promise<ReturnType<typeof decideAutomaticBackupCycle>> {
+  const now = new Date();
+  const dayStart = backupDayStartIso(now, JERUSALEM_OFFSET_MINUTES);
+  const autoKey = automaticIdempotencyKey(now, JERUSALEM_OFFSET_MINUTES);
+  const runs = await supabaseAdmin
+    .from('platform_backup_runs')
+    .select('job_id, started_at, status, components, error_text')
+    .gte('started_at', dayStart)
+    .order('started_at', { ascending: false })
+    .limit(50);
+  const jobs = await supabaseAdmin
+    .from('platform_backup_jobs')
+    .select('id, command, status, created_at, claimed_at, payload, idempotency_key')
+    .eq('command', 'backup.create')
+    .gte('created_at', dayStart)
+    .order('created_at', { ascending: false })
+    .limit(20);
+  const autoRunsToday = (runs.data ?? [])
+    .filter((row) => {
+      const comps = row.components && typeof row.components === 'object' ? (row.components as Record<string, unknown>) : {};
+      return isAutomaticBackupRun({
+        trigger: typeof comps.trigger === 'string' ? comps.trigger : null,
+        job_id: row.job_id ? String(row.job_id) : null,
+        error_text: row.error_text ? String(row.error_text) : null,
+      });
+    })
+    .map((row) => ({ status: String(row.status ?? '') }));
+  const createJobs = jobs.data ?? [];
+  const autoJob = createJobs.find((row) => jobTrigger(row) === 'automatic' || String(row.idempotency_key) === autoKey) ?? null;
+  const pendingManualCreate = createJobs.some(
+    (row) => jobTrigger(row) === 'manual' && (row.status === 'queued' || row.status === 'claimed'),
+  );
+  const decision = decideAutomaticBackupCycle({
+    dailyAt,
+    timezoneOffsetMinutes: JERUSALEM_OFFSET_MINUTES,
+    now,
+    autoRunsToday,
+    autoJob: autoJob
+      ? { status: String(autoJob.status), claimed_at: autoJob.claimed_at ? String(autoJob.claimed_at) : null, attempt: jobAttempt(autoJob) }
+      : null,
+    pendingManualCreate,
+    staleMs: BACKUP_CLAIM_STALE_MS,
+  });
+
+  if (decision.action === 'enqueue') {
+    const ins = await supabaseAdmin.from('platform_backup_jobs').insert({
+      command: 'backup.create',
+      payload: { trigger: 'automatic', attempt: 1 },
+      status: 'queued',
+      idempotency_key: autoKey,
+    });
+    if (ins.error && !/duplicate|unique/i.test(String(ins.error.message))) {
+      return decision;
+    }
+  }
+  if (decision.action === 'requeue' && autoJob?.id) {
+    await supabaseAdmin
+      .from('platform_backup_jobs')
+      .update({
+        status: 'queued',
+        claimed_by_agent_id: null,
+        claimed_at: null,
+        payload: { trigger: 'automatic', attempt: decision.attempt },
+      })
+      .eq('id', autoJob.id)
+      .eq('status', 'claimed');
+  }
+  if (decision.notify_exhausted) {
+    if (autoJob?.id && autoJob.status === 'claimed') {
+      await supabaseAdmin
+        .from('platform_backup_jobs')
+        .update({ status: 'failed', completed_at: new Date().toISOString(), error_code: 'ATTEMPTS_EXHAUSTED' })
+        .eq('id', autoJob.id)
+        .eq('status', 'claimed');
+    }
+    await supabaseAdmin.from('platform_backup_runs').insert({
+      job_id: autoJob?.id ?? null,
+      started_at: new Date().toISOString(),
+      finished_at: new Date().toISOString(),
+      status: 'FAILED',
+      integrity_status: 'unknown',
+      ssd_status: 'ABSENT',
+      error_text: 'AUTOMATIC_ATTEMPTS_EXHAUSTED',
+      warnings: ['automatic backup attempts exhausted'],
+      components: { trigger: 'automatic', attempts: BACKUP_AUTO_ATTEMPTS_MAX },
+    });
+    await notifyOwnerBackupEvent('failed', { reason: 'attempts_exhausted', attempt: decision.attempt });
+  }
+  return decision;
 }
 
 export async function claimBackupJob(agent: BackupAgentAuth): Promise<{ job: Record<string, unknown> | null }> {
@@ -588,6 +777,7 @@ export async function claimBackupJob(agent: BackupAgentAuth): Promise<{ job: Rec
       id: claimed.id,
       command: claimed.command,
       payload: claimed.payload ?? {},
+      trigger: jobTrigger(claimed),
     },
   };
 }
@@ -632,6 +822,7 @@ export async function reportBackupJob(agent: BackupAgentAuth, body: Record<strin
       r2_verified: report.r2_verified === true,
       r2_object_key: report.r2_object_key ?? null,
       kit_r2_object_key: report.kit_r2_object_key ?? null,
+      trigger: report.trigger === 'manual' ? 'manual' : 'automatic',
     },
     warnings: report.warnings ?? [],
     error_text: typeof body.error_text === 'string' ? body.error_text.slice(0, 500) : null,

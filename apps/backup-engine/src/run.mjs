@@ -18,7 +18,7 @@ import { tryAcquireBackupLock } from './lock.mjs';
 import { parseBackupKey, sha256Hex, verifyNxHmac } from './nxb1.mjs';
 import { createR2Client, putAndVerify, uniqueObjectKey } from './r2.mjs';
 import { withRetry } from './retry.mjs';
-import { isBackupMissed, isDailyBackupDue } from './schedule.mjs';
+import { BACKUP_AUTO_ATTEMPTS_MAX } from './schedule.mjs';
 
 const HOST_LABEL = 'render-cron-frankfurt';
 
@@ -145,42 +145,47 @@ export async function runBackupEngine(env = process.env) {
     }
     if (!agent.getToken() && !dryRun) throw new Error('Backup Engine token is missing.');
 
-    let heartbeat = { schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem' }, last_complete_at: null, last_r2_object_key: null };
+    let heartbeat = { schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem' }, last_complete_at: null, last_r2_object_key: null, automatic: {} };
     if (agent.getToken()) {
       heartbeat = { ...heartbeat, ...(await agent.heartbeat()) };
     }
-
-    const due = isDailyBackupDue({
-      dailyAt: heartbeat.schedule?.daily_at,
-      timezoneOffsetMinutes: 120,
-      now: new Date(),
-      lastCompleteAt: heartbeat.last_complete_at,
-    });
-    const missed = isBackupMissed({ lastCompleteAt: heartbeat.last_complete_at, now: Date.now() });
+    if (heartbeat.automatic?.reason) log(`AUTOMATIC=${heartbeat.automatic.reason} closed=${Boolean(heartbeat.automatic.cycle_closed)}`);
 
     async function execute(job) {
       const command = String(job.command);
-      log(`JOB=${command}`);
+      const trigger = String(job.payload?.trigger ?? job.trigger ?? (String(job.id || '').startsWith('local-') ? 'automatic' : 'manual'));
+      log(`JOB=${command} TRIGGER=${trigger}`);
       let result;
-      if (command === 'backup.create') {
-        result = await runCreate({ env, key, r2, dryRun });
-        if (missed) result.warnings = [...(result.warnings || []), 'scheduled_window_missed'];
-      } else if (command === 'backup.verify') {
-        result = await runVerify({ r2, key, lastObjectKey: heartbeat.last_r2_object_key });
-      } else if (command === 'backup.sync_ssd') {
+      try {
+        if (command === 'backup.create') {
+          result = await withRetry(() => runCreate({ env, key, r2, dryRun }), { attempts: BACKUP_AUTO_ATTEMPTS_MAX, baseMs: 5000 });
+        } else if (command === 'backup.verify') {
+          result = await runVerify({ r2, key, lastObjectKey: heartbeat.last_r2_object_key });
+        } else if (command === 'backup.sync_ssd') {
+          result = {
+            job_status: 'done',
+            status: 'PARTIAL',
+            ssd_status: 'ABSENT',
+            integrity_status: 'unknown',
+            warnings: ['SANDISK is an on-demand local copy. Cloud engine cannot mount USB. Use Copy-ToUsb.ps1 on a PC with the disk.'],
+          };
+        } else if (command === 'backup.set_schedule') {
+          result = { job_status: 'done', status: 'COMPLETE', integrity_status: 'unknown', ssd_status: 'ABSENT' };
+        } else {
+          throw new Error(`Refusing unmapped command ${command}`);
+        }
+      } catch (error) {
         result = {
-          job_status: 'done',
-          status: 'PARTIAL',
+          job_status: 'failed',
+          status: 'FAILED',
+          integrity_status: 'failed',
           ssd_status: 'ABSENT',
-          integrity_status: 'unknown',
-          warnings: ['SANDISK is an on-demand local copy. Cloud engine cannot mount USB. Use Copy-ToUsb.ps1 on a PC with the disk.'],
+          error_text: error instanceof Error ? error.message.slice(0, 500) : 'backup failed',
+          warnings: [`automatic attempts max ${BACKUP_AUTO_ATTEMPTS_MAX}`],
         };
-      } else if (command === 'backup.set_schedule') {
-        result = { job_status: 'done', status: 'COMPLETE', integrity_status: 'unknown', ssd_status: 'ABSENT' };
-      } else {
-        throw new Error(`Refusing unmapped command ${command}`);
       }
       if (job.id && !String(job.id).startsWith('local-')) result.job_id = job.id;
+      result.trigger = trigger;
       result.started_at = new Date(started).toISOString();
       result.finished_at = new Date().toISOString();
       result.duration_sec = Math.round((Date.now() - started) / 1000);
@@ -197,15 +202,15 @@ export async function runBackupEngine(env = process.env) {
         const claimed = await agent.claim();
         job = claimed.job ?? null;
       }
-      if (!job && ran === 0 && (due || missed || dryRun)) {
-        job = { id: `local-${Date.now()}`, command: 'backup.create', payload: {} };
+      if (!job && ran === 0 && dryRun) {
+        job = { id: `local-${Date.now()}`, command: 'backup.create', payload: { trigger: 'automatic' } };
       }
       if (!job) break;
       await execute(job);
       ran += 1;
       if (!agent.getToken()) break;
     }
-    if (ran === 0) log('IDLE=no pending job and daily backup not due');
+    if (ran === 0) log('IDLE=no claimed job');
     return { skipped: false, ran };
   } finally {
     await lock.release();

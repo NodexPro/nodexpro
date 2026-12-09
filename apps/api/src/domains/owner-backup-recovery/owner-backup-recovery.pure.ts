@@ -84,6 +84,9 @@ export function isBackupEngineFresh(lastSeenAt: string | null | undefined, nowMs
 export const CLOUD_BACKUP_ENGINE_LABEL = 'render-cron-frankfurt';
 export const BACKUP_RETENTION_DAYS = 30;
 export const BACKUP_AUTO_DELETE_ENABLED = false;
+export const BACKUP_AUTO_ATTEMPTS_MAX = 3;
+export const BACKUP_CLAIM_STALE_MS = 4 * 60 * 60 * 1000;
+export const BACKUP_CRON_SCHEDULE = '7,37 * * * *';
 export const RENDER_CRON_MIN_USD = 1;
 export const R2_FREE_GB = 10;
 export const R2_STORAGE_USD_PER_GB = 0.015;
@@ -125,6 +128,134 @@ export function isBackupMissed(input: { lastCompleteAt: string | null | undefine
   const last = Date.parse(input.lastCompleteAt);
   if (!Number.isFinite(last)) return false;
   return input.nowMs - last > maxAgeMs;
+}
+
+export function backupCalendarDate(now: Date, timezoneOffsetMinutes = 120): string {
+  const localMs = now.getTime() + timezoneOffsetMinutes * 60_000;
+  const local = new Date(localMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}`;
+}
+
+export function backupDayStartIso(now: Date, timezoneOffsetMinutes = 120): string {
+  const localMs = now.getTime() + timezoneOffsetMinutes * 60_000;
+  const local = new Date(localMs);
+  const startLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 0, 0, 0, 0);
+  return new Date(startLocal - timezoneOffsetMinutes * 60_000).toISOString();
+}
+
+export function isDailyWindowOpen(input: {
+  dailyAt: string | null | undefined;
+  timezoneOffsetMinutes?: number;
+  now: Date;
+}): boolean {
+  const dailyAt = parseDailyAt(input.dailyAt) ?? '02:30';
+  const [hour, minute] = dailyAt.split(':').map((part) => Number(part));
+  const offsetMin = Number(input.timezoneOffsetMinutes ?? 120);
+  const localMs = input.now.getTime() + offsetMin * 60_000;
+  const local = new Date(localMs);
+  const windowStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), hour, minute, 0, 0);
+  return localMs >= windowStart;
+}
+
+export function isAutomaticBackupRun(row: {
+  trigger?: string | null;
+  job_id?: string | null;
+  error_text?: string | null;
+}): boolean {
+  if (String(row.error_text ?? '') === 'MISSED_BACKUP_WINDOW') return false;
+  const trigger = String(row.trigger ?? '');
+  if (trigger === 'manual' || trigger === 'notice') return false;
+  if (trigger === 'automatic') return true;
+  return !row.job_id;
+}
+
+export function automaticIdempotencyKey(now: Date, timezoneOffsetMinutes = 120): string {
+  return `backup.create:auto:${backupCalendarDate(now, timezoneOffsetMinutes)}`;
+}
+
+export type AutomaticBackupDecision = {
+  action: 'enqueue' | 'requeue' | 'claim_existing' | 'skip';
+  reason: string;
+  attempt: number;
+  cycle_closed: boolean;
+  notify_exhausted: boolean;
+};
+
+export function decideAutomaticBackupCycle(input: {
+  dailyAt: string | null | undefined;
+  timezoneOffsetMinutes?: number;
+  now: Date;
+  autoRunsToday: Array<{ status: string }>;
+  autoJob: { status: string; claimed_at?: string | null; attempt?: number | null } | null;
+  pendingManualCreate: boolean;
+  staleMs?: number;
+}): AutomaticBackupDecision {
+  const max = BACKUP_AUTO_ATTEMPTS_MAX;
+  const finished = input.autoRunsToday.filter((row) => ['COMPLETE', 'PARTIAL', 'FAILED'].includes(String(row.status)));
+  const jobAttempt = Number(input.autoJob?.attempt ?? 0);
+  const attempts = Math.max(finished.length, jobAttempt, 0);
+  const closed: AutomaticBackupDecision = {
+    action: 'skip',
+    reason: 'cycle_closed',
+    attempt: Math.max(attempts, 1),
+    cycle_closed: true,
+    notify_exhausted: false,
+  };
+
+  if (finished.length > 0) return { ...closed, attempt: finished.length };
+  if (input.pendingManualCreate) {
+    return { action: 'skip', reason: 'manual_pending', attempt: attempts, cycle_closed: false, notify_exhausted: false };
+  }
+
+  const job = input.autoJob;
+  if (job?.status === 'queued') {
+    return { action: 'claim_existing', reason: 'queued', attempt: Math.max(jobAttempt, 1), cycle_closed: false, notify_exhausted: false };
+  }
+  if (job?.status === 'claimed') {
+    const claimedAt = Date.parse(String(job.claimed_at ?? ''));
+    const stale = Number.isFinite(claimedAt) && input.now.getTime() - claimedAt > (input.staleMs ?? BACKUP_CLAIM_STALE_MS);
+    if (!stale) {
+      return { action: 'skip', reason: 'running', attempt: Math.max(jobAttempt, 1), cycle_closed: false, notify_exhausted: false };
+    }
+    const nextAttempt = Math.max(jobAttempt, 1) + 1;
+    if (nextAttempt > max) {
+      return { action: 'skip', reason: 'attempts_exhausted', attempt: max, cycle_closed: true, notify_exhausted: true };
+    }
+    return { action: 'requeue', reason: 'stale_claimed', attempt: nextAttempt, cycle_closed: false, notify_exhausted: false };
+  }
+  if (job?.status === 'done' || job?.status === 'failed' || job?.status === 'expired') {
+    return { ...closed, reason: 'cycle_closed', attempt: Math.max(attempts, 1) };
+  }
+  if (attempts >= max) {
+    return { action: 'skip', reason: 'attempts_exhausted', attempt: attempts, cycle_closed: true, notify_exhausted: true };
+  }
+  if (!isDailyWindowOpen(input)) {
+    return { action: 'skip', reason: 'window_closed', attempt: attempts, cycle_closed: false, notify_exhausted: false };
+  }
+  return { action: 'enqueue', reason: 'daily_due', attempt: 1, cycle_closed: false, notify_exhausted: false };
+}
+
+export function backupGrowthWarning(input: { gbMonth: number; autoDelete: boolean }): { tone: BackupTone; label: string } {
+  const growth = input.autoDelete
+    ? ''
+    : 'Automatic deletion is off. R2 volume grows with each retained archive.';
+  if (input.gbMonth > R2_FREE_GB) {
+    return {
+      tone: 'error',
+      label: `Projected ${input.gbMonth.toFixed(1)} GB-month exceeds the 10 GB R2 free allowance (then $0.015/GB-month). ${growth} Render Hobby bandwidth is 5 GB then $0.15/GB, shared with the API.`,
+    };
+  }
+  if (input.gbMonth > 8) {
+    return {
+      tone: 'warning',
+      label: `Projected ${input.gbMonth.toFixed(1)} GB-month is approaching the 10 GB R2 free allowance. ${growth} Render Hobby bandwidth is 5 GB then $0.15/GB, shared with the API.`,
+    };
+  }
+  return {
+    tone: 'warning',
+    label: `${growth} Forecast uses last archive size × ${BACKUP_RETENTION_DAYS} days. Render Cron poll is every 30 minutes (not every 15).`,
+  };
 }
 
 export function backupStoragePolicy(): {
@@ -236,7 +367,7 @@ export function sanitizeBackupReport(input: Record<string, unknown> | null | und
       out.warnings = value.map((row) => String(row)).filter((row) => !SECRET_VALUE.test(row)).slice(0, 20);
       continue;
     }
-    if (['status', 'ssd_status', 'integrity_status', 'archive_name', 'kit_name', 'archive_sha256', 'kit_sha256', 'r2_object_key', 'kit_r2_object_key'].includes(key)) {
+    if (['status', 'ssd_status', 'integrity_status', 'archive_name', 'kit_name', 'archive_sha256', 'kit_sha256', 'r2_object_key', 'kit_r2_object_key', 'trigger'].includes(key)) {
       out[key] = typeof value === 'string' ? value.slice(0, 256) : value;
       continue;
     }
@@ -272,6 +403,6 @@ export function allowedActionsForBackup(input: {
     { action_key: 'backup.verify', label: 'Verify archive integrity', enabled: engineOk && !busy, disabled_reason: block ?? pending },
     { action_key: 'backup.sync_ssd', label: 'Sync archives to SSD', enabled: engineOk && !busy, disabled_reason: block ?? pending },
     { action_key: 'backup.set_schedule', label: 'Save schedule', enabled: Boolean(input.schemaReady), disabled_reason: schema },
-    { action_key: 'backup.register_engine', label: 'Register this computer', enabled: Boolean(input.schemaReady), disabled_reason: schema },
+    { action_key: 'backup.register_engine', label: 'Register Backup Engine', enabled: Boolean(input.schemaReady), disabled_reason: schema },
   ];
 }

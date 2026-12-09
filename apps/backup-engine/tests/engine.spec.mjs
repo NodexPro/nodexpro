@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { createR2Client, putAndVerify } from '../src/r2.mjs';
 import { withRetry } from '../src/retry.mjs';
 import { tryAcquireBackupLock } from '../src/lock.mjs';
-import { decideRenderCronTrigger, isBackupMissed, isDailyBackupDue } from '../src/schedule.mjs';
+import { decideAutomaticBackupCycle, decideRenderCronTrigger, isBackupMissed, isDailyWindowOpen } from '../src/schedule.mjs';
 import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar } from '../src/dump.mjs';
 import { verifyNxHmac } from '../src/nxb1.mjs';
 
@@ -19,13 +19,19 @@ test('Render Trigger Run is never selected while a cron run is active', () => {
 
 test('daily due and missed windows', () => {
   const now = new Date('2026-12-09T08:00:00.000Z');
+  const base = { dailyAt: '02:30', timezoneOffsetMinutes: 120, now, autoJob: null, pendingManualCreate: false };
+  assert.equal(isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now }), true);
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [] }).action, 'enqueue');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'COMPLETE' }] }).action, 'skip');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'PARTIAL' }] }).reason, 'cycle_closed');
+  assert.equal(decideAutomaticBackupCycle({ ...base, autoRunsToday: [{ status: 'FAILED' }] }).cycle_closed, true);
   assert.equal(
-    isDailyBackupDue({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now, lastCompleteAt: '2026-12-08T00:30:00.000Z' }),
+    decideAutomaticBackupCycle({
+      ...base,
+      autoRunsToday: [],
+      autoJob: { status: 'claimed', claimed_at: new Date(now.getTime() - 5 * 60 * 60 * 1000).toISOString(), attempt: 3 },
+    }).notify_exhausted,
     true,
-  );
-  assert.equal(
-    isDailyBackupDue({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now, lastCompleteAt: '2026-12-09T00:31:00.000Z' }),
-    false,
   );
   assert.equal(isBackupMissed({ lastCompleteAt: '2026-12-07T00:00:00.000Z', now: now.getTime() }), true);
   assert.equal(isBackupMissed({ lastCompleteAt: now.toISOString(), now: now.getTime() }), false);
