@@ -5,6 +5,12 @@
 import type { RequestContext } from '../../shared/context.js';
 import { assertPlatformOwner } from '../../shared/platform-owner.js';
 import { buildOwnerPerformanceInfrastructureSlice } from '../../shared/performance-observability.js';
+import { resolveApiDeployMarker } from '../income/income-issue-diagnostic.js';
+import {
+  getCachedPdfEngineCapability,
+  hasCachedPdfEngineCapability,
+  refreshPdfEngineCapability,
+} from '../income/income-document-pdf-browser.service.js';
 import {
   buildOwnerSystemHealthAggregate as shapeOwnerSystemHealthAggregate,
   type CustomerHealthFilters,
@@ -19,6 +25,18 @@ export async function buildOwnerSystemHealthAggregate(
   const lastCheckedAt = new Date().toISOString();
   const { platformHealthRows, customerHealthRows, legacyRows, sourceNotes } =
     await loadOwnerSystemHealthData(lastCheckedAt);
+  const dbRow = platformHealthRows.find((row) => row.component_key === 'database');
+  const db: 'ok' | 'unavailable' = dbRow?.status === 'critical' || !dbRow ? 'unavailable' : 'ok';
+  // pdf_engine uses cached path existence only — never launches Chrome here.
+  let pdf_engine: 'ok' | 'unavailable' = 'unavailable';
+  try {
+    const pdfCapability = hasCachedPdfEngineCapability()
+      ? getCachedPdfEngineCapability()
+      : await refreshPdfEngineCapability();
+    pdf_engine = pdfCapability.pdf_engine;
+  } catch {
+    pdf_engine = 'unavailable';
+  }
   return shapeOwnerSystemHealthAggregate({
     legacyRows,
     lastCheckedAt,
@@ -27,5 +45,10 @@ export async function buildOwnerSystemHealthAggregate(
     customerHealthRows,
     customerFilters,
     performanceInfrastructure: buildOwnerPerformanceInfrastructureSlice(new Date(lastCheckedAt)),
+    runtimeDiagnostics: {
+      deploy_marker: resolveApiDeployMarker(),
+      db,
+      pdf_engine,
+    },
   });
 }

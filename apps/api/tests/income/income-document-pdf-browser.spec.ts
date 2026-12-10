@@ -25,6 +25,10 @@ const ensureScriptSource = readFileSync(
   'utf8',
 );
 const indexSource = readFileSync(join(dir, '../../src/index.ts'), 'utf8');
+const ownerSystemHealthServiceSource = readFileSync(
+  join(dir, '../../src/domains/owner-system-health/owner-system-health.service.ts'),
+  'utf8',
+);
 const issueSource = readFileSync(
   join(dir, '../../src/domains/income/income-document-issue.service.ts'),
   'utf8',
@@ -146,9 +150,14 @@ test('install script hard-fails when browser required', () => {
 });
 
 test('startup / health observe pdf engine without launching Chrome on health', () => {
+  const healthSlice = indexSource.slice(
+    indexSource.indexOf("app.get('/api/v1/health'"),
+    indexSource.indexOf("app.use('/api/v1/public'"),
+  );
   assert.match(indexSource, /logPdfEngineStartupProbe/);
-  assert.match(indexSource, /pdf_engine: pdfCapability\.pdf_engine/);
-  assert.match(indexSource, /never launches Chrome/);
+  assert.doesNotMatch(healthSlice, /pdf_engine/);
+  assert.match(ownerSystemHealthServiceSource, /pdf_engine:/);
+  assert.match(ownerSystemHealthServiceSource, /never launches Chrome/);
   assert.match(browserServiceSource, /pdf_engine_available/);
   assert.match(browserServiceSource, /browser_source/);
   assert.match(browserServiceSource, /browser_path_exists/);

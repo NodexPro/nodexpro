@@ -49,11 +49,9 @@ import {
 } from './domains/income/income-issue-diagnostic.js';
 import {
   ensureDefaultPuppeteerCacheDir,
-  getCachedPdfEngineCapability,
-  hasCachedPdfEngineCapability,
   logPdfEngineStartupProbe,
-  refreshPdfEngineCapability,
 } from './domains/income/income-document-pdf-browser.service.js';
+import { publicHealthResponse } from './shared/public-health.pure.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
 import { requestTimingMiddleware } from './shared/request-timing.js';
 import {
@@ -178,29 +176,19 @@ app.use('/api/v1/payments/webhooks', express.raw({ type: '*/*', limit: '256kb' }
 app.use(express.json({ limit: UPLOAD_JSON_MAX_BYTES }));
 
 app.get('/api/v1/health', async (_req, res) => {
-  // Safe deploy + minimal DB connectivity probe (no secrets, no aggregate work).
-  // pdf_engine uses cached path existence only — never launches Chrome here.
-  let db: 'ok' | 'unavailable' = 'ok';
+  // Public liveness only. SHA, DB labels, and PDF engine belong on owner system-health.
+  let dbOk = true;
   try {
     const { error } = await supabaseAdmin
       .from('organizations')
       .select('id', { head: true, count: 'exact' })
       .limit(1);
-    if (error) db = 'unavailable';
+    if (error) dbOk = false;
   } catch {
-    db = 'unavailable';
+    dbOk = false;
   }
-  // Path probe only (existsSync / puppeteer.executablePath) — never launches Chrome.
-  const pdfCapability = hasCachedPdfEngineCapability()
-    ? getCachedPdfEngineCapability()
-    : await refreshPdfEngineCapability();
-  const ok = db === 'ok';
-  res.status(ok ? 200 : 503).json({
-    ok,
-    deploy_marker: resolveApiDeployMarker(),
-    db,
-    pdf_engine: pdfCapability.pdf_engine,
-  });
+  const { status, body } = publicHealthResponse(dbOk);
+  res.status(status).json(body);
 });
 
 app.use('/api/v1/public', publicCatalogRoutes);

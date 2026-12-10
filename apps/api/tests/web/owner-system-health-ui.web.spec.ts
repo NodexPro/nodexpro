@@ -37,6 +37,8 @@ test('platform health table renders backend component fields', () => {
   assert.match(systemSectionSource, /row\.recommendation/);
   assert.match(systemSectionSource, /row\.last_check_at/);
   assert.match(systemSectionSource, /row\.severity/);
+  assert.match(systemSectionSource, /runtime_diagnostics/);
+  assert.match(systemSectionSource, /runtimeDiagnostics.deploy_marker/);
 });
 
 test('customer health table renders backend enriched org rows', () => {

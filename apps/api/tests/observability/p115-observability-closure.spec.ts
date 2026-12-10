@@ -161,10 +161,15 @@ test('P11.5 slow aggregate warns over threshold and stays silent when fast', () 
   }
 });
 
-test('P11.5 health returns deploy_marker and db probe', () => {
+test('P11.5 public health is ok-only; deploy marker stays on boot and owner diagnostics', () => {
+  const healthSlice = indexSource.slice(
+    indexSource.indexOf("app.get('/api/v1/health'"),
+    indexSource.indexOf("app.use('/api/v1/public'"),
+  );
+  assert.match(healthSlice, /publicHealthResponse/);
+  assert.doesNotMatch(healthSlice, /deploy_marker/);
+  assert.match(indexSource, /event: 'api.boot'/);
   assert.match(indexSource, /deploy_marker: resolveApiDeployMarker\(\)/);
-  assert.match(indexSource, /db/);
-  assert.match(indexSource, /unavailable/);
 });
 
 test('P11.5 scheduler summary exposes run_id correlation and timestamps', () => {

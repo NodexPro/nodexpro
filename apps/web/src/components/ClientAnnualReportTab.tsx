@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiJson, userFacingApiMessage } from '../api/client';
 import {
+  closePreviewTab,
+  downloadBlobFile,
+  fetchSignedFileBlob,
+  isPreviewTabBlocked,
+  openBlankPreviewTab,
+  showBlobInPreviewTab,
+} from '../lib/open-storage-file-blob';
+import {
   moduleClientOperationsAnnualCommands,
   moduleClientOperationsAnnualFileOpen,
   moduleClientOperationsAnnualUpload,
@@ -437,26 +445,41 @@ export function ClientAnnualReportTab({
     persistWorkingYear(taxYear);
   };
 
-  const openFile = async (fileAssetId: string, download = false) => {
+  const openFile = (fileAssetId: string, download = false) => {
     setErr('');
-    try {
-      const { url } = await apiJson<{ url: string }>(`${moduleClientOperationsAnnualFileOpen(clientId, fileAssetId)}?tab_scope=${annualTab.tab_key}`, {
-        method: 'GET',
-      });
-      if (download) {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'client-document-list.pdf';
-        link.rel = 'noopener';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        return;
-      }
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (e) {
-      setErr(userFacingApiMessage(e));
+    const previewTab = download ? null : openBlankPreviewTab();
+    if (!download && isPreviewTabBlocked(previewTab)) {
+      setErr(t('clientOperations.documents.previewBlocked'));
+      return;
     }
+    void (async () => {
+      try {
+        const { url } = await apiJson<{ url: string }>(
+          `${moduleClientOperationsAnnualFileOpen(clientId, fileAssetId)}?tab_scope=${annualTab.tab_key}`,
+          { method: 'GET' },
+        );
+        if (!url) {
+          closePreviewTab(previewTab);
+          setErr(t('clientOperations.documents.fileUnavailable'));
+          return;
+        }
+        const blob = await fetchSignedFileBlob(url);
+        if (download) {
+          downloadBlobFile(blob, 'client-document-list.pdf');
+          return;
+        }
+        if (!previewTab || isPreviewTabBlocked(previewTab)) {
+          setErr(t('clientOperations.documents.previewBlocked'));
+          return;
+        }
+        showBlobInPreviewTab(previewTab, blob);
+      } catch (e) {
+        closePreviewTab(previewTab);
+        const unavailable =
+          e instanceof TypeError || (e instanceof Error && e.message === 'file_unavailable');
+        setErr(unavailable ? t('clientOperations.documents.fileUnavailable') : userFacingApiMessage(e));
+      }
+    })();
   };
 
   const pickFileForRow = (rowId: string) => {

@@ -218,3 +218,23 @@ test('Taxes interior and portal/raise are not altered by the Annual restyle', ()
   assert.doesNotMatch(taxesCss, /nx-ws-annual/);
   assert.match(taxesCss, /nx-ws-taxes-card/);
 });
+
+test('annual file preview opens a blank tab synchronously then shows a blob URL', () => {
+  const helperSrc = readFileSync(join(dir, '../src/lib/open-storage-file-blob.ts'), 'utf8');
+  assert.match(annualSrc, /openBlankPreviewTab/);
+  assert.match(annualSrc, /showBlobInPreviewTab/);
+  assert.match(annualSrc, /downloadBlobFile/);
+  assert.match(annualSrc, /fetchSignedFileBlob/);
+  assert.match(annualSrc, /clientOperations\.documents\.previewBlocked/);
+  assert.doesNotMatch(annualSrc, /window\.open\(url/);
+  assert.doesNotMatch(annualSrc, /location\.href\s*=/);
+  assert.doesNotMatch(annualSrc, /link\.href = url/);
+  assert.match(helperSrc, /window\.open\('about:blank', '_blank'\)/);
+  assert.match(helperSrc, /URL\.createObjectURL/);
+  assert.match(helperSrc, /revokeObjectURL/);
+  assert.match(helperSrc, /tab\.location\.replace\(blobUrl\)/);
+  assert.match(helperSrc, /link\.download/);
+  const openIdx = annualSrc.indexOf('const previewTab = download ? null : openBlankPreviewTab()');
+  const awaitIdx = annualSrc.indexOf('await apiJson', openIdx);
+  assert.ok(openIdx > 0 && awaitIdx > openIdx);
+});

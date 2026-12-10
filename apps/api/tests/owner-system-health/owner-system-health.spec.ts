@@ -237,6 +237,32 @@ test('aggregate shape is UI-ready with platform and customer health', () => {
   assert.equal(aggregate.customer_health.future_health_score, null);
   assert.equal(aggregate.customer_health.rows.length, 1);
   assert.equal(typeof aggregate.summary.total_open_issues, 'number');
+  assert.equal(aggregate.runtime_diagnostics.deploy_marker, 'unknown');
+});
+
+test('owner runtime diagnostics carry deploy SHA, db, and pdf engine', () => {
+  const aggregate = buildOwnerSystemHealthAggregate({
+    lastCheckedAt: '2026-06-19T10:00:00.000Z',
+    sourceNotes: [],
+    legacyRows: [],
+    platformHealthRows: [],
+    customerHealthRows: [],
+    runtimeDiagnostics: {
+      deploy_marker: 'abc123def',
+      db: 'ok',
+      pdf_engine: 'ok',
+    },
+  });
+  assert.deepEqual(aggregate.runtime_diagnostics, {
+    deploy_marker: 'abc123def',
+    db: 'ok',
+    pdf_engine: 'ok',
+  });
+  assert.match(serviceSource, /resolveApiDeployMarker/);
+  assert.match(serviceSource, /runtimeDiagnostics/);
+  assert.match(webSectionSource, /runtime_diagnostics/);
+  assert.match(webSectionSource, /runtimeDiagnostics.deploy_marker/);
+  assert.doesNotMatch(webSectionSource, /browser_path/);
 });
 
 test('contact_email is backend-selected preferring billing then primary then owner', () => {

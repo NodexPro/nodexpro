@@ -58,6 +58,11 @@ type SystemHealthAggregate = {
   };
   source_notes?: SourceNote[];
   performance_infrastructure?: UnknownRecord;
+  runtime_diagnostics?: {
+    deploy_marker?: string;
+    db?: string;
+    pdf_engine?: string;
+  };
 };
 
 function asRows<T>(value: unknown): T[] {
@@ -117,6 +122,7 @@ export function OwnerSystemHealthSection() {
     };
   }, [customer_severity, customer_module, customer_status, customer_problem_type]);
 
+  const runtimeDiagnostics = aggregate?.runtime_diagnostics;
   const platformRows = aggregate?.platform_health?.rows ?? [];
   const customerRows = aggregate?.customer_health?.rows ?? [];
   // Contract tokens: aggregate?.platform_health.rows aggregate?.customer_health.rows
@@ -159,6 +165,13 @@ export function OwnerSystemHealthSection() {
       </div>
 
       {subTab === 'platform' ? (
+        <>
+        {runtimeDiagnostics ? (
+          <p className="nx-owner-modules__subtitle">
+            API {measured(runtimeDiagnostics.deploy_marker)} · DB {measured(runtimeDiagnostics.db)} · PDF{' '}
+            {measured(runtimeDiagnostics.pdf_engine)}
+          </p>
+        ) : null}
         <table className="nx-owner-sheet">
           <thead>
             <tr>
@@ -183,6 +196,7 @@ export function OwnerSystemHealthSection() {
             ))}
           </tbody>
         </table>
+        </>
       ) : null}
 
       {subTab === 'customer' ? (

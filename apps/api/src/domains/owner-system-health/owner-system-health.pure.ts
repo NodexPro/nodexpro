@@ -192,6 +192,11 @@ export type OwnerSystemHealthAggregate = {
   sections: SystemHealthSection[];
   source_notes: SystemHealthSourceNote[];
   performance_infrastructure: Record<string, unknown>;
+  runtime_diagnostics: {
+    deploy_marker: string;
+    db: 'ok' | 'unavailable';
+    pdf_engine: 'ok' | 'unavailable';
+  };
 };
 
 export type SystemHealthIssueDictionaryEntry = {
@@ -649,6 +654,11 @@ export function buildOwnerSystemHealthAggregate(params: {
   legacyRows: SystemHealthRow[];
   customerFilters?: Partial<CustomerHealthFilters> | null;
   performanceInfrastructure?: Record<string, unknown> | null;
+  runtimeDiagnostics?: {
+    deploy_marker: string;
+    db: 'ok' | 'unavailable';
+    pdf_engine: 'ok' | 'unavailable';
+  } | null;
 }): OwnerSystemHealthAggregate {
   const degradedPlatform = params.platformHealthRows.filter(
     (row) => row.status === 'degraded' || row.status === 'critical',
@@ -712,6 +722,11 @@ export function buildOwnerSystemHealthAggregate(params: {
       instrumentation_enabled: false,
       operations: [],
       sources: [],
+    },
+    runtime_diagnostics: params.runtimeDiagnostics ?? {
+      deploy_marker: 'unknown',
+      db: 'unavailable',
+      pdf_engine: 'unavailable',
     },
   };
 }
