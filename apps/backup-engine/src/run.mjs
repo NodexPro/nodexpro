@@ -27,6 +27,24 @@ function log(line) {
   console.log(`${new Date().toISOString()} ${safe}`);
 }
 
+export function isRetryableEngineError(error) {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return !/Dump host is not the production project|Refusing unexpected dump host|PostgreSQL dump requires SSL|PostgreSQL dump requires session pooler|Resolved secrets refused/.test(msg);
+}
+
+/** Render Cron treats exit 0 as success. FAILED/PARTIAL must not look like a full backup. */
+export function processExitCode(outcome) {
+  if (!outcome) return 1;
+  if (outcome.skipped) return 0;
+  const ran = Number(outcome.ran ?? 0);
+  if (ran === 0) return 0;
+  const statuses = Array.isArray(outcome.statuses) ? outcome.statuses.map((row) => String(row)) : [];
+  if (statuses.includes('FAILED')) return 1;
+  if (statuses.includes('PARTIAL')) return 1;
+  if (statuses.length && statuses.every((status) => status === 'COMPLETE')) return 0;
+  return 1;
+}
+
 function loadKey(env) {
   const hex = String(env.BACKUP_KEY_HEX ?? '').trim();
   const b64 = String(env.BACKUP_KEY_BASE64 ?? '').trim();
@@ -133,7 +151,7 @@ export async function runBackupEngine(env = process.env) {
   const lock = await tryAcquireBackupLock(env.BACKUP_ENGINE_LOCK_PATH || join(tmpdir(), 'nodexpro-backup.lock'));
   if (!lock.held) {
     log('SKIP_LOCKED=another Backup Engine run holds the mutex');
-    return { skipped: true, reason: 'locked' };
+    return { skipped: true, reason: 'locked', ran: 0, statuses: [] };
   }
   try {
     const key = loadKey(env);
@@ -158,7 +176,11 @@ export async function runBackupEngine(env = process.env) {
       let result;
       try {
         if (command === 'backup.create') {
-          result = await withRetry(() => runCreate({ env, key, r2, dryRun }), { attempts: BACKUP_AUTO_ATTEMPTS_MAX, baseMs: 5000 });
+          result = await withRetry(() => runCreate({ env, key, r2, dryRun }), {
+            attempts: BACKUP_AUTO_ATTEMPTS_MAX,
+            baseMs: 5000,
+            shouldRetry: isRetryableEngineError,
+          });
         } else if (command === 'backup.verify') {
           result = await runVerify({ r2, key, lastObjectKey: heartbeat.last_r2_object_key });
         } else if (command === 'backup.sync_ssd') {
@@ -196,6 +218,7 @@ export async function runBackupEngine(env = process.env) {
     }
 
     let ran = 0;
+    const statuses = [];
     while (true) {
       let job = null;
       if (agent.getToken()) {
@@ -206,12 +229,13 @@ export async function runBackupEngine(env = process.env) {
         job = { id: `local-${Date.now()}`, command: 'backup.create', payload: { trigger: 'automatic' } };
       }
       if (!job) break;
-      await execute(job);
+      const result = await execute(job);
+      statuses.push(result.status);
       ran += 1;
       if (!agent.getToken()) break;
     }
     if (ran === 0) log('IDLE=no claimed job');
-    return { skipped: false, ran };
+    return { skipped: false, ran, statuses };
   } finally {
     await lock.release();
   }
@@ -221,8 +245,7 @@ const isMain = process.argv[1] && String(process.argv[1]).replaceAll('\\', '/').
 if (isMain) {
   runBackupEngine(process.env)
     .then((out) => {
-      if (out.skipped) process.exit(0);
-      process.exit(0);
+      process.exit(processExitCode(out));
     })
     .catch((error) => {
       log(`ERROR=${error instanceof Error ? error.message : 'failed'}`);

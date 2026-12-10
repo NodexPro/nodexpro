@@ -48,6 +48,26 @@ test('retry eventually succeeds', async () => {
   assert.equal(n, 3);
 });
 
+test('non-retryable dump-host errors do not consume I/O retries', async () => {
+  let n = 0;
+  await assert.rejects(
+    () =>
+      withRetry(
+        async () => {
+          n += 1;
+          throw new Error('Dump host is not the production project.');
+        },
+        {
+          attempts: 3,
+          baseMs: 1,
+          shouldRetry: (error) => !/Dump host is not the production project/.test(error instanceof Error ? error.message : ''),
+        },
+      ),
+    /Dump host is not the production project/,
+  );
+  assert.equal(n, 1);
+});
+
 test('mutex skips the second acquirer', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nx-lock-'));
   const path = join(dir, 'engine.lock');

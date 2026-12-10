@@ -5,6 +5,6 @@
   "description": "NodexPro Backup Engine runner for Render Cron. Same NXB1 as the Windows Kit.",
   "scripts": {
     "start": "node src/run.mjs",
-    "test": "node --test tests/nxb1.spec.mjs tests/engine.spec.mjs tests/run-dry.spec.mjs"
+    "test": "node --test tests/nxb1.spec.mjs tests/engine.spec.mjs tests/run-dry.spec.mjs tests/pg-target.spec.mjs"
   }
 }

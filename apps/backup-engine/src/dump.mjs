@@ -10,6 +10,12 @@ import { protectNxFile, sha256Hex, unprotectNxBuffer, verifyNxHmac } from './nxb
 import { withRetry } from './retry.mjs';
 
 export const PRODUCTION_REF = 'ttysmceteiknzputejvc';
+export const SESSION_POOLER_PORT = '5432';
+export const BLOCKED_PROJECT_REFS = ['kabefnmcyhughnyvoxiw', 'jgxezhjctrgfbmmkqqhn'];
+const DIRECT_HOST = `db.${PRODUCTION_REF}.supabase.co`;
+const POOLER_HOST_RE = /^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$/;
+const SSL_REQUIRED = new Set(['require', 'verify-ca', 'verify-full']);
+const SSL_FORBIDDEN = new Set(['disable', 'allow', 'prefer']);
 export const PG_DUMP_ARGS = ['--no-password', '-Fc', '--no-owner', '--no-acl', '--role=postgres'];
 export const KNOWN_SCHEMAS = ['public', 'auth', 'storage', 'vault', 'extensions', 'realtime', 'graphql_public', 'net', 'cron'];
 export const SECRET_NAMES = [
@@ -59,39 +65,121 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-export function assertProductionPgHost(host) {
-  const value = String(host ?? '');
-  if (!value.includes('supabase.com')) throw new Error('Refusing unexpected dump host.');
-  if (!value.includes(PRODUCTION_REF)) throw new Error('Dump host is not the production project.');
-  if (/kabefnmcyhughnyvoxiw|jgxezhjctrgfbmmkqqhn/.test(value)) {
+function refuseBlockedProject(text) {
+  const value = String(text ?? '');
+  if (BLOCKED_PROJECT_REFS.some((ref) => value.includes(ref))) {
     throw new Error('Resolved secrets refused: a value belongs to a non-production project.');
   }
+}
+
+function decodeComponent(value) {
+  try {
+    return decodeURIComponent(String(value ?? '').trim());
+  } catch {
+    throw new Error('Refusing unexpected dump host.');
+  }
+}
+
+function normalizeSslMode(sslmode) {
+  const value = String(sslmode ?? '').trim().toLowerCase();
+  if (!value) return 'require';
+  if (SSL_FORBIDDEN.has(value)) throw new Error('PostgreSQL dump requires SSL.');
+  if (!SSL_REQUIRED.has(value)) throw new Error('PostgreSQL dump requires SSL.');
+  return value;
+}
+
+function exactPoolerUser() {
+  return `postgres.${PRODUCTION_REF}`;
+}
+
+/**
+ * Accept only the production direct host or session pooler (port 5432).
+ * Pooler identity is username postgres.<production-ref>, not the shared hostname.
+ * @param {string | { host?: string, user?: string, port?: string | number, sslmode?: string }} input
+ */
+export function assertProductionPgHost(input) {
+  const conn = typeof input === 'string' || input == null ? { host: input } : input;
+  const host = decodeComponent(conn.host).toLowerCase();
+  const user = decodeComponent(conn.user);
+  const port = String(conn.port ?? SESSION_POOLER_PORT).trim() || SESSION_POOLER_PORT;
+  const sslmode = normalizeSslMode(conn.sslmode);
+  refuseBlockedProject(`${host}\n${user}`);
+  if (!host) throw new Error('Refusing unexpected dump host.');
+  if (host.includes(':') || host.includes('/') || host.includes('\\') || host.includes(' ')) {
+    throw new Error('Refusing unexpected dump host.');
+  }
+  if (port !== SESSION_POOLER_PORT) {
+    throw new Error('PostgreSQL dump requires session pooler or direct port 5432.');
+  }
+
+  if (host === DIRECT_HOST) {
+    if (user && user !== 'postgres' && user !== exactPoolerUser()) {
+      throw new Error('Dump host is not the production project.');
+    }
+    return { kind: 'direct', host, user: user || 'postgres', port, sslmode };
+  }
+
+  if (POOLER_HOST_RE.test(host)) {
+    if (user !== exactPoolerUser()) {
+      throw new Error('Dump host is not the production project.');
+    }
+    return { kind: 'supabase_session_pooler', host, user, port, sslmode };
+  }
+
+  throw new Error('Refusing unexpected dump host.');
+}
+
+function sslModeFromUrl(parsed) {
+  const params = parsed.searchParams;
+  const sslmode = params.get('sslmode');
+  const ssl = String(params.get('ssl') ?? '').trim().toLowerCase();
+  if (ssl === 'false' || ssl === '0' || ssl === 'disable') throw new Error('PostgreSQL dump requires SSL.');
+  return sslmode;
 }
 
 export function pgEnvFromProcess(env = process.env) {
   const url = String(env.BACKUP_DATABASE_URL ?? env.DATABASE_URL ?? '').trim();
   if (url.startsWith('postgres')) {
-    const parsed = new URL(url);
-    const host = decodeURIComponent(parsed.hostname);
-    assertProductionPgHost(host);
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('Refusing unexpected dump host.');
+    }
+    refuseBlockedProject(`${parsed.hostname}\n${parsed.username}\n${parsed.pathname}`);
+    const host = decodeComponent(parsed.hostname);
+    const user = decodeComponent(parsed.username);
+    const port = parsed.port || SESSION_POOLER_PORT;
+    const asserted = assertProductionPgHost({
+      host,
+      user,
+      port,
+      sslmode: sslModeFromUrl(parsed) || env.PGSSLMODE,
+    });
     return {
-      PGHOST: host,
-      PGPORT: parsed.port || '5432',
-      PGUSER: decodeURIComponent(parsed.username),
+      PGHOST: asserted.host,
+      PGPORT: asserted.port,
+      PGUSER: asserted.user,
       PGPASSWORD: decodeURIComponent(parsed.password),
       PGDATABASE: decodeURIComponent(parsed.pathname.replace(/^\//, '') || 'postgres'),
-      PGSSLMODE: 'require',
+      PGSSLMODE: asserted.sslmode,
+      dump_host_kind: asserted.kind,
     };
   }
-  const host = String(env.PGHOST ?? '').trim();
-  assertProductionPgHost(host);
+  const asserted = assertProductionPgHost({
+    host: String(env.PGHOST ?? '').trim(),
+    user: String(env.PGUSER ?? 'postgres').trim(),
+    port: String(env.PGPORT ?? SESSION_POOLER_PORT).trim(),
+    sslmode: env.PGSSLMODE,
+  });
   return {
-    PGHOST: host,
-    PGPORT: String(env.PGPORT ?? '5432'),
-    PGUSER: String(env.PGUSER ?? 'postgres'),
+    PGHOST: asserted.host,
+    PGPORT: asserted.port,
+    PGUSER: asserted.user,
     PGPASSWORD: String(env.PGPASSWORD ?? ''),
     PGDATABASE: String(env.PGDATABASE ?? 'postgres'),
-    PGSSLMODE: 'require',
+    PGSSLMODE: asserted.sslmode,
+    dump_host_kind: asserted.kind,
   };
 }
 
@@ -284,6 +372,7 @@ export async function createLogicalArchive(input) {
     inventory.storage_copy['client-files'] = { exit_code: 0, files: 1, bytes: 3 };
   } else {
     const pgEnv = pgEnvFromProcess(env);
+    inventory.dump_host_kind = pgEnv.dump_host_kind;
     const namespaces = await psqlCount(
       pgEnv,
       "select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg_%' and nspname <> 'information_schema';",
