@@ -1,0 +1,76 @@
+NodexPro backup role — owner steps (stage 01 Independent Backup Engine)
+
+Do not run create SQL on Production until you explicitly approve it in chat.
+Do not Reset postgres. Do not GRANT postgres. Do not put the password in chat, Git, or the API env.
+Do not change function bodies, Commands, Aggregates, RLS, RBAC, or tenant isolation.
+
+Fail-closed (create script)
+---------------------------
+Every schema the role can actually USE (dump list plus leftover PUBLIC USAGE).
+SQL-callable SECURITY DEFINER with leftover PUBLIC EXECUTE, including extension members.
+Not only VOLATILE: procedures, VOLATILE DEFINER, and STABLE/IMMUTABLE DEFINER whose
+body mutates (insert/update/delete/nextval/http/vault/…).
+Sequence USAGE and UPDATE. Column INSERT/UPDATE via attacl.
+Create SQL does not change PUBLIC grants on tables, columns, or sequences.
+If those leftover write paths exist, the DO block raises and rolls back.
+Do not REVOKE ALL ON ALL FUNCTIONS in storage: postgres does not own
+storage.protect_active_lifecycle_states. The new role has no named GRANTs.
+Trigger and event_trigger are not leftovers. Read-only STABLE helpers (auth.uid) are not leftovers.
+Role is created NOLOGIN. LOGIN and password are a later step.
+
+Exact order
+-----------
+1. In this chat: «разрешаю выполнить create-nodexpro-backup-role.sql на Production».
+   Until that sentence exists, do not run create SQL. This agent will not run it.
+
+2. Supabase SQL Editor, project ttysmceteiknzputejvc.
+   Paste create-nodexpro-backup-role.sql as ONE run (single DO $backup_role$ block).
+   Success: role exists, NOLOGIN, BYPASSRLS on, not a member of postgres.
+   Error (already exists / BYPASSRLS denied / leftover writers):
+   the role will not exist. Do not finish a partial role. Do not GRANT postgres.
+   Do not set a password in this step.
+
+3. Run verify-nodexpro-backup-role.sql in SQL Editor.
+   Must be true / empty:
+   - rolcanlogin = false
+   - backup_is_member_of_postgres = false
+   - table write list empty
+   - leftover SECURITY DEFINER PUBLIC list empty
+   - sequence USAGE / UPDATE list empty
+   - column INSERT / UPDATE list empty
+   - public_can_create = false, db_can_create = false, vault_can_create = false
+   If any list is not empty: stop. Do not enable LOGIN. Do not set a password.
+
+4. Only after verify is clean, paste enable-nodexpro-backup-login.sql (ALTER LOGIN).
+   Then, in SQL Editor only (password stays in the editor):
+   alter role nodexpro_backup password '…';
+   Never put that password in Git, chat, or the API env-group.
+
+5. Connect Backup Engine (Render Cron Frankfurt), not the API env-group.
+   Session pooler port 5432, database postgres, sslmode=require.
+   User: nodexpro_backup.ttysmceteiknzputejvc
+   Host: aws-1-ap-southeast-1.pooler.supabase.com  (confirm in Dashboard → Database)
+   Set only in the Backup Engine env:
+     BACKUP_DATABASE_URL=postgresql://nodexpro_backup.ttysmceteiknzputejvc:PASSWORD@HOST:5432/postgres?sslmode=require
+     or PGHOST / PGPORT=5432 / PGUSER / PGPASSWORD / PGDATABASE=postgres
+   Also required (already engine-only, never API):
+     BACKUP_KEY_HEX
+     BACKUP_ENGINE_API_BASE=https://nodexpro.onrender.com/api/v1/internal/backup-engine
+     BACKUP_ENGINE_TOKEN  (or BACKUP_ENGINE_PAIRING_CODE once)
+     R2_BUCKET=nodexpro-backups
+     R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+     SUPABASE_URL=https://ttysmceteiknzputejvc.supabase.co
+     SUPABASE_SERVICE_ROLE_KEY  (Storage files copy only; not a postgres login)
+     BACKUP_GIT_REPO / BACKUP_GIT_TOKEN
+     BACKUP_ENGINE_DRY_RUN=0
+
+6. First cloud backup:
+   a) Owner panel → Backup / Recovery → command backup.create (manual), or
+      wait for the automatic 02:30 Asia/Jerusalem window.
+   b) Render Cron for Backup Engine must be able to claim the job (service running).
+   c) Engine logs: JOB=backup.create then STATUS=COMPLETE and INTEGRITY=verified.
+      FAILED or PARTIAL is not a full backup. Do not treat exit 0 with IDLE as a backup.
+   d) Confirm the NXB1 object in R2 bucket nodexpro-backups (logical/ and kit/).
+
+7. BYPASSRLS is only on nodexpro_backup so pg_dump can read tenant rows.
+   Application roles, RLS, RBAC, MFA, and tenant isolation stay unchanged.

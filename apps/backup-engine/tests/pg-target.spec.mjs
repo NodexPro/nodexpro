@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BACKUP_ROLE,
   PRODUCTION_REF,
   SESSION_POOLER_PORT,
+  assertCloudPgTarget,
   assertProductionPgHost,
   pgEnvFromProcess,
 } from '../src/dump.mjs';
@@ -128,5 +130,20 @@ test('other projects, staging refs, and spoofed hostnames are rejected', () => {
   assert.throws(
     () => pgEnvFromProcess({ BACKUP_DATABASE_URL: `postgresql://${USER}:${PASS}@not-supabase.example:5432/postgres?sslmode=require` }),
     /unexpected dump host/,
+  );
+});
+
+test('nodexpro_backup pooler identity is accepted for cloud dump', () => {
+  const env = pgEnvFromProcess({
+    BACKUP_DATABASE_URL: uri({ user: `${BACKUP_ROLE}.${REF}` }),
+  });
+  assert.equal(env.PGUSER, `${BACKUP_ROLE}.${REF}`);
+  assertCloudPgTarget(env);
+});
+
+test('dump database must be postgres', () => {
+  assert.throws(
+    () => pgEnvFromProcess({ BACKUP_DATABASE_URL: uri({ db: 'otherdb' }) }),
+    /Dump database must be postgres/,
   );
 });

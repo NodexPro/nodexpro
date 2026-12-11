@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { assertR2Endpoint } from './core/profiles.mjs';
 
 function hmac(key, data) {
   return createHmac('sha256', key).update(data).digest();
@@ -36,6 +37,7 @@ export function createR2Client(env = process.env) {
   if (!accessKeyId || !secretAccessKey || !endpoint) {
     throw new Error('R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_ENDPOINT are required.');
   }
+  assertR2Endpoint(endpoint, bucket);
   return createS3R2({ accessKeyId, secretAccessKey, endpoint, bucket });
 }
 

@@ -29,7 +29,7 @@ function log(line) {
 
 export function isRetryableEngineError(error) {
   const msg = error instanceof Error ? error.message : String(error ?? '');
-  return !/Dump host is not the production project|Refusing unexpected dump host|PostgreSQL dump requires SSL|PostgreSQL dump requires session pooler|Resolved secrets refused/.test(msg);
+  return !/Dump host is not the production project|Refusing unexpected dump host|PostgreSQL dump requires SSL|PostgreSQL dump requires session pooler|Resolved secrets refused|CLI login role is temporary|Backup Engine requires Session pooler|Dump database must be postgres|R2_ENDPOINT must|R2_BUCKET must|BACKUP_GIT_REPO must|Production restore is forbidden|not a supported restore target|RDS is not/.test(msg);
 }
 
 /** Render Cron treats exit 0 as success. FAILED/PARTIAL must not look like a full backup. */

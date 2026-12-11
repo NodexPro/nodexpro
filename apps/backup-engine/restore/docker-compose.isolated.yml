@@ -1,0 +1,21 @@
+# Isolated restore lab only. Never point at production.
+# PostgreSQL data restore is not COMPLETE until GoTrue, Storage, RLS, and file open succeed.
+# Do not start this stack against ttysmceteiknzputejvc.
+#
+# Expected later (Recovery Assistant):
+#   - local Postgres with restored dumps + roles.sql
+#   - GoTrue against that database using JWT from the NXB1 envelope
+#   - PostgREST with the same JWT secret (auth.uid() / RLS)
+#   - Storage API with restored objects copied to a local volume
+#
+# This file is a contract placeholder. Images are not pulled by unit tests.
+
+name: nodexpro-isolated-restore
+services:
+  postgres:
+    image: postgres:17
+    ports:
+      - "127.0.0.1:55434:5432"
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]

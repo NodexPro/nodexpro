@@ -99,6 +99,8 @@ test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored obje
     assert.equal(listing.has_public_dump, true);
     assert.equal(listing.has_auth_dump, true);
     assert.equal(listing.has_secrets_envelope, true);
+    assert.equal(listing.has_roles_sql, true);
+    assert.equal(listing.has_manifest, true);
 
     const kit = await createDrKitArchive({
       workRoot: dir,
