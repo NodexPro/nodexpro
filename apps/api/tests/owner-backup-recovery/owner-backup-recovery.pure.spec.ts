@@ -118,8 +118,12 @@ test('cloud cron engine can accept commands without a 120s heartbeat', () => {
   assert.equal(backupStoragePolicy().auto_delete, false);
   assert.equal(backupCostForecast({ archiveBytes: 20_000_000, kitBytes: 90_000_000 }).render_cron_usd, 1);
   assert.match(RENDER_CRON_API_KEY_POLICY.preferred, /unset/);
-  assert.equal(BACKUP_CRON_SCHEDULE, '7,37 * * * *');
+  assert.equal(BACKUP_CRON_SCHEDULE, '30 0 * * *');
   assert.match(backupGrowthWarning({ gbMonth: 3, autoDelete: false }).label, /Automatic deletion is off/);
+  assert.match(backupGrowthWarning({ gbMonth: 3, autoDelete: false }).label, /once daily/);
+  assert.match(backupGrowthWarning({ gbMonth: 3, autoDelete: false }).label, /not every 30 minutes/);
+  assert.match(backupCostForecast({ archiveBytes: 20_000_000, kitBytes: 90_000_000 }).label, /once daily/);
+  assert.match(backupCostForecast({ archiveBytes: 20_000_000, kitBytes: 90_000_000 }).label, /automatic deletion is off/);
 });
 
 test('one automatic cycle per day regardless of COMPLETE PARTIAL FAILED', () => {
@@ -207,6 +211,7 @@ test('routes and UI do not restore production or execute powershell', () => {
   assert.match(service, /BACKUP_JOB_PENDING/);
   assert.doesNotMatch(service, /due \|\| missed/);
   assert.match(service, /integrity_status === 'verified'/);
+  assert.match(service, /Promise\.all/);
 });
 
 test('legal control does not embed backup aggregate', () => {
