@@ -1218,6 +1218,8 @@
     "configuredNoReportThisMonth": "configured — no report this month",
     "hasDeductionsFileNoReport": "Deductions file exists — no report this month",
     "incomeTaxDeductionsExternalHandling": "External handling",
+    "incomeTaxAdvancesExternalHandling": "External handling",
+    "saveOutcomeUnknown": "Save is not confirmed yet. Retry or check the result before closing.",
     "notRequiredThisMonth": " — not required this month",
     "quickCard": "Quick card",
     "columnName": "Column name",
@@ -1519,7 +1521,8 @@
       "copyNamed": "Copy {{label}}",
       "fallbackTitle": "Client",
       "fixedExpenses": "Fixed expenses",
-      "vehicle": "Vehicle — {{plate}}"
+      "vehicle": "Vehicle — {{plate}}",
+      "incomeTaxFileNumber": "Income-tax file"
     },
     "notes": {
       "title": "Notes",
@@ -1610,6 +1613,7 @@
         "advances": "Advances",
         "percent": "Percent",
         "reportingFrequency": "Reporting frequency",
+        "incomeTaxFileNumber": "Income-tax file number",
         "deductionsFile": "Deductions file",
         "monthlyAmount": "Monthly amount",
         "howPaysVat": "How VAT is paid",

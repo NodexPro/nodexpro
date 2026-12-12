@@ -41,6 +41,10 @@ import {
   type ClientQuickProfileRow,
 } from './client-operations-client-quick-profile.pure.js';
 import { resolvePayrollApplicabilityFromDeductionsFiles } from './client-operations-operational-period.pure.js';
+import {
+  resolveIncomeTaxFileNumberDisplay,
+  shouldShowIncomeTaxFileNumberOnQuickProfile,
+} from './client-operations-income-tax-file-number.pure.js';
 import { loadClientOperationsQuickProfileFacts } from './client-operations-quick-profile-facts.rpc.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import {
@@ -222,6 +226,7 @@ export async function getClientOperationsClientQuickProfile(
     income_tax_advance_enabled: false,
     income_tax_advance_percent: null,
     income_tax_advance_frequency: null,
+    income_tax_file_number: null,
     income_tax_deductions_enabled: false,
     income_tax_deductions_file_number: null,
     income_tax_deductions_frequency: null,
@@ -233,6 +238,7 @@ export async function getClientOperationsClientQuickProfile(
     income_tax_advance_enabled: boolean;
     income_tax_advance_percent: number | null;
     income_tax_advance_frequency: string | null;
+    income_tax_file_number?: string | null;
     income_tax_deductions_enabled: boolean;
     income_tax_deductions_file_number: string | null;
     income_tax_deductions_frequency: string | null;
@@ -285,6 +291,22 @@ export async function getClientOperationsClientQuickProfile(
       raw: taxId,
       copyable: true,
     }),
+    ...(shouldShowIncomeTaxFileNumberOnQuickProfile({
+      stored: settings.income_tax_file_number,
+      clientTaxId: taxId,
+    })
+      ? [
+          buildQuickProfileIdentityRow({
+            key: 'income_tax_file_number',
+            label_he: 'תיק במס הכנסה',
+            raw: resolveIncomeTaxFileNumberDisplay({
+              stored: settings.income_tax_file_number,
+              clientTaxId: taxId,
+            }),
+            copyable: true,
+          }),
+        ]
+      : []),
     buildQuickProfileIdentityRow({
       key: 'business_type',
       label_he: 'סוג עסק',

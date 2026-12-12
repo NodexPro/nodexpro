@@ -45,6 +45,11 @@ import {
   isIncomeTaxDeductionsExternalHandling,
 } from './client-operations-income-tax-deductions-handling.pure.js';
 import {
+  incomeTaxAdvanceObligationCoversOperationalPeriod,
+  incomeTaxAdvanceStatusPreservesFilingHistory,
+  isIncomeTaxAdvanceExternalHandling,
+} from './client-operations-income-tax-advance-handling.pure.js';
+import {
   isFilingSubmittedStatus,
   resolveSelfEmployedNiHandlingMethod,
   resolveVatCalendarLookupPeriodKey,
@@ -2757,7 +2762,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until'
+        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_advance_frequency,income_tax_advance_handling,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until'
       )
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
@@ -2845,7 +2850,10 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
     });
   }
 
-  if (Boolean(t.income_tax_advance_enabled)) {
+  if (
+    Boolean(t.income_tax_advance_enabled) &&
+    !isIncomeTaxAdvanceExternalHandling(String(t.income_tax_advance_handling ?? ''))
+  ) {
     const status: ObligationStatus = incomeReceived ? 'ready_to_report' : day >= 10 ? 'missing_data' : 'waiting_for_income_data';
     dueLookups.push(
       (async () => {
@@ -3108,6 +3116,12 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
   }
 
   await excludeIncomeTaxDeductionsOfficeObligationForExternalHandling({
+    ctx,
+    orgId,
+    clientId,
+    now,
+  });
+  await excludeIncomeTaxAdvanceOfficeObligationForExternalHandling({
     ctx,
     orgId,
     clientId,
@@ -4086,7 +4100,7 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
 
   const { data: taxRow, error: taxError } = await supabaseAdmin
     .from('client_tax_settings')
-    .select('income_tax_advance_enabled,income_tax_advance_frequency')
+    .select('income_tax_advance_enabled,income_tax_advance_frequency,income_tax_advance_handling')
     .eq('organization_id', orgId)
     .eq('client_id', input.clientId)
     .maybeSingle();
@@ -4097,6 +4111,7 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
   const identity = incomeTaxAdvanceFilingPeriodIdentity({
     enabled: tax.income_tax_advance_enabled === true,
     frequency: (tax.income_tax_advance_frequency as string | null) ?? null,
+    handling: (tax.income_tax_advance_handling as string | null) ?? null,
     operational_period_key: input.operationalPeriodKey,
   });
   if (!identity) throw badRequest('cannot create income-tax advance obligation for this period', 'ITA_PERIOD_NOT_FILEABLE');
@@ -5449,6 +5464,102 @@ async function excludeIncomeTaxDeductionsOfficeObligationForExternalHandling(inp
         obligationId: row.id,
         obligationType: 'income_tax_deductions',
         periodKey: row.period_key,
+        reason: 'income_tax_deductions_external_handling',
+      }),
+    ),
+  );
+}
+
+/**
+ * טיפול חיצוני: current effective-period ITA leaves office work without delete/filed.
+ * Previous-period identities and filing/payment history stay untouched.
+ * Restore to a legal cadence reuses the same obligation identity (no duplicate rows).
+ */
+async function excludeIncomeTaxAdvanceOfficeObligationForExternalHandling(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  now: Date;
+}): Promise<void> {
+  const { data: taxRow, error: taxErr } = await supabaseAdmin
+    .from('client_tax_settings')
+    .select('income_tax_advance_handling')
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .maybeSingle();
+  if (taxErr) {
+    throw new AppError(500, taxErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
+  }
+  if (
+    !isIncomeTaxAdvanceExternalHandling(
+      String((taxRow as { income_tax_advance_handling?: string } | null)?.income_tax_advance_handling ?? ''),
+    )
+  ) {
+    return;
+  }
+  const workingPeriodKey = businessPreviousMonthKey(input.now);
+  const { data: rows, error } = await supabaseAdmin
+    .from('client_obligations')
+    .select('id, period_key, status, is_active')
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .eq('obligation_type', 'income_tax_advance');
+  if (error) {
+    throw new AppError(500, error.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
+  }
+  const targets = (
+    (rows ?? []) as Array<{
+      id: string;
+      period_key: string;
+      status: string | null;
+      is_active: boolean | null;
+    }>
+  ).filter((row) => {
+    if (row.is_active === false) return false;
+    if (incomeTaxAdvanceStatusPreservesFilingHistory(row.status)) return false;
+    return incomeTaxAdvanceObligationCoversOperationalPeriod({
+      obligationPeriodKey: row.period_key,
+      operationalPeriodKey: workingPeriodKey,
+    });
+  });
+  if (!targets.length) return;
+  const ids = targets.map((row) => row.id);
+  const nowIso = input.now.toISOString();
+  const stillOfficeWork = false;
+  const { error: upErr } = await supabaseAdmin
+    .from('client_obligations')
+    .update({ is_active: stillOfficeWork, updated_at: nowIso })
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .in('id', ids);
+  if (upErr) {
+    throw new AppError(
+      500,
+      upErr.message ?? 'client_obligations office-responsibility update failed',
+      'SUPABASE_ERROR',
+    );
+  }
+  const { error: taskErr } = await supabaseAdmin
+    .from('client_tasks')
+    .update({ status: 'resolved', resolved_at: nowIso, updated_at: nowIso })
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .eq('source_type', 'obligation')
+    .in('source_id', ids)
+    .in('status', ['open', 'snoozed']);
+  if (taskErr) {
+    throw new AppError(500, taskErr.message ?? 'client_tasks office-responsibility resolve failed', 'SUPABASE_ERROR');
+  }
+  await Promise.all(
+    targets.map((row) =>
+      emitObligationOfficeResponsibilityEndedWorkEvent({
+        ctx: input.ctx,
+        orgId: input.orgId,
+        clientId: input.clientId,
+        obligationId: row.id,
+        obligationType: 'income_tax_advance',
+        periodKey: row.period_key,
+        reason: 'income_tax_advance_external_handling',
       }),
     ),
   );

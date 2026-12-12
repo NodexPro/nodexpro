@@ -123,6 +123,7 @@ export function clientReportingSetupGaps(input: {
   vat_due_type: string | null | undefined;
   income_tax_advance_enabled?: boolean | null | undefined;
   income_tax_advance_frequency?: string | null | undefined;
+  income_tax_advance_handling?: string | null | undefined;
   income_tax_advance_profile_status?: string | null | undefined;
   national_insurance_type?: string | null | undefined;
 }): ClientReportingSetupGap {
@@ -150,10 +151,14 @@ export function clientReportingSetupGaps(input: {
   const advanceStatus = String(input.income_tax_advance_profile_status ?? '').trim();
   const advanceNo = EXPLICIT_ADVANCE_NO.has(advanceStatus) || EXPLICIT_ADVANCE_NO.has(norm(advanceStatus));
   if (advanceEnabled) {
-    const advanceFrequency = vatFrequencyToken(input.income_tax_advance_frequency);
-    if (!ADVANCE_FREQUENCIES.has(advanceFrequency)) {
-      missing.push('income_tax_advance_frequency');
-      blocked.push('income_tax_advance_periodicity');
+    const externalHandling = String(input.income_tax_advance_handling ?? '').trim() === 'external'
+      || vatFrequencyToken(input.income_tax_advance_frequency) === 'external';
+    if (!externalHandling) {
+      const advanceFrequency = vatFrequencyToken(input.income_tax_advance_frequency);
+      if (!ADVANCE_FREQUENCIES.has(advanceFrequency)) {
+        missing.push('income_tax_advance_frequency');
+        blocked.push('income_tax_advance_periodicity');
+      }
     }
   } else if (!advanceNo) {
     missing.push('income_tax_advance_applicability');

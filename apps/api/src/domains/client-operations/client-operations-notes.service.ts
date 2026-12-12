@@ -57,6 +57,21 @@ async function ensureClientInOrg(orgId: string, clientId: string): Promise<void>
   if (!data) throw forbidden('Client not found');
 }
 
+async function assertClientOfficeWorkAllowed(orgId: string, clientId: string): Promise<void> {
+  const { data, error } = await supabaseAdmin
+    .from('clients')
+    .select('id, status, is_archived')
+    .eq('organization_id', orgId)
+    .eq('id', clientId)
+    .maybeSingle();
+  if (error) throw forbidden('Client not found');
+  const row = data as { status?: string | null; is_archived?: boolean } | null;
+  if (!row || row.is_archived) throw forbidden('Client not found');
+  if (String(row.status ?? '').trim() === 'inactive') {
+    throw forbidden('Inactive clients cannot be updated from the working row', 'CLIENT_OFFICE_INACTIVE');
+  }
+}
+
 export function parseRegistryQueryInput(value: unknown): RegistryQueryInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const query = value as Record<string, unknown>;
@@ -369,6 +384,7 @@ export async function createOperationalNote(
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   await assertCanAccessClientFromContext(ctx, clientId);
+  await assertClientOfficeWorkAllowed(orgId, clientId);
   const text = (body.body ?? '').trim();
   if (!text) throw badRequest('body required');
 

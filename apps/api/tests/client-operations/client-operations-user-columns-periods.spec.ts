@@ -87,6 +87,7 @@ test('7-12 — period values + visibility without silent value carry-forward', (
   assert.match(periodsService, /inheritCustomColumnPeriodValue/);
   assert.match(periodsService, /client_operations_registry_custom_column_period_values/);
   assert.match(periodsService, /ensureVisibilityRowForPeriod/);
+  assert.match(periodsService, /ensureVisibilityRowsForPeriods/);
   assert.match(periodsService, /toRemove/);
   assert.match(periodsService, /\.delete\(/);
   assert.doesNotMatch(periodsService, /period_values[\s\S]{0,80}\.delete\(/);

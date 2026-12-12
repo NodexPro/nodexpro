@@ -1,5 +1,10 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useI18n } from '../i18n/I18nProvider';
+import { ClientOperationsModalSaveChrome } from './client-operations/ClientOperationsModalSaveChrome';
+import type {
+  ClientOperationsModalSavePhase,
+  ClientOperationsModalSaveUnknownOutcome,
+} from './client-operations/useClientOperationsModalSave';
 
 type NoteModalProps = {
   open: boolean;
@@ -12,6 +17,10 @@ type NoteModalProps = {
   onTypeChange: (value: string) => void;
   onTextChange: (value: string) => void;
   onReminderAtChange: (value: string) => void;
+  savePhase?: ClientOperationsModalSavePhase;
+  saveError?: string | null;
+  saveUnknownOutcome?: ClientOperationsModalSaveUnknownOutcome | null;
+  saveDisabled?: boolean;
   /** Optional content above the empty-state / form (e.g. existing notes list, conflict panel). */
   children?: React.ReactNode;
 };
@@ -27,24 +36,77 @@ export function ClientNoteModal({
   onTypeChange,
   onTextChange,
   onReminderAtChange,
+  savePhase = 'idle',
+  saveError = null,
+  saveUnknownOutcome = null,
+  saveDisabled,
   children,
 }: NoteModalProps) {
   const { t, lang } = useI18n();
+  const textRef = useRef<HTMLTextAreaElement>(null);
   if (!open) return null;
   const notesTitle = clientName
     ? t('clientOperations.notes.titleNamed').replace('{{name}}', clientName)
     : t('clientOperations.notes.title');
 
-  const profileLabelStyle: React.CSSProperties = {
-    fontSize: 14,
-    fontWeight: 500,
-    color: '#6b7280',
-    lineHeight: 1.2,
-  };
-  const inputStyle: React.CSSProperties = {
-    padding: '8px 12px',
-    borderRadius: 8,
-    border: '1px solid #d1d5db',
+  return (
+    <NotesModalBody
+      notesTitle={notesTitle}
+      clientName={clientName}
+      noteType={noteType}
+      noteText={noteText}
+      reminderAt={reminderAt}
+      onClose={onClose}
+      onSave={onSave}
+      onTypeChange={onTypeChange}
+      onTextChange={onTextChange}
+      onReminderAtChange={onReminderAtChange}
+      savePhase={savePhase}
+      saveError={saveError}
+      saveUnknownOutcome={saveUnknownOutcome}
+      saveDisabled={saveDisabled}
+      textRef={textRef}
+      lang={lang}
+      t={t}
+    >
+      {children}
+    </NotesModalBody>
+  );
+}
+
+function NotesModalBody({
+  notesTitle,
+  clientName,
+  noteType,
+  noteText,
+  reminderAt,
+  onClose,
+  onSave,
+  onTypeChange,
+  onTextChange,
+  onReminderAtChange,
+  savePhase,
+  saveError,
+  saveUnknownOutcome,
+  saveDisabled,
+  textRef,
+  lang,
+  t,
+  children,
+}: Omit<NoteModalProps, 'open'> & {
+  notesTitle: string;
+  textRef: React.RefObject<HTMLTextAreaElement | null>;
+  lang: string;
+  t: (key: string) => string;
+  savePhase: ClientOperationsModalSavePhase;
+}) {
+  useEffect(() => {
+    const id = window.setTimeout(() => textRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [textRef]);
+
+  const stopGridKeys = (event: React.KeyboardEvent) => {
+    event.stopPropagation();
   };
 
   return (
@@ -56,11 +118,14 @@ export function ClientNoteModal({
       }}
     >
       <div
-        className="nx-modal nx-co-ops-modal"
+        className="nx-modal nx-co-ops-modal nx-co-notes-modal"
         role="dialog"
         aria-modal="true"
         aria-label={notesTitle}
+        dir={lang === 'he' ? 'rtl' : 'ltr'}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={stopGridKeys}
+        onKeyUp={stopGridKeys}
       >
         <div className="nx-modal-header">
           <div className="nx-modal-title-wrap nx-modal-title-wrap-stacked">
@@ -90,15 +155,14 @@ export function ClientNoteModal({
         <div className="nx-modal-body">
           {children}
 
-          {/* Fallback empty state when caller wants a simple single-note modal */}
           {!children && <div className="nx-empty-note">{t('clientOperations.noNotesYet')}</div>}
 
           <div className="nx-divider" />
 
           <div className="nx-form-grid">
             <div className="nx-modal-fields-row">
-              <div className="nx-field nx-field-equal" style={{ flex: 1, minWidth: 0 }}>
-                <label className="nx-field-label" htmlFor="note-type" style={profileLabelStyle}>
+              <div className="nx-field nx-field-equal">
+                <label className="nx-field-label" htmlFor="note-type">
                   {t('clientOperations.notes.type')}
                 </label>
                 <div className="nx-select-wrap">
@@ -108,7 +172,6 @@ export function ClientNoteModal({
                     dir={lang === 'he' ? 'rtl' : 'ltr'}
                     value={noteType}
                     onChange={(e) => onTypeChange(e.target.value)}
-                    style={inputStyle}
                   >
                     <option value="call">{t('clientOperations.notes.call')}</option>
                     <option value="note_no_date">{t('clientOperations.notes.undated')}</option>
@@ -130,8 +193,8 @@ export function ClientNoteModal({
                 </div>
               </div>
 
-              <div className="nx-field nx-field-equal" style={{ flex: 1, minWidth: 0 }}>
-                <label className="nx-field-label" htmlFor="note-reminder" style={profileLabelStyle}>
+              <div className="nx-field nx-field-equal">
+                <label className="nx-field-label" htmlFor="note-reminder">
                   {t('clientOperations.notes.datetimeOptional')}
                 </label>
                 <div className="nx-datetime-wrap">
@@ -141,7 +204,6 @@ export function ClientNoteModal({
                     type="datetime-local"
                     value={reminderAt}
                     onChange={(e) => onReminderAtChange(e.target.value)}
-                    style={inputStyle}
                   />
                   <span className="nx-datetime-icon nx-datetime-icon-quiet" aria-hidden="true">
                     <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
@@ -167,31 +229,36 @@ export function ClientNoteModal({
             </div>
 
             <div className="nx-field">
-              <label className="nx-field-label" htmlFor="note-text" style={profileLabelStyle}>
+              <label className="nx-field-label" htmlFor="note-text">
                 {t('clientOperations.notes.text')}
               </label>
               <textarea
                 id="note-text"
+                ref={textRef as React.RefObject<HTMLTextAreaElement>}
                 className="nx-textarea nx-textarea-polish"
                 placeholder={t('clientOperations.notes.placeholder')}
                 value={noteText}
                 onChange={(e) => onTextChange(e.target.value)}
-                style={inputStyle}
+                autoFocus
               />
             </div>
           </div>
 
-          <div className="nx-modal-footer">
-            <button type="button" className="nx-btn nx-btn-primary" onClick={onSave}>
-              {t('clientOperations.save')}
-            </button>
-            <button type="button" className="nx-btn nx-btn-secondary" onClick={onClose}>
-              {t('clientOperations.cancel')}
-            </button>
-          </div>
+          <ClientOperationsModalSaveChrome
+            phase={savePhase}
+            error={saveError ?? null}
+            unknownOutcome={saveUnknownOutcome ?? null}
+            onSave={onSave}
+            onCancel={onClose}
+            saveLabel={t('clientOperations.save')}
+            savingLabel={t('clientOperations.saving')}
+            savedLabel={t('clientOperations.saved')}
+            cancelLabel={t('clientOperations.cancel')}
+            unknownLabel={t('clientOperations.saveOutcomeUnknown')}
+            disabled={saveDisabled || !noteText.trim()}
+          />
         </div>
       </div>
     </div>
   );
 }
-

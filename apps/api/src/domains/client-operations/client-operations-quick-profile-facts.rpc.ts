@@ -42,6 +42,7 @@ export type QuickProfileFactsTaxSettings = {
   income_tax_advance_enabled: boolean;
   income_tax_advance_percent: number | null;
   income_tax_advance_frequency: string | null;
+  income_tax_file_number: string | null;
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
@@ -146,6 +147,7 @@ export function mapClientOperationsQuickProfileFactsJson(
           income_tax_advance_enabled: bool(taxRow.income_tax_advance_enabled),
           income_tax_advance_percent: num(taxRow.income_tax_advance_percent),
           income_tax_advance_frequency: str(taxRow.income_tax_advance_frequency),
+          income_tax_file_number: str(taxRow.income_tax_file_number),
           income_tax_deductions_enabled: bool(taxRow.income_tax_deductions_enabled),
           income_tax_deductions_file_number: str(taxRow.income_tax_deductions_file_number),
           income_tax_deductions_frequency: str(taxRow.income_tax_deductions_frequency),
@@ -215,7 +217,7 @@ async function loadClientOperationsQuickProfileFactsTables(input: {
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'vat_type, vat_frequency, vat_due_type, income_tax_advance_enabled, income_tax_advance_percent, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, national_insurance_deductions_file_number',
+        'vat_type, vat_frequency, vat_due_type, income_tax_advance_enabled, income_tax_advance_percent, income_tax_advance_frequency, income_tax_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, national_insurance_deductions_file_number',
       )
       .eq('organization_id', input.organizationId)
       .eq('client_id', input.clientId)

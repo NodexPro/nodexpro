@@ -15,6 +15,8 @@ import {
 import type { ClientOperationsCaseResponse } from './ClientWorkspacePanel';
 import { WorkspaceNestedDialogClose } from './WorkspaceNestedDialogClose';
 import { ClientOperationsSectionEditButton } from './client-operations/ClientOperationsSectionEditButton';
+import { useClientOperationsModalSave } from './client-operations/useClientOperationsModalSave';
+import { ClientOperationsModalSaveChrome } from './client-operations/ClientOperationsModalSaveChrome';
 import type {
   ClientTaxSettingsPublic,
   TaxTabCommandType,
@@ -259,6 +261,44 @@ function TaxTabPaymentPanelBlock({
   );
 }
 
+function IncomeTaxFileNumberInline({
+  value,
+  disabled,
+  onCommit,
+  ariaLabel,
+}: {
+  value: string;
+  disabled?: boolean;
+  onCommit: (next: string) => void;
+  ariaLabel: string;
+}) {
+  const [draft, setDraft] = useState(value === '—' ? '' : value);
+  useEffect(() => {
+    setDraft(value === '—' ? '' : value);
+  }, [value]);
+  return (
+    <input
+      value={draft}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      autoComplete="off"
+      inputMode="numeric"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => onCommit(draft)}
+      style={{
+        width: '100%',
+        maxWidth: 220,
+        padding: '4px 8px',
+        borderRadius: 6,
+        border: '1px solid #d1d5db',
+        fontSize: 13.5,
+        fontWeight: 500,
+        color: '#111827',
+      }}
+    />
+  );
+}
+
 function createEmptyTaxSettingsPublic(): ClientTaxSettingsPublic {
   return {
     vat_type: null,
@@ -267,6 +307,9 @@ function createEmptyTaxSettingsPublic(): ClientTaxSettingsPublic {
     income_tax_advance_enabled: false,
     income_tax_advance_percent: null,
     income_tax_advance_frequency: null,
+    income_tax_advance_handling: 'office',
+    income_tax_file_number: null,
+    income_tax_file_number_display: null,
     income_tax_advance_ui_selection: 'choose',
     income_tax_deductions_enabled: false,
     income_tax_deductions_file_number: null,
@@ -328,6 +371,7 @@ function TaxWorkspaceSectionCard({
   revealBusy,
   onPlainCopy,
   onSecureCopy,
+  onIncomeTaxFileNumberCommit,
   t,
 }: {
   sec: TaxTabSectionReadModel;
@@ -336,6 +380,7 @@ function TaxWorkspaceSectionCard({
   revealBusy: string | null;
   onPlainCopy: (raw: string | null | undefined) => void;
   onSecureCopy: (paymentType: PaymentType, secretKind: SecretKind) => void;
+  onIncomeTaxFileNumberCommit?: (next: string) => void;
   t: (key: string) => string;
 }) {
   const title = localizeSystemLabel(t, sec.title_key, sec.title_he);
@@ -359,7 +404,18 @@ function TaxWorkspaceSectionCard({
             className={`nx-ws-taxes-row${row.tone ? ` nx-ws-taxes-row--${row.tone}` : ''}`}
           >
             <dt className="nx-ws-taxes-row__label">{localizeSystemLabel(t, row.label_key, row.label_he)}</dt>
-            <dd className="nx-ws-taxes-row__value">{localizeSystemLabel(t, row.value_key, row.value_he)}</dd>
+            <dd className="nx-ws-taxes-row__value">
+              {row.row_key === 'income_tax_file_number' && onIncomeTaxFileNumberCommit ? (
+                <IncomeTaxFileNumberInline
+                  value={row.value_he}
+                  disabled={isSaving}
+                  onCommit={onIncomeTaxFileNumberCommit}
+                  ariaLabel={localizeSystemLabel(t, row.label_key, row.label_he)}
+                />
+              ) : (
+                localizeSystemLabel(t, row.value_key, row.value_he)
+              )}
+            </dd>
           </div>
         ))}
       </dl>
@@ -403,7 +459,6 @@ export function ClientTaxesTab({
   const [itCard, setItCard] = useState<CardPayload>({ card_number: '', expiry: '', card_holder_name: '' });
   const [saveError, setSaveError] = useState('');
   const [saveSuccess, setSaveSuccess] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
   /** e.g. `vat:card_number` — only one reveal at a time */
   const [revealBusy, setRevealBusy] = useState<string | null>(null);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
@@ -425,6 +480,19 @@ export function ClientTaxesTab({
   const [vatPaymentOtherModalOpen, setVatPaymentOtherModalOpen] = useState(false);
   const [incomeTaxPaymentCreditModalOpen, setIncomeTaxPaymentCreditModalOpen] = useState(false);
   const [incomeTaxPaymentOtherModalOpen, setIncomeTaxPaymentOtherModalOpen] = useState(false);
+  const closeTaxEditors = useCallback(() => {
+    setActiveSectionModal(null);
+    setVatPaymentCreditModalOpen(false);
+    setVatPaymentOtherModalOpen(false);
+    setIncomeTaxPaymentCreditModalOpen(false);
+    setIncomeTaxPaymentOtherModalOpen(false);
+  }, []);
+  const taxSave = useClientOperationsModalSave({
+    closeOnSuccess: true,
+    successHoldMs: 700,
+    onClose: closeTaxEditors,
+  });
+  const taxSaveBusy = taxSave.saving || taxSave.saved;
   /** מסתיר חלון שרת-מוביל מיד בלחיצת שמירה (כל עוד ui עדיין מסמן חוסר) */
   const [vatCreditServerModalDismissed, setVatCreditServerModalDismissed] = useState(false);
   const [itCreditServerModalDismissed, setItCreditServerModalDismissed] = useState(false);
@@ -466,47 +534,44 @@ export function ClientTaxesTab({
     async (
       type: TaxTabCommandType,
       payload: Record<string, unknown>,
-      options?: { reopenCreditOnError?: 'vat' | 'income_tax' }
+      options?: { reopenCreditOnError?: 'vat' | 'income_tax'; keepEditorOpen?: boolean }
     ) => {
       setSaveError('');
-      setIsSaving(true);
-      try {
-        const out = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsTaxCommands(clientId), {
-          method: 'POST',
-          body: JSON.stringify({
-            type,
-            payload,
-            fees_price_chart_view: feesPriceChartView ?? 'last_15',
-            ...(registryQuery ? { registry_query: registryQuery } : {}),
-          }),
-        });
-        onTaxSettingsUpdated(out);
-        if (out.tax_tab?.baseline.settings) {
-          setModalDraft(cloneSettings(out.tax_tab.baseline.settings));
-        }
-        setSaveSuccess(t('clientOperations.taxes.saveSuccess'));
-        setVatCard({ card_number: '', expiry: '', card_holder_name: '' });
-        setItCard({ card_number: '', expiry: '', card_holder_name: '' });
-        setActiveSectionModal(null);
-        setVatPaymentCreditModalOpen(false);
-        setVatPaymentOtherModalOpen(false);
-        setIncomeTaxPaymentCreditModalOpen(false);
-        setIncomeTaxPaymentOtherModalOpen(false);
-      } catch (e) {
-        if (options?.reopenCreditOnError === 'vat') {
-          setVatCreditServerModalDismissed(false);
-          setVatPaymentCreditModalOpen(true);
-        }
-        if (options?.reopenCreditOnError === 'income_tax') {
-          setItCreditServerModalDismissed(false);
-          setIncomeTaxPaymentCreditModalOpen(true);
-        }
-        setSaveError(e instanceof Error ? e.message : t('clientOperations.taxes.saveFailed'));
-      } finally {
-        setIsSaving(false);
-      }
+      await taxSave.run(
+        async () => {
+          try {
+            const out = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsTaxCommands(clientId), {
+              method: 'POST',
+              body: JSON.stringify({
+                type,
+                payload,
+                fees_price_chart_view: feesPriceChartView ?? 'last_15',
+                ...(registryQuery ? { registry_query: registryQuery } : {}),
+              }),
+            });
+            onTaxSettingsUpdated(out);
+            if (out.tax_tab?.baseline.settings) {
+              setModalDraft(cloneSettings(out.tax_tab.baseline.settings));
+            }
+            setSaveSuccess(t('clientOperations.saved'));
+            setVatCard({ card_number: '', expiry: '', card_holder_name: '' });
+            setItCard({ card_number: '', expiry: '', card_holder_name: '' });
+          } catch (e) {
+            if (options?.reopenCreditOnError === 'vat') {
+              setVatCreditServerModalDismissed(false);
+              setVatPaymentCreditModalOpen(true);
+            }
+            if (options?.reopenCreditOnError === 'income_tax') {
+              setItCreditServerModalDismissed(false);
+              setIncomeTaxPaymentCreditModalOpen(true);
+            }
+            throw e instanceof Error ? e : new Error(t('clientOperations.taxes.saveFailed'));
+          }
+        },
+        { closeOnSuccess: !options?.keepEditorOpen },
+      );
     },
-    [clientId, feesPriceChartView, onTaxSettingsUpdated, registryQuery, t]
+    [clientId, feesPriceChartView, onTaxSettingsUpdated, registryQuery, t, taxSave]
   );
 
   const handleSaveVatRegistration = () => {
@@ -760,7 +825,21 @@ export function ClientTaxesTab({
     });
   };
 
+  const commitIncomeTaxFileNumber = (nextRaw: string) => {
+    const next = nextRaw.trim();
+    const current = String(
+      snapshot.income_tax_file_number_display ?? snapshot.income_tax_file_number ?? snapshot.client_tax_id ?? '',
+    ).trim();
+    if (next === current) return;
+    void runTaxCommand(
+      'update_income_tax_file_number',
+      { income_tax_file_number: next || null },
+      { keepEditorOpen: true },
+    );
+  };
+
   const handleAdvanceModalCancel = () => {
+    taxSave.reset();
     setActiveSectionModal(null);
     setModalDraft((s) => ({
       ...s,
@@ -976,6 +1055,9 @@ export function ClientTaxesTab({
   const incomeTaxDeductionsFreqField = taxTab?.sections
     .find((sec) => sec.section_key === 'income_tax_deductions')
     ?.edit_model.fields.find((f) => f.field_key === 'income_tax_deductions_frequency');
+  const incomeTaxAdvanceFreqField = taxTab?.sections
+    .find((sec) => sec.section_key === 'income_tax_advances')
+    ?.edit_model.fields.find((f) => f.field_key === 'income_tax_advance_frequency');
 
   const visibleSections = taxTab?.sections.filter((s) => s.visible) ?? [];
   const vatRegSection = visibleSections.find((s) => s.section_key === 'vat_registration');
@@ -987,17 +1069,34 @@ export function ClientTaxesTab({
   const notesSection = visibleSections.find((s) => s.section_key === 'notes');
 
   const openSectionEditor = (key: TaxTabSectionKey) => {
+    taxSave.reset();
     setModalDraft(cloneSettings(snapshot));
     setActiveSectionModal(key);
     setSaveError('');
   };
 
+  const taxSaveChrome = (onSave: () => void, onCancel: () => void) => (
+    <ClientOperationsModalSaveChrome
+      phase={taxSave.phase}
+      error={taxSave.error || saveError || null}
+      unknownOutcome={taxSave.unknownOutcome}
+      onSave={onSave}
+      onCancel={onCancel}
+      saveLabel={t('clientOperations.save')}
+      savingLabel={t('clientOperations.saving')}
+      savedLabel={t('clientOperations.saved')}
+      cancelLabel={t('clientOperations.cancel')}
+      unknownLabel={t('clientOperations.saveOutcomeUnknown')}
+    />
+  );
+
   const sectionCardProps = {
-    isSaving,
+    isSaving: taxSaveBusy,
     onOpenEditor: openSectionEditor,
     revealBusy,
     onPlainCopy: handlePlainFieldCopy,
     onSecureCopy: handleSecureCopySecret,
+    onIncomeTaxFileNumberCommit: commitIncomeTaxFileNumber,
     t,
   } as const;
 
@@ -1064,7 +1163,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatRegistration')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={() => setActiveSectionModal(null)} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={() => setActiveSectionModal(null)} />
             </div>
             <div className="nx-modal-body">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1123,24 +1222,7 @@ export function ClientTaxesTab({
                 )}
               </div>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => void handleSaveVatRegistration()}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={() => setActiveSectionModal(null)}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(() => void handleSaveVatRegistration(), () => setActiveSectionModal(null))}
           </div>
         </div>
       ) : null}
@@ -1150,7 +1232,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.notes')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={() => setActiveSectionModal(null)} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={() => setActiveSectionModal(null)} />
             </div>
             <div className="nx-modal-body">
               <textarea
@@ -1160,24 +1242,7 @@ export function ClientTaxesTab({
                 style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #d1d5db' }}
               />
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => void handleSaveNotes()}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={() => setActiveSectionModal(null)}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(() => void handleSaveNotes(), () => setActiveSectionModal(null))}
           </div>
         </div>
       ) : null}
@@ -1188,7 +1253,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatPayment')}</h3>
               <WorkspaceNestedDialogClose
-                disabled={isSaving}
+                disabled={taxSaveBusy}
                 onClick={() => {
                   setActiveSectionModal(null);
                   setModalDraft(cloneSettings(snapshot));
@@ -1225,27 +1290,13 @@ export function ClientTaxesTab({
                 {t('clientOperations.taxes.creditHint')}
               </p>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => void handleSaveVatPaymentEditor()}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={() => {
-                  setActiveSectionModal(null);
-                  setModalDraft(cloneSettings(snapshot));
-                }}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(
+              () => void handleSaveVatPaymentEditor(),
+              () => {
+                setActiveSectionModal(null);
+                setModalDraft(cloneSettings(snapshot));
+              },
+            )}
           </div>
         </div>
       ) : null}
@@ -1256,7 +1307,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.incomeTaxPayment')}</h3>
               <WorkspaceNestedDialogClose
-                disabled={isSaving}
+                disabled={taxSaveBusy}
                 onClick={() => {
                   setActiveSectionModal(null);
                   setModalDraft(cloneSettings(snapshot));
@@ -1289,27 +1340,13 @@ export function ClientTaxesTab({
                 />
               ) : null}
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => void handleSaveIncomeTaxPaymentEditor()}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={() => {
-                  setActiveSectionModal(null);
-                  setModalDraft(cloneSettings(snapshot));
-                }}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(
+              () => void handleSaveIncomeTaxPaymentEditor(),
+              () => {
+                setActiveSectionModal(null);
+                setModalDraft(cloneSettings(snapshot));
+              },
+            )}
           </div>
         </div>
       ) : null}
@@ -1353,7 +1390,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.incomeTaxAdvances')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleAdvanceModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleAdvanceModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1459,30 +1496,59 @@ export function ClientTaxesTab({
                     }}
                   >
                     <option value="">—</option>
-                    <option value="monthly">{t('clientOperations.enums.frequency.monthly')}</option>
-                    <option value="bi_monthly">{t('clientOperations.enums.frequency.biMonthly')}</option>
+                    {(incomeTaxAdvanceFreqField?.options ?? [
+                      { value: 'monthly', label_he: 'חד חודשי', label_key: 'clientOperations.taxes.frequency.monthly' },
+                      { value: 'bi_monthly', label_he: 'דו חודשי', label_key: 'clientOperations.taxes.frequency.biMonthly' },
+                      { value: 'external', label_he: 'טיפול חיצוני', label_key: 'clientOperations.taxes.frequency.external' },
+                    ]).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {localizeSystemLabel(t, opt.label_key, opt.label_he)}
+                      </option>
+                    ))}
                   </select>
+                </label>
+                <label
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: '#1f2937',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  {t('clientOperations.taxes.fields.incomeTaxFileNumber')}
+                  <input
+                    value={
+                      modalDraft.income_tax_file_number_display ??
+                      modalDraft.income_tax_file_number ??
+                      modalDraft.client_tax_id ??
+                      ''
+                    }
+                    onChange={(e) =>
+                      setModalDraft((s) => ({
+                        ...s,
+                        income_tax_file_number: e.target.value,
+                        income_tax_file_number_display: e.target.value,
+                      }))
+                    }
+                    onBlur={(e) => commitIncomeTaxFileNumber(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: 6,
+                      border: '1px solid #d1d5db',
+                      fontSize: 13.5,
+                      fontWeight: 500,
+                      color: '#111827',
+                    }}
+                    aria-label={t('clientOperations.taxes.fields.incomeTaxFileNumber')}
+                  />
                 </label>
               </div>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={handleAdvanceModalSave}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleAdvanceModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(handleAdvanceModalSave, handleAdvanceModalCancel)}
           </div>
         </div>
       ) : null}
@@ -1526,7 +1592,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.incomeTaxDeductions')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleDeductionsModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleDeductionsModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1638,24 +1704,7 @@ export function ClientTaxesTab({
                 </label>
               </div>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={handleDeductionsModalSave}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleDeductionsModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(handleDeductionsModalSave, handleDeductionsModalCancel)}
           </div>
         </div>
       ) : null}
@@ -1698,7 +1747,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.niSelfEmployed')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleNationalInsuranceModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleNationalInsuranceModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1770,24 +1819,7 @@ export function ClientTaxesTab({
                 />
               </label>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={handleNationalInsuranceModalSave}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleNationalInsuranceModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(handleNationalInsuranceModalSave, handleNationalInsuranceModalCancel)}
           </div>
         </div>
       ) : null}
@@ -1797,7 +1829,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatCreditTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleVatCreditModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleVatCreditModalCancel} />
             </div>
             <div className="nx-modal-body">
               <p style={{ fontSize: 12, color: '#374151', margin: '0 0 10px' }}>
@@ -1840,40 +1872,23 @@ export function ClientTaxesTab({
                 {t('clientOperations.taxes.payment.cvvFooter')}
               </p>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => {
-                  setVatCreditServerModalDismissed(true);
-                  setVatPaymentCreditModalOpen(false);
-                  vatCreditModalCancelReverts.current = false;
-                  void runTaxCommand(
-                    'update_tax_vat_payment',
-                    {
-                      vat_payment_method: 'credit',
-                      vat_credit_card: {
-                        card_number: vatCard.card_number,
-                        expiry: vatCard.expiry,
-                        card_holder_name: vatCard.card_holder_name?.trim() || null,
-                      },
-                    },
-                    { reopenCreditOnError: 'vat' }
-                  );
-                }}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleVatCreditModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(() => {
+              setVatCreditServerModalDismissed(true);
+              setVatPaymentCreditModalOpen(false);
+              vatCreditModalCancelReverts.current = false;
+              void runTaxCommand(
+                'update_tax_vat_payment',
+                {
+                  vat_payment_method: 'credit',
+                  vat_credit_card: {
+                    card_number: vatCard.card_number,
+                    expiry: vatCard.expiry,
+                    card_holder_name: vatCard.card_holder_name?.trim() || null,
+                  },
+                },
+                { reopenCreditOnError: 'vat' },
+              );
+            }, handleVatCreditModalCancel)}
           </div>
         </div>
       ) : null}
@@ -1883,7 +1898,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxCreditTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleItCreditModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleItCreditModalCancel} />
             </div>
             <div className="nx-modal-body">
               <p style={{ fontSize: 12, color: '#374151', margin: '0 0 6px' }}>
@@ -1929,40 +1944,23 @@ export function ClientTaxesTab({
                 {t('clientOperations.taxes.payment.cvvFooter')}
               </p>
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={() => {
-                  setItCreditServerModalDismissed(true);
-                  setIncomeTaxPaymentCreditModalOpen(false);
-                  itCreditModalCancelReverts.current = false;
-                  void runTaxCommand(
-                    'update_tax_income_tax_payment',
-                    {
-                      income_tax_payment_method: 'credit',
-                      income_tax_credit_card: {
-                        card_number: itCard.card_number,
-                        expiry: itCard.expiry,
-                        card_holder_name: itCard.card_holder_name?.trim() || null,
-                      },
-                    },
-                    { reopenCreditOnError: 'income_tax' }
-                  );
-                }}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleItCreditModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(() => {
+              setItCreditServerModalDismissed(true);
+              setIncomeTaxPaymentCreditModalOpen(false);
+              itCreditModalCancelReverts.current = false;
+              void runTaxCommand(
+                'update_tax_income_tax_payment',
+                {
+                  income_tax_payment_method: 'credit',
+                  income_tax_credit_card: {
+                    card_number: itCard.card_number,
+                    expiry: itCard.expiry,
+                    card_holder_name: itCard.card_holder_name?.trim() || null,
+                  },
+                },
+                { reopenCreditOnError: 'income_tax' },
+              );
+            }, handleItCreditModalCancel)}
           </div>
         </div>
       ) : null}
@@ -1972,7 +1970,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatOtherTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleVatOtherModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleVatOtherModalCancel} />
             </div>
             <div className="nx-modal-body">
               <textarea
@@ -1984,24 +1982,7 @@ export function ClientTaxesTab({
                 style={{ width: '100%' }}
               />
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={handleSaveVatOtherPayment}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleVatOtherModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(handleSaveVatOtherPayment, handleVatOtherModalCancel)}
           </div>
         </div>
       ) : null}
@@ -2011,7 +1992,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxOtherTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={isSaving} onClick={handleItOtherModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleItOtherModalCancel} />
             </div>
             <div className="nx-modal-body">
               <textarea
@@ -2026,24 +2007,7 @@ export function ClientTaxesTab({
                 style={{ width: '100%' }}
               />
             </div>
-            <div className="nx-modal-footer nx-tax-nested-modal-footer">
-              <button
-                type="button"
-                className="nx-btn nx-btn-primary"
-                onClick={handleSaveIncomeOtherPayment}
-                disabled={isSaving}
-              >
-                {isSaving ? t('clientOperations.saving') : t('clientOperations.save')}
-              </button>
-              <button
-                type="button"
-                className="nx-btn nx-btn-secondary"
-                onClick={handleItOtherModalCancel}
-                disabled={isSaving}
-              >
-                {t('clientOperations.cancel')}
-              </button>
-            </div>
+            {taxSaveChrome(handleSaveIncomeOtherPayment, handleItOtherModalCancel)}
           </div>
         </div>
       ) : null}

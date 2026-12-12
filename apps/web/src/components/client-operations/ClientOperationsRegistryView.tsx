@@ -211,6 +211,8 @@ import { formatClientOperationsOperationalPeriodTabLabel } from '../../lib/clien
 import { PageHeader } from '../../templates/template-1/components/PageHeader';
 import { SectionCard } from '../../templates/template-1/components/SectionCard';
 import { ClientNoteModal } from '../ClientNoteModal';
+import { useClientOperationsModalSave } from './useClientOperationsModalSave';
+import { ClientOperationsModalSaveChrome } from './ClientOperationsModalSaveChrome';
 import { ClientOperationsConfirmDialog } from './ClientOperationsChromeDialogs';
 import {
   ClientWorkspaceModal,
@@ -243,6 +245,8 @@ export type ClientOperationsMaterialCell = {
   editable?: boolean;
   completed: boolean | null;
   value: boolean | null;
+  handling?: 'office' | 'external';
+  title_key?: string | null;
 };
 
 export type ClientOperationsMaterialCells = {
@@ -611,6 +615,11 @@ export type ClientOperationsRegistryRow = {
   national_insurance_deductions_status: string | null;
   income_tax_deductions_status: string | null;
   assigned_handler_user_id: string | null;
+  office_status?: 'active' | 'inactive' | 'pending';
+  row_work_state?: 'active' | 'inactive';
+  work_cells_enabled?: boolean;
+  folder_enabled?: boolean;
+  row_tone?: 'active' | 'inactive';
   assigned_employees?: {
     display: string | null;
     names: string[];
@@ -1189,8 +1198,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [formTypeCode, setFormTypeCode] = useState('');
   const [formBody, setFormBody] = useState('');
   const [formReminderLocal, setFormReminderLocal] = useState('');
-  const [, setFormSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictPayload | null>(null);
+  const notesModalCloseRef = useRef<() => void>(() => {});
+  const notesSave = useClientOperationsModalSave({
+    closeOnSuccess: true,
+    successHoldMs: 800,
+    onClose: () => notesModalCloseRef.current(),
+  });
 
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   /** Presentation-only active cell for formatting toolbar (not persisted). */
@@ -2009,6 +2023,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const closeNotesModal = () => {
     setNotesModalClientId(null);
     setConflict(null);
+    notesSave.reset();
+  };
+  notesModalCloseRef.current = () => {
+    setNotesModalClientId(null);
+    setConflict(null);
   };
 
   const startEditNote = (n: OperationalNoteRow) => {
@@ -2026,9 +2045,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (!notesModalClientId || !canEdit) return;
     const bodyText = formBody.trim();
     if (!bodyText) return;
-    setFormSaving(true);
     setNotesError('');
-    try {
+    await notesSave.run(async () => {
       const reminderIso = allowsReminder ? datetimeLocalToIso(formReminderLocal) : null;
       const payload: Record<string, unknown> = {
         type_code: formTypeCode,
@@ -2048,13 +2066,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       const raw = await res.json().catch(() => ({}));
       if (res.status === 409 && (raw as ConflictPayload).code === 'REMINDER_CONFLICT') {
         setConflict(raw as ConflictPayload);
-        setFormSaving(false);
-        return;
+        throw { code: 'SAVE_INTERRUPTED' };
       }
       if (!res.ok) {
-        setNotesError((raw as { message?: string }).message ?? res.statusText);
-        setFormSaving(false);
-        return;
+        throw new Error((raw as { message?: string }).message ?? res.statusText);
       }
       setConflict(null);
       setEditingNoteId(null);
@@ -2072,12 +2087,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         if (onApplyAggregate) onApplyAggregate(mutation.registry);
         else if (Array.isArray(mutation.registry.rows)) setRows(mutation.registry.rows);
       }
-      closeNotesModal();
-    } catch (e) {
-      setNotesError(e instanceof Error ? e.message : 'Error');
-    } finally {
-      setFormSaving(false);
-    }
+    });
   };
 
   const deleteNote = async (noteId: string) => {
@@ -3074,6 +3084,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     value: string,
   ) => {
     if (!canEdit || !column.editable || !column.custom_column_id || !onRegistryCommand) return;
+    if (row.work_cells_enabled === false) return;
     const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
     const identity = makeCustomCellIdentity(row.client_id, column, periodKey);
     if (!identity) return;
@@ -3095,6 +3106,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     value: string,
   ) => {
     if (!canEdit || !column.editable || !column.custom_column_id || !onRegistryCommand) return;
+    if (row.work_cells_enabled === false) return;
     const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
     const identity = makeCustomCellIdentity(row.client_id, column, periodKey);
     if (!identity) return;
@@ -3111,6 +3123,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     column: ClientOperationsRegistryColumn,
   ) => {
     if (!canEdit || !column.editable || !column.custom_column_id) return;
+    if (row.work_cells_enabled === false) return;
     if (statusPaintMode) return;
     const pk = cellKey(row.client_id, column.key);
     selectActiveFormatCell(row.client_id, column);
@@ -3718,6 +3731,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 
   const editCustomCell = async (row: ClientOperationsRegistryRow, column: ClientOperationsRegistryColumn) => {
     if (!canEdit || !column.editable || !column.custom_column_id || !onRegistryCommand) return;
+    if (row.work_cells_enabled === false) return;
     const current = displayForColumn(row, column, t);
     const value = window.prompt((column.label ?? '').trim() || t('clientOperations.value'), current);
     if (value === null) return;
@@ -3736,6 +3750,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   };
 
   const [columnSettingsTarget, setColumnSettingsTarget] = useState<ClientOperationsRegistryColumn | null>(null);
+  const columnSettingsCloseRef = useRef<() => void>(() => {});
+  const columnSettingsSave = useClientOperationsModalSave({
+    closeOnSuccess: true,
+    successHoldMs: 800,
+    onClose: () => columnSettingsCloseRef.current(),
+  });
+  const addColumnCloseRef = useRef<() => void>(() => {});
+  const addColumnSave = useClientOperationsModalSave({
+    closeOnSuccess: true,
+    successHoldMs: 700,
+    onClose: () => addColumnCloseRef.current(),
+  });
+  const niSave = useClientOperationsModalSave({
+    closeOnSuccess: false,
+    successHoldMs: 800,
+  });
   const [settingsSelectedPeriods, setSettingsSelectedPeriods] = useState<string[]>([]);
   const [settingsAutoFuture, setSettingsAutoFuture] = useState(false);
   const [settingsStartPeriod, setSettingsStartPeriod] = useState<string>('');
@@ -3765,12 +3795,17 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       [...(column.visible_period_keys ?? [])].filter((key) => !start || key >= start),
     );
     setSettingsLegacyBaseline(column.legacy_baseline_period_key ?? period?.selected_period_key ?? '');
+    columnSettingsSave.reset();
+  };
+
+  columnSettingsCloseRef.current = () => {
+    setColumnSettingsTarget(null);
   };
 
   const saveColumnSettings = async () => {
     if (!columnSettingsTarget?.custom_column_id || !onRegistryCommand) return;
     setCommandError('');
-    try {
+    await columnSettingsSave.run(async () => {
       await onRegistryCommand({
         command: 'set_client_operations_custom_column_period_settings',
         column_id: columnSettingsTarget.custom_column_id,
@@ -3785,10 +3820,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           ? settingsLegacyBaseline || null
           : null,
       });
-      setColumnSettingsTarget(null);
-    } catch (error) {
-      setCommandError(error instanceof Error ? error.message : t('clientOperations.saveColumnSettingsFailed'));
-    }
+    });
   };
 
   const confirmPeriodSetup = async () => {
@@ -4392,6 +4424,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const liveRow = rows.find((item) => item.client_id === row.client_id) ?? row;
     const ops = liveRow.national_insurance_operations;
     if (!ops?.openable) return;
+    niSave.reset();
     setNiFeedback(null);
     setNiModal({
       row: liveRow,
@@ -4415,55 +4448,59 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setPendingMarkKeys(new Set(pendingMarkKeysRef.current));
     setNiFeedback(null);
     setCommandError('');
-    try {
-      const aggregate = await onRegistryCommand(
-        {
-          command: 'save_client_operations_self_employed_ni',
-          client_id: liveRow.client_id,
-          handling_method: method,
-          confirm_month_handled: resolve,
-          operational_period_key: periodKey,
-          query,
-        },
-        { requireApplied: true },
-      );
-      const confirmed = selfEmployedNiAggregateConfirmsMethod({
-        clientId: liveRow.client_id,
-        periodKey: String(periodKey ?? ''),
-        method,
-        aggregate: aggregate as {
-          rows?: Array<{
-            client_id?: string;
-            national_insurance_operations?: { handling_method?: string | null; period_key?: string | null } | null;
-          }>;
-        },
-      });
-      const nextRow =
-        (aggregate as { rows?: ClientOperationsRegistryRow[] })?.rows?.find(
-          (row) => row.client_id === liveRow.client_id,
-        ) ?? liveRow;
-      setNiModal({
-        row: nextRow,
-        handlingMethod: nextRow.national_insurance_operations?.handling_method ?? method,
-        confirmMonthHandled: false,
-      });
-      setNiFeedback({
-        tone: confirmed ? 'ok' : 'err',
-        text: t(
-          confirmed
-            ? 'clientOperations.registry.reporting.ni.saved'
-            : 'clientOperations.registry.reporting.ni.notConfirmed',
-        ),
-      });
-    } catch (error) {
-      setNiFeedback({
-        tone: 'err',
-        text: localizeRegistryCommandError(error, t('clientOperations.registry.reporting.ni.notConfirmed')),
-      });
-    } finally {
-      pendingMarkKeysRef.current.delete(markKey);
-      setPendingMarkKeys(new Set(pendingMarkKeysRef.current));
-    }
+    await niSave.run(async () => {
+      try {
+        const aggregate = await onRegistryCommand(
+          {
+            command: 'save_client_operations_self_employed_ni',
+            client_id: liveRow.client_id,
+            handling_method: method,
+            confirm_month_handled: resolve,
+            operational_period_key: periodKey,
+            query,
+          },
+          { requireApplied: true },
+        );
+        const confirmed = selfEmployedNiAggregateConfirmsMethod({
+          clientId: liveRow.client_id,
+          periodKey: String(periodKey ?? ''),
+          method,
+          aggregate: aggregate as {
+            rows?: Array<{
+              client_id?: string;
+              national_insurance_operations?: { handling_method?: string | null; period_key?: string | null } | null;
+            }>;
+          },
+        });
+        const nextRow =
+          (aggregate as { rows?: ClientOperationsRegistryRow[] })?.rows?.find(
+            (row) => row.client_id === liveRow.client_id,
+          ) ?? liveRow;
+        setNiModal({
+          row: nextRow,
+          handlingMethod: nextRow.national_insurance_operations?.handling_method ?? method,
+          confirmMonthHandled: false,
+        });
+        if (!confirmed) {
+          throw new Error(t('clientOperations.registry.reporting.ni.notConfirmed'));
+        }
+        setNiFeedback({
+          tone: 'ok',
+          text: t('clientOperations.registry.reporting.ni.saved'),
+        });
+      } catch (error) {
+        setNiFeedback({
+          tone: 'err',
+          text: localizeRegistryCommandError(error, t('clientOperations.registry.reporting.ni.notConfirmed')),
+        });
+        throw error instanceof Error
+          ? error
+          : new Error(t('clientOperations.registry.reporting.ni.notConfirmed'));
+      } finally {
+        pendingMarkKeysRef.current.delete(markKey);
+        setPendingMarkKeys(new Set(pendingMarkKeysRef.current));
+      }
+    });
   };
   const setFilingDateWithPending = async (
     row: ClientOperationsRegistryRow,
@@ -4649,18 +4686,19 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const createColumn = async () => {
     if (!addColumnLabel.trim() || !onRegistryCommand) return;
     setCommandError('');
-    try {
+    await addColumnSave.run(async () => {
       await onRegistryCommand({
         command: 'create_client_operations_custom_column',
         label: addColumnLabel.trim(),
         data_type: addColumnDataType,
         operational_period_key: query?.operational_period_key ?? period?.selected_period_key ?? null,
       });
-      setAddColumnOpen(false);
-      setAddColumnLabel('');
-    } catch (error) {
-      setCommandError(error instanceof Error ? error.message : t('clientOperations.createColumnFailed'));
-    }
+    });
+  };
+  addColumnCloseRef.current = () => {
+    setAddColumnOpen(false);
+    setAddColumnLabel('');
+    addColumnSave.reset();
   };
 
   const primaryToolbarIds = [
@@ -5663,11 +5701,16 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     }
     if (col.cell_kind === 'notes') {
       const text = displayForColumn(r, col, t);
+      const notesEnabled = r.work_cells_enabled !== false;
       return (
         <button
           type="button"
           className={isSpreadsheet ? 'nx-co-sheet__notes-btn' : undefined}
-          onClick={() => openNotesModal(r)}
+          disabled={!notesEnabled}
+          onClick={() => {
+            if (!notesEnabled) return;
+            openNotesModal(r);
+          }}
           style={
             isSpreadsheet
               ? undefined
@@ -5901,7 +5944,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 </span>
               );
             }
-            const editable = Boolean(stream.cell?.editable);
+            const editable = Boolean(stream.cell?.editable) && r.work_cells_enabled !== false;
             const markKey = checkboxOptimisticMarkKey(r.client_id, `material:${stream.key}`, viewedCheckboxPeriodKey);
             const aggregateChecked = Boolean(stream.cell?.value);
             const checked = resolveOptimisticCheckboxChecked({
@@ -5914,7 +5957,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               <label
                 key={stream.key}
                 className={`nx-co-sheet__material-slot${editable ? '' : ' is-inactive'}${saving ? ' is-saving' : ''}`}
-                title={editable ? undefined : `${stream.labelHe} ${t('clientOperations.configuredNoReportThisMonth')}`}
+                title={
+                  stream.cell?.title_key
+                    ? t(stream.cell.title_key)
+                    : editable
+                      ? undefined
+                      : `${stream.labelHe} ${t('clientOperations.configuredNoReportThisMonth')}`
+                }
               >
                 <input
                   type="checkbox"
@@ -6189,6 +6238,31 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     // (CSS `is-not-applicable` may still dim filing-due semantics separately.)
     const reportingCell = r.reporting?.cells?.[col.key];
     const filingDetail = reportingCell?.filing_detail;
+    if (
+      col.key === 'income_tax_advance' &&
+      r.material_cells?.income_tax_advance?.handling === 'external'
+    ) {
+      const title = t(
+        r.material_cells.income_tax_advance.title_key ||
+          'clientOperations.incomeTaxAdvancesExternalHandling',
+      );
+      const text = displayForColumn(r, col, t);
+      return (
+        <span className="nx-co-sheet__frequency-cell is-inactive" title={title} aria-label={title}>
+          <label className="nx-co-sheet__material-slot is-inactive">
+            <input
+              type="checkbox"
+              className="nx-co-sheet__checkbox"
+              disabled
+              checked={false}
+              title={title}
+              aria-label={title}
+            />
+          </label>
+          {text && text !== '—' ? <span className="nx-co-sheet__frequency-label">{text}</span> : null}
+        </span>
+      );
+    }
     if (filingDetail) {
       const declarationMark = filingDetail.declaration_mark;
       if (declarationMark?.visible) {
@@ -6499,6 +6573,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               className={[
                 selectedRowId === row.client_id ? 'is-selected' : '',
                 searchHitClientId === row.client_id ? 'is-search-hit' : '',
+                row.work_cells_enabled === false || row.row_tone === 'inactive' ? 'is-office-inactive' : '',
                 row.reporting?.row_tone ? `is-reporting-row-${row.reporting.row_tone}` : '',
               ].filter(Boolean).join(' ') || undefined}
               title={row.reporting?.row_tone_label_key ? t(row.reporting.row_tone_label_key) : undefined}
@@ -6638,7 +6713,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                     }}
                   >
                     {column.cell_kind === 'custom'
-                      ? canEdit && column.editable
+                      ? canEdit && column.editable && row.work_cells_enabled !== false
                         ? editingCellKey === pk
                           ? (
                             <input
@@ -7486,20 +7561,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                   </div>
                 ) : null}
                 <div className="nx-clients-form__footer nx-co-ni-modal__footer">
-                  <button
-                    type="submit"
-                    className="nx-glass-btn nx-glass-btn--purple"
+                  <ClientOperationsModalSaveChrome
+                    phase={niSave.phase}
+                    error={niSave.error}
+                    unknownOutcome={niSave.unknownOutcome}
+                    onSave={() => void confirmSelfEmployedNiModal()}
+                    onCancel={() => {
+                      niSave.reset();
+                      setNiModal(null);
+                    }}
+                    saveLabel={t(ops.save_key)}
+                    savingLabel={t('clientOperations.saving')}
+                    savedLabel={t('clientOperations.saved')}
+                    cancelLabel={t(ops.cancel_key)}
+                    unknownLabel={t('clientOperations.saveOutcomeUnknown')}
                     disabled={!canSave || pendingMarkKeys.has(`${niModal.row.client_id}:ni-self`)}
-                  >
-                    {t(ops.save_key)}
-                  </button>
-                  <button
-                    type="button"
-                    className="nx-glass-btn nx-glass-btn--secondary"
-                    onClick={() => setNiModal(null)}
-                  >
-                    {t(ops.cancel_key)}
-                  </button>
+                  />
                 </div>
               </form>
             </div>
@@ -7701,6 +7778,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }}
           onTaxSettingsSaved={(registry) => {
             if (registry) onApplyAggregate?.(registry);
+            closeQuickProfile();
           }}
           registryQuery={query ?? null}
         />
@@ -7731,6 +7809,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }}
           onTextChange={setFormBody}
           onReminderAtChange={setFormReminderLocal}
+          savePhase={notesSave.phase}
+          saveError={notesSave.error ?? (notesError || null)}
+          saveUnknownOutcome={notesSave.unknownOutcome}
+          saveDisabled={!canEdit}
         >
           {notesLoading ? (
             <div className="nx-empty-note">{t('clientOperations.loading')}</div>
@@ -8241,7 +8323,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 <button
                   type="button"
                   className="nx-clients-modal__close"
-                  onClick={() => setColumnSettingsTarget(null)}
+                  onClick={() => {
+                    columnSettingsSave.reset();
+                    setColumnSettingsTarget(null);
+                  }}
                   aria-label={t('clientOperations.close')}
                 >
                   ×
@@ -8346,16 +8431,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                   </div>
                 </div>
                 <div className="nx-clients-form__footer nx-co-ni-modal__footer">
-                  <button type="submit" className="nx-glass-btn nx-glass-btn--purple">
-                    {t('clientOperations.save')}
-                  </button>
-                  <button
-                    type="button"
-                    className="nx-glass-btn nx-glass-btn--secondary"
-                    onClick={() => setColumnSettingsTarget(null)}
-                  >
-                    {t('clientOperations.cancel')}
-                  </button>
+                  <ClientOperationsModalSaveChrome
+                    phase={columnSettingsSave.phase}
+                    error={columnSettingsSave.error}
+                    unknownOutcome={columnSettingsSave.unknownOutcome}
+                    onSave={() => void saveColumnSettings()}
+                    onCancel={() => {
+                      columnSettingsSave.reset();
+                      setColumnSettingsTarget(null);
+                    }}
+                    saveLabel={t('clientOperations.save')}
+                    savingLabel={t('clientOperations.saving')}
+                    savedLabel={t('clientOperations.saved')}
+                    cancelLabel={t('clientOperations.cancel')}
+                    unknownLabel={t('clientOperations.saveOutcomeUnknown')}
+                    disabled={!onRegistryCommand}
+                  />
                 </div>
               </form>
             </div>
@@ -8369,7 +8460,19 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               <h2>{t('clientOperations.addColumn')}</h2>
               <label>{t('clientOperations.columnName')}<input value={addColumnLabel} onChange={(event) => setAddColumnLabel(event.target.value)} autoFocus /></label>
               <label>{t('clientOperations.dataType')}<select dir={lang === 'he' ? 'rtl' : 'ltr'} value={addColumnDataType} onChange={(event) => setAddColumnDataType(event.target.value as typeof addColumnDataType)}><option value="text">{t('clientOperations.text')}</option><option value="number">{t('clientOperations.formatNumber')}</option><option value="date">{t('clientOperations.formatDate')}</option><option value="boolean">{t('clientOperations.yesNo')}</option></select></label>
-              <div className="nx-co-sheet__dialog-actions"><button type="button" className="nx-co-sheet__btn" onClick={() => setAddColumnOpen(false)}>{t('clientOperations.cancel')}</button><button type="button" className="nx-co-sheet__btn is-active" onClick={() => void createColumn()} disabled={!addColumnLabel.trim()}>{t('clientOperations.save')}</button></div>
+              <ClientOperationsModalSaveChrome
+                phase={addColumnSave.phase}
+                error={addColumnSave.error}
+                unknownOutcome={addColumnSave.unknownOutcome}
+                onSave={() => void createColumn()}
+                onCancel={() => addColumnCloseRef.current()}
+                saveLabel={t('clientOperations.save')}
+                savingLabel={t('clientOperations.saving')}
+                savedLabel={t('clientOperations.saved')}
+                cancelLabel={t('clientOperations.cancel')}
+                unknownLabel={t('clientOperations.saveOutcomeUnknown')}
+                disabled={!addColumnLabel.trim() || !onRegistryCommand}
+              />
             </div>
           </div>
         ) : null}

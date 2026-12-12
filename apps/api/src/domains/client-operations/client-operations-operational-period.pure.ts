@@ -15,6 +15,10 @@ import {
   INCOME_TAX_DEDUCTIONS_EXTERNAL_TITLE_KEY,
   isIncomeTaxDeductionsExternalHandling,
 } from './client-operations-income-tax-deductions-handling.pure.js';
+import {
+  INCOME_TAX_ADVANCE_EXTERNAL_TITLE_KEY,
+  isIncomeTaxAdvanceExternalHandling,
+} from './client-operations-income-tax-advance-handling.pure.js';
 
 export const OPERATIONAL_PERIOD_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -51,6 +55,8 @@ export type ObligationCheckboxCell = {
   editable: boolean;
   completed: boolean | null;
   value: boolean | null;
+  handling?: 'office' | 'external';
+  title_key?: string | null;
 };
 
 export function buildObligationCheckboxCell(input: {
@@ -145,6 +151,7 @@ export type OperationalPeriodSnapshotInputs = {
   payroll_flag: boolean | null;
   income_tax_advance_enabled: boolean | null;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling?: string | null;
   income_tax_deductions_enabled: boolean | null;
   /** Canonical מיסים file number — first gate for מ״ה ניכויים (not persisted on snapshot). */
   income_tax_deductions_file_number: string | null;
@@ -321,9 +328,11 @@ export function isIncomeTaxFrequencyApplicableForOperationalPeriod(
 export function incomeTaxAdvanceFilingPeriodIdentity(input: {
   enabled: boolean | null | undefined;
   frequency: string | null | undefined;
+  handling?: string | null | undefined;
   operational_period_key: string;
 }): { period_key: string } | null {
   if (input.enabled !== true) return null;
+  if (isIncomeTaxAdvanceExternalHandling(input.handling)) return null;
   if (
     !isIncomeTaxFrequencyApplicableForOperationalPeriod(
       input.frequency,
@@ -490,6 +499,7 @@ export type RegistryObligationSemantics = {
     due: boolean;
     enabled: boolean | null;
     frequency: string | null;
+    handling: 'office' | 'external';
   };
   payroll: { configured: boolean; due: boolean };
   national_insurance: { configured: boolean; due: boolean };
@@ -559,9 +569,13 @@ export function resolveRegistryObligationSemantics(input: {
   const advanceFrequency = advancePinned
     ? (snap?.income_tax_advance_frequency ?? null)
     : input.live.income_tax_advance_frequency;
+  const advanceHandling = advancePinned
+    ? 'office'
+    : (input.live.income_tax_advance_handling ?? 'office');
   const advanceConfigured = resolveIncomeTaxAdvanceConfigured(advanceEnabled);
   const advanceDue =
     advanceConfigured &&
+    !isIncomeTaxAdvanceExternalHandling(advanceHandling) &&
     isIncomeTaxFrequencyApplicableForOperationalPeriod(advanceFrequency, input.periodKey);
 
   const itdPinned =
@@ -634,6 +648,7 @@ export function resolveRegistryObligationSemantics(input: {
       due: advanceDue,
       enabled: advanceEnabled,
       frequency: advanceFrequency,
+      handling: isIncomeTaxAdvanceExternalHandling(advanceHandling) ? 'external' : 'office',
     },
     payroll: { configured: payrollOn, due: payrollOn },
     national_insurance: { configured: niConfigured, due: niConfigured },
@@ -780,6 +795,7 @@ export function computeOperationalPeriodApplicability(
   });
   const income_tax_advance_applicable =
     inputs.income_tax_advance_enabled === true &&
+    !isIncomeTaxAdvanceExternalHandling(inputs.income_tax_advance_handling) &&
     isIncomeTaxFrequencyApplicableForOperationalPeriod(
       inputs.income_tax_advance_frequency,
       periodKey,
@@ -873,12 +889,23 @@ export function resolveIncomeTaxAdvanceMaterialForPeriod(input: {
   income_tax_advance_applicable?: boolean;
   advance_configured?: boolean;
   advance_due?: boolean;
+  handling?: string | null;
 }): ObligationCheckboxCell {
+  const external = isIncomeTaxAdvanceExternalHandling(input.handling);
   const configured =
     input.advance_configured ?? Boolean(input.advance_due ?? input.income_tax_advance_applicable);
-  const due = Boolean(input.advance_due ?? input.income_tax_advance_applicable);
+  const due = external ? false : Boolean(input.advance_due ?? input.income_tax_advance_applicable);
   const completed = resolveMaterialCompletion(input);
-  return buildObligationCheckboxCell({ configured, due, completed });
+  const cell = buildObligationCheckboxCell({ configured, due, completed });
+  if (!external) return cell;
+  return {
+    ...cell,
+    due: false,
+    applicable: false,
+    editable: false,
+    handling: 'external',
+    title_key: INCOME_TAX_ADVANCE_EXTERNAL_TITLE_KEY,
+  };
 }
 
 /**

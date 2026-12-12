@@ -23,6 +23,7 @@ import type { RegistryQueryInput } from './client-operations-registry-presentati
 export type TaxTabCommandType =
   | 'update_tax_vat_registration'
   | 'update_tax_income_advances'
+  | 'update_income_tax_file_number'
   | 'update_tax_income_deductions'
   | 'update_tax_national_insurance'
   | 'update_tax_vat_payment'
@@ -36,7 +37,9 @@ const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettin
     'income_tax_advance_enabled',
     'income_tax_advance_percent',
     'income_tax_advance_frequency',
+    'income_tax_advance_handling',
   ],
+  update_income_tax_file_number: ['income_tax_file_number'],
   update_tax_income_deductions: [
     'income_tax_deductions_ui_selection',
     'income_tax_deductions_enabled',

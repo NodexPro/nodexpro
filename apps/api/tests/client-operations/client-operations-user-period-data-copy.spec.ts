@@ -173,7 +173,10 @@ test('25 no automatic value copy on period init / period settings', () => {
     periodsService.indexOf('export async function initializeUserColumnsForPeriod'),
   );
   assert.doesNotMatch(settingsFn, /period_values[\s\S]{0,40}upsert/);
-  assert.match(settingsFn, /ensureVisibilityRowForPeriod/);
+  assert.match(settingsFn, /applyCustomColumnPeriodSettingsAtomic/);
+  assert.match(periodsService, /apply_client_operations_custom_column_period_settings/);
+  assert.match(periodsService, /ensureVisibilityRowsForPeriods/);
+  assert.doesNotMatch(settingsFn, /Promise\.all\(/);
   assert.doesNotMatch(manualService, /initialize_client_operations_manual_rows_for_period/);
   assert.match(manualService, /WITHOUT copying prior-period cell VALUES/);
 });

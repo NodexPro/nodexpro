@@ -514,6 +514,45 @@ async function ensureActiveClientInOrg(
   return client as { created_at: string | null };
 }
 
+const INACTIVE_BLOCKED_REGISTRY_COMMANDS = new Set([
+  'set_client_operations_custom_column_value',
+  'set_material_brought',
+  'set_income_tax_advance_material_brought',
+  'set_payroll_material_brought',
+  'set_annual_report_operational_target_date',
+  'open_capital_declaration_instance',
+  'set_capital_declaration_operational_target_date',
+  'complete_capital_declaration_instance',
+  'file_client_operations_annual_report',
+  'file_client_operations_capital_declaration',
+  'set_ni_deductions_reported_102',
+  'set_ni_deductions_reported_100',
+  'complete_ni_deductions_126_cycle',
+  'set_income_tax_deductions_reported',
+  'mark_client_operations_obligation_reported',
+  'mark_client_operations_obligation_not_reported',
+  'confirm_client_operations_obligation_filed_with_payment',
+  'confirm_client_operations_obligation_tax_payment',
+  'save_client_operations_self_employed_ni',
+  'attach_client_operations_filing_evidence',
+  'set_client_operations_cell_manual_status',
+]);
+
+async function assertClientOfficeWorkAllowed(orgId: string, clientId: string): Promise<void> {
+  const { data: client, error } = await supabaseAdmin
+    .from('clients')
+    .select('id, status, is_archived')
+    .eq('organization_id', orgId)
+    .eq('id', clientId)
+    .maybeSingle();
+  assertQueryError(error, 'Failed to validate client office status');
+  const row = client as { status?: string | null; is_archived?: boolean } | null;
+  if (!row || row.is_archived) throw forbidden('Client not found');
+  if (String(row.status ?? '').trim() === 'inactive') {
+    throw forbidden('Inactive clients cannot be updated from the working row', 'CLIENT_OFFICE_INACTIVE');
+  }
+}
+
 async function syncVatMaterialForCurrentPeriod(
   ctx: RequestContext,
   orgId: string,
@@ -767,6 +806,9 @@ export async function executeClientOperationsRegistryCommand(
   // Client-scoped registry commands must obey assignment ACL before any write.
   if (body.client_id !== undefined && body.client_id !== null && String(body.client_id).trim() !== '') {
     await assertCanAccessClientFromContext(ctx, idFrom(body.client_id, 'client_id'));
+    if (INACTIVE_BLOCKED_REGISTRY_COMMANDS.has(command)) {
+      await assertClientOfficeWorkAllowed(orgId, idFrom(body.client_id, 'client_id'));
+    }
   }
 
   if (command === SET_CLIENT_OPERATIONS_OFFICE_WORK_START_COMMAND) {

@@ -196,6 +196,7 @@ export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {
   obligationId: string;
   obligationType: string;
   periodKey: string;
+  reason?: string;
 }): Promise<void> {
   await emitClientOperationsWorkEvent({
     ctx: input.ctx,
@@ -207,7 +208,7 @@ export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {
     payload: {
       obligation_id: input.obligationId,
       obligation_type: input.obligationType,
-      reason: 'income_tax_deductions_external_handling',
+      reason: input.reason ?? `${input.obligationType}_external_handling`,
       status_preserved: true,
       is_active: false,
     },

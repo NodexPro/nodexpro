@@ -2819,6 +2819,18 @@ button.nx-co-sheet__ni-clip:disabled {
   cursor: default;
 }
 
+.nx-co-sheet__table tbody tr.is-office-inactive td,
+.nx-co-sheet__table tbody tr:nth-child(even).is-office-inactive td {
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.nx-co-sheet__table tbody tr.is-office-inactive .nx-co-sheet__folder-btn {
+  opacity: 1;
+  filter: none;
+  pointer-events: auto;
+}
+
 .nx-co-sheet__table tbody tr.is-search-hit td,
 .nx-co-sheet__table tbody tr:nth-child(even).is-search-hit td {
   background: rgba(56, 189, 248, 0.18);
@@ -4795,6 +4807,45 @@ button.nx-co-sheet__date-open {
     0 0 28px rgba(19, 191, 208, 0.18),
     0 16px 36px rgba(16, 45, 73, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal {
+  width: min(520px, 100%);
+  max-height: min(78vh, 640px);
+}
+
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal .nx-modal-title {
+  font-size: 20px;
+}
+
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal .nx-modal-body {
+  flex: 0 1 auto;
+  padding: 14px 18px 16px;
+}
+
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal .nx-textarea {
+  min-height: 88px;
+}
+
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal .nx-select,
+.nx-modal.nx-co-ops-modal.nx-co-notes-modal .nx-datetime {
+  height: 40px;
+}
+
+.nx-modal.nx-co-ops-modal .nx-note-card {
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.16), transparent 56%),
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.18) 100%);
+  border: 1px solid rgba(54, 169, 198, 0.42);
+}
+
+.nx-modal.nx-co-ops-modal .nx-co-save-success {
+  color: #bbf7d0;
+}
+
+.nx-modal.nx-co-ops-modal .nx-co-save-unknown {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
 }
 
 .nx-modal.nx-co-ops-modal .nx-modal-header,

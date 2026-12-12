@@ -48,6 +48,17 @@ test('Taxes save applies the command registry aggregate without a quiet GET', ()
   assert.match(view, /onApplyAggregate\?\.\(registry\)/);
 });
 
+test('Taxes nested work modals use the shared Client Operations save chrome', () => {
+  assert.match(taxesSrc, /useClientOperationsModalSave/);
+  assert.match(taxesSrc, /ClientOperationsModalSaveChrome/);
+  assert.match(taxesSrc, /taxSaveChrome/);
+  assert.match(taxesSrc, /handleSaveVatRegistration/);
+  assert.match(taxesSrc, /handleAdvanceModalSave/);
+  assert.match(taxesSrc, /handleDeductionsModalSave/);
+  assert.match(taxesSrc, /handleNationalInsuranceModalSave/);
+  assert.doesNotMatch(taxesSrc, /const \[isSaving, setIsSaving\]/);
+});
+
 test('Taxes premium skin is scoped to the workspace modal Taxes interior', () => {
   assert.match(taxesSrc, /nx-workspace-taxes-tab\.css/);
   assert.match(taxesSrc, /client-profile-card nx-ws-taxes/);

@@ -79,6 +79,10 @@ import {
 } from './client-operations-user-columns-periods.service.js';
 import { mergeUserCustomCellsIntoRowPeriodAware } from './client-operations-user-columns-periods.pure.js';
 import {
+  buildClientOperationsRowWorkPresentation,
+  disableWorkCellWhenInactive,
+} from './client-operations-office-status.pure.js';
+import {
   buildManualStatusCapabilitiesForRow,
   countMaterialOperationalSquares,
   countNiDeductionsOperationalSquares,
@@ -241,6 +245,12 @@ export type ClientOperationsRegistryRow = {
   client_name: string | null;
   /** Canonical `clients.created_at` — used only for period-aware registry order. */
   created_at?: string | null;
+  /** Core `clients.status`. Inactive is not archive. */
+  office_status?: 'active' | 'inactive' | 'pending';
+  row_work_state?: 'active' | 'inactive';
+  work_cells_enabled?: boolean;
+  folder_enabled?: boolean;
+  row_tone?: 'active' | 'inactive';
   tax_id: string | null;
   business_type: string | null;
   payroll_flag: boolean | null;
@@ -1503,7 +1513,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
   let activeClientsQuery = supabaseAdmin
     .from('clients')
-    .select('id, display_name, tax_id, created_at, is_archived')
+    .select('id, display_name, tax_id, created_at, is_archived, status')
     .eq('organization_id', orgId)
     .eq('is_archived', false)
     .order('display_name', { ascending: true });
@@ -1580,7 +1590,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     let taxQuery = supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling',
+        'client_id, vat_due_type, vat_frequency, vat_type, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_advance_handling, national_insurance_type, national_insurance_monthly_amount, national_insurance_standing_order_until, national_insurance_deductions_file_number, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling',
       )
       .eq('organization_id', orgId);
     if (clientIds) {
@@ -1707,6 +1717,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       vat_type: string | null;
       income_tax_advance_enabled: boolean;
       income_tax_advance_frequency: string | null;
+      income_tax_advance_handling: string | null;
       national_insurance_type: string | null;
       national_insurance_monthly_amount: number | null;
       national_insurance_standing_order_until: string | null;
@@ -1724,6 +1735,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     vat_type: string | null;
     income_tax_advance_enabled: boolean | null;
     income_tax_advance_frequency: string | null;
+    income_tax_advance_handling?: string | null;
     national_insurance_type: string | null;
     national_insurance_monthly_amount: number | null;
     national_insurance_standing_order_until: string | null;
@@ -1739,6 +1751,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       vat_type: t.vat_type,
       income_tax_advance_enabled: Boolean(t.income_tax_advance_enabled),
       income_tax_advance_frequency: t.income_tax_advance_frequency,
+      income_tax_advance_handling: t.income_tax_advance_handling ?? null,
       national_insurance_type: t.national_insurance_type,
       national_insurance_monthly_amount: t.national_insurance_monthly_amount,
       national_insurance_standing_order_until: t.national_insurance_standing_order_until,
@@ -1802,6 +1815,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       vat_due_type: setupTax?.vat_due_type ?? null,
       income_tax_advance_enabled: setupTax?.income_tax_advance_enabled ?? null,
       income_tax_advance_frequency: setupTax?.income_tax_advance_frequency ?? null,
+      income_tax_advance_handling: setupTax?.income_tax_advance_handling ?? null,
       income_tax_advance_profile_status: (setupProfile?.income_tax_advance_status as string | null) ?? null,
       national_insurance_type: setupTax?.national_insurance_type ?? null,
     });
@@ -1842,6 +1856,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         payroll_flag: (p?.payroll_flag as boolean | null) ?? null,
         income_tax_advance_enabled: tax?.income_tax_advance_enabled ?? null,
         income_tax_advance_frequency: tax?.income_tax_advance_frequency ?? null,
+        income_tax_advance_handling: tax?.income_tax_advance_handling ?? null,
         income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
         income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
         income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
@@ -1881,6 +1896,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       default_period_key: defaultPeriodKey,
       advance_configured: advanceConfigured,
       advance_due: advanceDue,
+      handling: obligation.income_tax_advance.handling,
     });
     const payrollCell = resolvePayrollMaterialForPeriod({
       payroll_configured: payrollConfigured,
@@ -2429,7 +2445,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const income_tax_advance_status = formatIncomeTaxAdvanceRegistryFrequencyDisplayHe({
       enabled: seed.obligation.income_tax_advance.enabled,
       frequency: seed.obligation.income_tax_advance.frequency,
+      handling: seed.obligation.income_tax_advance.handling,
     });
+    const workPresentation = buildClientOperationsRowWorkPresentation(
+      (c as { status?: string | null }).status,
+    );
     const national_insurance_status = niFromTax ?? (p?.national_insurance_status as string | null) ?? null;
     const national_insurance_deductions_status =
       niDedFromTax ?? (p?.national_insurance_deductions_status as string | null) ?? null;
@@ -2471,6 +2491,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       client_id: c.id,
       client_name: c.display_name,
       created_at: c.created_at ?? null,
+      office_status: workPresentation.office_status,
+      row_work_state: workPresentation.row_work_state,
+      work_cells_enabled: workPresentation.work_cells_enabled,
+      folder_enabled: workPresentation.folder_enabled,
+      row_tone: workPresentation.row_tone,
       tax_id: c.tax_id,
       business_type: bt,
       payroll_flag,
@@ -2530,11 +2555,32 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       grantedUserIds: grantedAssigneesByClient.get(c.id) ?? [],
       nameByUserId: handlerDisplayByUserId,
     });
+    const workEnabled = workPresentation.work_cells_enabled;
     const labeled = {
       ...mergedRow,
       cells: { ...mergedRow.cells, handler: assignedEmployees.display ?? '—' },
       assigned_employees: assignedEmployees,
       cell_label_keys: buildRegistryRowCellLabelKeys(mergedRow.cells),
+      material_cells: mergedRow.material_cells
+        ? {
+            vat: disableWorkCellWhenInactive(mergedRow.material_cells.vat, workEnabled),
+            income_tax_advance: disableWorkCellWhenInactive(
+              mergedRow.material_cells.income_tax_advance,
+              workEnabled,
+            ),
+            payroll: disableWorkCellWhenInactive(mergedRow.material_cells.payroll, workEnabled),
+          }
+        : mergedRow.material_cells,
+      material_brought_cell: mergedRow.material_brought_cell
+        ? disableWorkCellWhenInactive(mergedRow.material_brought_cell, workEnabled)
+        : mergedRow.material_brought_cell,
+      annual_report_cell: disableWorkCellWhenInactive(annual_report_cell, workEnabled),
+      capital_declaration_cell: disableWorkCellWhenInactive(capital_declaration_cell, workEnabled),
+      national_insurance_deductions_cell: disableWorkCellWhenInactive(
+        national_insurance_deductions_cell,
+        workEnabled,
+      ),
+      income_tax_deductions_cell: disableWorkCellWhenInactive(income_tax_deductions_cell, workEnabled),
     };
     return [
       attachReportingPresentationToRegistryRow({

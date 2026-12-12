@@ -229,6 +229,9 @@ test('visible later tab inherits even when start was incorrectly saved as that l
 
 test('settings save still never copies cell VALUES into other periods', () => {
   const settings = periodsService.slice(periodsService.indexOf('export async function setCustomColumnPeriodSettings'));
-  assert.match(settings, /ensureVisibilityRowForPeriod/);
+  assert.match(settings, /applyCustomColumnPeriodSettingsAtomic/);
+  assert.match(periodsService, /apply_client_operations_custom_column_period_settings/);
+  assert.match(periodsService, /ensureVisibilityRowsForPeriods/);
+  assert.doesNotMatch(settings.slice(0, 3500), /Promise\.all\(/);
   assert.doesNotMatch(settings.slice(0, 3500), /upsertPeriodCustomColumnValueRow/);
 });

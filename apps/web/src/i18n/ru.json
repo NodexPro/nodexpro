@@ -211,6 +211,8 @@
       }
     },
     "incomeTaxDeductionsExternalHandling": "Внешнее обслуживание",
+    "incomeTaxAdvancesExternalHandling": "Внешнее обслуживание",
+    "saveOutcomeUnknown": "Сохранение ещё не подтверждено. Повторите попытку или проверьте результат перед закрытием.",
     "taxes": {
       "frequency": {
         "external": "Внешнее обслуживание"

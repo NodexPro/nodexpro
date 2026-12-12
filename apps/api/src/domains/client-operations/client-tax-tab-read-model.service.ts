@@ -474,9 +474,20 @@ function buildIncomeTaxAdvancesEditModel(s: ClientTaxSettingsPublic): TaxTabSect
         hint_he: null,
         validation_hint_he: null,
         options: [
-          { value: 'monthly', label_he: 'חד חודשי' },
-          { value: 'bi_monthly', label_he: 'דו חודשי' },
+          { value: 'monthly', label_he: 'חד חודשי', label_key: 'clientOperations.taxes.frequency.monthly' },
+          { value: 'bi_monthly', label_he: 'דו חודשי', label_key: 'clientOperations.taxes.frequency.biMonthly' },
+          { value: 'external', label_he: 'טיפול חיצוני', label_key: 'clientOperations.taxes.frequency.external' },
         ],
+      },
+      {
+        field_key: 'income_tax_file_number',
+        label_he: 'תיק במס הכנסה',
+        kind: 'text',
+        disabled: false,
+        readonly: false,
+        hidden: false,
+        hint_he: null,
+        validation_hint_he: null,
       },
     ],
     values: {
@@ -484,6 +495,7 @@ function buildIncomeTaxAdvancesEditModel(s: ClientTaxSettingsPublic): TaxTabSect
       income_tax_advance_enabled: s.income_tax_advance_enabled,
       income_tax_advance_percent: s.income_tax_advance_percent,
       income_tax_advance_frequency: s.income_tax_advance_frequency,
+      income_tax_file_number: s.income_tax_file_number_display ?? s.income_tax_file_number,
     },
   };
 }
@@ -865,9 +877,23 @@ export function buildTaxTabWorkspaceReadModel(bundle: ClientTaxSettingsResponse)
         row_key: 'advance_frequency',
         label_he: 'תדירות דיווח',
         value_he: heReportFreq(s.income_tax_advance_frequency),
-      }
+        value_key:
+          s.income_tax_advance_frequency === 'external'
+            ? 'clientOperations.taxes.frequency.external'
+            : s.income_tax_advance_frequency === 'monthly'
+              ? 'clientOperations.taxes.frequency.monthly'
+              : s.income_tax_advance_frequency === 'bi_monthly'
+                ? 'clientOperations.taxes.frequency.biMonthly'
+                : undefined,
+      },
     );
   }
+  advanceRows.push({
+    row_key: 'income_tax_file_number',
+    label_he: 'תיק במס הכנסה',
+    label_key: 'clientOperations.taxes.fields.incomeTaxFileNumber',
+    value_he: dash(s.income_tax_file_number_display ?? s.income_tax_file_number ?? s.client_tax_id),
+  });
 
   const dedRows: TaxTabDisplayRow[] = [
     {

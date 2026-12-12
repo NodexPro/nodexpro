@@ -11,6 +11,9 @@ export type ClientTaxSettingsPublic = {
   income_tax_advance_enabled: boolean;
   income_tax_advance_percent: number | null;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling?: 'office' | 'external';
+  income_tax_file_number?: string | null;
+  income_tax_file_number_display?: string | null;
   income_tax_advance_ui_selection: 'choose' | 'yes' | 'no';
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
@@ -81,6 +84,7 @@ export type ClientTaxSettingsBundle = {
 export type TaxTabCommandType =
   | 'update_tax_vat_registration'
   | 'update_tax_income_advances'
+  | 'update_income_tax_file_number'
   | 'update_tax_income_deductions'
   | 'update_tax_national_insurance'
   | 'update_tax_vat_payment'

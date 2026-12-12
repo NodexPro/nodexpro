@@ -118,6 +118,18 @@ test('unset income-tax advances and NI are required; explicit no is not; fees ar
     national_insurance_type: 'yes',
   });
   assert.deepEqual(enabledNoFrequency.missing, ['income_tax_advance_frequency']);
+  const externalHandling = clientReportingSetupGaps({
+    business_type: 'osek_murshe',
+    vat_type: 'no',
+    vat_frequency: null,
+    vat_due_type: null,
+    income_tax_advance_enabled: true,
+    income_tax_advance_frequency: null,
+    income_tax_advance_handling: 'external',
+    income_tax_advance_profile_status: 'כן',
+    national_insurance_type: 'yes',
+  });
+  assert.equal(externalHandling.missing.includes('income_tax_advance_frequency'), false);
   assert.equal(JSON.stringify(choose).includes('fee'), false);
   assert.equal(JSON.stringify(choose).includes('vat_due_type'), false);
 });

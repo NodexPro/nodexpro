@@ -6,6 +6,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AppError, badRequest, forbidden } from '../../shared/errors.js';
+import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import {
   clampClientOperationsCustomColumnWidth,
   isBlankCustomColumnLabel,
@@ -42,8 +43,84 @@ export type RegistryCustomColumnDefinitionExtended = {
   legacy_baseline_completed_at: string | null;
 };
 
+export const APPLY_CUSTOM_COLUMN_PERIOD_SETTINGS_RPC =
+  'apply_client_operations_custom_column_period_settings';
+
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
+}
+
+function mapCustomColumnSettingsRpcError(error: { message?: string; code?: string }): never {
+  const message = error.message || 'Failed to save custom column period settings';
+  if (error.code === '42501' || /not an active member/i.test(message)) {
+    throw forbidden('Custom column settings write was rejected by tenant checks');
+  }
+  if (error.code === '22023' || /invalid|required|not found|bulk size/i.test(message)) {
+    throw badRequest(message);
+  }
+  throw new AppError(500, message, 'SUPABASE_ERROR');
+}
+
+/** Sequential PostgREST path used only when migration 259 RPC is not in schema cache. */
+async function applyCustomColumnPeriodSettingsSequential(input: {
+  organizationId: string;
+  actorUserId: string;
+  columnId: string;
+  toAdd: string[];
+  toRemove: string[];
+  autoExtendToFuture: boolean;
+  autoExtendFromPeriodKey: string | null;
+}): Promise<void> {
+  await ensureVisibilityRowsForPeriods({
+    organizationId: input.organizationId,
+    columnId: input.columnId,
+    operationalPeriodKeys: input.toAdd,
+    actorUserId: input.actorUserId,
+  });
+  if (input.toRemove.length) {
+    const { error } = await supabaseAdmin
+      .from('client_operations_registry_custom_column_period_visibility')
+      .delete()
+      .eq('organization_id', input.organizationId)
+      .eq('column_id', input.columnId)
+      .in('operational_period_key', input.toRemove);
+    assertQueryError(error, 'Failed to update custom column period visibility');
+  }
+  const { error } = await supabaseAdmin
+    .from('client_operations_registry_custom_columns')
+    .update({
+      auto_extend_to_future: input.autoExtendToFuture,
+      auto_extend_from_period_key: input.autoExtendFromPeriodKey,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('organization_id', input.organizationId)
+    .eq('id', input.columnId);
+  assertQueryError(error, 'Failed to update custom column period settings');
+}
+
+async function applyCustomColumnPeriodSettingsAtomic(input: {
+  organizationId: string;
+  actorUserId: string;
+  columnId: string;
+  toAdd: string[];
+  toRemove: string[];
+  autoExtendToFuture: boolean;
+  autoExtendFromPeriodKey: string | null;
+}): Promise<void> {
+  const { error } = await supabaseAdmin.rpc(APPLY_CUSTOM_COLUMN_PERIOD_SETTINGS_RPC, {
+    p_organization_id: input.organizationId,
+    p_actor_user_id: input.actorUserId,
+    p_column_id: input.columnId,
+    p_add_period_keys: input.toAdd,
+    p_remove_period_keys: input.toRemove,
+    p_auto_extend_to_future: input.autoExtendToFuture,
+    p_auto_extend_from_period_key: input.autoExtendFromPeriodKey,
+  });
+  if (!error) return;
+  if (!isSupabaseMissingRpcError(error, APPLY_CUSTOM_COLUMN_PERIOD_SETTINGS_RPC)) {
+    mapCustomColumnSettingsRpcError(error);
+  }
+  await applyCustomColumnPeriodSettingsSequential(input);
 }
 
 function periodKeyFrom(value: unknown): string {
@@ -449,13 +526,30 @@ export async function ensureVisibilityRowForPeriod(input: {
   operationalPeriodKey: string;
   actorUserId: string | null;
 }): Promise<void> {
+  await ensureVisibilityRowsForPeriods({
+    organizationId: input.organizationId,
+    columnId: input.columnId,
+    operationalPeriodKeys: [input.operationalPeriodKey],
+    actorUserId: input.actorUserId,
+  });
+}
+
+/** One upsert statement for the whole selected-period set — atomic add, no partial visibility. */
+export async function ensureVisibilityRowsForPeriods(input: {
+  organizationId: string;
+  columnId: string;
+  operationalPeriodKeys: string[];
+  actorUserId: string | null;
+}): Promise<void> {
+  const keys = [...new Set(input.operationalPeriodKeys.map((key) => periodKeyFrom(key)).filter(Boolean))];
+  if (!keys.length) return;
   const { error } = await supabaseAdmin.from('client_operations_registry_custom_column_period_visibility').upsert(
-    {
+    keys.map((operationalPeriodKey) => ({
       organization_id: input.organizationId,
       column_id: input.columnId,
-      operational_period_key: input.operationalPeriodKey,
+      operational_period_key: operationalPeriodKey,
       created_by: input.actorUserId,
-    },
+    })),
     { onConflict: 'organization_id,column_id,operational_period_key', ignoreDuplicates: true },
   );
   assertQueryError(error, 'Failed to ensure period visibility');
@@ -575,41 +669,22 @@ export async function setCustomColumnPeriodSettings(input: {
   }
 
   const autoExtend = Boolean(input.autoExtendToFuture);
-  const { error: prefError } = await supabaseAdmin
-    .from('client_operations_registry_custom_columns')
-    .update({
-      auto_extend_to_future: autoExtend,
-      auto_extend_from_period_key: startPeriodKey,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('organization_id', input.organizationId)
-    .eq('id', input.column.id);
-  assertQueryError(prefError, 'Failed to update column period preferences');
-
   const existing = new Set(existingVisibility);
-
   const toAdd = selected.filter((p) => !existing.has(p));
   const toRemove = [...existing].filter((p) => !selected.includes(p));
 
   // Visibility/config only — cell VALUES never silently propagate across periods.
-  for (const period of toAdd) {
-    await ensureVisibilityRowForPeriod({
-      organizationId: input.organizationId,
-      columnId: input.column.id,
-      operationalPeriodKey: period,
-      actorUserId: input.ctx.user.id,
-    });
-  }
-
-  if (toRemove.length) {
-    const { error: delError } = await supabaseAdmin
-      .from('client_operations_registry_custom_column_period_visibility')
-      .delete()
-      .eq('organization_id', input.organizationId)
-      .eq('column_id', input.column.id)
-      .in('operational_period_key', toRemove);
-    assertQueryError(delError, 'Failed to remove period visibility');
-  }
+  // One DB transaction (upsert + delete + prefs) via 259 RPC; sequential fallback
+  // only when that RPC is missing. Period init still uses ensureVisibilityRowForPeriod.
+  await applyCustomColumnPeriodSettingsAtomic({
+    organizationId: input.organizationId,
+    actorUserId: input.ctx.user.id,
+    columnId: input.column.id,
+    toAdd,
+    toRemove,
+    autoExtendToFuture: autoExtend,
+    autoExtendFromPeriodKey: startPeriodKey,
+  });
 
   await writeAudit({
     organizationId: input.organizationId,

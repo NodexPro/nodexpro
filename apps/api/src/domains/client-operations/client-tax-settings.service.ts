@@ -46,6 +46,18 @@ import {
   normalizeIncomeTaxDeductionsHandling,
   type IncomeTaxDeductionsHandling,
 } from './client-operations-income-tax-deductions-handling.pure.js';
+import {
+  isIncomeTaxAdvanceExternalHandling,
+  isIncomeTaxAdvanceUiExternalFrequency,
+  mapIncomeTaxAdvanceFrequencyUiToStored,
+  mapIncomeTaxAdvanceStoredToUiFrequency,
+  normalizeIncomeTaxAdvanceHandling,
+  type IncomeTaxAdvanceHandling,
+} from './client-operations-income-tax-advance-handling.pure.js';
+import {
+  persistIncomeTaxFileNumber,
+  resolveIncomeTaxFileNumberDisplay,
+} from './client-operations-income-tax-file-number.pure.js';
 
 export type ClientTaxSettingsRow = {
   id: string;
@@ -57,6 +69,8 @@ export type ClientTaxSettingsRow = {
   income_tax_advance_enabled: boolean;
   income_tax_advance_percent: number | null;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling?: IncomeTaxAdvanceHandling | null;
+  income_tax_file_number?: string | null;
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   /** May be absent on rows before migration 036 */
@@ -93,6 +107,9 @@ export type ClientTaxSettingsPublic = {
   income_tax_advance_enabled: boolean;
   income_tax_advance_percent: number | null;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling: IncomeTaxAdvanceHandling;
+  income_tax_file_number: string | null;
+  income_tax_file_number_display: string | null;
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
@@ -219,6 +236,10 @@ function resolveIncomeTaxAdvanceStatusToProfile(
   selectionInBody: 'choose' | 'yes' | 'no' | undefined
 ): string | null | undefined {
   if (next.income_tax_advance_enabled) {
+    if (isIncomeTaxAdvanceExternalHandling(next.income_tax_advance_handling)) {
+      if (next.income_tax_advance_percent != null) return 'כן';
+      return undefined;
+    }
     if (next.income_tax_advance_percent != null && next.income_tax_advance_frequency) {
       return 'כן';
     }
@@ -534,6 +555,10 @@ function mergeTaxSettingsWithClientAndSessions(
     ...s,
     client_tax_id: clientTaxId,
     client_display_name: clientDisplayName,
+    income_tax_file_number_display: resolveIncomeTaxFileNumberDisplay({
+      stored: s.income_tax_file_number,
+      clientTaxId,
+    }),
     payment_secure_sessions: sessions,
   };
 }
@@ -557,7 +582,13 @@ function rowToPublic(
     vat_due_type: r.vat_due_type,
     income_tax_advance_enabled: r.income_tax_advance_enabled,
     income_tax_advance_percent: r.income_tax_advance_percent,
-    income_tax_advance_frequency: r.income_tax_advance_frequency,
+    income_tax_advance_frequency: mapIncomeTaxAdvanceStoredToUiFrequency({
+      frequency: r.income_tax_advance_frequency ?? null,
+      handling: r.income_tax_advance_handling,
+    }),
+    income_tax_advance_handling: normalizeIncomeTaxAdvanceHandling(r.income_tax_advance_handling),
+    income_tax_file_number: r.income_tax_file_number ?? null,
+    income_tax_file_number_display: r.income_tax_file_number ?? null,
     income_tax_advance_ui_selection: deriveIncomeTaxAdvanceUiSelection(r, profileAdvanceStatus),
     income_tax_deductions_enabled: r.income_tax_deductions_enabled,
     income_tax_deductions_file_number: r.income_tax_deductions_file_number,
@@ -969,6 +1000,8 @@ export type UpdateClientTaxSettingsBody = Partial<{
   income_tax_advance_enabled: boolean;
   income_tax_advance_percent: number | null;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling?: string | null;
+  income_tax_file_number?: string | null;
   income_tax_deductions_enabled: boolean;
   income_tax_deductions_file_number: string | null;
   income_tax_deductions_frequency: string | null;
@@ -1025,9 +1058,18 @@ export function assertClientTaxSettingsBodyEnums(body: UpdateClientTaxSettingsBo
   if (
     body.income_tax_advance_frequency !== undefined &&
     body.income_tax_advance_frequency != null &&
-    !ALLOW.freq.has(body.income_tax_advance_frequency)
+    !ALLOW.freq.has(body.income_tax_advance_frequency) &&
+    !isIncomeTaxAdvanceUiExternalFrequency(body.income_tax_advance_frequency)
   ) {
     throw badRequest('Invalid income_tax_advance_frequency');
+  }
+  if (
+    body.income_tax_advance_handling !== undefined &&
+    body.income_tax_advance_handling != null &&
+    body.income_tax_advance_handling !== 'office' &&
+    body.income_tax_advance_handling !== 'external'
+  ) {
+    throw badRequest('Invalid income_tax_advance_handling');
   }
   if (
     body.income_tax_deductions_frequency !== undefined &&
@@ -1081,6 +1123,7 @@ export function taxSettingsObligationIdentityKey(row: Pick<
   | 'income_tax_deductions_file_number'
   | 'income_tax_deductions_frequency'
   | 'income_tax_deductions_handling'
+  | 'income_tax_advance_handling'
   | 'national_insurance_type'
   | 'national_insurance_monthly_amount'
   | 'national_insurance_deductions_file_number'
@@ -1096,6 +1139,7 @@ export function taxSettingsObligationIdentityKey(row: Pick<
     row.income_tax_deductions_file_number,
     row.income_tax_deductions_frequency,
     normalizeIncomeTaxDeductionsHandling(row.income_tax_deductions_handling),
+    normalizeIncomeTaxAdvanceHandling(row.income_tax_advance_handling),
     row.national_insurance_type,
     row.national_insurance_monthly_amount,
     row.national_insurance_deductions_file_number,
@@ -1125,7 +1169,7 @@ export async function updateClientTaxSettings(
   const userId = ctx.user.id;
 
   const [{ data: client }, prev, profileSlice] = await Promise.all([
-    supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle(),
+    supabaseAdmin.from('clients').select('id, tax_id').eq('organization_id', orgId).eq('id', clientId).maybeSingle(),
     supabaseAdmin
       .from('client_tax_settings')
       .select('*')
@@ -1153,6 +1197,8 @@ export async function updateClientTaxSettings(
         income_tax_advance_enabled: false,
         income_tax_advance_percent: null,
         income_tax_advance_frequency: null,
+        income_tax_advance_handling: 'office',
+        income_tax_file_number: null,
         income_tax_deductions_enabled: false,
         income_tax_deductions_file_number: null,
         income_tax_deductions_frequency: null,
@@ -1200,6 +1246,7 @@ export async function updateClientTaxSettings(
       next.income_tax_advance_enabled = false;
       next.income_tax_advance_percent = null;
       next.income_tax_advance_frequency = null;
+      next.income_tax_advance_handling = 'office';
     } else if (s === 'yes') {
       next.income_tax_advance_enabled = true;
     }
@@ -1211,7 +1258,26 @@ export async function updateClientTaxSettings(
     pick('income_tax_advance_percent', body.income_tax_advance_percent);
   }
   if (body.income_tax_advance_frequency !== undefined) {
-    pick('income_tax_advance_frequency', body.income_tax_advance_frequency ?? null);
+    const mapped = mapIncomeTaxAdvanceFrequencyUiToStored({
+      enabled: next.income_tax_advance_enabled,
+      uiFrequency: body.income_tax_advance_frequency,
+    });
+    next.income_tax_advance_frequency = mapped.frequency;
+    next.income_tax_advance_handling = mapped.handling;
+  }
+  if (body.income_tax_advance_handling !== undefined) {
+    next.income_tax_advance_handling = normalizeIncomeTaxAdvanceHandling(
+      body.income_tax_advance_handling,
+    );
+    if (next.income_tax_advance_handling === 'external') {
+      next.income_tax_advance_frequency = null;
+    }
+  }
+  if (body.income_tax_file_number !== undefined) {
+    next.income_tax_file_number = persistIncomeTaxFileNumber({
+      next: body.income_tax_file_number,
+      clientTaxId: (client as { tax_id?: string | null } | null)?.tax_id ?? null,
+    });
   }
   if (body.income_tax_deductions_ui_selection !== undefined) {
     const s = body.income_tax_deductions_ui_selection;
@@ -1361,7 +1427,12 @@ export async function updateClientTaxSettings(
     if (next.income_tax_advance_percent == null || Number.isNaN(Number(next.income_tax_advance_percent))) {
       throw badRequest('מקדמות מס הכנסה: percent required');
     }
-    if (!next.income_tax_advance_frequency) throw badRequest('מקדמות מס הכנסה: frequency required');
+    if (
+      normalizeIncomeTaxAdvanceHandling(next.income_tax_advance_handling) !== 'external' &&
+      !next.income_tax_advance_frequency
+    ) {
+      throw badRequest('מקדמות מס הכנסה: frequency required');
+    }
   }
   if (next.income_tax_deductions_enabled) {
     if (!(next.income_tax_deductions_file_number ?? '').trim()) throw badRequest('תיק ניכויים required');
@@ -1399,6 +1470,8 @@ export async function updateClientTaxSettings(
     income_tax_advance_enabled: next.income_tax_advance_enabled,
     income_tax_advance_percent: next.income_tax_advance_percent,
     income_tax_advance_frequency: next.income_tax_advance_frequency,
+    income_tax_advance_handling: normalizeIncomeTaxAdvanceHandling(next.income_tax_advance_handling),
+    income_tax_file_number: next.income_tax_file_number ?? null,
     income_tax_deductions_enabled: next.income_tax_deductions_enabled,
     income_tax_deductions_file_number: next.income_tax_deductions_file_number,
     income_tax_deductions_frequency: next.income_tax_deductions_frequency,
@@ -1434,6 +1507,11 @@ export async function updateClientTaxSettings(
 
   if (error || !saved) {
     const em = error?.message ?? '';
+    if (em.includes('income_tax_advance_handling') || em.includes('income_tax_file_number')) {
+      throw badRequest(
+        'חסרה עמודת income_tax_advance_handling או income_tax_file_number בבסיס הנתונים. הרץ את המיגרציה 259_client_operations_ita_handling_and_file_number.sql ואז נסה שוב.'
+      );
+    }
     if (em.includes('income_tax_deductions_handling')) {
       throw badRequest(
         'חסרה עמודת income_tax_deductions_handling בבסיס הנתונים. הרץ את המיגרציה 235_client_operations_itd_external_handling_and_strict.sql ואז נסה שוב.'
@@ -1506,6 +1584,8 @@ export async function updateClientTaxSettings(
       'income_tax_advance_enabled',
       'income_tax_advance_percent',
       'income_tax_advance_frequency',
+      'income_tax_advance_handling',
+      'income_tax_file_number',
       'income_tax_deductions_enabled',
       'income_tax_deductions_file_number',
       'income_tax_deductions_frequency',

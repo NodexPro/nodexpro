@@ -17,6 +17,8 @@ import {
   type ClientOperationsReportingRowPresentation,
   type ReportingKpiClientFacts,
 } from './client-operations-reporting-dashboard.pure.js';
+import { compareInactiveOfficeClientsLast } from './client-operations-office-status.pure.js';
+import { isIncomeTaxAdvanceExternalHandling } from './client-operations-income-tax-advance-handling.pure.js';
 
 export type RegistryColumnCellKind = 'folder' | 'text' | 'notes' | 'custom' | 'checkbox' | 'operational_date';
 export type ClientOperationsCustomColumnDataType = 'text' | 'number' | 'date' | 'boolean';
@@ -422,8 +424,10 @@ export function formatAssignedFileEmployeesDisplay(input: {
 export function formatIncomeTaxAdvanceRegistryFrequencyDisplayHe(input: {
   enabled: boolean | null | undefined;
   frequency: string | null | undefined;
+  handling?: string | null | undefined;
 }): string | null {
   if (input.enabled !== true) return null;
+  if (isIncomeTaxAdvanceExternalHandling(input.handling)) return 'טיפול חיצוני';
   if (input.frequency === 'monthly') return 'חודשי';
   if (input.frequency === 'bi_monthly') return 'דו-חודשי';
   return null;
@@ -774,6 +778,8 @@ export function applyRegistryQueryToRows<
     cells: Record<string, string>;
     client_name: string | null;
     created_at?: string | null;
+    office_status?: string | null;
+    row_work_state?: string | null;
     reporting?: ClientOperationsReportingRowPresentation | null;
     reporting_kpi?: ReportingKpiClientFacts | null;
   },
@@ -791,21 +797,32 @@ export function applyRegistryQueryToRows<
     out = out.filter((r) => rowMatchesReportingKpiFilter(r, kpiFilter));
   }
   const sortBy = query.sort_by?.trim() || 'priority';
+  const withInactiveLast = (inner: (a: T, b: T) => number) => (a: T, b: T) => {
+    const status = compareInactiveOfficeClientsLast(a, b);
+    if (status !== 0) return status;
+    return inner(a, b);
+  };
   if (sortBy === 'priority') {
-    return [...out].sort((a, b) => compareReportingPriorityRows(a, b));
+    return [...out].sort(withInactiveLast((a, b) => compareReportingPriorityRows(a, b)));
   }
   if (sortBy !== 'folder' && sortBy !== 'period_created') {
     const dir = query.sort_dir === 'desc' ? -1 : 1;
-    out = [...out].sort((a, b) => {
-      const av = (a.cells[sortBy] ?? '').localeCompare(b.cells[sortBy] ?? '', 'he');
-      if (av !== 0) return av * dir;
-      return a.client_id.localeCompare(b.client_id) * dir;
-    });
+    out = [...out].sort(
+      withInactiveLast((a, b) => {
+        const av = (a.cells[sortBy] ?? '').localeCompare(b.cells[sortBy] ?? '', 'he');
+        if (av !== 0) return av * dir;
+        return a.client_id.localeCompare(b.client_id) * dir;
+      }),
+    );
     return out;
   }
   const periodKey = query.operational_period_key?.trim() || null;
   if (periodKey) {
-    out = [...out].sort((a, b) => compareRegistryRowsForOperationalPeriod(a, b, periodKey));
+    out = [...out].sort(
+      withInactiveLast((a, b) => compareRegistryRowsForOperationalPeriod(a, b, periodKey)),
+    );
+  } else {
+    out = [...out].sort(withInactiveLast(() => 0));
   }
   return out;
 }

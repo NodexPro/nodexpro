@@ -1218,6 +1218,8 @@
     "configuredNoReportThisMonth": "מוגדר — אין דיווח בחודש זה",
     "hasDeductionsFileNoReport": "יש תיק ניכויים — אין דיווח בחודש זה",
     "incomeTaxDeductionsExternalHandling": "טיפול חיצוני",
+    "incomeTaxAdvancesExternalHandling": "טיפול חיצוני",
+    "saveOutcomeUnknown": "השמירה עדיין לא אושרה. נסו שוב או בדקו את התוצאה לפני סגירה.",
     "notRequiredThisMonth": " — לא נדרש החודש",
     "quickCard": "כרטיס מהיר",
     "columnName": "שם עמודה",
@@ -1519,7 +1521,8 @@
       "copyNamed": "העתק {{label}}",
       "fallbackTitle": "לקוח",
       "fixedExpenses": "הוצאות קבועות",
-      "vehicle": "רכב — {{plate}}"
+      "vehicle": "רכב — {{plate}}",
+      "incomeTaxFileNumber": "תיק במס הכנסה"
     },
     "notes": {
       "title": "הערות",
@@ -1610,6 +1613,7 @@
         "advances": "מקדמות",
         "percent": "אחוז",
         "reportingFrequency": "תדירות דיווח",
+        "incomeTaxFileNumber": "תיק במס הכנסה",
         "deductionsFile": "תיק ניכויים",
         "monthlyAmount": "סכום חודשי",
         "howPaysVat": "איך משלם מע״מ",
