@@ -10,7 +10,6 @@ import {
   buildAvailableOperationalPeriods,
   clientExistsInOperationalPeriod,
   computeOperationalPeriodApplicability,
-  isCurrentOpenOperationalPeriodKey,
   isOperationalPeriodKey,
   resolveDefaultOperationalPeriodKey,
   type OperationalPeriodSnapshotInputs,
@@ -416,18 +415,22 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
   organizationId: string;
   clientId: string;
   now?: Date;
+  /** Selected registry tab. Historical months are never rewritten. */
+  operationalPeriodKey?: string | null;
 }): Promise<{
   reconciled: boolean;
   operational_period_key: string;
 }> {
-  const operationalPeriodKey = resolveDefaultOperationalPeriodKey(input.now);
+  const openPeriodKey = resolveDefaultOperationalPeriodKey(input.now);
+  const selected = String(input.operationalPeriodKey ?? '').trim();
+  const operationalPeriodKey =
+    isOperationalPeriodKey(selected) && selected >= openPeriodKey ? selected : openPeriodKey;
   const clientId = String(input.clientId ?? '').trim();
   if (!clientId) {
     return { reconciled: false, operational_period_key: operationalPeriodKey };
   }
-  if (!isCurrentOpenOperationalPeriodKey(operationalPeriodKey, input.now)) {
-    // Defensive: resolveDefaultOperationalPeriodKey is the only open period.
-    return { reconciled: false, operational_period_key: operationalPeriodKey };
+  if (isOperationalPeriodKey(selected) && selected < openPeriodKey) {
+    return { reconciled: false, operational_period_key: openPeriodKey };
   }
 
   const maxAttempts = 3;

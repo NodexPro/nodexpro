@@ -203,6 +203,7 @@ export function isOfficeWorkInactiveInOperationalPeriod(input: {
   intervals?: readonly OfficeInactivityInterval[];
   ended_at?: string | null;
   status?: string | null;
+  now?: Date;
 }): boolean {
   if (!isOperationalPeriodKey(input.operationalPeriodKey)) return false;
   const intervals = input.intervals ?? [];
@@ -211,7 +212,8 @@ export function isOfficeWorkInactiveInOperationalPeriod(input: {
   if (normalizeClientOfficeWorkStatus(input.status) !== 'inactive') return false;
   const lastActiveMonth = operationalMonthKeyFromEndedAt(input.ended_at);
   if (lastActiveMonth) return input.operationalPeriodKey > lastActiveMonth;
-  return true;
+  // Legacy inactive with no intervals: never paint earlier months from live Core status.
+  return input.operationalPeriodKey >= officeWorkCommandPeriodKey(input.now);
 }
 
 export type ClientOperationsRowWorkPresentation = {
@@ -228,6 +230,7 @@ export function buildClientOperationsRowWorkPresentation(
     ended_at?: string | null;
     operationalPeriodKey?: string | null;
     intervals?: readonly OfficeInactivityInterval[];
+    now?: Date;
   },
 ): ClientOperationsRowWorkPresentation {
   const coreStatus = normalizeClientOfficeWorkStatus(status);
@@ -238,6 +241,7 @@ export function buildClientOperationsRowWorkPresentation(
         ended_at: options?.ended_at,
         operationalPeriodKey: periodKey,
         intervals: options?.intervals,
+        now: options?.now,
       })
     : coreStatus === 'inactive';
   return {

@@ -95,7 +95,7 @@ test('external handling greys every working month and is not due', () => {
       frequency: null,
       handling: 'external',
     }),
-    'טיפול חיצוני',
+    null,
   );
 
   const historical = resolveRegistryObligationSemantics({
@@ -105,25 +105,12 @@ test('external handling greys every working month and is not due', () => {
     snapshot: {
       income_tax_advance_enabled: true,
       income_tax_advance_frequency: 'monthly',
+      income_tax_advance_applicable: true,
     },
   });
   assert.equal(historical.income_tax_advance.configured, true);
-  assert.equal(historical.income_tax_advance.due, false);
-  assert.equal(historical.income_tax_advance.handling, 'external');
-  const historicalCell = resolveIncomeTaxAdvanceMaterialForPeriod({
-    period_fact: false,
-    has_period_fact: true,
-    legacy_profile_flag: null,
-    operational_period_key: '2026-07',
-    default_period_key: '2026-08',
-    advance_configured: true,
-    advance_due: false,
-    handling: 'external',
-  });
-  assert.equal(historicalCell.configured, true);
-  assert.equal(historicalCell.editable, false);
-  assert.equal(historicalCell.handling, 'external');
-  assert.equal(historicalCell.title_key, 'clientOperations.incomeTaxAdvancesExternalHandling');
+  assert.equal(historical.income_tax_advance.due, true);
+  assert.equal(historical.income_tax_advance.handling, 'office');
 });
 
 test('dropdown option is UI-only; ALLOW.freq stays cadence-only', () => {
@@ -194,6 +181,10 @@ test('registry renders a grey inactive ITA square with external tooltip instead 
     join(dir, '../../../web/src/components/client-operations/ClientOperationsRegistryView.tsx'),
     'utf8',
   );
+  const css = readFileSync(
+    join(dir, '../../../web/src/styles/nx-client-operations-spreadsheet.css'),
+    'utf8',
+  );
   const helper = readFileSync(
     join(dir, '../../../web/src/lib/client-operations-ita-external-cell.pure.ts'),
     'utf8',
@@ -208,12 +199,17 @@ test('registry renders a grey inactive ITA square with external tooltip instead 
   );
   assert.match(view, /registryIncomeTaxAdvanceShowsExternalSquare/);
   assert.match(view, /client-operations-ita-external-square/);
+  assert.match(view, /nx-co-sheet__ita-external/);
   assert.match(view, /nx-co-sheet__material-slot is-inactive/);
   assert.match(view, /clientOperations\.incomeTaxAdvancesExternalHandling/);
-  assert.doesNotMatch(
-    view.slice(view.indexOf('registryIncomeTaxAdvanceShowsExternalSquare'), view.indexOf('registryIncomeTaxAdvanceShowsExternalSquare') + 800),
-    /nx-co-sheet__plain-dash/,
+  const renderAt = view.indexOf(
+    "col.key === 'income_tax_advance' && registryIncomeTaxAdvanceShowsExternalSquare(r)",
   );
+  const externalSlice = view.slice(renderAt, renderAt + 1200);
+  assert.doesNotMatch(externalSlice, /nx-co-sheet__plain-dash/);
+  assert.doesNotMatch(externalSlice, /nx-co-sheet__frequency-label/);
+  assert.doesNotMatch(externalSlice, /displayForColumn/);
+  assert.match(css, /\.nx-co-sheet__ita-external/);
   assert.match(helper, /handling === 'external'/);
   assert.match(rpc, /income_tax_advance_handling/);
   assert.match(registry, /income_tax_advance_handling/);

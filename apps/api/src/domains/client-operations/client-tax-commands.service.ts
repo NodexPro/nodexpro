@@ -125,23 +125,27 @@ export async function executeTaxTabCommand(
   timer.mark('update_tax_settings');
   const orgId = ctx.organizationId;
   const afterWrite: Array<Promise<unknown>> = [];
+  const registryQuery = parseRegistryQuery(body.registry_query);
+  const selectedPeriodKey = registryQuery?.operational_period_key ?? null;
   if (updated.needs_period_reconcile && orgId) {
     afterWrite.push(
       reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
         organizationId: orgId,
         clientId,
+        operationalPeriodKey: selectedPeriodKey,
       }),
     );
   }
   // Notes and payment-method writes do not change obligation identity — skip recompute.
   if (updated.obligation_identity_changed) {
-    afterWrite.push(recomputeClientObligationsAndTasks(ctx, clientId, new Date()));
+    afterWrite.push(
+      recomputeClientObligationsAndTasks(ctx, clientId, new Date(), selectedPeriodKey),
+    );
   }
   if (afterWrite.length) await Promise.all(afterWrite);
   timer.mark('recompute_obligations');
   const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
   const opts: ClientOperationsCaseReadOptions = { feesPriceChartView: feesPv };
-  const registryQuery = parseRegistryQuery(body.registry_query);
   const [caseOut, registry] = await Promise.all([
     getClientOperationsCase(ctx, clientId, opts),
     registryQuery

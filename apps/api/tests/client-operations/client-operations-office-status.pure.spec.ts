@@ -7,7 +7,12 @@ import {
   applyRegistryQueryToRows,
   compareRegistryRowsForOperationalPeriod,
 } from '../../src/domains/client-operations/client-operations-registry-presentation.pure.js';
-import { buildReportingKpiCards } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
+import {
+  applyOfficeInactiveReportingPresentation,
+  buildPaymentsOutstandingKpi,
+  buildReportingKpiCards,
+  emptyReportingKpiClientFacts,
+} from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 import {
@@ -64,18 +69,25 @@ test('ended_at month is last active work month; later periods are inactive', () 
   assert.equal(january.work_cells_enabled, false);
 });
 
-test('legacy inactive clients without intervals stay inactive in every tab and do not invent dates', () => {
-  for (const period of ['2026-11', '2026-12', '2027-01'] as const) {
-    const row = buildClientOperationsRowWorkPresentation('inactive', {
-      ended_at: null,
-      operationalPeriodKey: period,
-      intervals: [],
-    });
-    assert.equal(row.office_status, 'inactive');
-    assert.equal(row.work_cells_enabled, false);
-    assert.equal(row.folder_enabled, true);
-    assert.equal(row.row_tone, 'inactive');
-  }
+test('legacy inactive clients without intervals do not paint earlier months from live Core status', () => {
+  const now = new Date('2026-12-12T08:00:00.000Z');
+  const november = buildClientOperationsRowWorkPresentation('inactive', {
+    ended_at: null,
+    operationalPeriodKey: '2026-11',
+    intervals: [],
+    now,
+  });
+  assert.equal(november.office_status, 'active');
+  assert.equal(november.work_cells_enabled, true);
+  const december = buildClientOperationsRowWorkPresentation('inactive', {
+    ended_at: null,
+    operationalPeriodKey: '2026-12',
+    intervals: [],
+    now,
+  });
+  assert.equal(december.office_status, 'inactive');
+  assert.equal(december.work_cells_enabled, false);
+  assert.equal(december.folder_enabled, true);
   assert.deepEqual(
     nextOfficeInactivityIntervals({
       previousStatus: 'inactive',
@@ -225,6 +237,107 @@ test('inactive clients sort after every active client for any comparator', () =>
   assert.equal(applied.at(-1)?.client_id, 'c');
 });
 
+test('period-inactive rows stay last even when Core status is already active again', () => {
+  const rows = [
+    {
+      client_id: 'inactive-month',
+      client_name: 'א',
+      office_status: 'active',
+      work_cells_enabled: false,
+      row_tone: 'inactive',
+      cells: { client_name: 'א' },
+    },
+    {
+      client_id: 'active-peer',
+      client_name: 'ב',
+      office_status: 'active',
+      work_cells_enabled: true,
+      row_tone: 'active',
+      cells: { client_name: 'ב' },
+    },
+  ];
+  const applied = applyRegistryQueryToRows(rows, { sort_by: 'client_name', sort_dir: 'asc' });
+  assert.deepEqual(
+    applied.map((r) => r.client_id),
+    ['active-peer', 'inactive-month'],
+  );
+});
+
+test('office-inactive aggregate wash is none even when cells are overdue', () => {
+  const overdue = applyOfficeInactiveReportingPresentation(
+    {
+      row_tone: 'overdue',
+      row_tone_label_key: 'x',
+      row_tone_paint_column_keys: ['vat'],
+      priority_rank: 0,
+      earliest_open_due_date: '2026-11-14',
+      open_overdue_count: 1,
+      open_urgent_count: 0,
+      open_warning_count: 0,
+      open_neutral_count: 0,
+      open_payment_outstanding_count: 0,
+      applicable_count: 1,
+      submitted_count: 0,
+      cells: {},
+    },
+    true,
+  );
+  assert.equal(overdue.row_tone, 'none');
+  assert.equal(overdue.open_overdue_count, 0);
+  assert.deepEqual(overdue.row_tone_paint_column_keys, []);
+});
+
+function officeKpiRow(input: {
+  client_id: string;
+  inactive: boolean;
+  submitted?: boolean;
+  paymentOutstanding?: boolean;
+}) {
+  const counts = !input.inactive;
+  const submitted = Boolean(input.submitted);
+  const cell = {
+    kpi_counts: counts,
+    applicable: true,
+    submitted,
+    tone: submitted ? 'submitted' : 'neutral_open',
+    payment_applies: false,
+    payment_state: submitted ? 'not_required' : 'unfiled',
+  };
+  return {
+    client_id: input.client_id,
+    work_cells_enabled: counts,
+    row_work_state: input.inactive ? ('inactive' as const) : ('active' as const),
+    reporting: {
+      cells: {
+        vat: {
+          ...cell,
+          kind: 'vat',
+          canonical_id: `vat::${input.client_id}`,
+          payment_applies: true,
+          payment_state: input.paymentOutstanding ? 'outstanding' : submitted ? 'paid_in_full' : 'unfiled',
+          tone: input.paymentOutstanding ? 'payment_outstanding' : cell.tone,
+        },
+        income_tax_advance: { ...cell, kind: 'income_tax_advance', canonical_id: `ita::${input.client_id}` },
+        income_tax_deductions: { ...cell, kind: 'income_tax_deductions', canonical_id: `itd::${input.client_id}` },
+        national_insurance_deductions: {
+          ...cell,
+          kind: 'national_insurance_deductions',
+          canonical_id: `nid::${input.client_id}`,
+        },
+        payroll: { ...cell, kind: 'payroll', canonical_id: `payroll::${input.client_id}` },
+      },
+    } as never,
+    reporting_kpi: input.inactive
+      ? emptyReportingKpiClientFacts()
+      : {
+          annual_required: true,
+          annual_submitted: submitted,
+          capital_required: true,
+          capital_submitted: submitted,
+        },
+  };
+}
+
 test('inactive office rows are excluded from KPI numerator and denominator', () => {
   const cards = buildReportingKpiCards([
     {
@@ -253,6 +366,122 @@ test('inactive office rows are excluded from KPI numerator and denominator', () 
   assert.equal(vat?.submitted_count, 1);
   const annual = cards.find((c) => c.id === 'annual');
   assert.equal(annual?.total_count, 0);
+});
+
+test('KPI exclusion follows command calendar months, not the open tab; reactivation restores later months', () => {
+  const deactivated = nextOfficeInactivityIntervals({
+    previousStatus: 'active',
+    nextStatus: 'inactive',
+    existingIntervals: [],
+    commandPeriodKey: '2026-02',
+    ended_at: null,
+  });
+  assert.deepEqual(deactivated, [{ from_period_key: '2026-02', to_period_key: null }]);
+  const reactivated = nextOfficeInactivityIntervals({
+    previousStatus: 'inactive',
+    nextStatus: 'active',
+    existingIntervals: deactivated,
+    commandPeriodKey: '2026-06',
+    ended_at: null,
+  });
+  assert.deepEqual(reactivated, [{ from_period_key: '2026-02', to_period_key: '2026-05' }]);
+
+  const secondOff = nextOfficeInactivityIntervals({
+    previousStatus: 'active',
+    nextStatus: 'inactive',
+    existingIntervals: reactivated,
+    commandPeriodKey: '2026-09',
+    ended_at: null,
+  });
+  assert.deepEqual(secondOff, [
+    { from_period_key: '2026-02', to_period_key: '2026-05' },
+    { from_period_key: '2026-09', to_period_key: null },
+  ]);
+
+  const expectedInactive = new Set(['2026-02', '2026-03', '2026-04', '2026-05']);
+  for (const period of ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07'] as const) {
+    const inactive = isOfficeWorkInactiveInOperationalPeriod({
+      status: 'active',
+      ended_at: null,
+      operationalPeriodKey: period,
+      intervals: reactivated,
+    });
+    assert.equal(inactive, expectedInactive.has(period), period);
+    const work = buildClientOperationsRowWorkPresentation('active', {
+      operationalPeriodKey: period,
+      intervals: reactivated,
+    });
+    const cards = buildReportingKpiCards([
+      officeKpiRow({ client_id: 'peer', inactive: false, submitted: true }),
+      officeKpiRow({ client_id: 'cycled', inactive: work.work_cells_enabled === false, submitted: true }),
+    ]);
+    const expectedTotal = inactive ? 1 : 2;
+    for (const id of [
+      'vat',
+      'income_tax',
+      'income_tax_deductions',
+      'national_insurance_deductions',
+      'payroll',
+      'annual',
+      'capital_declaration',
+    ] as const) {
+      const card = cards.find((c) => c.id === id);
+      assert.equal(card?.total_count, expectedTotal, `${period} ${id} total`);
+      assert.equal(card?.submitted_count, expectedTotal, `${period} ${id} submitted`);
+    }
+    const payments = buildPaymentsOutstandingKpi({
+      rows: [
+        officeKpiRow({ client_id: 'peer', inactive: false, submitted: true, paymentOutstanding: true }),
+        officeKpiRow({
+          client_id: 'cycled',
+          inactive: work.work_cells_enabled === false,
+          submitted: true,
+          paymentOutstanding: true,
+        }),
+      ],
+      outstanding_period_facts: [],
+      selected_period_key: period,
+    });
+    assert.equal(payments.count, inactive ? 1 : 2, `${period} payments`);
+  }
+});
+
+test('deactivate in December from an October/November tab still starts inactivity in December', () => {
+  for (const viewedTab of ['2026-10', '2026-11', '2026-12'] as const) {
+    const intervals = nextOfficeInactivityIntervals({
+      previousStatus: 'active',
+      nextStatus: 'inactive',
+      existingIntervals: [],
+      commandPeriodKey: '2026-12',
+      ended_at: null,
+    });
+    void viewedTab;
+    const nov = buildClientOperationsRowWorkPresentation('inactive', {
+      operationalPeriodKey: '2026-11',
+      intervals,
+    });
+    const dec = buildClientOperationsRowWorkPresentation('inactive', {
+      operationalPeriodKey: '2026-12',
+      intervals,
+    });
+    const jan = buildClientOperationsRowWorkPresentation('inactive', {
+      operationalPeriodKey: '2027-01',
+      intervals,
+    });
+    assert.equal(nov.work_cells_enabled, true);
+    assert.equal(dec.work_cells_enabled, false);
+    assert.equal(jan.work_cells_enabled, false);
+    const novCards = buildReportingKpiCards([
+      officeKpiRow({ client_id: 'c', inactive: nov.work_cells_enabled === false }),
+    ]);
+    const decCards = buildReportingKpiCards([
+      officeKpiRow({ client_id: 'c', inactive: dec.work_cells_enabled === false }),
+    ]);
+    assert.equal(novCards.find((c) => c.id === 'annual')?.total_count, 1);
+    assert.equal(decCards.find((c) => c.id === 'annual')?.total_count, 0);
+    assert.equal(novCards.find((c) => c.id === 'vat')?.total_count, 1);
+    assert.equal(decCards.find((c) => c.id === 'vat')?.total_count, 0);
+  }
 });
 
 test('inactive status save returns registry and archived clients stay excluded', () => {
@@ -330,6 +559,7 @@ test('inactive status save returns registry and archived clients stay excluded',
     'utf8',
   );
   assert.match(reportingDash, /isOfficeWorkInactiveInOperationalPeriod/);
+  assert.match(reportingDash, /applyOfficeInactiveReportingPresentation/);
   assert.match(
     readFileSync(join(dir, '../../src/domains/client-operations/client-operations-office-status.pure.ts'), 'utf8'),
     /businessMonthKey\(now/,
@@ -358,7 +588,11 @@ test('inactive status save returns registry and archived clients stay excluded',
     false,
   );
   assert.match(view, /onClientProfileSaved[\s\S]*onApplyAggregate/);
-  assert.match(view, /is-office-inactive/);
+  assert.match(view, /clientOperationsRegistryRowWashClass\(row\)/);
+  assert.match(
+    readFileSync(join(dir, '../../../web/src/lib/client-operations-office-inactive-row.pure.ts'), 'utf8'),
+    /is-office-inactive/,
+  );
   assert.match(workspace, /onClientProfileSavedRef\.current/);
 
   const migration = readFileSync(

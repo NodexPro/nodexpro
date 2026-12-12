@@ -5,13 +5,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildNotesCellDisplayHe,
-  isOperationalNoteReminderDue,
-  operationalNoteReminderDueWindow,
+  notesCellTextEquals,
 } from '../../src/domains/client-operations/client-operations-notes.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
-test('notes cell shows only the existing type name, not body or clock', () => {
+test('notes cell shows latest body; empty is empty, never a dash', () => {
   const cell = buildNotesCellDisplayHe([
     {
       type_code: 'reminder',
@@ -20,18 +19,13 @@ test('notes cell shows only the existing type name, not body or clock', () => {
       updated_at: '2026-12-12T18:00:00.000Z',
     },
   ]);
-  assert.equal(cell.cell_text_he, 'תזכורת');
-  assert.equal(cell.cell_label_key, 'clientOperations.notes.reminder');
-  assert.doesNotMatch(cell.cell_text_he ?? '', /להתקשר/);
-  assert.doesNotMatch(cell.cell_text_he ?? '', /20:30/);
-  assert.equal(cell.tooltip?.type_he, 'תזכורת');
+  assert.equal(cell.cell_text_he, 'להתקשר לגבי מקדמות אחרי הצהריים ולבדוק מסמכים');
+  assert.equal(cell.cell_label_key, null);
   assert.equal(cell.tooltip?.body, 'להתקשר לגבי מקדמות אחרי הצהריים ולבדוק מסמכים');
-  assert.equal(cell.tooltip?.at_iso, '2026-12-12T20:30:00.000Z');
-  assert.equal(cell.tooltip?.date_he, '12.12.2026');
-  assert.equal(cell.tooltip?.time_he, '22:30');
+  assert.equal((cell.tooltip as { type_he?: string } | null)?.type_he, undefined);
 });
 
-test('call type uses שיחה; latest updated note wins', () => {
+test('latest updated note body wins; history count is preserved', () => {
   const cell = buildNotesCellDisplayHe([
     {
       type_code: 'reminder',
@@ -46,46 +40,27 @@ test('call type uses שיחה; latest updated note wins', () => {
       updated_at: '2026-12-12T10:00:00.000Z',
     },
   ]);
-  assert.equal(cell.cell_text_he, 'שיחה');
+  assert.equal(cell.cell_text_he, 'שיחה עם הלקוח');
   assert.equal(cell.count, 2);
 });
 
-test('Jerusalem due window is 2 minutes back and 5 seconds forward; misses are not due', () => {
-  const now = Date.parse('2026-12-12T20:00:00.000Z');
-  const { start, end } = operationalNoteReminderDueWindow(now);
-  assert.equal(start.toISOString(), '2026-12-12T19:58:00.000Z');
-  assert.equal(end.toISOString(), '2026-12-12T20:00:05.000Z');
-  assert.equal(isOperationalNoteReminderDue(now, '2026-12-12T19:59:30.000Z'), true);
-  assert.equal(isOperationalNoteReminderDue(now, '2026-12-12T19:57:00.000Z'), false);
-  assert.equal(isOperationalNoteReminderDue(now, '2026-12-12T20:01:00.000Z'), false);
+test('empty body is empty cell, not a dash', () => {
+  const empty = buildNotesCellDisplayHe([]);
+  assert.equal(empty.cell_text_he, null);
+  assert.equal(empty.tooltip, null);
+  const blank = buildNotesCellDisplayHe([
+    { type_code: 'note_no_date', body: '', reminder_at: null, updated_at: '2026-12-12T10:00:00.000Z' },
+  ]);
+  assert.equal(blank.cell_text_he, null);
+  assert.doesNotMatch(blank.cell_text_he ?? '', /—|-/);
 });
 
-test('near-future reminder is due only inside the 2-minute lookback; missed after the window', () => {
-  const createdAt = Date.parse('2026-12-12T20:00:00.000Z');
-  const dueAt = new Date(createdAt + 15_000).toISOString();
-  assert.equal(isOperationalNoteReminderDue(createdAt, dueAt), false, 'not due at save time');
-  assert.equal(isOperationalNoteReminderDue(createdAt + 15_000, dueAt), true, 'due at scheduled instant');
-  assert.equal(
-    isOperationalNoteReminderDue(createdAt + 15_000 + 121_000, dueAt),
-    false,
-    'missed if login is more than 2 minutes late',
-  );
+test('unchanged text is equal so the command must skip the write', () => {
+  assert.equal(notesCellTextEquals('same', 'same'), true);
+  assert.equal(notesCellTextEquals('same', 'other'), false);
 });
 
-test('CO note reminders are a one-shot toast GET, not Work Engine scheduler', () => {
-  const toasts = readFileSync(join(dir, '../../../web/src/components/ReminderToasts.tsx'), 'utf8');
-  const scheduler = readFileSync(
-    join(dir, '../../src/domains/work-engine/work-engine.scheduler.service.ts'),
-    'utf8',
-  );
-  const mapping = readFileSync(
-    join(dir, '../../src/domains/work-engine/work-engine.event-mapping.service.ts'),
-    'utf8',
-  );
-  const notes = readFileSync(
-    join(dir, '../../src/domains/client-operations/client-operations-notes.service.ts'),
-    'utf8',
-  );
+test('Excel notes cell uses existing custom-cell editor and one named command', () => {
   const view = readFileSync(
     join(dir, '../../../web/src/components/client-operations/ClientOperationsRegistryView.tsx'),
     'utf8',
@@ -94,21 +69,38 @@ test('CO note reminders are a one-shot toast GET, not Work Engine scheduler', ()
     join(dir, '../../../web/src/styles/nx-client-operations-spreadsheet.css'),
     'utf8',
   );
-  assert.match(toasts, /INITIAL_FETCH_DELAY_MS = 4000/);
-  assert.match(toasts, /Single due fetch/);
+  const notes = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-notes.service.ts'),
+    'utf8',
+  );
+  const commands = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts'),
+    'utf8',
+  );
+  const incremental = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-incremental.pure.ts'),
+    'utf8',
+  );
+  const toasts = readFileSync(join(dir, '../../../web/src/components/ReminderToasts.tsx'), 'utf8');
+  const scheduler = readFileSync(
+    join(dir, '../../src/domains/work-engine/work-engine.scheduler.service.ts'),
+    'utf8',
+  );
+  assert.match(view, /set_client_operations_notes_cell/);
+  assert.match(view, /beginNotesCellEdit/);
+  assert.match(view, /nx-co-sheet__custom-cell-input/);
+  assert.doesNotMatch(view, /openNotesModal/);
+  assert.doesNotMatch(view, /ClientNoteModal/);
+  assert.doesNotMatch(view, /moduleClientOperationsCreateNote/);
+  assert.doesNotMatch(view, /moduleClientOperationsOperationalNotes/);
+  assert.match(commands, /set_client_operations_notes_cell/);
+  assert.match(commands, /INACTIVE_BLOCKED_REGISTRY_COMMANDS/);
+  assert.match(incremental, /set_client_operations_notes_cell/);
+  assert.match(notes, /NOTES_CELL_INSERT_TYPE_CODE = 'note_no_date'/);
+  assert.match(notes, /return \{ reminders: \[\] \}/);
+  assert.doesNotMatch(notes, /intakeWorkEvent/);
+  assert.doesNotMatch(toasts, /moduleClientOperationsRemindersDue/);
   assert.doesNotMatch(toasts, /setInterval/);
   assert.doesNotMatch(scheduler, /client_operational_notes/);
-  assert.doesNotMatch(mapping, /operational_note_reminder/);
-  assert.match(notes, /getDueReminders/);
-  assert.match(notes, /TEMPORARY_WORK_ENGINE_REMINDER_PENDING/);
-  assert.match(notes, /operationalNoteReminderDueWindow/);
-  assert.doesNotMatch(notes, /intakeWorkEvent/);
-  assert.match(view, /notes_cell_tooltip/);
-  assert.match(view, /nx-co-sheet__notes-tip/);
-  assert.match(view, /openNotesModal\(r\)/);
-  assert.doesNotMatch(view, /moduleClientOperationsRemindersDue/);
-  assert.match(css, /\.nx-co-sheet__notes-label/);
-  assert.match(css, /white-space:\s*nowrap/);
-  assert.match(css, /\.nx-co-sheet__notes-tip/);
-  assert.match(css, /#eef6ff/);
+  assert.match(css, /\.nx-co-sheet__custom-cell[\s\S]*white-space:\s*nowrap/);
 });

@@ -35,6 +35,7 @@ import {
 import {
   incomeTaxAdvanceFilingPeriodIdentity,
   isIncomeTaxDeductionsFrequencyApplicableForOperationalPeriod,
+  isOperationalPeriodKey,
   isVatPaturApplicableForOperationalPeriod,
   osekPaturDeclarationTaxYear,
   parseOperationalPeriodKey,
@@ -3033,14 +3034,27 @@ async function upsertNiSelfEmployedRowFromRelevant(
 export async function recomputeClientObligationsAndTasks(
   ctx: RequestContext,
   clientId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  effectiveOperationalPeriodKey?: string | null,
 ): Promise<void> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
-  await recomputeClientObligationsAndTasksForOrg(ctx, orgId, clientId, now);
+  await recomputeClientObligationsAndTasksForOrg(
+    ctx,
+    orgId,
+    clientId,
+    now,
+    effectiveOperationalPeriodKey,
+  );
 }
 
-async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, orgId: string, clientId: string, now: Date): Promise<void> {
+async function recomputeClientObligationsAndTasksForOrg(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  now: Date,
+  effectiveOperationalPeriodKey?: string | null,
+): Promise<void> {
   const profileP = supabaseAdmin
     .from('client_operational_profiles')
     .select('material_brought_flag')
@@ -3167,6 +3181,7 @@ async function recomputeClientObligationsAndTasksForOrg(ctx: RequestContext, org
     orgId,
     clientId,
     now,
+    operationalPeriodKey: effectiveOperationalPeriodKey,
   });
   await syncTasksFromObligations(orgId, clientId, now);
 }
@@ -5421,6 +5436,16 @@ export async function runClientOperationsNightPass(
  * טיפול חיצוני: current effective-period ITD leaves office work without delete/filed.
  * Previous-period identities and filing/payment history stay untouched.
  */
+function officeExternalHandlingPeriodKey(
+  now: Date,
+  operationalPeriodKey?: string | null,
+): string {
+  const openPeriodKey = businessPreviousMonthKey(now);
+  const selected = String(operationalPeriodKey ?? '').trim();
+  if (isOperationalPeriodKey(selected) && selected >= openPeriodKey) return selected;
+  return openPeriodKey;
+}
+
 async function excludeIncomeTaxDeductionsOfficeObligationForExternalHandling(input: {
   ctx: RequestContext;
   orgId: string;
@@ -5521,6 +5546,7 @@ async function excludeIncomeTaxAdvanceOfficeObligationForExternalHandling(input:
   orgId: string;
   clientId: string;
   now: Date;
+  operationalPeriodKey?: string | null;
 }): Promise<void> {
   const { data: taxRow, error: taxErr } = await supabaseAdmin
     .from('client_tax_settings')
@@ -5538,7 +5564,7 @@ async function excludeIncomeTaxAdvanceOfficeObligationForExternalHandling(input:
   ) {
     return;
   }
-  const workingPeriodKey = businessPreviousMonthKey(input.now);
+  const workingPeriodKey = officeExternalHandlingPeriodKey(input.now, input.operationalPeriodKey);
   const { data: rows, error } = await supabaseAdmin
     .from('client_obligations')
     .select('id, period_key, status, is_active')

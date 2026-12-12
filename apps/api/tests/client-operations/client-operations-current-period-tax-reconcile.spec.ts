@@ -158,6 +158,8 @@ test('J — tax-settings save reconciles via atomic RPC only (source contract)',
   assert.match(periodSvc, /replace_client_operations_period_applicability_snapshot/);
   assert.match(periodSvc, /resolveDefaultOperationalPeriodKey/);
   assert.match(periodSvc, /p_expected_tax_settings_updated_at/);
+  assert.match(taxCommands, /operationalPeriodKey:\s*selectedPeriodKey/);
+  assert.match(periodSvc, /selected < openPeriodKey/);
 });
 
 test('B — historical period key is not current/open', () => {

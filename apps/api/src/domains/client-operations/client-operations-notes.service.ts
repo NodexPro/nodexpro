@@ -3,26 +3,23 @@ import { AppError, forbidden, badRequest } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
-import {
-  assertCanAccessClientFromContext,
-  filterAuthorizedClientIds,
-  resolveOrganizationClientAccessScopeFromContext,
-} from './organization-client-access.js';
+import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
 import {
   buildNotesCellDisplayHe,
-  operationalNoteReminderDueWindow,
-  operationalNoteTypeLabelKey,
+  notesCellTextEquals,
   type OperationalNoteAggregateRow,
 } from './client-operations-notes.pure.js';
 
 export {
   buildNotesCellDisplayHe,
-  isOperationalNoteReminderDue,
-  operationalNoteReminderDueWindow,
+  notesCellTextEquals,
   type NotesCellDisplay,
   type NotesCellTooltip,
 } from './client-operations-notes.pure.js';
+
+/** Existing type used only when inserting a new Excel notes cell. Not shown in UI. */
+const NOTES_CELL_INSERT_TYPE_CODE = 'note_no_date';
 
 export type OperationalNoteTypeDto = {
   code: string;
@@ -280,63 +277,69 @@ export type DueReminderDto = {
 };
 
 /**
- * TEMPORARY_WORK_ENGINE_REMINDER_PENDING
- * One-shot due GET for AppShell toasts. Work Engine scheduler does not scan
- * client_operational_notes; this is not WE-owned delivery.
+ * הערות reminders are disabled. Historical reminder_at rows are kept.
+ * Work Engine remains the owner of all other program reminders.
  */
 export async function getDueReminders(ctx: RequestContext): Promise<{ reminders: DueReminderDto[] }> {
+  assertOrg(ctx);
+  return { reminders: [] };
+}
+
+/** Named command: set the registry הערות cell text. Does not delete history. */
+export async function setClientOperationsNotesCellText(
+  ctx: RequestContext,
+  clientId: string,
+  bodyText: string,
+): Promise<{ wrote: boolean }> {
   const orgId = assertOrg(ctx);
-  const { start: windowStart, end: windowEnd } = operationalNoteReminderDueWindow(Date.now());
+  await ensureClientInOrg(orgId, clientId);
+  await assertCanAccessClientFromContext(ctx, clientId);
+  const nextBody = typeof bodyText === 'string' ? bodyText : '';
 
-  const { data, error } = await supabaseAdmin
+  const { data: latest, error: latestError } = await supabaseAdmin
     .from('client_operational_notes')
-    .select('id, body, reminder_at, client_id, type_code')
+    .select('id, body')
     .eq('organization_id', orgId)
-    .not('reminder_at', 'is', null)
-    .gte('reminder_at', windowStart.toISOString())
-    .lt('reminder_at', windowEnd.toISOString())
-    .order('reminder_at', { ascending: true })
-    .limit(200);
+    .eq('client_id', clientId)
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (latestError) throw new AppError(500, latestError.message ?? 'Database error', 'SUPABASE_ERROR');
 
+  if (!latest) {
+    if (nextBody === '') return { wrote: false };
+    const { data: created, error } = await supabaseAdmin
+      .from('client_operational_notes')
+      .insert({
+        organization_id: orgId,
+        client_id: clientId,
+        type_code: NOTES_CELL_INSERT_TYPE_CODE,
+        body: nextBody,
+        reminder_at: null,
+        created_by_user_id: ctx.user.id,
+      })
+      .select('id')
+      .single();
+    if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+    await auditNote(ctx, orgId, clientId, String(created.id), AUDIT_ACTIONS.CLIENT_OPERATIONS_NOTE_CREATED, {
+      source: 'notes_cell',
+    });
+    return { wrote: true };
+  }
+
+  if (notesCellTextEquals(String(latest.body ?? ''), nextBody)) return { wrote: false };
+
+  const { error } = await supabaseAdmin
+    .from('client_operational_notes')
+    .update({ body: nextBody })
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('id', latest.id);
   if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
-  const rows = (data ?? []) as Array<{ id: string; body: string; reminder_at: string; client_id: string; type_code: string }>;
-  if (!rows.length) return { reminders: [] };
-
-  const clientIds = [...new Set(rows.map((r) => r.client_id))];
-  const accessScope = await resolveOrganizationClientAccessScopeFromContext(ctx);
-  const authorizedIds = filterAuthorizedClientIds(accessScope, clientIds);
-  const authorizedSet = new Set(authorizedIds);
-  const visibleRows = rows.filter((row) => authorizedSet.has(row.client_id));
-  if (!visibleRows.length) return { reminders: [] };
-
-  const typeCodes = [...new Set(visibleRows.map((r) => r.type_code))];
-  const [clientsRes, typesRes] = await Promise.all([
-    supabaseAdmin.from('clients').select('id, display_name').in('id', authorizedIds),
-    supabaseAdmin.from('client_operational_note_types').select('code, label_he').in('code', typeCodes),
-  ]);
-
-  if (clientsRes.error) throw clientsRes.error;
-  if (typesRes.error) throw typesRes.error;
-
-  const nameById = new Map(
-    ((clientsRes.data ?? []) as Array<{ id: string; display_name: string | null }>).map((c) => [c.id, c.display_name]),
-  );
-  const labelByCode = new Map(
-    ((typesRes.data ?? []) as Array<{ code: string; label_he: string }>).map((t) => [t.code, t.label_he]),
-  );
-
-  const reminders: DueReminderDto[] = visibleRows.map((row) => ({
-    id: row.id,
-    body: row.body,
-    reminder_at: row.reminder_at,
-    client_id: row.client_id,
-    client_name: nameById.get(row.client_id) ?? null,
-    type_code: row.type_code,
-    type_label_he: labelByCode.get(row.type_code) ?? row.type_code,
-    type_label_key: operationalNoteTypeLabelKey(row.type_code),
-  }));
-
-  return { reminders };
+  await auditNote(ctx, orgId, clientId, String(latest.id), AUDIT_ACTIONS.CLIENT_OPERATIONS_NOTE_UPDATED, {
+    source: 'notes_cell',
+  });
+  return { wrote: true };
 }
 
 const CONFLICT_UI = {

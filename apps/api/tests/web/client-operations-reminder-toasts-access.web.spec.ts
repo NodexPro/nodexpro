@@ -58,9 +58,8 @@ test('AppShell gates ReminderToasts through session module + permission helper',
   assert.match(appShell, /<ReminderToasts enabled=\{reminderEnabled\} \/>/);
 });
 
-test('disabled ReminderToasts does not fetch /reminders/due', () => {
+test('ReminderToasts never fetches /reminders/due', () => {
   const reminderToasts = readWeb('components/ReminderToasts.tsx');
-  assert.match(reminderToasts, /if \(!enabled\) return/);
-  assert.match(reminderToasts, /if \(!enabled \|\| fetchInFlight\.current\) return/);
-  assert.match(reminderToasts, /moduleClientOperationsRemindersDue\(\)/);
+  assert.doesNotMatch(reminderToasts, /moduleClientOperationsRemindersDue/);
+  assert.doesNotMatch(reminderToasts, /apiJson/);
 });

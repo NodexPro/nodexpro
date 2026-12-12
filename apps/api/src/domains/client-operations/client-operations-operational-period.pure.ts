@@ -481,6 +481,8 @@ export type ObligationSnapshotConfiguration = {
   payroll_applicable?: boolean | null;
   income_tax_advance_enabled?: boolean | null;
   income_tax_advance_frequency?: string | null;
+  /** Frozen ITA office-due flag; false + due frequency recovers טיפול חיצוני for that month only. */
+  income_tax_advance_applicable?: boolean | null;
   income_tax_deductions_enabled?: boolean | null;
   income_tax_deductions_frequency?: string | null;
   national_insurance_type?: string | null;
@@ -517,15 +519,35 @@ function hasText(value: string | null | undefined): boolean {
 }
 
 /**
+ * מקדמות טיפול חיצוני only. Cadence (חודשי / דו־חודשי) stays on Reporting Calendar helpers.
+ * Frozen snapshot for this month wins; earlier months never inherit today's live handling.
+ */
+export function resolveIncomeTaxAdvancePeriodHandling(input: {
+  periodKey: string;
+  openPeriodKey: string;
+  liveHandling?: string | null;
+  snapshotApplicable?: boolean | null;
+  configured: boolean;
+  frequencyDue: boolean;
+}): 'office' | 'external' {
+  const snapshotExternal =
+    input.configured && input.frequencyDue && input.snapshotApplicable === false;
+  if (snapshotExternal) return 'external';
+  if (input.periodKey < input.openPeriodKey) return 'office';
+  return isIncomeTaxAdvanceExternalHandling(input.liveHandling) ? 'external' : 'office';
+}
+
+/**
  * Canonical obligation squares for one operational period.
  *
- * Source of configured + frequency:
+ * Source of configured + frequency (unchanged Reporting Calendar cadence):
  * - current/open period, a later period, or a historical period with no pinned
  *   inputs for that family → live client tax settings
  * - historical period (before the open period) with pinned inputs → those frozen
  *   inputs, never today's settings and never the stored `*_applicable` boolean
  *
- * Due is always recomputed from that source's frequency for this period.
+ * ITA טיפול חיצוני is the only handling overlay exception: it must not paint
+ * months before the change. Due is always recomputed from that source's frequency.
  * An empty pre-setup snapshot does not pin a family and cannot shadow a new client.
  */
 export function resolveRegistryObligationSemantics(input: {
@@ -569,17 +591,23 @@ export function resolveRegistryObligationSemantics(input: {
   const advanceFrequency = advancePinned
     ? (snap?.income_tax_advance_frequency ?? null)
     : input.live.income_tax_advance_frequency;
-  const liveAdvanceHandling = input.live.income_tax_advance_handling ?? 'office';
-  const advanceHandling = isIncomeTaxAdvanceExternalHandling(liveAdvanceHandling)
-    ? 'external'
-    : advancePinned
-      ? 'office'
-      : liveAdvanceHandling;
   const advanceConfigured = resolveIncomeTaxAdvanceConfigured(advanceEnabled);
+  const advanceFreqDue = isIncomeTaxFrequencyApplicableForOperationalPeriod(
+    advanceFrequency,
+    input.periodKey,
+  );
+  const advanceHandling = resolveIncomeTaxAdvancePeriodHandling({
+    periodKey: input.periodKey,
+    openPeriodKey: input.openPeriodKey,
+    liveHandling: input.live.income_tax_advance_handling,
+    snapshotApplicable: snap?.income_tax_advance_applicable,
+    configured: advanceConfigured,
+    frequencyDue: advanceFreqDue,
+  });
   const advanceDue =
     advanceConfigured &&
     !isIncomeTaxAdvanceExternalHandling(advanceHandling) &&
-    isIncomeTaxFrequencyApplicableForOperationalPeriod(advanceFrequency, input.periodKey);
+    advanceFreqDue;
 
   const itdPinned =
     historical &&

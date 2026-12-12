@@ -11,7 +11,6 @@ import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import {
   buildNotesCellDisplayHe,
-  ensureNotesHaveTypeCodes,
   listOperationalNoteTypes,
   loadNotesAggregatesByClient,
   type NotesCellTooltip,
@@ -245,6 +244,7 @@ import {
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import {
   buildReportingDashboard,
+  emptyReportingKpiClientFacts,
   isClientOperationsReportingFilterId,
   resolveAnnualReportKpiFact,
   resolveCapitalDeclarationKpiFact,
@@ -1963,6 +1963,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       vat_applicable: vatApplicable,
       payroll_applicable: hasPayroll,
       income_tax_advance_applicable: advanceDue,
+      income_tax_advance_handling: obligation.income_tax_advance.handling,
       income_tax_deductions_applicable: incomeTaxDeductionsDue,
       national_insurance_applicable: niConfigured,
       national_insurance_deductions_applicable: niDeductionsConfigured,
@@ -2090,7 +2091,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
     });
   } else if (presentationFromRpc && rpcFacts) {
-    notesByClient = await ensureNotesHaveTypeCodes(orgId, matchingClientIds, rpcFacts.notesByClient);
+    notesByClient = rpcFacts.notesByClient;
     customValuesByClientAndColumn = projectPeriodCustomColumnValues({
       selectedPeriodKey,
       clientIds: matchingClientIds,
@@ -2562,6 +2563,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         vat_applicable: vatApplicable,
         payroll_applicable: hasPayroll,
         income_tax_advance_applicable: advanceDue,
+        income_tax_advance_handling: seed.obligation.income_tax_advance.handling,
         income_tax_deductions_applicable: seed.incomeTaxDeductionsDue,
         national_insurance_applicable: niConfigured,
         national_insurance_deductions_applicable: niDeductionsConfigured,
@@ -2671,6 +2673,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         niMonthSettings: niMonthSettingsByClient.get(c.id) ?? [],
         evidenceRows: filingEvidenceByClient.get(c.id) ?? [],
         reportingKpi: (() => {
+          if (workPresentation.work_cells_enabled === false) return emptyReportingKpiClientFacts();
           const annual = resolveAnnualReportKpiFact({
             hasSubmissionForTaxYear: annualSubmissionsByClient.has(c.id),
           });

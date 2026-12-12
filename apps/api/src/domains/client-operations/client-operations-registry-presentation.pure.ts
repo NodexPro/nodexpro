@@ -267,7 +267,7 @@ export const CLIENT_OPERATIONS_REGISTRY_COLUMNS: ClientOperationsRegistryColumn[
     value_field: 'notes_cell_text_he',
     visible: true,
     system: true,
-    editable: false,
+    editable: true,
     freeze_default: false,
     align: 'right',
   },
@@ -427,7 +427,7 @@ export function formatIncomeTaxAdvanceRegistryFrequencyDisplayHe(input: {
   handling?: string | null | undefined;
 }): string | null {
   if (input.enabled !== true) return null;
-  if (isIncomeTaxAdvanceExternalHandling(input.handling)) return 'טיפול חיצוני';
+  if (isIncomeTaxAdvanceExternalHandling(input.handling)) return null;
   if (input.frequency === 'monthly') return 'חודשי';
   if (input.frequency === 'bi_monthly') return 'דו-חודשי';
   return null;
@@ -543,7 +543,7 @@ export function buildRegistryRowCells(input: {
     national_insurance_deductions: textHe(input.national_insurance_deductions_status),
     income_tax_deductions: textHe(input.income_tax_deductions_status),
     handler: textHe(input.assigned_handler_display_he),
-    notes: textHe(input.notes_cell_text_he),
+    notes: input.notes_cell_text_he == null || input.notes_cell_text_he === '' ? '' : String(input.notes_cell_text_he),
     annual_report: textHe(input.annual_report_display_he),
     capital_declaration: textHe(input.capital_declaration_display_he),
   };
@@ -780,6 +780,8 @@ export function applyRegistryQueryToRows<
     created_at?: string | null;
     office_status?: string | null;
     row_work_state?: string | null;
+    work_cells_enabled?: boolean;
+    row_tone?: string | null;
     reporting?: ClientOperationsReportingRowPresentation | null;
     reporting_kpi?: ReportingKpiClientFacts | null;
   },

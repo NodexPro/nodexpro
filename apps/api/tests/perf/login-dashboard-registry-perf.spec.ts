@@ -65,7 +65,7 @@ test('registry materialization is live and tenant-scoped', () => {
 
 test('reminders due wait off the login/dashboard/registry critical path', () => {
   const src = web('components/ReminderToasts.tsx');
-  assert.match(src, /INITIAL_FETCH_DELAY_MS = 4000/);
+  assert.doesNotMatch(src, /moduleClientOperationsRemindersDue/);
   const appShell = web('components/layout/AppShell.tsx');
   assert.match(appShell, /<ReminderToasts /);
 });

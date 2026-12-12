@@ -910,6 +910,32 @@ export function buildReportingRowPresentation(
   };
 }
 
+/**
+ * Office-inactive rows keep historical cells but must not carry a reporting wash.
+ * Aggregate owns the final row chrome — CSS must not arbitrate grey vs overdue/warning.
+ */
+export function applyOfficeInactiveReportingPresentation(
+  reporting: ClientOperationsReportingRowPresentation,
+  officeInactive: boolean,
+): ClientOperationsReportingRowPresentation {
+  if (!officeInactive) return reporting;
+  return {
+    ...reporting,
+    row_tone: 'none',
+    row_tone_label_key: REPORTING_ROW_TONE_LABEL_KEYS.none,
+    row_tone_paint_column_keys: [],
+    priority_rank: ROW_TONE_PRIORITY.none,
+    earliest_open_due_date: null,
+    open_overdue_count: 0,
+    open_urgent_count: 0,
+    open_warning_count: 0,
+    open_neutral_count: 0,
+    open_payment_outstanding_count: 0,
+    applicable_count: 0,
+    submitted_count: 0,
+  };
+}
+
 export function compareReportingPriorityRows(
   a: {
     client_id: string;
@@ -962,6 +988,19 @@ function reportingKpiRowIsOfficeInactive(row: ReportingKpiRowInput): boolean {
   return row.row_work_state === 'inactive';
 }
 
+export function emptyReportingKpiClientFacts(): ReportingKpiClientFacts {
+  return {
+    annual_required: false,
+    annual_submitted: false,
+    capital_required: false,
+    capital_submitted: false,
+  };
+}
+
+function reportingKpiCellCounts(cell: { kpi_counts?: boolean; applicable?: boolean } | null | undefined): boolean {
+  return cell?.kpi_counts === true;
+}
+
 export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOperationsReportingKpiCard[] {
   const cards: ClientOperationsReportingKpiCard[] = [];
   for (const id of CLIENT_OPERATIONS_REPORTING_KPI_IDS) {
@@ -995,7 +1034,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
         let rowSubmitted = true;
         for (const kind of kinds) {
           const cell = cells[REPORTING_KIND_COLUMN_KEY[kind]];
-          if (!(cell?.kpi_counts ?? cell?.applicable)) continue;
+          if (!reportingKpiCellCounts(cell)) continue;
           matched = true;
           if (!cell.submitted) {
             rowSubmitted = false;
@@ -1053,7 +1092,7 @@ export function rowMatchesReportingKpiFilter(
         : [];
   return kinds.some((kind) => {
     const cell = cells[REPORTING_KIND_COLUMN_KEY[kind]];
-    return (cell?.kpi_counts ?? cell?.applicable) === true;
+    return reportingKpiCellCounts(cell);
   });
 }
 

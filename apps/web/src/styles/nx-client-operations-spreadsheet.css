@@ -1567,6 +1567,14 @@ button.nx-co-sheet__ni-clip:disabled {
   opacity: 0.45;
 }
 
+.nx-co-sheet__ita-external {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
 /* Integrated spreadsheet date control (annual / capital operational targets). */
 .nx-co-sheet__table td:has(.nx-co-sheet__date-with-square) {
   overflow: hidden;

@@ -79,26 +79,20 @@ test('VAT period identity — monthly and bi-monthly 2026', () => {
 });
 
 test('notes use named commands, caller query, and audit', () => {
-  assert.match(routes, /operational-notes\/commands\/create_note/);
-  assert.match(routes, /operational-notes\/:noteId\/commands\/delete_note/);
-  assert.match(routes, /operational-notes\/:noteId\/commands\/update_note/);
-  assert.match(notes, /parseRegistryQueryInput\(body\.query\)/);
-  assert.match(notes, /listClientOperationsRegistry\(ctx, registryQuery\)/);
-  assert.doesNotMatch(notes, /listClientOperationsRegistry\(ctx,\s*\{\}\)/);
+  assert.match(view, /set_client_operations_notes_cell/);
+  assert.match(view, /query: query \?\? \{\}/);
+  assert.match(notes, /setClientOperationsNotesCellText/);
+  assert.match(notes, /assertCanAccessClientFromContext/);
   assert.match(notes, /CLIENT_OPERATIONS_NOTE_CREATED/);
   assert.match(notes, /CLIENT_OPERATIONS_NOTE_UPDATED/);
-  assert.match(notes, /CLIENT_OPERATIONS_NOTE_DELETED/);
-  assert.match(notes, /assertCanAccessClientFromContext/);
+  assert.match(notes, /source: 'notes_cell'/);
+  assert.match(routes, /operational-notes\/commands\/create_note/);
   assert.match(endpoints, /commands\/create_note/);
-  assert.match(endpoints, /commands\/delete_note/);
-  assert.match(view, /moduleClientOperationsCreateNote/);
-  assert.match(view, /moduleClientOperationsDeleteNote/);
-  assert.match(view, /query: query \?\? \{\}/);
 });
 
-test('reminders are backend-authorized; UI does not compute due with Date.now', () => {
-  assert.match(notes, /filterAuthorizedClientIds\(accessScope, clientIds\)/);
-  assert.match(notes, /resolveOrganizationClientAccessScopeFromContext/);
+test('הערות reminders are disabled; Work Engine is unchanged; UI does not fetch due', () => {
+  assert.match(notes, /return \{ reminders: \[\] \}/);
+  assert.doesNotMatch(remindersUi, /moduleClientOperationsRemindersDue/);
   assert.doesNotMatch(remindersUi, /Date\.now\(\)/);
   const staff = {
     organization_id: 'org',

@@ -7,6 +7,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  clientOperationsRegistryRowWashClass,
+  isClientOperationsOfficeInactiveRow,
+} from '../src/lib/client-operations-office-inactive-row.pure.ts';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const viewSource = readFileSync(
@@ -48,7 +52,7 @@ test('KPI click is a quiet query change, filing mark is a named command', () => 
 });
 
 test('row/cell tones, overdue marker, KPI and previous-period chrome exist', () => {
-  assert.match(viewSource, /is-reporting-row-\$\{row\.reporting\.row_tone\}/);
+  assert.match(viewSource, /clientOperationsRegistryRowWashClass\(row\)/);
   assert.match(viewSource, /filingCellPresentationClass\(reportingCell\)/);
   assert.match(viewSource, /nx-co-sheet__reporting-overdue/);
   assert.match(viewSource, /onPeriodChange\?\.\(item\.navigate_period_key\)/);
@@ -153,12 +157,12 @@ test('EN/HE reporting dashboard keys exist without hardcoded Hebrew chrome in th
 });
 
 test('10.26 row chrome renders backend tones; previous KPI overdue is not applied to rows', () => {
-  assert.match(viewSource, /is-reporting-row-\$\{row\.reporting\.row_tone\}/);
+  assert.match(viewSource, /clientOperationsRegistryRowWashClass\(row\)/);
   assert.match(viewSource, /filingCellPresentationClass\(reportingCell\)/);
   assert.match(viewSource, /previous\.overdue_count/);
   const rowClassSlice = viewSource.slice(
-    viewSource.indexOf('is-reporting-row-${row.reporting.row_tone}'),
-    viewSource.indexOf('is-reporting-row-${row.reporting.row_tone}') + 200,
+    viewSource.indexOf('clientOperationsRegistryRowWashClass(row)'),
+    viewSource.indexOf('clientOperationsRegistryRowWashClass(row)') + 200,
   );
   assert.doesNotMatch(rowClassSlice, /previous\.overdue/);
   assert.match(viewSource, /obligation_id:\s*reportingCell\.obligation_id/);
@@ -349,4 +353,34 @@ test('עוסק פטור VAT cell paints identity XOR backend declaration square;
   assert.doesNotMatch(viewSource, /cell\.value \?\? row\.material_brought_flag/);
   assert.doesNotMatch(viewSource, /stream\.cell\?\.value \?\? r\.material_brought_flag/);
   assert.doesNotMatch(viewSource, /national_insurance_operations\?\.openable &&/);
+});
+
+test('inactive office rows use grey wash only — reporting overdue cannot share the tr', () => {
+  assert.equal(isClientOperationsOfficeInactiveRow({ work_cells_enabled: false }), true);
+  assert.equal(
+    clientOperationsRegistryRowWashClass({
+      work_cells_enabled: false,
+      reporting: { row_tone: 'overdue' },
+    }),
+    'is-office-inactive',
+  );
+  assert.equal(
+    clientOperationsRegistryRowWashClass({
+      work_cells_enabled: true,
+      reporting: { row_tone: 'urgent' },
+    }),
+    'is-reporting-row-urgent',
+  );
+  assert.equal(
+    clientOperationsRegistryRowWashClass({
+      work_cells_enabled: true,
+      reporting: { row_tone: 'none' },
+    }),
+    '',
+  );
+  assert.match(viewSource, /clientOperationsRegistryRowWashClass\(row\)/);
+  assert.doesNotMatch(
+    viewSource,
+    /is-office-inactive[\s\S]{0,80}is-reporting-row-\$\{row\.reporting\.row_tone\}/,
+  );
 });

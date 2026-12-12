@@ -71,6 +71,7 @@ alwaysApply: true
 7. Есть ли **frontend business logic**?  
 8. Есть ли **tenant-safe scoping**?  
 9. Есть ли **audit** для critical writes?  
+10. Есть ли риск **ретроактивной подмены** прошлого месяца текущими настройками? Reporting Calendar / חודשי / דו־חודשי / сроки не менять. Для Client Operations: טיפול חיצוני в מקדמות не красится на месяцы до изменения; деактивация — с календарного месяца команды (Asia/Jerusalem). Regression: `apps/api/tests/client-operations/client-operations-period-lifecycle.pure.spec.ts`.
 
 ---
 
@@ -131,3 +132,23 @@ Country-specific logic включает:
 - Автоматически не переписывать существующие модули.
 - Новая country-specific логика вне Country Pack запрещена.
 - Если интеграция Country Pack ещё не готова: помечать как `TEMPORARY_COUNTRY_PACK_PENDING` и держать реализацию минимальной/легко мигрируемой.
+
+## 10. Permanent rule — No automatic retroactive writes to earlier reporting months
+
+Это **постоянный** инвариант NodexPro, не hotfix. Он **не** заменяет Reporting Calendar и **не** вводит новую модель отчётных периодов.
+
+**Reporting Calendar / Country Pack остаются источником периодичности и сроков:**
+- חודשי — каждый месяц, как сейчас.
+- דו־חודשי — по существующим правилам вида отчётности (מע״מ דו־חודשי — чётные вкладки).
+- מקדמות מס הכנסה cadence — существующие helpers частоты, без новой модели периодов.
+
+**Запрещены автоматические ретроактивные изменения прошлых месяцев.** Исправление истории — только явная команда пользователя.
+
+**Client Operations — טיפול חיצוני в מקדמות מס הכנסה (единственный handling-scope):**
+- Установка во вкладке 11.26: 10.26 и раньше без изменений; 11.26 и позже — טיפול חיצוני, пока пользователь не изменит.
+- Отображение: только серый неактивный квадрат; обязательство вне KPI этих периодов.
+- Live `income_tax_advance_handling` не подменяет уже зафиксированные предыдущие месяцы.
+
+**Активация / деактивация клиента:** с фактического календарного месяца команды (Asia/Jerusalem), не с открытой вкладки и не с live `clients.status` на GET. Интервалы migration 260.
+
+Любая новая работа в Client Operations: зелёный `client-operations-period-lifecycle.pure.spec.ts`. Не расширять это правило на VAT/ITD/NI cadence без отдельного согласования.

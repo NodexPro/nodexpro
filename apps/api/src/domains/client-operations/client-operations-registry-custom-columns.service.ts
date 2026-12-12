@@ -87,6 +87,7 @@ import {
 import { setClientOperationsManualRowCellValue, initializeManualRowsForPeriod } from './client-operations-manual-rows.service.js';
 import { copyClientOperationsUserPeriodData } from './client-operations-user-period-data-copy.service.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
+import { setClientOperationsNotesCellText } from './client-operations-notes.service.js';
 import { SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS } from './client-operations-registry-incremental.pure.js';
 import {
   isValidClientOperationsManualCellStatus,
@@ -543,6 +544,7 @@ const INACTIVE_BLOCKED_REGISTRY_COMMANDS = new Set([
   'set_client_operations_cell_manual_status',
   'set_client_operations_manual_row_cell_value',
   'ensure_client_operations_period_vat_obligation',
+  'set_client_operations_notes_cell',
 ]);
 
 async function assertClientOfficeWorkAllowed(
@@ -2060,6 +2062,11 @@ export async function executeClientOperationsRegistryCommand(
       operationalPeriodKey,
     });
     if (!ensured.created && !ensured.updated) reuseMaterializationCache = true;
+  } else if (command === 'set_client_operations_notes_cell') {
+    const clientId = idFrom(body.client_id, 'client_id');
+    const nextBody = typeof body.value === 'string' ? body.value : '';
+    const result = await setClientOperationsNotesCellText(ctx, clientId, nextBody);
+    if (!result.wrote) reuseMaterializationCache = true;
   } else if (command === 'archive_client_operations_custom_column') {
     const column = await loadOwnedColumn(orgId, body.column_id);
     const { error } = await supabaseAdmin

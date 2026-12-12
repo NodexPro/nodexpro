@@ -14,6 +14,7 @@ import {
   buildPaymentsOutstandingKpi,
   buildReportingDashboard,
   buildReportingKpiCards,
+  applyOfficeInactiveReportingPresentation,
   buildReportingRowPresentation,
   nationalInsuranceDeductionsPeriodicSubmitted,
   payrollWorkflowCountsAsSubmitted,
@@ -125,6 +126,11 @@ test('row is green only when every applicable obligation is submitted and requir
     TODAY,
   );
   assert.equal(open.row_tone, 'neutral');
+  const inactiveWash = applyOfficeInactiveReportingPresentation(open, true);
+  assert.equal(inactiveWash.row_tone, 'none');
+  assert.equal(inactiveWash.open_overdue_count, 0);
+  assert.equal(inactiveWash.row_tone_paint_column_keys.length, 0);
+  assert.equal(applyOfficeInactiveReportingPresentation(open, false).row_tone, 'neutral');
   const none = buildReportingRowPresentation(
     [cell({ kind: 'vat', applicable: false, submitted: false })],
     TODAY,

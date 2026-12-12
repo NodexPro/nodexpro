@@ -18,7 +18,10 @@ export function listClientOperationsExcelEditableCells(input: {
   columns: Array<{ key: string; cell_kind: string; editable?: boolean }>;
 }): ClientOperationsExcelNavTarget[] {
   const customKeys = input.columns
-    .filter((column) => column.cell_kind === 'custom' && column.editable !== false)
+    .filter(
+      (column) =>
+        (column.cell_kind === 'custom' || column.cell_kind === 'notes') && column.editable !== false,
+    )
     .map((column) => column.key);
   const cells: ClientOperationsExcelNavTarget[] = [];
   for (const row of input.clientRows) {

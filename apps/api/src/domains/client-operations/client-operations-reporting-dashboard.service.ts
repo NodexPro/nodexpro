@@ -26,9 +26,11 @@ import {
   type AccountingTaxObligationPaymentFact,
 } from '../accounting-base/accounting-base-tax-obligation-payment.pure.js';
 import {
+  applyOfficeInactiveReportingPresentation,
   buildReportingCellInputFromFacts,
   buildReportingRowPresentation,
   buildPreviousIncompletePeriods,
+  emptyReportingKpiClientFacts,
   buildSelfEmployedNiOperations,
   calendarDueMapKey,
   incomeTaxAdvancesCalendarKey,
@@ -393,9 +395,13 @@ type RegistryReportingRow = {
     vat_applicable: boolean;
     payroll_applicable: boolean;
     income_tax_advance_applicable: boolean;
+    income_tax_advance_handling?: string | null;
     income_tax_deductions_applicable: boolean;
     national_insurance_applicable: boolean;
     national_insurance_deductions_applicable: boolean;
+  };
+  material_cells?: {
+    income_tax_advance?: { handling?: string | null };
   };
   national_insurance_deductions_cell?: {
     applicable?: boolean;
@@ -440,6 +446,10 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
     vat_type: input.tax?.vat_type ?? null,
     vat_frequency: input.tax?.vat_frequency ?? null,
   });
+  const itaHandling =
+    input.row.period_applicability?.income_tax_advance_handling ??
+    input.row.material_cells?.income_tax_advance?.handling ??
+    input.tax?.income_tax_advance_handling;
   const vatLookup = resolveVatCalendarLookupPeriodKey({
     vat_frequency: canonicalVat.vat_frequency,
     operational_period_key: input.selectedPeriodKey,
@@ -550,14 +560,14 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
         kind: 'income_tax_advance',
         applicable: Boolean(input.row.period_applicability?.income_tax_advance_applicable),
         configured:
-          isIncomeTaxAdvanceExternalHandling(input.tax?.income_tax_advance_handling) ||
+          isIncomeTaxAdvanceExternalHandling(itaHandling) ||
           Boolean(input.row.income_tax_advance_status) ||
           Boolean(input.row.period_applicability?.income_tax_advance_applicable),
         operationalPeriodKey: input.selectedPeriodKey,
         facts: input.facts,
         calendarDueDate: advancesDue,
         kpi_counts:
-          !isIncomeTaxAdvanceExternalHandling(input.tax?.income_tax_advance_handling) &&
+          !isIncomeTaxAdvanceExternalHandling(itaHandling) &&
           input.row.work_cells_enabled !== false,
       }),
     ),
@@ -621,20 +631,13 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
       aliasesForCell(cell.kind, cell.canonical_id),
     ),
   }));
-  const reporting: ClientOperationsReportingRowPresentation = buildReportingRowPresentation(cellsWithEvidence, input.today);
+  const reporting: ClientOperationsReportingRowPresentation = applyOfficeInactiveReportingPresentation(
+    buildReportingRowPresentation(cellsWithEvidence, input.today),
+    officeInactive,
+  );
   const reporting_kpi: ReportingKpiClientFacts = officeInactive
-    ? {
-        annual_required: false,
-        annual_submitted: false,
-        capital_required: false,
-        capital_submitted: false,
-      }
-    : input.reportingKpi ?? {
-    annual_required: false,
-    annual_submitted: false,
-    capital_required: false,
-    capital_submitted: false,
-  };
+    ? emptyReportingKpiClientFacts()
+    : input.reportingKpi ?? emptyReportingKpiClientFacts();
   const niFact =
     input.facts.find(
       (fact) =>
