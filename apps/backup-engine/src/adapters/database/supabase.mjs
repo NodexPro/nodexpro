@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { KNOWN_SCHEMAS, PG_DUMP_ARGS, PG_DUMP_SCHEMA_ARGS } from '../../core/constants.mjs';
+import { emitStage } from '../../core/log.mjs';
 import { fileSize, psqlCount, runCommand } from '../../core/process.mjs';
 import { withRetry } from '../../retry.mjs';
 
@@ -51,7 +52,7 @@ export async function dumpGlobals(workDir, pgEnv) {
   return {
     roles_sql_bytes: await fileSize(rolesFile),
     extensions,
-    pg_version,
+    pg_version: pgVersion,
   };
 }
 
@@ -90,9 +91,10 @@ async function dumpSchema(workDir, pgEnv, schema) {
   };
 }
 
-export async function dumpPostgresSchemas(workDir, pgEnv) {
+export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   await mkdir(workDir, { recursive: true });
   const inventory = { schemas: {}, queries: {}, errors: [] };
+  emitStage(input, 'STAGE=dump.namespaces');
   const namespaces = await psqlCount(
     pgEnv,
     "select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg_%' and nspname <> 'information_schema';",
@@ -111,11 +113,17 @@ export async function dumpPostgresSchemas(workDir, pgEnv) {
   for (const schema of ordered.length ? ordered : ['public', 'auth', 'storage', 'vault']) {
     try {
       inventory.schemas[schema] = await dumpSchema(workDir, pgEnv, schema);
+      emitStage(
+        input,
+        `STAGE=dump.schema name=${schema} status=ok bytes=${inventory.schemas[schema].dump_bytes}`,
+      );
     } catch {
       inventory.errors.push(`dump ${schema} failed`);
       inventory.schemas[schema] = { dump_exit_code: 1, dump_bytes: 0 };
+      emitStage(input, `STAGE=dump.schema name=${schema} status=failed`);
     }
   }
+  emitStage(input, 'STAGE=dump.queries');
   const queries = {
     public_users: 'select count(*)::int from public.users;',
     auth_users: 'select count(*)::int from auth.users;',
@@ -129,9 +137,14 @@ export async function dumpPostgresSchemas(workDir, pgEnv) {
   for (const [key, sql] of Object.entries(queries)) {
     inventory.queries[key] = await psqlCount(pgEnv, sql);
   }
+  emitStage(input, 'STAGE=dump.globals');
   inventory.globals = await dumpGlobals(workDir, pgEnv);
   inventory.dump_role = String(pgEnv.PGUSER ?? '');
   inventory.pg_version = inventory.globals.pg_version;
   inventory.extensions = inventory.globals.extensions;
+  emitStage(
+    input,
+    `STAGE=dump.globals.done pg_version_set=${inventory.pg_version ? '1' : '0'}`,
+  );
   return inventory;
 }

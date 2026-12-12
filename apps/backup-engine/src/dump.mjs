@@ -21,6 +21,7 @@ import {
   SECRET_NAMES,
   SESSION_POOLER_PORT,
 } from './core/constants.mjs';
+import { emitStage } from './core/log.mjs';
 import { buildManifest, completenessFrom } from './core/manifest.mjs';
 import { runCommand } from './core/process.mjs';
 import {
@@ -88,6 +89,7 @@ export async function createLogicalArchive(input) {
   const stamp = stampNow(input.now);
   const workName = `NodexPro_FullLogical_${stamp}`;
   const workDir = join(workRoot, workName);
+  emitStage(input, 'STAGE=logical.start');
   await mkdir(workDir, { recursive: true });
   const inventory = {
     created_at_local: new Date().toISOString(),
@@ -138,19 +140,22 @@ export async function createLogicalArchive(input) {
     inventory.storage_copy['client-files'] = { exit_code: 0, files: 1, bytes: 3 };
     inventory.globals = { roles_sql_bytes: 120, extensions: [{ name: 'pgcrypto', version: '1.3' }], pg_version: '17' };
     inventory.extensions = inventory.globals.extensions;
+    inventory.pg_version = inventory.globals.pg_version;
     inventory.dump_role = BACKUP_ROLE;
   } else {
-    const pgEnv = pgEnvFromProcess(env);
-    assertCloudPgTarget(pgEnv);
-    inventory.dump_host_kind = pgEnv.dump_host_kind;
+    const pgEnv = input.pgEnv || pgEnvFromProcess(env);
+    if (!input.pgEnv) assertCloudPgTarget(pgEnv);
+    inventory.dump_host_kind = pgEnv.dump_host_kind || inventory.dump_host_kind;
     inventory.dump_role = pgEnv.PGUSER;
-    const dumped = await dumpPostgresSchemas(workDir, pgEnv);
+    emitStage(input, 'STAGE=dump.start');
+    const dumped = await dumpPostgresSchemas(workDir, pgEnv, input);
     inventory.schemas = dumped.schemas;
     inventory.queries = dumped.queries;
     inventory.globals = dumped.globals;
     inventory.extensions = dumped.extensions;
     inventory.pg_version = dumped.pg_version;
     inventory.errors.push(...(dumped.errors || []));
+    emitStage(input, 'STAGE=storage.copy');
     try {
       const copied = await copyProductionStorage(workDir, env);
       inventory.storage_copy = copied.result;
@@ -159,10 +164,12 @@ export async function createLogicalArchive(input) {
     }
   }
 
+  emitStage(input, 'STAGE=logical.envelope');
   inventory.secrets_envelope = await writeSecretsEnvelope(workDir, key, env);
   const manifest = buildManifest(inventory);
   await writeFile(join(workDir, 'inventory.json'), JSON.stringify(inventory, null, 2));
   await writeFile(join(workDir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2));
+  emitStage(input, 'STAGE=logical.encrypt');
 
   const tarPath = join(workRoot, `${workName}.tar`);
   await tarDirectory(workRoot, workName, tarPath);
@@ -171,6 +178,7 @@ export async function createLogicalArchive(input) {
   await rm(tarPath, { force: true });
   const archive = await readFile(nxb1Path);
   if (!verifyNxHmac(archive, key)) throw new Error('Local HMAC verification failed after encrypt.');
+  emitStage(input, `STAGE=logical.done bytes=${archive.length} hmac=ok`);
   return {
     workName,
     workDir,

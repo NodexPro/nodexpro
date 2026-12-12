@@ -1,27 +1,38 @@
-# NOT applied. Create this Cron Job only after explicit owner confirmation.
+# NOT applied automatically. Change the live Cron schedule in Render Dashboard
+# only after explicit owner confirmation. This file is the intended contract.
 # Separate from the main API. Region Frankfurt. Do not attach the API env-group.
 #
-# Official compute (checked 2026-12-09):
+# Official compute (checked 2026-12-12):
 #   https://render.com/pricing
-#   Cron 1c-2g = $0.00058/minute, minimum $1 per cron job / month
+#   https://render.com/docs/cronjobs
+#   Cron 1c-2g = $0.00058/minute, prorated to the second
+#   Minimum $1 per cron job service / month
 #   Hobby bandwidth 5 GB then $0.15/GB
 #   Cron has no persistent disk (plaintext temps die with the container)
 #
-# Schedule: 7,37 * * * *  (UTC, every 30 minutes). Daily dump is decided by
-# platform_backup_jobs + platform_backup_runs on the API — idle ticks exit
-# without pg_dump or R2 upload. Manual Owner jobs are claimed on the next poll
-# (max 30 minutes unless BACKUP_RENDER_API_KEY is set and idle).
+# Target: stay at the $1/month Cron floor. Do not poll every 30 minutes.
 #
-# Do not use Dashboard "Trigger Run" while a backup is active: Render cancels
-# the running job. Owner UI queues backup.create; this process claims it.
-# Optional API trigger (BACKUP_RENDER_API_KEY) only fires when no run is pending.
+# Schedule: 30 0 * * *  (UTC once daily).
+#   Winter IST (UTC+2): 02:30 Asia/Jerusalem
+#   Summer IDT (UTC+3): 03:30 Asia/Jerusalem (one hour later; still one dump)
+# Daily dump is decided by platform_backup_jobs + platform_backup_runs.
+# In-process retries: 3 attempts on transient I/O only. FAILED closes the
+# automatic cycle for that local day. Manual backup.create is independent.
 #
-# Minimum Render API key if on-demand trigger is enabled later:
-#   https://render.com/docs/api-keys
-#   Services (cron jobs): Read to list runs.
-#   POST /v1/cron-jobs/{id}/runs needs write and CANCELS the active run —
-#   do not grant this to the API unless idle-guard stays in place.
-#   Do not grant env vars, Postgres, or All.
+# Manual backup without 30-minute polling:
+#   1. Owner panel queues backup.create
+#   2. Render → nodexpro-backup-engine → Trigger Run
+#      ONLY if no run is active. Trigger Run cancels an active backup.
+# Do not grant the API a Render key that can cancel a running dump.
+#
+# Cost (1c-2g, 30-day month, dump assumed 20–40 min; idle tick ~25s):
+#   Every 30 min: 1440 starts. Idle ≈ $0.35 plus dump ≈ $0.35–$0.70.
+#     Compute often near or above $1; wasted boots do not dump.
+#   Once daily: 30 starts. Dump ≈ $0.35–$0.70. Billed at $1 minimum.
+#   A few idle-safe Trigger Run manuals stay under the $1 floor.
+#
+# Do not lower dump completeness, ACL/owners, NXB1 HMAC, or R2 verify
+# to save money.
 
 services:
   - type: cron
@@ -31,7 +42,7 @@ services:
     runtime: docker
     dockerfilePath: ./apps/backup-engine/Dockerfile
     dockerContext: ./apps/backup-engine
-    schedule: "7,37 * * * *"
+    schedule: "30 0 * * *"
     envVars:
       - key: BACKUP_ENGINE_API_BASE
         value: https://nodexpro.onrender.com/api/v1/internal/backup-engine

@@ -18,13 +18,13 @@ import { tryAcquireBackupLock } from './lock.mjs';
 import { parseBackupKey, sha256Hex, verifyNxHmac } from './nxb1.mjs';
 import { createR2Client, putAndVerify, uniqueObjectKey } from './r2.mjs';
 import { withRetry } from './retry.mjs';
-import { BACKUP_AUTO_ATTEMPTS_MAX } from './schedule.mjs';
+import { logStage } from './core/log.mjs';
+import { BACKUP_AUTO_ATTEMPTS_MAX, BACKUP_DAILY_AT, BACKUP_DAILY_TIMEZONE } from './schedule.mjs';
 
 const HOST_LABEL = 'render-cron-frankfurt';
 
 function log(line) {
-  const safe = String(line).replace(/(password|pgpassword|secret|token|bearer|service_role|apikey|backup\.key)=?[^\s]*/gi, '<redacted>');
-  console.log(`${new Date().toISOString()} ${safe}`);
+  logStage(line);
 }
 
 export function isRetryableEngineError(error) {
@@ -61,9 +61,12 @@ async function runCreate(ctx) {
   const { env, key, r2, dryRun } = ctx;
   const workRoot = await mkdtemp(join(tmpdir(), 'nx-backup-'));
   try {
+    log('STAGE=create.start');
     const logical = await createLogicalArchive({ workRoot, key, env, dryRun, now: new Date() });
     const listing = inspectNxb1Tar(logical.archiveBuf, key);
+    log('STAGE=r2.logical');
     const logicalR2 = await uploadVerified(r2, 'logical', `${logical.workName}.tar.nxb1`, logical.archiveBuf, key);
+    log('STAGE=kit.start');
     const kit = await createDrKitArchive({
       workRoot,
       key,
@@ -72,6 +75,7 @@ async function runCreate(ctx) {
       dryRun,
       now: new Date(),
     });
+    log('STAGE=r2.kit');
     const kitR2 = await uploadVerified(r2, 'kit', kit.kitName, kit.kitBuf, key);
     const copiedFiles = Object.values(logical.inventory.storage_copy || {}).reduce(
       (sum, row) => sum + Number(row.files || 0),
@@ -93,6 +97,7 @@ async function runCreate(ctx) {
     const warnings = [...(logical.inventory.warnings || [])];
     if (!kit.gitOk) warnings.push('git bundle missing');
     warnings.push('SSD_STATUS=ABSENT (SANDISK is an on-demand local copy; cloud engine cannot mount USB)');
+    log(`STAGE=create.done status=${engineStatusFrom(components)}`);
     return {
       job_status: 'done',
       status: engineStatusFrom(components),
@@ -163,7 +168,12 @@ export async function runBackupEngine(env = process.env) {
     }
     if (!agent.getToken() && !dryRun) throw new Error('Backup Engine token is missing.');
 
-    let heartbeat = { schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem' }, last_complete_at: null, last_r2_object_key: null, automatic: {} };
+    let heartbeat = {
+      schedule: { daily_at: BACKUP_DAILY_AT, timezone: BACKUP_DAILY_TIMEZONE },
+      last_complete_at: null,
+      last_r2_object_key: null,
+      automatic: {},
+    };
     if (agent.getToken()) {
       heartbeat = { ...heartbeat, ...(await agent.heartbeat()) };
     }

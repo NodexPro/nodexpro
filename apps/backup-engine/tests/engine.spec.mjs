@@ -7,7 +7,16 @@ import { randomBytes } from 'node:crypto';
 import { createR2Client, putAndVerify } from '../src/r2.mjs';
 import { withRetry } from '../src/retry.mjs';
 import { tryAcquireBackupLock } from '../src/lock.mjs';
-import { decideAutomaticBackupCycle, decideRenderCronTrigger, isBackupMissed, isDailyWindowOpen } from '../src/schedule.mjs';
+import {
+  BACKUP_AUTO_ATTEMPTS_MAX,
+  BACKUP_CRON_SCHEDULE,
+  BACKUP_DAILY_AT,
+  BACKUP_DAILY_TIMEZONE,
+  decideAutomaticBackupCycle,
+  decideRenderCronTrigger,
+  isBackupMissed,
+  isDailyWindowOpen,
+} from '../src/schedule.mjs';
 import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar } from '../src/dump.mjs';
 import { verifyNxHmac } from '../src/nxb1.mjs';
 
@@ -17,7 +26,28 @@ test('Render Trigger Run is never selected while a cron run is active', () => {
   assert.equal(decideRenderCronTrigger({ activeRun: false, wantImmediate: false }), 'queue_only');
 });
 
+test('Render Cron is once daily at 00:30 UTC, not every 30 minutes', () => {
+  assert.equal(BACKUP_CRON_SCHEDULE, '30 0 * * *');
+  assert.equal(BACKUP_DAILY_AT, '02:30');
+  assert.equal(BACKUP_DAILY_TIMEZONE, 'Asia/Jerusalem');
+  assert.equal(BACKUP_AUTO_ATTEMPTS_MAX, 3);
+  assert.doesNotMatch(BACKUP_CRON_SCHEDULE, /7,37/);
+  assert.match(BACKUP_CRON_SCHEDULE, /^30 0 /);
+});
+
 test('daily due and missed windows', () => {
+  assert.equal(
+    isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now: new Date('2026-12-12T00:30:00.000Z') }),
+    true,
+  );
+  assert.equal(
+    isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now: new Date('2026-12-12T00:29:00.000Z') }),
+    false,
+  );
+  assert.equal(
+    isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 180, now: new Date('2026-07-12T00:30:00.000Z') }),
+    true,
+  );
   const now = new Date('2026-12-09T08:00:00.000Z');
   const base = { dailyAt: '02:30', timezoneOffsetMinutes: 120, now, autoJob: null, pendingManualCreate: false };
   assert.equal(isDailyWindowOpen({ dailyAt: '02:30', timezoneOffsetMinutes: 120, now }), true);
@@ -91,8 +121,20 @@ test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored obje
     CLIENT_DATA_ENCRYPTION_KEY: 'dry-client-key',
   };
   try {
-    const logical = await createLogicalArchive({ workRoot: dir, key, env, dryRun: true, now: new Date('2026-12-09T08:04:00Z') });
+    const stages = [];
+    const logical = await createLogicalArchive({
+      workRoot: dir,
+      key,
+      env,
+      dryRun: true,
+      now: new Date('2026-12-09T08:04:00Z'),
+      onStage: (line) => stages.push(line),
+    });
     assert.equal(logical.workName, 'NodexPro_FullLogical_2026-12-09_08-04');
+    assert.equal(logical.inventory.pg_version, '17');
+    assert.equal(logical.manifest.pg_version, '17');
+    assert.ok(stages.includes('STAGE=logical.start'));
+    assert.ok(stages.some((line) => line.startsWith('STAGE=logical.done')));
     assert.equal(verifyNxHmac(logical.archiveBuf, key), true);
     const listing = inspectNxb1Tar(logical.archiveBuf, key);
     assert.equal(listing.hmac_ok, true);

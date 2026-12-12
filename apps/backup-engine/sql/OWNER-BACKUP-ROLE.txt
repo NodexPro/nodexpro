@@ -65,12 +65,17 @@ Exact order
      BACKUP_ENGINE_DRY_RUN=0
 
 6. First cloud backup:
-   a) Owner panel → Backup / Recovery → command backup.create (manual), or
-      wait for the automatic 02:30 Asia/Jerusalem window.
-   b) Render Cron for Backup Engine must be able to claim the job (service running).
-   c) Engine logs: JOB=backup.create then STATUS=COMPLETE and INTEGRITY=verified.
+   a) Automatic: Render Cron schedule must be `30 0 * * *` UTC (once daily).
+      That is 02:30 Asia/Jerusalem in winter, 03:30 in summer. Do not use
+      `7,37 * * * *`. This agent does not change Render settings.
+   b) Manual when needed: Owner panel → backup.create, then Render
+      nodexpro-backup-engine → Trigger Run only if no run is active.
+      Trigger Run cancels an in-progress dump. Mutex still blocks a second engine.
+   c) Transient I/O: 3 in-process retries. FAILED closes the automatic cycle
+      for that local day. Do not poll every 30 minutes to retry.
+   d) Engine logs: JOB=backup.create then STATUS=COMPLETE and INTEGRITY=verified.
       FAILED or PARTIAL is not a full backup. Do not treat exit 0 with IDLE as a backup.
-   d) Confirm the NXB1 object in R2 bucket nodexpro-backups (logical/ and kit/).
+   e) Confirm the NXB1 object in R2 bucket nodexpro-backups (logical/ and kit/).
 
 7. BYPASSRLS is only on nodexpro_backup so pg_dump can read tenant rows.
    Application roles, RLS, RBAC, MFA, and tenant isolation stay unchanged.

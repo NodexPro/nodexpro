@@ -1,6 +1,9 @@
 export const BACKUP_AUTO_ATTEMPTS_MAX = 3;
 export const BACKUP_CLAIM_STALE_MS = 4 * 60 * 60 * 1000;
-export const BACKUP_CRON_SCHEDULE = '7,37 * * * *';
+export const BACKUP_DAILY_AT = '02:30';
+export const BACKUP_DAILY_TIMEZONE = 'Asia/Jerusalem';
+/** Render Cron is UTC. 00:30 UTC = 02:30 IST (winter) and 03:30 IDT (summer). One automatic dump per day. */
+export const BACKUP_CRON_SCHEDULE = '30 0 * * *';
 
 export function parseDailyAt(value) {
   const raw = String(value ?? '').trim();
@@ -10,7 +13,7 @@ export function parseDailyAt(value) {
 }
 
 export function isDailyWindowOpen(input) {
-  const dailyAt = parseDailyAt(input.dailyAt) ?? '02:30';
+  const dailyAt = parseDailyAt(input.dailyAt) ?? BACKUP_DAILY_AT;
   const [hour, minute] = dailyAt.split(':').map((part) => Number(part));
   const now = input.now instanceof Date ? input.now : new Date(input.now);
   const offsetMin = Number(input.timezoneOffsetMinutes ?? 120);
