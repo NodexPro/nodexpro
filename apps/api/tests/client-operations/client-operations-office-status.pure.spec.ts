@@ -242,6 +242,9 @@ test('inactive status save returns registry and archived clients stay excluded',
   assert.match(registry, /client_operations_office_inactivity_periods/);
   assert.match(registry, /apply_client_operations_office_status/);
   assert.match(registry, /isSupabaseMissingRpcError/);
+  assert.match(registry, /CLIENT_OFFICE_STATUS_RPC_UNAVAILABLE/);
+  assert.doesNotMatch(registry, /applyClientOperationsOfficeStatusSequential/);
+  assert.doesNotMatch(registry, /persistOfficeInactivityIntervals/);
   assert.match(registry, /operational_period_key/);
   assert.doesNotMatch(
     readFileSync(join(dir, '../../src/domains/client-operations/client-operations-office-status.pure.ts'), 'utf8'),

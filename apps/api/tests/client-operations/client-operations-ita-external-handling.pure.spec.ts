@@ -96,6 +96,33 @@ test('external handling greys every working month and is not due', () => {
     }),
     'טיפול חיצוני',
   );
+
+  const historical = resolveRegistryObligationSemantics({
+    periodKey: '2026-07',
+    openPeriodKey: '2026-08',
+    live,
+    snapshot: {
+      income_tax_advance_enabled: true,
+      income_tax_advance_frequency: 'monthly',
+    },
+  });
+  assert.equal(historical.income_tax_advance.configured, true);
+  assert.equal(historical.income_tax_advance.due, false);
+  assert.equal(historical.income_tax_advance.handling, 'external');
+  const historicalCell = resolveIncomeTaxAdvanceMaterialForPeriod({
+    period_fact: false,
+    has_period_fact: true,
+    legacy_profile_flag: null,
+    operational_period_key: '2026-07',
+    default_period_key: '2026-08',
+    advance_configured: true,
+    advance_due: false,
+    handling: 'external',
+  });
+  assert.equal(historicalCell.configured, true);
+  assert.equal(historicalCell.editable, false);
+  assert.equal(historicalCell.handling, 'external');
+  assert.equal(historicalCell.title_key, 'clientOperations.incomeTaxAdvancesExternalHandling');
 });
 
 test('dropdown option is UI-only; ALLOW.freq stays cadence-only', () => {
@@ -109,6 +136,10 @@ test('dropdown option is UI-only; ALLOW.freq stays cadence-only', () => {
   );
   assert.match(tab, /income_tax_advance_frequency[\s\S]*value: 'external'/);
   assert.match(settings, /isIncomeTaxAdvanceUiExternalFrequency/);
+  assert.match(
+    settings,
+    /!isIncomeTaxAdvanceExternalHandling\(r\.income_tax_advance_handling\)/,
+  );
   assert.doesNotMatch(settings, /freq: new Set\(\[[^\]]*external/);
 });
 
@@ -155,6 +186,16 @@ test('current-period ITA identities cover monthly and range keys; history is pre
   );
   assert.equal(incomeTaxAdvanceStatusPreservesFilingHistory('reported'), true);
   assert.equal(incomeTaxAdvanceStatusPreservesFilingHistory('ready_to_report'), false);
+});
+
+test('registry renders a grey inactive ITA square with external tooltip instead of a dash', () => {
+  const view = readFileSync(
+    join(dir, '../../../web/src/components/client-operations/ClientOperationsRegistryView.tsx'),
+    'utf8',
+  );
+  assert.match(view, /material_cells\?\.income_tax_advance\?\.handling === 'external'/);
+  assert.match(view, /nx-co-sheet__material-slot is-inactive/);
+  assert.match(view, /clientOperations\.incomeTaxAdvancesExternalHandling/);
 });
 
 test('tax nested modals reuse the shared Client Operations save chrome', () => {

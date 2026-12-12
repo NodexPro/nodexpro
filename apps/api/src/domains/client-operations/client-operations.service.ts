@@ -3069,72 +3069,6 @@ function mapOfficeStatusRpcError(error: { message?: string; code?: string }): ne
   throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_STATUS_UPDATE_FAILED');
 }
 
-async function persistOfficeInactivityIntervals(params: {
-  organizationId: string;
-  clientId: string;
-  actorUserId: string;
-  intervals: OfficeInactivityInterval[];
-}): Promise<void> {
-  const now = new Date().toISOString();
-  const { error: deleteError } = await supabaseAdmin
-    .from('client_operations_office_inactivity_periods')
-    .delete()
-    .eq('organization_id', params.organizationId)
-    .eq('client_id', params.clientId);
-  if (deleteError) {
-    if (isSupabaseMissingTableError(deleteError, 'client_operations_office_inactivity_periods')) return;
-    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_INACTIVITY_UPDATE_FAILED');
-  }
-  if (params.intervals.length === 0) return;
-  const { error: insertError } = await supabaseAdmin
-    .from('client_operations_office_inactivity_periods')
-    .insert(
-      params.intervals.map((interval) => ({
-        organization_id: params.organizationId,
-        client_id: params.clientId,
-        from_period_key: interval.from_period_key,
-        to_period_key: interval.to_period_key,
-        created_by: params.actorUserId,
-        updated_at: now,
-      })),
-    );
-  if (insertError) {
-    if (isSupabaseMissingTableError(insertError, 'client_operations_office_inactivity_periods')) return;
-    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_INACTIVITY_UPDATE_FAILED');
-  }
-}
-
-async function applyClientOperationsOfficeStatusSequential(params: {
-  organizationId: string;
-  clientId: string;
-  actorUserId: string;
-  status: string;
-  endedAt: string | null;
-  writeEndedAt: boolean;
-  intervals: OfficeInactivityInterval[];
-}): Promise<void> {
-  const patch: { updated_at: string; status: string; ended_at?: string | null } = {
-    updated_at: new Date().toISOString(),
-    status: params.status,
-  };
-  if (params.writeEndedAt) patch.ended_at = params.endedAt;
-  const { error: updateError } = await supabaseAdmin
-    .from('clients')
-    .update(patch)
-    .eq('organization_id', params.organizationId)
-    .eq('id', params.clientId);
-  if (updateError) {
-    console.error('[client-operations] office status update failed', updateError.message);
-    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_STATUS_UPDATE_FAILED');
-  }
-  await persistOfficeInactivityIntervals({
-    organizationId: params.organizationId,
-    clientId: params.clientId,
-    actorUserId: params.actorUserId,
-    intervals: params.intervals,
-  });
-}
-
 async function applyClientOperationsOfficeStatusAtomic(params: {
   organizationId: string;
   clientId: string;
@@ -3154,10 +3088,10 @@ async function applyClientOperationsOfficeStatusAtomic(params: {
     p_intervals: params.intervals,
   });
   if (!error) return;
-  if (!isSupabaseMissingRpcError(error, APPLY_CLIENT_OPERATIONS_OFFICE_STATUS_RPC)) {
-    mapOfficeStatusRpcError(error);
+  if (isSupabaseMissingRpcError(error, APPLY_CLIENT_OPERATIONS_OFFICE_STATUS_RPC)) {
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_STATUS_RPC_UNAVAILABLE');
   }
-  await applyClientOperationsOfficeStatusSequential(params);
+  mapOfficeStatusRpcError(error);
 }
 
 async function loadClientOfficeStatusFacts(

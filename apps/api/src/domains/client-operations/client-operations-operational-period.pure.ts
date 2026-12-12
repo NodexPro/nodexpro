@@ -569,9 +569,12 @@ export function resolveRegistryObligationSemantics(input: {
   const advanceFrequency = advancePinned
     ? (snap?.income_tax_advance_frequency ?? null)
     : input.live.income_tax_advance_frequency;
-  const advanceHandling = advancePinned
-    ? 'office'
-    : (input.live.income_tax_advance_handling ?? 'office');
+  const liveAdvanceHandling = input.live.income_tax_advance_handling ?? 'office';
+  const advanceHandling = isIncomeTaxAdvanceExternalHandling(liveAdvanceHandling)
+    ? 'external'
+    : advancePinned
+      ? 'office'
+      : liveAdvanceHandling;
   const advanceConfigured = resolveIncomeTaxAdvanceConfigured(advanceEnabled);
   const advanceDue =
     advanceConfigured &&

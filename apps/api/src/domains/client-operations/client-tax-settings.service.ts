@@ -645,6 +645,7 @@ function computeUi(
   const adv = r.income_tax_advance_enabled;
   const advIncomplete =
     adv &&
+    !isIncomeTaxAdvanceExternalHandling(r.income_tax_advance_handling) &&
     (r.income_tax_advance_percent == null ||
       r.income_tax_advance_frequency == null ||
       Number.isNaN(Number(r.income_tax_advance_percent)));
