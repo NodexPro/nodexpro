@@ -156,13 +156,21 @@ test('auto-extend inherits cell values until the next explicit change', () => {
     ],
   });
   assert.equal(clearedThenLater, null);
-  const noExtend = inheritCustomColumnPeriodValue({
+  const noExtendHidden = inheritCustomColumnPeriodValue({
     selectedPeriodKey: '2026-12',
     autoExtendToFuture: false,
     autoExtendFromPeriodKey: '2026-11',
     rows: [november],
   });
-  assert.equal(noExtend, null);
+  assert.equal(noExtendHidden, null);
+  const visibleWithoutAutoExtend = inheritCustomColumnPeriodValue({
+    selectedPeriodKey: '2026-12',
+    autoExtendToFuture: false,
+    autoExtendFromPeriodKey: '2026-11',
+    columnVisibleInSelectedPeriod: true,
+    rows: [november],
+  });
+  assert.equal(visibleWithoutAutoExtend?.value_text, '11111');
 });
 
 test('13-17 — new-period eligibility + precheck + הכל', () => {

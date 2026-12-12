@@ -3751,8 +3751,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   }, [userColumnPeriodSetup]);
 
   const openColumnSettings = (column: ClientOperationsRegistryColumn) => {
+    const visibleStarts = [...(column.visible_period_keys ?? [])].sort();
     const start =
       column.auto_extend_from_period_key ??
+      visibleStarts[0] ??
       period?.selected_period_key ??
       query?.operational_period_key ??
       '';

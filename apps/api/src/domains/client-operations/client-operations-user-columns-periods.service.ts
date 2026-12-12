@@ -17,7 +17,8 @@ import {
   isMeaningfulTypedValue,
   latestEarlierPeriodKey,
   mapEligibleColumnsForPeriodSetupDialog,
-  periodsOnOrAfterStart,
+  resolveCustomColumnSelectedPeriodsOnSave,
+  resolveCustomColumnStartPeriodOnSave,
   type PeriodTypedValue,
   type PeriodValueRow,
 } from './client-operations-user-columns-periods.pure.js';
@@ -146,6 +147,7 @@ export function projectPeriodCustomColumnValues(input: {
         selectedPeriodKey: input.selectedPeriodKey,
         autoExtendToFuture: Boolean(column.auto_extend_to_future),
         autoExtendFromPeriodKey: column.auto_extend_from_period_key ?? null,
+        columnVisibleInSelectedPeriod: true,
         rows: rowsByClientColumn.get(`${clientId}:${column.id}`) ?? [],
       });
       if (inherited) out.set(`${clientId}:${column.id}`, inherited);
@@ -166,26 +168,13 @@ export async function loadPeriodCustomColumnValues(
 ): Promise<Map<string, PeriodTypedValue>> {
   const columnIds = [...new Set(columns.map((column) => column.id).filter(Boolean))];
   if (!clientIds.length || !columnIds.length) return new Map();
-  const fromKeys = columns
-    .filter((column) => column.auto_extend_to_future)
-    .map((column) => String(column.auto_extend_from_period_key ?? '').trim())
-    .filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key));
-  const minFrom = fromKeys.length
-    ? fromKeys.reduce((earliest, key) => (key < earliest ? key : earliest))
-    : operationalPeriodKey;
-  let query = supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from('client_operations_registry_custom_column_period_values')
     .select('client_id, column_id, operational_period_key, value_text, value_number, value_date, value_bool')
     .eq('organization_id', orgId)
     .in('client_id', clientIds)
     .in('column_id', columnIds)
     .lte('operational_period_key', operationalPeriodKey);
-  if (minFrom <= operationalPeriodKey) {
-    query = query.gte('operational_period_key', minFrom);
-  } else {
-    query = query.eq('operational_period_key', operationalPeriodKey);
-  }
-  const { data, error } = await query;
   assertQueryError(error, 'Failed to load period custom column values');
   return projectPeriodCustomColumnValues({
     selectedPeriodKey: operationalPeriodKey,
@@ -534,13 +523,44 @@ export async function setCustomColumnPeriodSettings(input: {
   legacyBaselinePeriodKey?: string | null;
 }): Promise<void> {
   const selectedPeriodKey = periodKeyFrom(input.selectedPeriodKey);
+  const existingStartWasNull = !String(input.column.auto_extend_from_period_key ?? '').trim();
+  const { data: existingVis, error: visLoadError } = await supabaseAdmin
+    .from('client_operations_registry_custom_column_period_visibility')
+    .select('operational_period_key')
+    .eq('organization_id', input.organizationId)
+    .eq('column_id', input.column.id);
+  assertQueryError(visLoadError, 'Failed to load existing visibility');
+  const existingVisibility = (
+    (existingVis ?? []) as Array<{ operational_period_key: string }>
+  ).map((row) => row.operational_period_key);
+
+  const { data: valuePeriodRows, error: valuePeriodError } = await supabaseAdmin
+    .from('client_operations_registry_custom_column_period_values')
+    .select('operational_period_key, value_text, value_number, value_date, value_bool')
+    .eq('organization_id', input.organizationId)
+    .eq('column_id', input.column.id);
+  assertQueryError(valuePeriodError, 'Failed to load existing custom column values');
+  const earliestMeaningfulValuePeriod =
+    ((valuePeriodRows ?? []) as Array<{ operational_period_key: string } & PeriodTypedValue>)
+      .filter((row) => isMeaningfulTypedValue(row))
+      .map((row) => row.operational_period_key)
+      .sort()[0] ?? null;
+
   const startPeriodKey = periodKeyFrom(
-    input.startPeriodKey || input.column.auto_extend_from_period_key || selectedPeriodKey,
+    resolveCustomColumnStartPeriodOnSave({
+      requestedStart: input.startPeriodKey ?? null,
+      existingStart: input.column.auto_extend_from_period_key,
+      selectedPeriodKey,
+      existingVisibility,
+      earliestMeaningfulValuePeriod,
+    }),
   );
-  const selected = periodsOnOrAfterStart(
-    [...new Set(input.selectedPeriods.map((p) => periodKeyFrom(p)))].sort(),
+  const selected = resolveCustomColumnSelectedPeriodsOnSave({
+    requestedSelected: input.selectedPeriods.map((period) => periodKeyFrom(period)),
+    existingVisibility,
     startPeriodKey,
-  );
+    existingStartWasNull,
+  });
 
   const needsLegacy = await columnHasMeaningfulLegacyValues(input.organizationId, input.column.id);
   if (columnNeedsLegacyBaseline(input.column, needsLegacy)) {
@@ -566,15 +586,7 @@ export async function setCustomColumnPeriodSettings(input: {
     .eq('id', input.column.id);
   assertQueryError(prefError, 'Failed to update column period preferences');
 
-  const { data: existingVis, error: visLoadError } = await supabaseAdmin
-    .from('client_operations_registry_custom_column_period_visibility')
-    .select('operational_period_key')
-    .eq('organization_id', input.organizationId)
-    .eq('column_id', input.column.id);
-  assertQueryError(visLoadError, 'Failed to load existing visibility');
-  const existing = new Set(
-    ((existingVis ?? []) as Array<{ operational_period_key: string }>).map((r) => r.operational_period_key),
-  );
+  const existing = new Set(existingVisibility);
 
   const toAdd = selected.filter((p) => !existing.has(p));
   const toRemove = [...existing].filter((p) => !selected.includes(p));

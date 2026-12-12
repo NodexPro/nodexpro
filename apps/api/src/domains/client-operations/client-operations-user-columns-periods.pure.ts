@@ -92,14 +92,17 @@ function asPeriodTypedValue(value: PeriodTypedValue): PeriodTypedValue {
 /**
  * Read-time value for one client/column/tab.
  * Exact period row wins (including an all-null explicit clear).
- * Auto-extend inherits the latest earlier meaningful value from the start period
- * forward until the next explicit change. Does not write copies.
+ * A visible period without an own row inherits the latest earlier meaningful
+ * value until the next explicit change. Does not write copies.
+ * auto_extend_from_period_key is the column visibility floor, not a source-data
+ * floor — earlier stored values remain eligible to inherit into a later visible tab.
  */
 export function inheritCustomColumnPeriodValue(input: {
   selectedPeriodKey: string;
   autoExtendToFuture: boolean;
   autoExtendFromPeriodKey: string | null;
   rows: ReadonlyArray<PeriodValueRow>;
+  columnVisibleInSelectedPeriod?: boolean;
 }): PeriodTypedValue | null {
   const selected = String(input.selectedPeriodKey ?? '').trim();
   if (!PERIOD_KEY_RE.test(selected)) return null;
@@ -111,15 +114,75 @@ export function inheritCustomColumnPeriodValue(input: {
   }
   const exact = byPeriod.get(selected);
   if (exact) return asPeriodTypedValue(exact);
-  if (!input.autoExtendToFuture) return null;
+  const visible = input.columnVisibleInSelectedPeriod === true;
+  if (!visible && !input.autoExtendToFuture) return null;
   const from = String(input.autoExtendFromPeriodKey ?? '').trim();
-  if (!PERIOD_KEY_RE.test(from) || selected < from) return null;
-  const earlier = [...byPeriod.keys()].filter((key) => key >= from && key < selected);
+  if (PERIOD_KEY_RE.test(from) && selected < from) return null;
+  const earlier = [...byPeriod.keys()].filter((key) => key < selected);
   const latest = latestEarlierPeriodKey(selected, earlier);
   if (!latest) return null;
   const source = byPeriod.get(latest);
   if (!source || !isMeaningfulTypedValue(source)) return null;
   return asPeriodTypedValue(source);
+}
+
+export function earliestValidPeriodKey(periodKeys: readonly (string | null | undefined)[]): string | null {
+  let best: string | null = null;
+  for (const raw of periodKeys) {
+    const key = String(raw ?? '').trim();
+    if (!PERIOD_KEY_RE.test(key)) continue;
+    if (best === null || key < best) best = key;
+  }
+  return best;
+}
+
+/**
+ * First-time settings must not raise the start floor to the currently open tab
+ * when the column already has earlier visibility or stored values.
+ * An existing start remains user-controlled.
+ */
+export function resolveCustomColumnStartPeriodOnSave(input: {
+  requestedStart: string | null | undefined;
+  existingStart: string | null | undefined;
+  selectedPeriodKey: string;
+  existingVisibility: readonly string[];
+  earliestMeaningfulValuePeriod: string | null | undefined;
+}): string {
+  const requested = String(input.requestedStart ?? '').trim();
+  const existing = String(input.existingStart ?? '').trim();
+  if (PERIOD_KEY_RE.test(existing)) {
+    return PERIOD_KEY_RE.test(requested) ? requested : existing;
+  }
+  const inferred = earliestValidPeriodKey([
+    requested,
+    ...input.existingVisibility,
+    input.earliestMeaningfulValuePeriod,
+    input.selectedPeriodKey,
+  ]);
+  if (inferred) return inferred;
+  if (PERIOD_KEY_RE.test(requested)) return requested;
+  return String(input.selectedPeriodKey ?? '').trim();
+}
+
+/**
+ * When start was previously unset, keep earlier visibility that the open-tab
+ * default would have dropped. Later saves trust the requested checklist.
+ */
+export function resolveCustomColumnSelectedPeriodsOnSave(input: {
+  requestedSelected: readonly string[];
+  existingVisibility: readonly string[];
+  startPeriodKey: string;
+  existingStartWasNull: boolean;
+}): string[] {
+  const start = String(input.startPeriodKey ?? '').trim();
+  const requested = [...new Set(input.requestedSelected.map((key) => String(key ?? '').trim()))]
+    .filter((key) => PERIOD_KEY_RE.test(key) && (!PERIOD_KEY_RE.test(start) || key >= start))
+    .sort();
+  if (!input.existingStartWasNull) return requested;
+  const preserved = input.existingVisibility
+    .map((key) => String(key ?? '').trim())
+    .filter((key) => PERIOD_KEY_RE.test(key) && (!PERIOD_KEY_RE.test(start) || key >= start));
+  return [...new Set([...requested, ...preserved])].sort();
 }
 
 export type EligibleUserColumnForPeriodSetup = {
