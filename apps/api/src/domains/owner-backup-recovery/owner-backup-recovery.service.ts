@@ -100,31 +100,32 @@ export type OwnerBackupRecoveryAggregate = {
 export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Promise<OwnerBackupRecoveryAggregate> {
   assertPlatformOwner(ctx);
   const now = Date.now();
-  const agents = await supabaseAdmin
-    .from('platform_backup_agents')
-    .select('id, last_seen_at, revoked_at, host_label')
-    .is('revoked_at', null)
-    .order('last_seen_at', { ascending: false })
-    .limit(1);
+  const [agents, settings, runs, jobs] = await Promise.all([
+    supabaseAdmin
+      .from('platform_backup_agents')
+      .select('id, last_seen_at, revoked_at, host_label')
+      .is('revoked_at', null)
+      .order('last_seen_at', { ascending: false })
+      .limit(1),
+    supabaseAdmin.from('platform_backup_settings').select('daily_at, timezone').eq('id', 1).maybeSingle(),
+    supabaseAdmin
+      .from('platform_backup_runs')
+      .select(
+        'id, job_id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, kit_name, kit_bytes, kit_sha256, storage_file_count, components, warnings, error_text',
+      )
+      .order('started_at', { ascending: false })
+      .limit(20),
+    supabaseAdmin
+      .from('platform_backup_jobs')
+      .select('id, command, status, created_at, claimed_at, payload, idempotency_key')
+      .in('status', ['queued', 'claimed'])
+      .order('created_at', { ascending: false })
+      .limit(5),
+  ]);
   if (agents.error && isMissingRelation(agents.error)) {
     return unavailableAggregate();
   }
   if (agents.error) throw new AppError(500, 'Backup Recovery could not be loaded', 'BACKUP_UNAVAILABLE');
-
-  const settings = await supabaseAdmin.from('platform_backup_settings').select('daily_at, timezone').eq('id', 1).maybeSingle();
-  const runs = await supabaseAdmin
-    .from('platform_backup_runs')
-    .select(
-      'id, job_id, started_at, finished_at, duration_sec, status, integrity_status, ssd_status, ssd_synced_at, archive_name, archive_bytes, archive_sha256, kit_name, kit_bytes, kit_sha256, storage_file_count, components, warnings, error_text',
-    )
-    .order('started_at', { ascending: false })
-    .limit(20);
-  const jobs = await supabaseAdmin
-    .from('platform_backup_jobs')
-    .select('id, command, status, created_at, claimed_at, payload, idempotency_key')
-    .in('status', ['queued', 'claimed'])
-    .order('created_at', { ascending: false })
-    .limit(5);
 
   const agent = (agents.data ?? [])[0] ?? null;
   const lastSeen = agent?.last_seen_at ? String(agent.last_seen_at) : null;
@@ -279,7 +280,7 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
       poll: BACKUP_CRON_SCHEDULE,
       label: autoDecision.cycle_closed
         ? `Automatic cycle closed for today (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts).`
-        : `Automatic cycle open (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts). Poll ${BACKUP_CRON_SCHEDULE} UTC.`,
+        : `Automatic cycle open (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts). Cron ${BACKUP_CRON_SCHEDULE} UTC once daily.`,
     },
   };
 }
