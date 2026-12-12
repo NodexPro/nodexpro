@@ -1120,16 +1120,91 @@
 }
 
 .nx-co-sheet__notes-btn {
+  position: relative;
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   text-align: right;
   background: transparent;
   border: none;
   padding: 0;
   cursor: pointer;
   font-size: 13px;
-  line-height: 1.35;
+  line-height: 1.2;
   color: inherit;
-  white-space: pre-wrap;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.nx-co-sheet__notes-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-co-sheet__table td:has(.nx-co-sheet__notes-btn) {
+  overflow: visible;
+}
+
+.nx-co-sheet__notes-tip {
+  display: none;
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(280px, 70vw);
+  padding: 8px 10px;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  border-radius: 8px;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
+    radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
+    linear-gradient(180deg, rgba(23, 84, 122, 0.92) 0%, rgba(16, 45, 73, 0.96) 100%);
+  color: #eef6ff;
+  box-shadow: 0 0 0 1px rgba(54, 169, 198, 0.28), 0 10px 24px rgba(16, 45, 73, 0.42);
+  text-align: right;
+  direction: rtl;
+  white-space: normal;
+  pointer-events: none;
+}
+
+.nx-co-sheet__notes-tip[dir='ltr'] {
+  right: auto;
+  left: 0;
+  text-align: left;
+  direction: ltr;
+}
+
+.nx-co-sheet__notes-btn:hover .nx-co-sheet__notes-tip,
+.nx-co-sheet__notes-btn:focus-visible .nx-co-sheet__notes-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nx-co-sheet__notes-tip-type {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.nx-co-sheet__notes-tip-when {
+  font-size: 11px;
+  font-weight: 600;
+  color: #eef6ff;
+}
+
+.nx-co-sheet__notes-tip-body {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #e8f4ff;
+  overflow-wrap: anywhere;
 }
 
 .nx-co-sheet__custom-cell {

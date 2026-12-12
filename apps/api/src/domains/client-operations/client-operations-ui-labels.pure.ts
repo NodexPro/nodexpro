@@ -1113,6 +1113,7 @@ const SYSTEM_DISPLAY_TOKEN_KEY: Record<string, string> = {
   רגיל: CO_UI.enums.regular,
   אשראי: CO_UI.enums.credit,
   'הוראת קבע': CO_UI.enums.standingOrder,
+  'טיפול חיצוני': 'clientOperations.incomeTaxAdvancesExternalHandling',
   שובר: CO_UI.enums.voucher,
   אחר: CO_UI.enums.other,
   בחר: CO_UI.choose,

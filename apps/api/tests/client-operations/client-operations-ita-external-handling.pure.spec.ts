@@ -16,6 +16,7 @@ import {
   resolveRegistryObligationSemantics,
 } from '../../src/domains/client-operations/client-operations-operational-period.pure.js';
 import { formatIncomeTaxAdvanceRegistryFrequencyDisplayHe } from '../../src/domains/client-operations/client-operations-registry-presentation.pure.js';
+import { registryIncomeTaxAdvanceShowsExternalSquare } from '../../../web/src/lib/client-operations-ita-external-cell.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -193,9 +194,50 @@ test('registry renders a grey inactive ITA square with external tooltip instead 
     join(dir, '../../../web/src/components/client-operations/ClientOperationsRegistryView.tsx'),
     'utf8',
   );
-  assert.match(view, /material_cells\?\.income_tax_advance\?\.handling === 'external'/);
+  const helper = readFileSync(
+    join(dir, '../../../web/src/lib/client-operations-ita-external-cell.pure.ts'),
+    'utf8',
+  );
+  const rpc = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-facts.rpc.ts'),
+    'utf8',
+  );
+  const registry = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
+    'utf8',
+  );
+  assert.match(view, /registryIncomeTaxAdvanceShowsExternalSquare/);
+  assert.match(view, /client-operations-ita-external-square/);
   assert.match(view, /nx-co-sheet__material-slot is-inactive/);
   assert.match(view, /clientOperations\.incomeTaxAdvancesExternalHandling/);
+  assert.doesNotMatch(
+    view.slice(view.indexOf('registryIncomeTaxAdvanceShowsExternalSquare'), view.indexOf('registryIncomeTaxAdvanceShowsExternalSquare') + 800),
+    /nx-co-sheet__plain-dash/,
+  );
+  assert.match(helper, /handling === 'external'/);
+  assert.match(rpc, /income_tax_advance_handling/);
+  assert.match(registry, /income_tax_advance_handling/);
+  assert.match(registry, /from\('client_tax_settings'\)/);
+  assert.match(registry, /select\('client_id, income_tax_advance_handling'\)/);
+  assert.equal(
+    registryIncomeTaxAdvanceShowsExternalSquare({
+      material_cells: { income_tax_advance: { handling: 'external' } },
+    }),
+    true,
+  );
+  assert.equal(
+    registryIncomeTaxAdvanceShowsExternalSquare({
+      material_cells: { income_tax_advance: { handling: 'office' } },
+      cell_label_keys: {},
+    }),
+    false,
+  );
+  assert.equal(
+    registryIncomeTaxAdvanceShowsExternalSquare({
+      cell_label_keys: { income_tax_advance: 'clientOperations.incomeTaxAdvancesExternalHandling' },
+    }),
+    true,
+  );
 });
 
 test('tax nested modals reuse the shared Client Operations save chrome', () => {

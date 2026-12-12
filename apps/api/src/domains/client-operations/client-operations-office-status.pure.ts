@@ -4,20 +4,21 @@
  * Core `clients.status` (active | inactive | pending) plus `clients.is_archived`.
  * Inactive is not archive. Archived clients are excluded from the work table.
  *
- * Period greying uses persisted inactivity intervals — not "today" and not a
- * retrospective rewrite of Core's current status onto every tab.
+ * Period greying uses persisted inactivity intervals. The command freezes the
+ * Asia/Jerusalem calendar month at write time — never the selected work tab,
+ * never client created_at, never a GET-time "today" rewrite.
  *
- * - Deactivate without ended_at: freeze the selected operational period as
- *   interval.from. Never invent clients.ended_at.
+ * - Deactivate without ended_at: interval.from = calendar month of the command.
  * - Deactivate with ended_at: last active month is ended_at's calendar month
- *   (inclusive); interval.from is the next month.
- * - Reactivate: close the open interval at the month before the selected period.
- *   Closed intervals stay so 12.26/01.27 remain inactive after 02.27 activation.
+ *   (inclusive); interval.from is the next month. Never invent ended_at.
+ * - Reactivate: close the open interval at the month before the command calendar
+ *   month. Closed intervals stay so prior inactive months remain grey.
  *
  * Core activity_timeline / audit_log are timestamped events, not operational
  * periods. They are not reused as period membership.
  */
 
+import { businessMonthKey } from '../../shared/business-time.js';
 import { isOperationalPeriodKey, parseOperationalPeriodKey } from './client-operations-operational-period.pure.js';
 
 export type ClientOfficeWorkStatus = 'active' | 'inactive' | 'pending';
@@ -62,14 +63,29 @@ export function nextOperationalPeriodKey(periodKey: string): string | null {
   return `${parts.year}-${String(parts.month + 1).padStart(2, '0')}`;
 }
 
-/** Start of inactivity: next month after ended_at, else the selected work period. */
+/** Asia/Jerusalem YYYY-MM at command time. Never the selected registry tab. */
+export function officeWorkCommandPeriodKey(now: Date = new Date()): string {
+  return businessMonthKey(now);
+}
+
+/** Start of inactivity: next month after ended_at, else the command calendar month. */
 export function resolveInactivityFromPeriod(input: {
-  selectedPeriodKey: string;
+  commandPeriodKey: string;
   ended_at?: string | null;
 }): string | null {
   const endedMonth = operationalMonthKeyFromEndedAt(input.ended_at);
   if (endedMonth) return nextOperationalPeriodKey(endedMonth);
-  return isOperationalPeriodKey(input.selectedPeriodKey) ? input.selectedPeriodKey : null;
+  return isOperationalPeriodKey(input.commandPeriodKey) ? input.commandPeriodKey : null;
+}
+
+/** Read-only: interval.from disagrees with the Jerusalem month of the audit/command instant. */
+export function inactivityFromPeriodDisagreesWithCommandCalendar(input: {
+  from_period_key: string;
+  commandAt: Date;
+}): boolean {
+  const frozen = String(input.from_period_key ?? '').trim();
+  if (!isOperationalPeriodKey(frozen)) return false;
+  return frozen !== officeWorkCommandPeriodKey(input.commandAt);
 }
 
 export function periodCoveredByInactivity(
@@ -88,9 +104,9 @@ export function periodCoveredByInactivity(
 
 export function closeOpenInactivityIntervals(
   intervals: readonly OfficeInactivityInterval[],
-  selectedPeriodKey: string,
+  commandPeriodKey: string,
 ): OfficeInactivityInterval[] {
-  const toPeriod = previousOperationalPeriodKey(selectedPeriodKey);
+  const toPeriod = previousOperationalPeriodKey(commandPeriodKey);
   const next: OfficeInactivityInterval[] = [];
   for (const interval of intervals) {
     if (interval.to_period_key != null && interval.to_period_key !== '') {
@@ -134,7 +150,7 @@ export function nextOfficeInactivityIntervals(input: {
   previousStatus: string | null | undefined;
   nextStatus: string;
   existingIntervals: readonly OfficeInactivityInterval[];
-  selectedPeriodKey: string;
+  commandPeriodKey: string;
   ended_at?: string | null;
 }): OfficeInactivityInterval[] {
   const nextStatus = normalizeClientOfficeWorkStatus(input.nextStatus);
@@ -146,13 +162,40 @@ export function nextOfficeInactivityIntervals(input: {
       return [];
     }
     const fromPeriod = resolveInactivityFromPeriod({
-      selectedPeriodKey: input.selectedPeriodKey,
+      commandPeriodKey: input.commandPeriodKey,
       ended_at: input.ended_at,
     });
     if (!fromPeriod) return [...input.existingIntervals];
     return openInactivityInterval(input.existingIntervals, fromPeriod);
   }
-  return closeOpenInactivityIntervals(input.existingIntervals, input.selectedPeriodKey);
+  return closeOpenInactivityIntervals(input.existingIntervals, input.commandPeriodKey);
+}
+
+function operationalKeysFromObligationPeriodKey(periodKey: string): string[] {
+  const raw = String(periodKey ?? '').trim();
+  if (isOperationalPeriodKey(raw)) return [raw];
+  const range = /^(\d{4}-(?:0[1-9]|1[0-2]))_(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(raw);
+  if (range) return [range[1]!, range[2]!];
+  return [];
+}
+
+/** Skip creating a new work obligation when its YYYY-MM period is office-inactive. */
+export function shouldSkipNewOfficeWorkForPeriod(input: {
+  periodKey: string;
+  intervals?: readonly OfficeInactivityInterval[];
+  ended_at?: string | null;
+  status?: string | null;
+}): boolean {
+  const keys = operationalKeysFromObligationPeriodKey(input.periodKey);
+  if (!keys.length) return false;
+  return keys.some((operationalPeriodKey) =>
+    isOfficeWorkInactiveInOperationalPeriod({
+      operationalPeriodKey,
+      intervals: input.intervals,
+      ended_at: input.ended_at,
+      status: input.status,
+    }),
+  );
 }
 
 export function isOfficeWorkInactiveInOperationalPeriod(input: {

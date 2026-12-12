@@ -7,18 +7,22 @@ import {
   applyRegistryQueryToRows,
   compareRegistryRowsForOperationalPeriod,
 } from '../../src/domains/client-operations/client-operations-registry-presentation.pure.js';
+import { buildReportingKpiCards } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 import {
   buildClientOperationsRowWorkPresentation,
   closeOpenInactivityIntervals,
   compareInactiveOfficeClientsLast,
+  inactivityFromPeriodDisagreesWithCommandCalendar,
   isInactiveOfficeClient,
   isOfficeWorkInactiveInOperationalPeriod,
   nextOfficeInactivityIntervals,
+  officeWorkCommandPeriodKey,
   openInactivityInterval,
   operationalMonthKeyFromEndedAt,
   resolveInactivityFromPeriod,
+  shouldSkipNewOfficeWorkForPeriod,
 } from '../../src/domains/client-operations/client-operations-office-status.pure.js';
 
 test('inactive is not archive and disables work cells while folder stays on', () => {
@@ -35,7 +39,7 @@ test('ended_at month is last active work month; later periods are inactive', () 
   assert.equal(operationalMonthKeyFromEndedAt('2026-11-30'), '2026-11');
   assert.equal(operationalMonthKeyFromEndedAt('2026-11-30T00:00:00.000Z'), '2026-11');
   assert.equal(operationalMonthKeyFromEndedAt(null), null);
-  assert.equal(resolveInactivityFromPeriod({ selectedPeriodKey: '2026-12', ended_at: '2026-11-30' }), '2026-12');
+  assert.equal(resolveInactivityFromPeriod({ commandPeriodKey: '2026-12', ended_at: '2026-11-30' }), '2026-12');
 
   const november = buildClientOperationsRowWorkPresentation('inactive', {
     ended_at: '2026-11-30',
@@ -77,15 +81,39 @@ test('legacy inactive clients without intervals stay inactive in every tab and d
       previousStatus: 'inactive',
       nextStatus: 'inactive',
       existingIntervals: [],
-      selectedPeriodKey: '2026-12',
+      commandPeriodKey: '2026-12',
       ended_at: null,
     }),
     [],
   );
 });
 
-test('deactivate without ended_at freezes the selected work period, not today', () => {
-  assert.equal(resolveInactivityFromPeriod({ selectedPeriodKey: '2026-12', ended_at: null }), '2026-12');
+test('deactivate without ended_at freezes the Jerusalem calendar month of the command, not the selected tab', () => {
+  assert.equal(
+    officeWorkCommandPeriodKey(new Date('2026-12-12T08:00:00.000Z')),
+    '2026-12',
+  );
+  assert.equal(resolveInactivityFromPeriod({ commandPeriodKey: '2026-12', ended_at: null }), '2026-12');
+  for (const viewedTab of ['2026-10', '2026-11', '2026-12'] as const) {
+    const intervals = nextOfficeInactivityIntervals({
+      previousStatus: 'active',
+      nextStatus: 'inactive',
+      existingIntervals: [],
+      commandPeriodKey: '2026-12',
+      ended_at: null,
+    });
+    assert.deepEqual(intervals, [{ from_period_key: '2026-12', to_period_key: null }], viewedTab);
+    assert.equal(
+      isOfficeWorkInactiveInOperationalPeriod({
+        status: 'inactive',
+        ended_at: null,
+        operationalPeriodKey: viewedTab,
+        intervals,
+      }),
+      viewedTab >= '2026-12',
+      viewedTab,
+    );
+  }
   const intervals = openInactivityInterval([], '2026-12');
   assert.equal(
     isOfficeWorkInactiveInOperationalPeriod({
@@ -121,7 +149,7 @@ test('reactivation keeps prior inactive months and opens later months', () => {
     previousStatus: 'active',
     nextStatus: 'inactive',
     existingIntervals: [],
-    selectedPeriodKey: '2026-12',
+    commandPeriodKey: '2026-12',
     ended_at: null,
   });
   assert.deepEqual(opened, [{ from_period_key: '2026-12', to_period_key: null }]);
@@ -130,7 +158,7 @@ test('reactivation keeps prior inactive months and opens later months', () => {
       previousStatus: 'inactive',
       nextStatus: 'inactive',
       existingIntervals: opened,
-      selectedPeriodKey: '2026-12',
+      commandPeriodKey: '2026-10',
       ended_at: null,
     }),
     opened,
@@ -197,6 +225,36 @@ test('inactive clients sort after every active client for any comparator', () =>
   assert.equal(applied.at(-1)?.client_id, 'c');
 });
 
+test('inactive office rows are excluded from KPI numerator and denominator', () => {
+  const cards = buildReportingKpiCards([
+    {
+      client_id: 'active',
+      work_cells_enabled: true,
+      reporting: {
+        cells: {
+          vat: { kpi_counts: true, applicable: true, submitted: true, tone: 'submitted' },
+        },
+      } as never,
+    },
+    {
+      client_id: 'inactive',
+      work_cells_enabled: false,
+      row_work_state: 'inactive',
+      reporting: {
+        cells: {
+          vat: { kpi_counts: true, applicable: true, submitted: false, tone: 'overdue' },
+        },
+      } as never,
+      reporting_kpi: { annual_required: true, annual_submitted: false, capital_required: true, capital_submitted: false },
+    },
+  ]);
+  const vat = cards.find((c) => c.id === 'vat');
+  assert.equal(vat?.total_count, 1);
+  assert.equal(vat?.submitted_count, 1);
+  const annual = cards.find((c) => c.id === 'annual');
+  assert.equal(annual?.total_count, 0);
+});
+
 test('inactive status save returns registry and archived clients stay excluded', () => {
   const commands = readFileSync(
     join(dir, '../../src/domains/client-operations/client-operations-commands.service.ts'),
@@ -222,6 +280,11 @@ test('inactive status save returns registry and archived clients stay excluded',
   assert.match(commands, /update_client_office_status/);
   assert.match(commands, /updateClientOperationsClientOfficeStatus/);
   assert.match(commands, /refreshClientOperationsRegistryAfterMutation/);
+  const officeCommand = commands.slice(
+    commands.indexOf("if (command === 'update_client_office_status')"),
+    commands.indexOf("if (command === 'assign_client_handler')"),
+  );
+  assert.doesNotMatch(officeCommand, /operational_period_key: registryQuery/);
   assert.match(commands, /client_operations_registry/);
   assert.match(routes, /profile\/commands\/update_client_office_status/);
   assert.match(endpoints, /update_client_office_status/);
@@ -245,10 +308,54 @@ test('inactive status save returns registry and archived clients stay excluded',
   assert.match(registry, /CLIENT_OFFICE_STATUS_RPC_UNAVAILABLE/);
   assert.doesNotMatch(registry, /applyClientOperationsOfficeStatusSequential/);
   assert.doesNotMatch(registry, /persistOfficeInactivityIntervals/);
-  assert.match(registry, /operational_period_key/);
-  assert.doesNotMatch(
+  assert.match(registry, /officeWorkCommandPeriodKey/);
+  assert.match(registry, /command_period_key: commandPeriodKey/);
+  assert.match(registry, /officeByClient/);
+  assert.doesNotMatch(registry, /selectedPeriodKey: selectedPeriod/);
+  const officeStatusFn = registry.slice(
+    registry.indexOf('export async function updateClientOperationsClientOfficeStatus'),
+    registry.indexOf('async function upsertAssignedHandler'),
+  );
+  assert.match(officeStatusFn, /officeWorkCommandPeriodKey\(new Date\(\)\)/);
+  assert.doesNotMatch(officeStatusFn, /body\.operational_period_key/);
+  const customColumns = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts'),
+    'utf8',
+  );
+  assert.match(customColumns, /set_client_operations_manual_row_cell_value/);
+  assert.match(customColumns, /ensure_client_operations_period_vat_obligation/);
+  assert.match(customColumns, /assertClientOfficeWorkAllowed/);
+  const reportingDash = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-reporting-dashboard.service.ts'),
+    'utf8',
+  );
+  assert.match(reportingDash, /isOfficeWorkInactiveInOperationalPeriod/);
+  assert.match(
     readFileSync(join(dir, '../../src/domains/client-operations/client-operations-office-status.pure.ts'), 'utf8'),
-    /businessMonthKey\(input\.now/,
+    /businessMonthKey\(now/,
+  );
+  assert.equal(
+    inactivityFromPeriodDisagreesWithCommandCalendar({
+      from_period_key: '2026-11',
+      commandAt: new Date('2026-12-12T08:00:00.000Z'),
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipNewOfficeWorkForPeriod({
+      periodKey: '2026-12',
+      status: 'inactive',
+      intervals: [{ from_period_key: '2026-12', to_period_key: null }],
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipNewOfficeWorkForPeriod({
+      periodKey: '2026-11',
+      status: 'inactive',
+      intervals: [{ from_period_key: '2026-12', to_period_key: null }],
+    }),
+    false,
   );
   assert.match(view, /onClientProfileSaved[\s\S]*onApplyAggregate/);
   assert.match(view, /is-office-inactive/);

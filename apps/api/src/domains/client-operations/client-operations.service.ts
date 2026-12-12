@@ -9,7 +9,13 @@ import {
 import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
-import { buildNotesCellDisplayHe, listOperationalNoteTypes, loadNotesAggregatesByClient } from './client-operations-notes.service.js';
+import {
+  buildNotesCellDisplayHe,
+  ensureNotesHaveTypeCodes,
+  listOperationalNoteTypes,
+  loadNotesAggregatesByClient,
+  type NotesCellTooltip,
+} from './client-operations-notes.service.js';
 import {
   computeNationalInsuranceDeductionsRegistryDisplayHe,
   getClientTaxSettings,
@@ -88,6 +94,7 @@ import {
   nextOfficeInactivityIntervals,
   normalizeClientOfficeWorkStatus,
   officeInactivityIntervalsEqual,
+  officeWorkCommandPeriodKey,
   type OfficeInactivityInterval,
 } from './client-operations-office-status.pure.js';
 import {
@@ -290,8 +297,10 @@ export type ClientOperationsRegistryRow = {
   national_insurance_deductions_status: string | null;
   income_tax_deductions_status: string | null;
   assigned_handler_user_id: string | null;
-  /** Server-built preview for הערות column (Hebrew). */
+  /** Server-built type label for הערות column. */
   notes_cell_text_he: string | null;
+  notes_cell_label_key?: string | null;
+  notes_cell_tooltip?: NotesCellTooltip | null;
   operational_notes_count: number;
   vat_due_registry_display_he: string | null;
   /** Ready-to-render cell text by column key (excludes folder action). */
@@ -1784,6 +1793,24 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_handling: t.income_tax_deductions_handling ?? null,
     });
   }
+  if (rpcFacts && taxByClient.size) {
+    const { data: handlingRows, error: handlingError } = await supabaseAdmin
+      .from('client_tax_settings')
+      .select('client_id, income_tax_advance_handling')
+      .eq('organization_id', orgId)
+      .in('client_id', [...taxByClient.keys()]);
+    if (!handlingError) {
+      for (const row of (handlingRows ?? []) as Array<{
+        client_id: string;
+        income_tax_advance_handling: string | null;
+      }>) {
+        const existing = taxByClient.get(row.client_id);
+        if (!existing) continue;
+        existing.income_tax_advance_handling =
+          row.income_tax_advance_handling ?? existing.income_tax_advance_handling;
+      }
+    }
+  }
 
   const niMonthSettingsByClient = await niMonthSettingsPromise;
 
@@ -2063,7 +2090,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
     });
   } else if (presentationFromRpc && rpcFacts) {
-    notesByClient = rpcFacts.notesByClient;
+    notesByClient = await ensureNotesHaveTypeCodes(orgId, matchingClientIds, rpcFacts.notesByClient);
     customValuesByClientAndColumn = projectPeriodCustomColumnValues({
       selectedPeriodKey,
       clientIds: matchingClientIds,
@@ -2555,6 +2582,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_status,
       assigned_handler_user_id,
       notes_cell_text_he: noteAgg.cell_text_he,
+      notes_cell_label_key: noteAgg.cell_label_key,
+      notes_cell_tooltip: noteAgg.tooltip,
       operational_notes_count: noteAgg.count,
       vat_due_registry_display_he,
     };
@@ -2591,7 +2620,13 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       ...mergedRow,
       cells: { ...mergedRow.cells, handler: assignedEmployees.display ?? '—' },
       assigned_employees: assignedEmployees,
-      cell_label_keys: buildRegistryRowCellLabelKeys(mergedRow.cells),
+      cell_label_keys: {
+        ...buildRegistryRowCellLabelKeys(mergedRow.cells),
+        ...(noteAgg.cell_label_key ? { notes: noteAgg.cell_label_key } : {}),
+        ...(seed.obligation.income_tax_advance.handling === 'external'
+          ? { income_tax_advance: 'clientOperations.incomeTaxAdvancesExternalHandling' }
+          : {}),
+      },
       material_cells: mergedRow.material_cells
         ? {
             vat: disableWorkCellWhenInactive(mergedRow.material_cells.vat, workEnabled),
@@ -2622,6 +2657,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
               vat_due_type: tax.vat_due_type,
               vat_frequency: tax.vat_frequency,
               income_tax_advance_enabled: tax.income_tax_advance_enabled,
+              income_tax_advance_handling: tax.income_tax_advance_handling,
             }
           : null,
         facts: reportingDashboardLoad.factsByClient.get(c.id) ?? [],
@@ -2667,8 +2703,22 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           vat_due_type: tax.vat_due_type,
           vat_frequency: tax.vat_frequency,
           income_tax_advance_enabled: tax.income_tax_advance_enabled,
+          income_tax_advance_handling: tax.income_tax_advance_handling,
         },
       ]),
+    ),
+    officeByClient: new Map(
+      [...new Set([...officeStatusById.keys(), ...officeInactivityById.keys()])].map((clientId) => {
+        const office = officeStatusById.get(clientId);
+        return [
+          clientId,
+          {
+            status: office?.status ?? null,
+            ended_at: office?.ended_at ?? null,
+            intervals: officeInactivityById.get(clientId) ?? [],
+          },
+        ];
+      }),
     ),
   });
   return finishMaterialization(
@@ -3380,7 +3430,7 @@ export async function updateClientOperationsClientProfile(
 export async function updateClientOperationsClientOfficeStatus(
   ctx: RequestContext,
   clientId: string,
-  body: { status: string; ended_at?: string | null; operational_period_key?: string | null },
+  body: { status: string; ended_at?: string | null },
 ): Promise<void> {
   const orgId = assertOrg(ctx);
   if (!isCurrentAuthorizedClient(orgId, clientId)) {
@@ -3409,17 +3459,13 @@ export async function updateClientOperationsClientOfficeStatus(
   const previousStatus = normalizeClientOfficeWorkStatus(
     (existingClient as { status?: string | null }).status,
   );
-  const selectedPeriod =
-    typeof body.operational_period_key === 'string' ? body.operational_period_key.trim() : '';
+  const commandPeriodKey = officeWorkCommandPeriodKey(new Date());
   const existingIntervals = (await loadClientOfficeInactivityIntervals(orgId, [clientId])).get(clientId) ?? [];
-  const legacyInactiveResave =
-    status === 'inactive' && previousStatus === 'inactive' && existingIntervals.length === 0;
-  if (!legacyInactiveResave && !selectedPeriod) throw badRequest('operational_period_key required');
   const nextIntervals = nextOfficeInactivityIntervals({
     previousStatus,
     nextStatus: status,
     existingIntervals,
-    selectedPeriodKey: selectedPeriod,
+    commandPeriodKey,
     ended_at: nextEndedAt,
   });
   if (
@@ -3459,7 +3505,7 @@ export async function updateClientOperationsClientOfficeStatus(
     entityType: 'client_operations_client_office_status',
     entityId: clientId,
     action: AUDIT_ACTIONS.CLIENT_OPERATIONS_CLIENT_OFFICE_STATUS_UPDATED,
-    payload: { client_id: clientId, changes },
+    payload: { client_id: clientId, command_period_key: commandPeriodKey, changes },
   });
 }
 

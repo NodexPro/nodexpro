@@ -9,6 +9,20 @@ import {
   resolveOrganizationClientAccessScopeFromContext,
 } from './organization-client-access.js';
 import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
+import {
+  buildNotesCellDisplayHe,
+  operationalNoteReminderDueWindow,
+  operationalNoteTypeLabelKey,
+  type OperationalNoteAggregateRow,
+} from './client-operations-notes.pure.js';
+
+export {
+  buildNotesCellDisplayHe,
+  isOperationalNoteReminderDue,
+  operationalNoteReminderDueWindow,
+  type NotesCellDisplay,
+  type NotesCellTooltip,
+} from './client-operations-notes.pure.js';
 
 export type OperationalNoteTypeDto = {
   code: string;
@@ -87,39 +101,46 @@ function truncateBody(s: string, max: number): string {
   return t.slice(0, max) + '…';
 }
 
-function formatReminderHe(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString('he-IL', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+export async function loadNotesAggregatesByClient(
+  orgId: string,
+  clientIds: string[],
+): Promise<Map<string, OperationalNoteAggregateRow[]>> {
+  const map = new Map<string, OperationalNoteAggregateRow[]>();
+  if (!clientIds.length) return map;
+  const { data, error } = await supabaseAdmin
+    .from('client_operational_notes')
+    .select('client_id, body, reminder_at, updated_at, type_code')
+    .eq('organization_id', orgId)
+    .in('client_id', clientIds);
+  if (error) throw new AppError(500, error.message ?? 'client_operational_notes query failed', 'SUPABASE_ERROR');
+  for (const row of (data ?? []) as Array<{
+    client_id: string;
+    body: string;
+    reminder_at: string | null;
+    updated_at: string;
+    type_code?: string | null;
+  }>) {
+    if (!map.has(row.client_id)) map.set(row.client_id, []);
+    map.get(row.client_id)!.push({
+      body: row.body,
+      reminder_at: row.reminder_at,
+      updated_at: row.updated_at,
+      type_code: row.type_code ?? null,
     });
-  } catch {
-    return iso;
   }
+  return map;
 }
 
-/** Build cell text for registry (Hebrew), fully server-side. */
-export function buildNotesCellDisplayHe(
-  notes: Array<{ body: string; reminder_at: string | null; updated_at: string }>,
-): { count: number; cell_text_he: string | null } {
-  if (!notes.length) return { count: 0, cell_text_he: null };
-  const sorted = [...notes].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
-  const last = sorted[0];
-  const now = Date.now();
-  const upcoming = notes
-    .filter((n) => n.reminder_at && new Date(n.reminder_at).getTime() >= now - 60_000)
-    .sort((a, b) => new Date(a.reminder_at!).getTime() - new Date(b.reminder_at!).getTime())[0];
-  let cell = truncateBody(last.body, 48);
-  if (upcoming?.reminder_at) {
-    cell += ` · תזכורת ${formatReminderHe(upcoming.reminder_at)}`;
-  }
-  if (notes.length > 1) {
-    cell = `(${notes.length}) ${cell}`;
-  }
-  return { count: notes.length, cell_text_he: cell };
+export async function ensureNotesHaveTypeCodes(
+  orgId: string,
+  clientIds: string[],
+  notesByClient: Map<string, OperationalNoteAggregateRow[]>,
+): Promise<Map<string, OperationalNoteAggregateRow[]>> {
+  const missingType = [...notesByClient.values()].some((notes) =>
+    notes.some((note) => !String(note.type_code ?? '').trim()),
+  );
+  if (!missingType) return notesByClient;
+  return loadNotesAggregatesByClient(orgId, clientIds);
 }
 
 export type OperationalNoteMutationResult = {
@@ -159,29 +180,6 @@ async function auditNote(
     action,
     payload: { client_id: clientId, note_id: noteId, ...extra },
   });
-}
-
-export async function loadNotesAggregatesByClient(
-  orgId: string,
-  clientIds: string[],
-): Promise<Map<string, Array<{ body: string; reminder_at: string | null; updated_at: string }>>> {
-  const map = new Map<string, Array<{ body: string; reminder_at: string | null; updated_at: string }>>();
-  if (!clientIds.length) return map;
-  const { data, error } = await supabaseAdmin
-    .from('client_operational_notes')
-    .select('client_id, body, reminder_at, updated_at')
-    .eq('organization_id', orgId)
-    .in('client_id', clientIds);
-  if (error) throw new AppError(500, error.message ?? 'client_operational_notes query failed', 'SUPABASE_ERROR');
-  for (const row of (data ?? []) as Array<{ client_id: string; body: string; reminder_at: string | null; updated_at: string }>) {
-    if (!map.has(row.client_id)) map.set(row.client_id, []);
-    map.get(row.client_id)!.push({
-      body: row.body,
-      reminder_at: row.reminder_at,
-      updated_at: row.updated_at,
-    });
-  }
-  return map;
 }
 
 export async function listOperationalNotes(ctx: RequestContext, clientId: string): Promise<{ notes: OperationalNoteDto[] }> {
@@ -269,12 +267,6 @@ export async function findReminderConflicts(
  * Reminders for toast candidate rendering.
  * We keep a moderate lookback/lookahead window so polling doesn't miss the due moment.
  */
-function noteTypeLabelKey(code: string): string | null {
-  if (code === 'call') return 'clientOperations.notes.call';
-  if (code === 'reminder') return 'clientOperations.notes.reminder';
-  if (code === 'greeting') return 'clientOperations.notes.greeting';
-  return 'clientOperations.notes.text';
-}
 
 export type DueReminderDto = {
   id: string;
@@ -287,11 +279,14 @@ export type DueReminderDto = {
   type_label_key: string | null;
 };
 
+/**
+ * TEMPORARY_WORK_ENGINE_REMINDER_PENDING
+ * One-shot due GET for AppShell toasts. Work Engine scheduler does not scan
+ * client_operational_notes; this is not WE-owned delivery.
+ */
 export async function getDueReminders(ctx: RequestContext): Promise<{ reminders: DueReminderDto[] }> {
   const orgId = assertOrg(ctx);
-  const now = Date.now();
-  const windowStart = new Date(now - 120_000); // look back 2 minutes
-  const windowEnd = new Date(now + 5_000); // small lookahead to account for jitter
+  const { start: windowStart, end: windowEnd } = operationalNoteReminderDueWindow(Date.now());
 
   const { data, error } = await supabaseAdmin
     .from('client_operational_notes')
@@ -338,7 +333,7 @@ export async function getDueReminders(ctx: RequestContext): Promise<{ reminders:
     client_name: nameById.get(row.client_id) ?? null,
     type_code: row.type_code,
     type_label_he: labelByCode.get(row.type_code) ?? row.type_code,
-    type_label_key: noteTypeLabelKey(row.type_code),
+    type_label_key: operationalNoteTypeLabelKey(row.type_code),
   }));
 
   return { reminders };

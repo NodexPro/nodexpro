@@ -279,6 +279,8 @@ export type ReportingKpiRowInput = {
   client_id?: string | null;
   reporting?: ClientOperationsReportingRowPresentation | null;
   reporting_kpi?: ReportingKpiClientFacts | null;
+  work_cells_enabled?: boolean;
+  row_work_state?: string | null;
 };
 
 export function reportingKpiClientKey(row: { client_id?: string | null }, fallback: string): string {
@@ -955,6 +957,11 @@ function applyUnsubmittedCellTone(
   return remainingTone;
 }
 
+function reportingKpiRowIsOfficeInactive(row: ReportingKpiRowInput): boolean {
+  if (row.work_cells_enabled === false) return true;
+  return row.row_work_state === 'inactive';
+}
+
 export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOperationsReportingKpiCard[] {
   const cards: ClientOperationsReportingKpiCard[] = [];
   for (const id of CLIENT_OPERATIONS_REPORTING_KPI_IDS) {
@@ -965,6 +972,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
 
     if (id === 'annual' || id === 'capital_declaration') {
       for (const [index, row] of rows.entries()) {
+        if (reportingKpiRowIsOfficeInactive(row)) continue;
         const facts = row.reporting_kpi;
         const required = id === 'annual' ? Boolean(facts?.annual_required) : Boolean(facts?.capital_required);
         const done = id === 'annual' ? Boolean(facts?.annual_submitted) : Boolean(facts?.capital_submitted);
@@ -978,6 +986,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
     } else {
       const kinds = REPORTING_KPI_KINDS[id].filter((kind) => reportingKindAffectsFilingKpi(kind));
       for (const [index, row] of rows.entries()) {
+        if (reportingKpiRowIsOfficeInactive(row)) continue;
         const cells = row.reporting?.cells;
         if (!cells) continue;
         const clientKey = reportingKpiClientKey(row, `__row_${index}`);
@@ -1028,6 +1037,7 @@ export function rowMatchesReportingKpiFilter(
   kpiId: ClientOperationsReportingFilterId | null,
 ): boolean {
   if (!kpiId) return true;
+  if (reportingKpiRowIsOfficeInactive(row)) return false;
   if (kpiId === 'annual') return Boolean(row.reporting_kpi?.annual_required);
   if (kpiId === 'capital_declaration') return Boolean(row.reporting_kpi?.capital_required);
   const cells = row.reporting?.cells;
@@ -1066,6 +1076,7 @@ export function buildPaymentsOutstandingKpi(input: {
   const seen = new Set<string>();
   let count = 0;
   for (const row of input.rows) {
+    if (reportingKpiRowIsOfficeInactive(row)) continue;
     const cells = row.reporting?.cells;
     if (!cells) continue;
     const clientKey = reportingKpiClientKey(row, '');
@@ -1989,6 +2000,7 @@ export function buildReportingCellInputFromFacts(input: {
   calendarDueDate: string | null;
   paymentClassification?: TaxObligationPaymentClassification | null;
   paymentDueDate?: string | null;
+  kpi_counts?: boolean;
 }): ClientOperationsReportingCellInput {
   const fact = pickObligationForKind(
     input.facts,
@@ -2040,7 +2052,12 @@ export function buildReportingCellInputFromFacts(input: {
     submitted,
     vat_type: input.vatType ?? null,
     declaration_square: exemptTab?.square,
-    kpi_counts: exemptTab ? exemptTab.kpi_counts && applicable : applicable,
+    kpi_counts:
+      input.kpi_counts === false
+        ? false
+        : exemptTab
+          ? exemptTab.kpi_counts && applicable
+          : applicable,
     not_applicable_terminal: notApplicable,
     due_date: applicable ? dueDate : null,
     canonical_id: canonicalId,

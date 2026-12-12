@@ -23,6 +23,7 @@ import {
   type OptimisticCheckboxEntry,
 } from '../../lib/client-operations-checkbox-optimistic.pure';
 import { localizeSystemLabel } from '../../lib/co-display-label.pure';
+import { registryIncomeTaxAdvanceShowsExternalSquare } from '../../lib/client-operations-ita-external-cell.pure';
 import {
   matchClientOperationsRegistrySuggestions,
   moveClientOperationsSearchSuggestionIndex,
@@ -627,6 +628,15 @@ export type ClientOperationsRegistryRow = {
   };
   national_insurance_operations?: ClientOperationsSelfEmployedNiOperations;
   notes_cell_text_he: string | null;
+  notes_cell_label_key?: string | null;
+  notes_cell_tooltip?: {
+    type_he: string;
+    type_key: string | null;
+    date_he: string;
+    time_he: string;
+    at_iso?: string;
+    body: string;
+  } | null;
   operational_notes_count: number;
   vat_due_registry_display_he: string | null;
   /** Ready-to-render display by column key (from aggregate). */
@@ -764,6 +774,32 @@ function datetimeLocalToIso(local: string): string | null {
   const d = new Date(local);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
+}
+
+function formatNotesTooltipWhen(
+  iso: string | undefined,
+  lang: string,
+  fallbackDate: string,
+  fallbackTime: string,
+): { date: string; time: string } {
+  if (!iso) return { date: fallbackDate, time: fallbackTime };
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return { date: fallbackDate, time: fallbackTime };
+  const locale = lang === 'he' ? 'he-IL' : 'en-GB';
+  return {
+    date: new Intl.DateTimeFormat(locale, {
+      timeZone: 'Asia/Jerusalem',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(instant),
+    time: new Intl.DateTimeFormat(locale, {
+      timeZone: 'Asia/Jerusalem',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(instant),
+  };
 }
 
 /** Progressive enhancement: open native date picker when the platform supports it. */
@@ -1887,6 +1923,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         assigned_handler_user_id: null,
         vat_due_registry_display_he: null,
         notes_cell_text_he: null,
+        notes_cell_label_key: null,
+        notes_cell_tooltip: null,
         operational_notes_count: 0,
       },
       pendingOpenTab,
@@ -5702,10 +5740,17 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (col.cell_kind === 'notes') {
       const text = displayForColumn(r, col, t);
       const notesEnabled = r.work_cells_enabled !== false;
+      const tip = r.notes_cell_tooltip;
+      const tipType = tip
+        ? localizeSystemLabel(t, tip.type_key, tip.type_he, lang)
+        : '';
+      const tipWhen = tip
+        ? formatNotesTooltipWhen(tip.at_iso, lang, tip.date_he, tip.time_he)
+        : null;
       return (
         <button
           type="button"
-          className={isSpreadsheet ? 'nx-co-sheet__notes-btn' : undefined}
+          className="nx-co-sheet__notes-btn"
           disabled={!notesEnabled}
           onClick={() => {
             if (!notesEnabled) return;
@@ -5727,7 +5772,17 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 }
           }
         >
-          {text}
+          <span className="nx-co-sheet__notes-label">{text}</span>
+          {tip ? (
+            <span className="nx-co-sheet__notes-tip" role="tooltip" dir={lang === 'he' ? 'rtl' : 'ltr'}>
+              <span className="nx-co-sheet__notes-tip-type">{tipType}</span>
+              <span className="nx-co-sheet__notes-tip-when">
+                {tipWhen?.date}
+                {tipWhen?.time ? ` · ${tipWhen.time}` : ''}
+              </span>
+              {tip.body ? <span className="nx-co-sheet__notes-tip-body">{tip.body}</span> : null}
+            </span>
+          ) : null}
         </button>
       );
     }
@@ -6238,17 +6293,20 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     // (CSS `is-not-applicable` may still dim filing-due semantics separately.)
     const reportingCell = r.reporting?.cells?.[col.key];
     const filingDetail = reportingCell?.filing_detail;
-    if (
-      col.key === 'income_tax_advance' &&
-      r.material_cells?.income_tax_advance?.handling === 'external'
-    ) {
+    if (col.key === 'income_tax_advance' && registryIncomeTaxAdvanceShowsExternalSquare(r)) {
       const title = t(
-        r.material_cells.income_tax_advance.title_key ||
+        r.material_cells?.income_tax_advance?.title_key ||
+          r.cell_label_keys?.income_tax_advance ||
           'clientOperations.incomeTaxAdvancesExternalHandling',
       );
       const text = displayForColumn(r, col, t);
       return (
-        <span className="nx-co-sheet__frequency-cell is-inactive" title={title} aria-label={title}>
+        <span
+          className="nx-co-sheet__frequency-cell is-inactive"
+          data-testid="client-operations-ita-external-square"
+          title={title}
+          aria-label={title}
+        >
           <label className="nx-co-sheet__material-slot is-inactive">
             <input
               type="checkbox"
@@ -8534,10 +8592,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                             fontWeight: c.key === 'client_name' || c.key === 'vat_due' ? 600 : undefined,
                             fontFamily:
                               c.key === 'tax_id' || c.key === 'handler' ? 'monospace' : undefined,
-                            maxWidth: c.cell_kind === 'notes' ? 280 : undefined,
+                            maxWidth: c.cell_kind === 'notes' ? 160 : undefined,
                             cursor: c.cell_kind === 'notes' ? 'pointer' : undefined,
-                            verticalAlign: c.cell_kind === 'notes' ? 'top' : undefined,
-                            color: c.cell_kind === 'notes' ? '#374151' : undefined,
+                            overflow: c.cell_kind === 'notes' ? 'visible' : undefined,
+                            whiteSpace: c.cell_kind === 'notes' ? 'nowrap' : undefined,
                             width: c.cell_kind === 'folder' ? 40 : undefined,
                           }}
                         >

@@ -541,6 +541,8 @@ const INACTIVE_BLOCKED_REGISTRY_COMMANDS = new Set([
   'save_client_operations_self_employed_ni',
   'attach_client_operations_filing_evidence',
   'set_client_operations_cell_manual_status',
+  'set_client_operations_manual_row_cell_value',
+  'ensure_client_operations_period_vat_obligation',
 ]);
 
 async function assertClientOfficeWorkAllowed(

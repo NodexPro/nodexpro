@@ -16,6 +16,11 @@ import {
 import { evidenceForCanonical, type FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
 import { reportingCanonicalAliasesForEvidence } from './client-operations-reporting-period-identity.pure.js';
 import { canonicalVatFromBusinessType } from './vat-divuach.js';
+import { isIncomeTaxAdvanceExternalHandling } from './client-operations-income-tax-advance-handling.pure.js';
+import {
+  isOfficeWorkInactiveInOperationalPeriod,
+  type OfficeInactivityInterval,
+} from './client-operations-office-status.pure.js';
 import {
   paymentClassificationIsOutstanding,
   type AccountingTaxObligationPaymentFact,
@@ -66,6 +71,7 @@ export type ReportingDashboardTaxSettings = {
   vat_due_type: string | null;
   vat_frequency: string | null;
   income_tax_advance_enabled: boolean;
+  income_tax_advance_handling?: string | null;
 };
 
 export type ReportingDashboardLoad = {
@@ -381,6 +387,8 @@ type RegistryReportingRow = {
   business_type?: string | null;
   vat_status?: string | null;
   income_tax_advance_status?: string | null;
+  work_cells_enabled?: boolean;
+  row_work_state?: string | null;
   period_applicability?: {
     vat_applicable: boolean;
     payroll_applicable: boolean;
@@ -541,11 +549,16 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
       buildReportingCellInputFromFacts({
         kind: 'income_tax_advance',
         applicable: Boolean(input.row.period_applicability?.income_tax_advance_applicable),
-        configured: Boolean(input.row.income_tax_advance_status) ||
+        configured:
+          isIncomeTaxAdvanceExternalHandling(input.tax?.income_tax_advance_handling) ||
+          Boolean(input.row.income_tax_advance_status) ||
           Boolean(input.row.period_applicability?.income_tax_advance_applicable),
         operationalPeriodKey: input.selectedPeriodKey,
         facts: input.facts,
         calendarDueDate: advancesDue,
+        kpi_counts:
+          !isIncomeTaxAdvanceExternalHandling(input.tax?.income_tax_advance_handling) &&
+          input.row.work_cells_enabled !== false,
       }),
     ),
     withPayment(
@@ -599,15 +612,24 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
     ),
   ];
 
+  const officeInactive = input.row.work_cells_enabled === false || input.row.row_work_state === 'inactive';
   const cellsWithEvidence = cells.map((cell) => ({
     ...cell,
+    kpi_counts: officeInactive ? false : cell.kpi_counts,
     evidence: evidenceForCanonical(
       input.evidenceRows ?? [],
       aliasesForCell(cell.kind, cell.canonical_id),
     ),
   }));
   const reporting: ClientOperationsReportingRowPresentation = buildReportingRowPresentation(cellsWithEvidence, input.today);
-  const reporting_kpi: ReportingKpiClientFacts = input.reportingKpi ?? {
+  const reporting_kpi: ReportingKpiClientFacts = officeInactive
+    ? {
+        annual_required: false,
+        annual_submitted: false,
+        capital_required: false,
+        capital_submitted: false,
+      }
+    : input.reportingKpi ?? {
     annual_required: false,
     annual_submitted: false,
     capital_required: false,
@@ -636,10 +658,29 @@ export function buildPreviousPeriodFactsFromLoad(input: {
   load: ReportingDashboardLoad;
   today: string;
   taxByClient?: ReadonlyMap<string, ReportingDashboardTaxSettings>;
+  officeByClient?: ReadonlyMap<
+    string,
+    {
+      status?: string | null;
+      ended_at?: string | null;
+      intervals?: readonly OfficeInactivityInterval[];
+    }
+  >;
 }): ClientOperationsReportingPreviousPeriods {
   const facts: ClientOperationsPreviousPeriodFact[] = [];
   for (const snap of input.load.previousSnapshots) {
     const periodKey = snap.operational_period_key;
+    const office = input.officeByClient?.get(snap.client_id);
+    if (
+      isOfficeWorkInactiveInOperationalPeriod({
+        operationalPeriodKey: periodKey,
+        intervals: office?.intervals,
+        ended_at: office?.ended_at,
+        status: office?.status,
+      })
+    ) {
+      continue;
+    }
     const clientFacts = input.load.factsByClient.get(snap.client_id) ?? [];
     const itd = input.load.itdReportedByClientPeriod.get(clientPeriodKey(snap.client_id, periodKey));
     const niDed = input.load.niDedByClientPeriod.get(clientPeriodKey(snap.client_id, periodKey));
@@ -719,12 +760,22 @@ export function buildPreviousPeriodFactsFromLoad(input: {
   }
 
   for (const [clientId, clientFacts] of input.load.factsByClient) {
-    void clientId;
+    const office = input.officeByClient?.get(clientId);
     for (const fact of clientFacts) {
       if (fact.obligation_type !== 'annual_report') continue;
       if (isFilingSubmittedStatus(fact.status) || isFilingNotApplicableStatus(fact.status)) continue;
       const due = fact.due_date;
       const navigate = due ? due.slice(0, 7) : input.previousPeriodKeys[input.previousPeriodKeys.length - 1] ?? input.selectedPeriodKey;
+      if (
+        isOfficeWorkInactiveInOperationalPeriod({
+          operationalPeriodKey: navigate,
+          intervals: office?.intervals,
+          ended_at: office?.ended_at,
+          status: office?.status,
+        })
+      ) {
+        continue;
+      }
       facts.push({
         period_key: fact.period_key,
         navigate_period_key: navigate,

@@ -55,6 +55,7 @@ export type RegistryFactsTaxRow = {
   vat_type: string | null;
   income_tax_advance_enabled: boolean;
   income_tax_advance_frequency: string | null;
+  income_tax_advance_handling: string | null;
   national_insurance_type: string | null;
   national_insurance_monthly_amount: number | null;
   national_insurance_standing_order_until: string | null;
@@ -110,7 +111,10 @@ export type ClientOperationsRegistryFactsBundle = {
   manualStatusesByClientColumn: Map<string, ClientOperationsManualCellStatus>;
   grantedAssigneesByClient: Map<string, string[]>;
   niMonthSettingsByClient: Map<string, RegistryFactsNiMonthRow[]>;
-  notesByClient: Map<string, Array<{ body: string; reminder_at: string | null; updated_at: string }>>;
+  notesByClient: Map<
+    string,
+    Array<{ body: string; reminder_at: string | null; updated_at: string; type_code?: string | null }>
+  >;
   customColumnPeriodValueRows: Array<PeriodValueRow & { client_id: string; column_id: string }>;
   itdPeriodRows: RegistryFactsItdPeriodRow[];
   niPeriodRows: RegistryFactsNiPeriodRow[];
@@ -211,6 +215,8 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       income_tax_advance_enabled: Boolean(row.income_tax_advance_enabled),
       income_tax_advance_frequency:
         row.income_tax_advance_frequency == null ? null : String(row.income_tax_advance_frequency),
+      income_tax_advance_handling:
+        row.income_tax_advance_handling == null ? null : String(row.income_tax_advance_handling),
       national_insurance_type:
         row.national_insurance_type == null ? null : String(row.national_insurance_type),
       national_insurance_monthly_amount:
@@ -324,7 +330,7 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
 
   const notesByClient = new Map<
     string,
-    Array<{ body: string; reminder_at: string | null; updated_at: string }>
+    Array<{ body: string; reminder_at: string | null; updated_at: string; type_code?: string | null }>
   >();
   for (const item of asArray(root.notes)) {
     const row = asObject(item);
@@ -336,6 +342,7 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       body: row.body == null ? '' : String(row.body),
       reminder_at: row.reminder_at == null ? null : String(row.reminder_at),
       updated_at: row.updated_at == null ? '' : String(row.updated_at),
+      type_code: row.type_code == null ? null : String(row.type_code),
     });
     notesByClient.set(clientId, list);
   }

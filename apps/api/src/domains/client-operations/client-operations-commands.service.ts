@@ -41,7 +41,6 @@ export async function executeClientOperationsProfileCommand(
           ? undefined
           : String(raw.ended_at)
         : undefined,
-      operational_period_key: registryQuery.operational_period_key,
     });
     const [caseOut, registry] = await Promise.all([
       getClientOperationsCase(ctx, clientId),

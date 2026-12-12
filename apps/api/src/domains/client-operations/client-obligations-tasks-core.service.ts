@@ -45,6 +45,11 @@ import {
   isIncomeTaxDeductionsExternalHandling,
 } from './client-operations-income-tax-deductions-handling.pure.js';
 import {
+  shouldSkipNewOfficeWorkForPeriod,
+  type OfficeInactivityInterval,
+} from './client-operations-office-status.pure.js';
+import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
+import {
   incomeTaxAdvanceObligationCoversOperationalPeriod,
   incomeTaxAdvanceStatusPreservesFilingHistory,
   isIncomeTaxAdvanceExternalHandling,
@@ -2752,7 +2757,7 @@ function annualDueDate(now: Date): string {
 }
 
 async function buildRelevantObligations(orgId: string, clientId: string, now: Date): Promise<RelevantObligationInput[]> {
-  const [{ data: profRow }, { data: taxRow }] = await Promise.all([
+  const [{ data: profRow }, { data: taxRow }, { data: clientRow }, intervalRes] = await Promise.all([
     supabaseAdmin
       .from('client_operational_profiles')
       .select('business_type,payroll_flag,material_brought_flag,salary_data_received_flag,income_data_received_flag')
@@ -2767,6 +2772,17 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
       .maybeSingle(),
+    supabaseAdmin
+      .from('clients')
+      .select('status, ended_at, is_archived')
+      .eq('organization_id', orgId)
+      .eq('id', clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_operations_office_inactivity_periods')
+      .select('from_period_key, to_period_key')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId),
   ]);
 
   const p = (profRow ?? {}) as Record<string, unknown>;
@@ -2939,7 +2955,32 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       if (item) out.push(item);
     }
   }
-  return out;
+  const office = (clientRow ?? {}) as { status?: string | null; ended_at?: string | null; is_archived?: boolean };
+  if (office.is_archived) return [];
+  const intervals: OfficeInactivityInterval[] = [];
+  if (intervalRes.error) {
+    if (!isSupabaseMissingTableError(intervalRes.error, 'client_operations_office_inactivity_periods')) {
+      throw new AppError(500, intervalRes.error.message ?? 'office inactivity read failed', 'SUPABASE_ERROR');
+    }
+  } else {
+    for (const row of intervalRes.data ?? []) {
+      const from = String((row as { from_period_key?: string }).from_period_key ?? '');
+      if (!from) continue;
+      intervals.push({
+        from_period_key: from,
+        to_period_key: (row as { to_period_key?: string | null }).to_period_key ?? null,
+      });
+    }
+  }
+  return out.filter(
+    (item) =>
+      !shouldSkipNewOfficeWorkForPeriod({
+        periodKey: item.period_key,
+        intervals,
+        ended_at: office.ended_at ?? null,
+        status: office.status ?? null,
+      }),
+  );
 }
 
 async function loadNiSelfEmployedRelevantObligation(
