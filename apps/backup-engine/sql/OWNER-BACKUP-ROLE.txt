@@ -77,5 +77,10 @@ Exact order
       FAILED or PARTIAL is not a full backup. Do not treat exit 0 with IDLE as a backup.
    e) Confirm the NXB1 object in R2 bucket nodexpro-backups (logical/ and kit/).
 
-7. BYPASSRLS is only on nodexpro_backup so pg_dump can read tenant rows.
+7. If dump.schema auth/storage/realtime fail with permission denied for type,
+   run grant-nodexpro-backup-type-usage.sql (GRANT USAGE ON TYPE only; PostgreSQL
+   has no GRANT ON ALL TYPES IN SCHEMA). Then dump again after Owner confirmation.
+   Do not GRANT postgres to nodexpro_backup. Do not GRANT EXECUTE. Do not Reset postgres.
+
+8. BYPASSRLS is only on nodexpro_backup so pg_dump can read tenant rows.
    Application roles, RLS, RBAC, MFA, and tenant isolation stay unchanged.

@@ -1,8 +1,15 @@
 import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { KNOWN_SCHEMAS, PG_DUMP_ARGS, PG_DUMP_SCHEMA_ARGS } from '../../core/constants.mjs';
-import { emitStage } from '../../core/log.mjs';
-import { fileSize, psqlCount, runCommand } from '../../core/process.mjs';
+import { emitStage, sanitizeDumpStderr } from '../../core/log.mjs';
+import {
+  dumpClientEnv,
+  fileSize,
+  isRetryableDumpError,
+  psqlCount,
+  runCommand,
+  summarizeDumpError,
+} from '../../core/process.mjs';
 import { withRetry } from '../../retry.mjs';
 
 const ROLES_SQL = `
@@ -27,10 +34,53 @@ const PG_VERSION_SQL = `select current_setting('server_version')`;
 
 async function psqlText(pgEnv, sql) {
   const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
-    env: { ...process.env, ...pgEnv },
+    env: dumpClientEnv(pgEnv),
   });
   if (out.code !== 0) return '';
   return out.stdout;
+}
+
+const MISSING_TYPE_USAGE_SQL = `
+select string_agg(format('%I.%I', n.nspname, t.typname), ', ' order by n.nspname, t.typname)
+from pg_type t
+join pg_namespace n on n.oid = t.typnamespace
+where has_schema_privilege(n.oid, 'USAGE')
+  and n.nspname not in ('information_schema', 'pg_catalog', 'pg_toast')
+  and n.nspname not like 'pg_temp%'
+  and n.nspname not like 'pg_toast_temp%'
+  and t.typisdefined
+  and (
+    t.typtype in ('e', 'd')
+    or (
+      t.typtype = 'c'
+      and exists (
+        select 1
+        from pg_class cls
+        where cls.oid = t.typrelid
+          and cls.relkind = 'c'
+      )
+    )
+  )
+  and not has_type_privilege(t.oid, 'USAGE')
+`;
+
+export async function missingTypeUsage(pgEnv) {
+  const raw = (await psqlText(pgEnv, MISSING_TYPE_USAGE_SQL)).trim().split(/\r?\n/).find(Boolean) || '';
+  return raw && raw !== '' ? raw : '';
+}
+
+export function missingTypeUsageBySchema(list) {
+  const map = {};
+  for (const item of String(list || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    const dot = item.indexOf('.');
+    if (dot <= 0) continue;
+    const schema = item.slice(0, dot).replace(/"/g, '');
+    (map[schema] ||= []).push(item);
+  }
+  return map;
 }
 
 export async function dumpGlobals(workDir, pgEnv) {
@@ -59,17 +109,21 @@ export async function dumpGlobals(workDir, pgEnv) {
 async function dumpSchema(workDir, pgEnv, schema) {
   const file = join(workDir, `${schema}.dump`);
   const sqlFile = join(workDir, `${schema}.schema.sql`);
-  const dump = await withRetry(async () => {
-    const result = await runCommand('pg_dump', [...PG_DUMP_ARGS, '-n', schema, '-f', file], {
-      env: { ...process.env, ...pgEnv },
-    });
-    const size = await fileSize(file);
-    if (result.code !== 0 || size <= 0) throw new Error(`pg_dump ${schema} exit ${result.code}`);
-    return { code: 0, size };
-  });
-  const sql = await runCommand('pg_dump', [...PG_DUMP_SCHEMA_ARGS, '-n', schema, '-f', sqlFile], {
-    env: { ...process.env, ...pgEnv },
-  });
+  const env = dumpClientEnv(pgEnv);
+  const dump = await withRetry(
+    async () => {
+      const result = await runCommand('pg_dump', [...PG_DUMP_ARGS, '-n', schema, '-f', file], { env });
+      const size = await fileSize(file);
+      if (result.code !== 0 || size <= 0) {
+        const error = new Error(summarizeDumpError(schema, result));
+        error.dumpStderr = sanitizeDumpStderr(result.stderr || result.stdout || '');
+        throw error;
+      }
+      return { code: 0, size, stderr: result.stderr };
+    },
+    { attempts: 3, baseMs: 5000, shouldRetry: isRetryableDumpError },
+  );
+  const sql = await runCommand('pg_dump', [...PG_DUMP_SCHEMA_ARGS, '-n', schema, '-f', sqlFile], { env });
   const sqlSize = await fileSize(sqlFile);
   let sqlPolicies = 0;
   let sqlGrants = 0;
@@ -94,6 +148,14 @@ async function dumpSchema(workDir, pgEnv, schema) {
 export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   await mkdir(workDir, { recursive: true });
   const inventory = { schemas: {}, queries: {}, errors: [] };
+  const missingTypes = await missingTypeUsage(pgEnv);
+  const missingBySchema = missingTypeUsageBySchema(missingTypes);
+  if (missingTypes) {
+    inventory.errors.push(`missing type USAGE: ${missingTypes}`);
+    emitStage(input, `STAGE=dump.preflight missing_type_usage=1`);
+  } else {
+    emitStage(input, 'STAGE=dump.preflight missing_type_usage=0');
+  }
   emitStage(input, 'STAGE=dump.namespaces');
   const namespaces = await psqlCount(
     pgEnv,
@@ -112,15 +174,29 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   }
   for (const schema of ordered.length ? ordered : ['public', 'auth', 'storage', 'vault']) {
     try {
+      if (missingBySchema[schema]?.length) {
+        emitStage(
+          input,
+          `STAGE=dump.preflight.schema name=${schema} missing_type_usage=1`,
+        );
+      }
       inventory.schemas[schema] = await dumpSchema(workDir, pgEnv, schema);
       emitStage(
         input,
         `STAGE=dump.schema name=${schema} status=ok bytes=${inventory.schemas[schema].dump_bytes}`,
       );
-    } catch {
-      inventory.errors.push(`dump ${schema} failed`);
-      inventory.schemas[schema] = { dump_exit_code: 1, dump_bytes: 0 };
-      emitStage(input, `STAGE=dump.schema name=${schema} status=failed`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : `dump ${schema} failed`;
+      const stderr = sanitizeDumpStderr(error?.dumpStderr || detail);
+      inventory.errors.push(detail);
+      inventory.schemas[schema] = { dump_exit_code: 1, dump_bytes: 0, error: detail, stderr };
+      const reason = /permission denied for type/i.test(detail)
+        ? 'permission_denied_for_type'
+        : /permission denied/i.test(detail)
+          ? 'permission_denied'
+          : 'dump_failed';
+      emitStage(input, `STAGE=dump.schema name=${schema} status=failed reason=${reason}`);
+      if (stderr) emitStage(input, `STAGE=dump.stderr name=${schema} ${stderr}`);
     }
   }
   emitStage(input, 'STAGE=dump.queries');

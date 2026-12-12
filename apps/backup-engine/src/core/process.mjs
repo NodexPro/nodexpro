@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import { sanitizeDumpStderr } from './log.mjs';
 
 export function runCommand(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -31,9 +32,29 @@ export async function fileSize(path) {
   }
 }
 
+export function dumpClientEnv(pgEnv) {
+  const extra = '-c statement_timeout=0 -c lock_timeout=0';
+  const current = String(pgEnv?.PGOPTIONS ?? '').trim();
+  return {
+    ...process.env,
+    ...pgEnv,
+    PGOPTIONS: current ? `${current} ${extra}` : extra,
+  };
+}
+
+export function isRetryableDumpError(error) {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return !/permission denied|must be owner|insufficient_privilege/i.test(msg);
+}
+
+export function summarizeDumpError(schema, result) {
+  const err = sanitizeDumpStderr(result.stderr || result.stdout || '');
+  return `pg_dump ${schema} exit ${result.code}${err ? `: ${err}` : ''}`;
+}
+
 export async function psqlCount(pgEnv, sql) {
   const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
-    env: { ...process.env, ...pgEnv },
+    env: dumpClientEnv(pgEnv),
   });
   if (out.code !== 0) return 'error';
   const first = out.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);

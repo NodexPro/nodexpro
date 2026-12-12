@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dumpGlobals } from '../src/adapters/database/supabase.mjs';
-import { redactSecrets } from '../src/core/log.mjs';
+import { redactSecrets, sanitizeDumpStderr } from '../src/core/log.mjs';
 import { createLogicalArchive, inspectNxb1Tar } from '../src/dump.mjs';
 import { verifyNxHmac } from '../src/nxb1.mjs';
 import { runCommand } from '../src/core/process.mjs';
@@ -67,6 +67,13 @@ test('stage logs redact secrets and never echo connection URIs as values', () =>
   assert.match(redactSecrets('PGPASSWORD=super-secret STAGE=dump.start'), /<redacted>/);
   assert.doesNotMatch(redactSecrets('PGPASSWORD=super-secret STAGE=dump.start'), /super-secret/);
   assert.equal(redactSecrets('STAGE=dump.schema name=public status=ok bytes=12'), 'STAGE=dump.schema name=public status=ok bytes=12');
+  const stderr = sanitizeDumpStderr(
+    'pg_dump: error: connection to server at "aws-1.pooler.supabase.com" failed: postgresql://nodexpro_backup:hunter2@host/postgres password=hunter2 permission denied for type aal_level',
+  );
+  assert.match(stderr, /permission denied for type aal_level/);
+  assert.doesNotMatch(stderr, /hunter2/);
+  assert.doesNotMatch(stderr, /postgresql:\/\//);
+  assert.match(stderr, /<redacted-uri>|<redacted>/);
 });
 
 test('dumpGlobals and full non-dry archive path set pg_version', { timeout: 120000 }, async (t) => {

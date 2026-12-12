@@ -17,6 +17,7 @@ test('backup role SQL is atomic, read-only, targeted PUBLIC EXECUTE, never GRANT
   assert.equal(facts.grants_postgres, false);
   assert.equal(facts.sequence_usage, false);
   assert.equal(facts.sequence_select, true);
+  assert.equal(facts.grant_type_usage, true);
   assert.equal(facts.mass_revoke_all_functions, false);
   assert.equal(facts.mass_revoke_all_procedures, false);
   assert.equal(facts.mass_revoke_all_tables, false);
@@ -48,6 +49,25 @@ test('backup role SQL is atomic, read-only, targeted PUBLIC EXECUTE, never GRANT
   assert.match(sql, /current_database\(\)/i);
   assert.match(sql, /nologin/i);
   assert.doesNotMatch(sql, /alter role nodexpro_backup login/i);
+});
+
+test('type USAGE grant SQL does not raise privileges', async () => {
+  const sql = await readFile(join(dir, '../sql/grant-nodexpro-backup-type-usage.sql'), 'utf8');
+  const body = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '');
+  assert.match(body, /grant usage on type/i);
+  assert.doesNotMatch(body, /grant usage on all types in schema/i);
+  assert.doesNotMatch(body, /grant postgres to nodexpro_backup/i);
+  assert.doesNotMatch(body, /grant\s+execute/i);
+  assert.doesNotMatch(body, /grant insert|grant update|grant delete/i);
+  assert.doesNotMatch(body, /alter role nodexpro_backup login/i);
+  assert.doesNotMatch(body, /to public/i);
+  assert.doesNotMatch(body, /alter policy|create policy|alter table|create function/i);
+  assert.match(body, /pg_advisory_xact_lock/);
+  assert.match(body, /relkind = 'c'/);
+  assert.match(body, /typtype in \('e', 'd'\)/);
+  const lockAt = body.search(/set local lock_timeout/i);
+  const advisoryAt = body.search(/pg_advisory_xact_lock/i);
+  assert.ok(lockAt >= 0 && advisoryAt > lockAt, 'lock_timeout must be set before advisory lock');
 });
 
 test('enable-login SQL is a separate post-verify step', async () => {

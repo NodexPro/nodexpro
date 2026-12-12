@@ -13,6 +13,7 @@ export function inspectBackupRoleSql(sql) {
     sequence_usage: /grant\s+[^;]*usage\s+on\s+all\s+sequences/.test(lower),
     sequence_select: /grant\s+select\s+on\s+all\s+sequences/.test(lower),
     table_select: /grant\s+select\s+on\s+all\s+tables/.test(lower),
+    grant_type_usage: /grant\s+usage\s+on\s+type/.test(lower),
     table_writes: /grant\s+(insert|update|delete|truncate)\b/.test(lower),
     mass_revoke_all_functions: /revoke\s+all\s+on\s+all\s+functions/.test(lower),
     mass_revoke_all_procedures: /revoke\s+all\s+on\s+all\s+procedures/.test(lower),
@@ -53,6 +54,9 @@ export function assertBackupRoleSqlSafe(sql) {
   if (facts.sequence_usage) throw new Error('SQL must not GRANT USAGE on sequences (USAGE allows nextval/setval).');
   if (!facts.sequence_select) throw new Error('SQL must GRANT SELECT on sequences for dump of last_value.');
   if (!facts.table_select) throw new Error('SQL must GRANT SELECT on tables.');
+  if (!facts.grant_type_usage) {
+    throw new Error('SQL must GRANT USAGE ON TYPE so pg_dump can COPY enum/composite columns.');
+  }
   if (facts.table_writes) throw new Error('SQL must not grant INSERT/UPDATE/DELETE/TRUNCATE.');
   if (facts.mass_revoke_all_functions || facts.mass_revoke_all_procedures) {
     throw new Error('SQL must not REVOKE ALL ON ALL FUNCTIONS/PROCEDURES; hosted Storage routines are not owned by postgres, and a new role has no named GRANTs to revoke.');

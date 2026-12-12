@@ -159,8 +159,10 @@ export async function createLogicalArchive(input) {
     try {
       const copied = await copyProductionStorage(workDir, env);
       inventory.storage_copy = copied.result;
+      emitStage(input, `STAGE=storage.copy.done files=${copied.files}`);
     } catch {
       inventory.warnings.push('storage copy failed');
+      emitStage(input, 'STAGE=storage.copy.done files=0');
     }
   }
 
@@ -238,6 +240,7 @@ export async function createDrKitArchive(input) {
   };
 }
 
+/** Completeness of dump/files/git/secrets. Not HMAC. */
 export function engineStatusFrom(components) {
   const required = [
     components.postgres,
@@ -246,13 +249,23 @@ export function engineStatusFrom(components) {
     components.storage_files,
     components.git_bundle,
     components.secrets_envelope,
-    components.logical_archive_verified,
-    components.r2_verified,
+    components.realtime !== false,
   ];
   const trueCount = required.filter(Boolean).length;
   if (trueCount === required.length) return 'COMPLETE';
   if (trueCount === 0 || !components.postgres) return 'FAILED';
   return 'PARTIAL';
+}
+
+/** Cryptographic NXB1 HMAC only. Not dump completeness. */
+export function archiveIntegrityFrom({ hmac_ok, r2_hmac_ok }) {
+  return hmac_ok && r2_hmac_ok ? 'verified' : 'failed';
+}
+
+/** Job STATUS: unusable archive is FAILED; otherwise completeness. */
+export function jobStatusFrom({ completeness, integrity }) {
+  if (integrity !== 'verified') return 'FAILED';
+  return completeness;
 }
 
 export function inspectNxb1Tar(archiveBuf, key) {

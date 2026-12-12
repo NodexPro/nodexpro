@@ -26,6 +26,9 @@ export function completenessFrom(inventory) {
     storage_dump: Boolean(
       inventory.schemas?.storage && inventory.schemas.storage.dump_bytes > 0 && inventory.schemas.storage.dump_exit_code === 0,
     ),
+    realtime_dump: inventory.schemas?.realtime
+      ? Boolean(inventory.schemas.realtime.dump_bytes > 0 && inventory.schemas.realtime.dump_exit_code === 0)
+      : true,
     secrets_key_present: true,
     storage_file_count_matches_objects:
       Number.isFinite(storageObjects) && copiedFiles === storageObjects && copiedFiles > 0,

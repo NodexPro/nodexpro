@@ -9,8 +9,10 @@ import { createAgentClient } from './agent-client.mjs';
 import {
   createDrKitArchive,
   createLogicalArchive,
+  archiveIntegrityFrom,
   engineStatusFrom,
   inspectNxb1Tar,
+  jobStatusFrom,
   PRODUCTION_REF,
   wipeDir,
 } from './dump.mjs';
@@ -88,21 +90,25 @@ async function runCreate(ctx) {
       storage_files: Boolean(logical.completeness.storage_file_count_matches_objects || dryRun),
       git_bundle: Boolean(kit.gitOk),
       secrets_envelope: Boolean(logical.inventory.secrets_envelope?.encrypted_file),
-      logical_archive_verified: Boolean(listing.hmac_ok && listing.has_public_dump && listing.has_auth_dump),
+      realtime: Boolean(logical.completeness.realtime_dump),
       r2_uploaded: true,
       r2_verified: true,
       r2_object_key: logicalR2.key,
       kit_r2_object_key: kitR2.key,
     };
+    const completeness = engineStatusFrom(components);
+    const integrity_status = archiveIntegrityFrom({ hmac_ok: listing.hmac_ok, r2_hmac_ok: true });
+    const status = jobStatusFrom({ completeness, integrity: integrity_status });
     const warnings = [...(logical.inventory.warnings || [])];
     if (!kit.gitOk) warnings.push('git bundle missing');
     warnings.push('SSD_STATUS=ABSENT (SANDISK is an on-demand local copy; cloud engine cannot mount USB)');
-    log(`STAGE=create.done status=${engineStatusFrom(components)}`);
+    log(`STAGE=create.done status=${status} completeness=${completeness} integrity=${integrity_status}`);
     return {
       job_status: 'done',
-      status: engineStatusFrom(components),
+      status,
+      completeness,
       ssd_status: 'ABSENT',
-      integrity_status: components.logical_archive_verified && components.r2_verified ? 'verified' : 'failed',
+      integrity_status,
       archive_name: `${logical.workName}.tar.nxb1`,
       archive_bytes: logical.archiveBytes,
       archive_sha256: logical.archiveSha256,
@@ -128,17 +134,16 @@ async function runVerify(ctx) {
   }
   const downloaded = await r2.getObject(lastObjectKey);
   const ok = verifyNxHmac(downloaded, key);
-  const listing = ok ? inspectNxb1Tar(downloaded, key) : { hmac_ok: false };
-  const verified = Boolean(ok && listing.has_public_dump && listing.has_auth_dump);
+  const integrity_status = archiveIntegrityFrom({ hmac_ok: ok, r2_hmac_ok: ok });
   return {
     job_status: 'done',
-    status: verified ? 'COMPLETE' : 'PARTIAL',
-    integrity_status: verified ? 'verified' : 'failed',
+    status: integrity_status === 'verified' ? 'COMPLETE' : 'FAILED',
+    integrity_status,
     archive_name: lastObjectKey.split('/').pop(),
     archive_bytes: downloaded.length,
     archive_sha256: sha256Hex(downloaded),
     r2_object_key: lastObjectKey,
-    r2_verified: verified,
+    r2_verified: ok,
     ssd_status: 'ABSENT',
   };
 }
@@ -224,6 +229,7 @@ export async function runBackupEngine(env = process.env) {
       if (agent.getToken()) await agent.report(mapJob(command, result));
       log(`STATUS=${result.status}`);
       log(`INTEGRITY=${result.integrity_status}`);
+      if (result.completeness) log(`COMPLETENESS=${result.completeness}`);
       return result;
     }
 

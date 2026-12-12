@@ -2,9 +2,20 @@
 
 const SECRET =
   /\b(password|pgpassword|secret|token|bearer|service_role|apikey|backup\.key|authorization)=[^\s]*/gi;
+const URI = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/gi;
 
 export function redactSecrets(line) {
-  return String(line ?? '').replace(SECRET, '<redacted>');
+  return String(line ?? '')
+    .replace(URI, '<redacted-uri>')
+    .replace(SECRET, '<redacted>');
+}
+
+/** Collapse pg_dump stderr for logs. Secrets and URIs already stripped. */
+export function sanitizeDumpStderr(text, max = 400) {
+  return redactSecrets(String(text ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
 }
 
 export function logStage(line) {

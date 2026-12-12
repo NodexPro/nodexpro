@@ -15,6 +15,10 @@
 -- storage.protect_active_lifecycle_states, and that REVOKE is redundant. Do not
 -- ALTER Storage functions. PUBLIC EXECUTE is enforced by leftover + targeted
 -- DEFINER revoke.
+-- GRANT USAGE ON TYPE (per enum/composite/domain) is required so pg_dump COPY
+-- can read columns owned by supabase_auth_admin / supabase_storage_admin /
+-- supabase_realtime_admin. PostgreSQL has no GRANT ... ON ALL TYPES IN SCHEMA.
+-- This is not EXECUTE and not a table write.
 
 do $backup_role$
 declare
@@ -32,6 +36,8 @@ declare
   proc_kind char;
   leftover int := 0;
   leftover_names text := '';
+  type_ns text;
+  type_name text;
 begin
   perform pg_advisory_xact_lock(872314405);
   set local lock_timeout = '5s';
@@ -63,6 +69,32 @@ begin
     execute format('revoke create on schema %I from nodexpro_backup', schema_name);
     execute format('grant select on all tables in schema %I to nodexpro_backup', schema_name);
     execute format('grant select on all sequences in schema %I to nodexpro_backup', schema_name);
+    for type_ns, type_name in
+      select n.nspname, t.typname
+      from pg_type t
+      join pg_namespace n on n.oid = t.typnamespace
+      where n.nspname = schema_name
+        and t.typisdefined
+        and (
+          t.typtype in ('e', 'd')
+          or (
+            t.typtype = 'c'
+            and exists (
+              select 1
+              from pg_class cls
+              where cls.oid = t.typrelid
+                and cls.relkind = 'c'
+            )
+          )
+        )
+    loop
+      begin
+        execute format('grant usage on type %I.%I to nodexpro_backup', type_ns, type_name);
+      exception
+        when insufficient_privilege then
+          null;
+      end;
+    end loop;
   end loop;
 
   -- Other non-system schemas this role can actually use (PUBLIC USAGE).
@@ -78,6 +110,32 @@ begin
     execute format('revoke create on schema %I from nodexpro_backup', schema_name);
     execute format('grant select on all tables in schema %I to nodexpro_backup', schema_name);
     execute format('grant select on all sequences in schema %I to nodexpro_backup', schema_name);
+    for type_ns, type_name in
+      select n.nspname, t.typname
+      from pg_type t
+      join pg_namespace n on n.oid = t.typnamespace
+      where n.nspname = schema_name
+        and t.typisdefined
+        and (
+          t.typtype in ('e', 'd')
+          or (
+            t.typtype = 'c'
+            and exists (
+              select 1
+              from pg_class cls
+              where cls.oid = t.typrelid
+                and cls.relkind = 'c'
+            )
+          )
+        )
+    loop
+      begin
+        execute format('grant usage on type %I.%I to nodexpro_backup', type_ns, type_name);
+      exception
+        when insufficient_privilege then
+          null;
+      end;
+    end loop;
   end loop;
 
   if exists (select 1 from pg_namespace where nspname = 'public') then
@@ -211,6 +269,28 @@ begin
         where a.grantee = 0
           and a.privilege_type in ('INSERT', 'UPDATE')
       )
+    union all
+    select format('type:%I.%I', n.nspname, t.typname)
+    from pg_type t
+    join pg_namespace n on n.oid = t.typnamespace
+    where has_schema_privilege('nodexpro_backup', n.oid, 'USAGE')
+      and n.nspname not in ('information_schema', 'pg_catalog', 'pg_toast')
+      and n.nspname not like 'pg_temp%'
+      and n.nspname not like 'pg_toast_temp%'
+      and t.typisdefined
+      and (
+        t.typtype in ('e', 'd')
+        or (
+          t.typtype = 'c'
+          and exists (
+            select 1
+            from pg_class cls
+            where cls.oid = t.typrelid
+              and cls.relkind = 'c'
+          )
+        )
+      )
+      and not has_type_privilege('nodexpro_backup', t.oid, 'USAGE')
   ) leftovers;
 
   if leftover > 0 then

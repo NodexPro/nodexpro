@@ -17,7 +17,14 @@ import {
   isBackupMissed,
   isDailyWindowOpen,
 } from '../src/schedule.mjs';
-import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar } from '../src/dump.mjs';
+import {
+  archiveIntegrityFrom,
+  createLogicalArchive,
+  createDrKitArchive,
+  engineStatusFrom,
+  inspectNxb1Tar,
+  jobStatusFrom,
+} from '../src/dump.mjs';
 import { verifyNxHmac } from '../src/nxb1.mjs';
 
 test('Render Trigger Run is never selected while a cron run is active', () => {
@@ -110,6 +117,27 @@ test('mutex skips the second acquirer', async () => {
   assert.equal(third.held, true);
   await third.release();
   await rm(dir, { recursive: true, force: true });
+});
+
+test('auth, storage, or realtime dump failure is PARTIAL, not COMPLETE', () => {
+  const base = {
+    postgres: true,
+    auth: true,
+    storage_schema: true,
+    storage_files: true,
+    git_bundle: true,
+    secrets_envelope: true,
+    realtime: true,
+  };
+  assert.equal(engineStatusFrom(base), 'COMPLETE');
+  assert.equal(engineStatusFrom({ ...base, auth: false }), 'PARTIAL');
+  assert.equal(engineStatusFrom({ ...base, storage_schema: false }), 'PARTIAL');
+  assert.equal(engineStatusFrom({ ...base, realtime: false }), 'PARTIAL');
+  assert.equal(archiveIntegrityFrom({ hmac_ok: true, r2_hmac_ok: true }), 'verified');
+  assert.equal(archiveIntegrityFrom({ hmac_ok: true, r2_hmac_ok: false }), 'failed');
+  assert.equal(jobStatusFrom({ completeness: 'PARTIAL', integrity: 'verified' }), 'PARTIAL');
+  assert.equal(jobStatusFrom({ completeness: 'COMPLETE', integrity: 'verified' }), 'COMPLETE');
+  assert.equal(jobStatusFrom({ completeness: 'COMPLETE', integrity: 'failed' }), 'FAILED');
 });
 
 test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored object', async () => {
