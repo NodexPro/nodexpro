@@ -154,7 +154,12 @@ export async function createLogicalArchive(input) {
     inventory.globals = dumped.globals;
     inventory.extensions = dumped.extensions;
     inventory.pg_version = dumped.pg_version;
+    inventory.dump_role = dumped.dump_role || pgEnv.PGUSER;
+    inventory.dump_identity = dumped.dump_identity;
     inventory.errors.push(...(dumped.errors || []));
+    if (dumped.preflight_blocked) {
+      throw new Error(dumped.errors[0] || 'Dump preflight blocked: missing dump privileges');
+    }
     emitStage(input, 'STAGE=storage.copy');
     try {
       const copied = await copyProductionStorage(workDir, env);

@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import {
   assertBackupRoleSqlSafe,
   inspectBackupRoleSql,
+  inspectDumpPrivilegeDiagnosticSql,
+  inspectDumpReadGrantSql,
+  inspectPgReadAllDataGrantSql,
   inspectPublicExecuteSql,
 } from '../src/core/role-sql.mjs';
 
@@ -42,6 +45,7 @@ test('backup role SQL is atomic, read-only, targeted PUBLIC EXECUTE, never GRANT
   assert.doesNotMatch(sql, /grant insert/i);
   assert.doesNotMatch(sql, /grant update/i);
   assert.doesNotMatch(sql, /grant delete/i);
+  assert.match(sql, /grant-nodexpro-backup-dump-read\.sql/);
   assert.doesNotMatch(sql, /grant postgres to nodexpro_backup/i);
   assert.match(sql, /grant usage on schema/i);
   assert.match(sql, /revoke create on schema/i);
@@ -68,6 +72,76 @@ test('type USAGE grant SQL does not raise privileges', async () => {
   const lockAt = body.search(/set local lock_timeout/i);
   const advisoryAt = body.search(/pg_advisory_xact_lock/i);
   assert.ok(lockAt >= 0 && advisoryAt > lockAt, 'lock_timeout must be set before advisory lock');
+});
+
+test('dump-read GRANT SQL is read-only SELECT/USAGE and fail-closed', async () => {
+  const sql = await readFile(join(dir, '../sql/grant-nodexpro-backup-dump-read.sql'), 'utf8');
+  const facts = inspectDumpReadGrantSql(sql);
+  assert.equal(facts.atomic_do_block, true);
+  assert.equal(facts.grants_postgres, false);
+  assert.equal(facts.grant_schema_usage, true);
+  assert.equal(facts.grant_table_select, true);
+  assert.equal(facts.grant_sequence_select, true);
+  assert.equal(facts.grant_type_usage, true);
+  assert.equal(facts.grant_execute, false);
+  assert.equal(facts.table_writes, false);
+  assert.equal(facts.grant_to_public, false);
+  assert.equal(facts.leftover_fail_closed, true);
+  assert.equal(facts.lock_timeout_before_advisory, true);
+  assert.equal(facts.alters_role, false);
+  assert.equal(facts.covers_auth_storage_realtime, true);
+});
+
+test('pg_read_all_data GRANT SQL is membership-only and fail-closed', async () => {
+  const sql = await readFile(join(dir, '../sql/grant-nodexpro-backup-pg-read-all-data.sql'), 'utf8');
+  const facts = inspectPgReadAllDataGrantSql(sql);
+  assert.equal(facts.atomic_do_block, true);
+  assert.equal(facts.grants_postgres, false);
+  assert.equal(facts.grants_pg_read_all_data, true);
+  assert.equal(facts.grants_pg_write_all_data, false);
+  assert.equal(facts.grants_authenticated, false);
+  assert.equal(facts.grant_execute, false);
+  assert.equal(facts.table_writes, false);
+  assert.equal(facts.creates_role, false);
+  assert.equal(facts.alters_login, false);
+  assert.equal(facts.set_false, true);
+  assert.equal(facts.admin_false, true);
+  assert.equal(facts.leftover_fail_closed, true);
+  assert.equal(facts.leftover_definer, true);
+  assert.equal(facts.leftover_definer_execute, true);
+  assert.equal(facts.leftover_definer_system_schemas, true);
+  assert.equal(facts.leftover_definer_not_prosrc, true);
+  assert.equal(facts.leftover_uses_acl_catalog, false);
+  assert.equal(facts.leftover_column_write, true);
+  assert.equal(facts.leftover_sequence_write, true);
+  assert.equal(facts.leftover_schema_create, true);
+  assert.equal(facts.revokes_from_backup_only, false);
+  assert.equal(facts.revokes_from_public, false);
+  assert.equal(facts.leftover_includes_lo_create, false);
+  assert.equal(facts.lock_timeout_before_advisory, true);
+  assert.equal(facts.requires_bypassrls, true);
+});
+
+test('net/cron/lo inspect SQL is read-only', async () => {
+  const sql = await readFile(join(dir, '../sql/inspect-nodexpro-backup-net-cron-lo.sql'), 'utf8');
+  const facts = inspectDumpPrivilegeDiagnosticSql(sql);
+  assert.equal(facts.has_grant, false);
+  assert.equal(facts.has_revoke, false);
+  assert.equal(facts.has_set_role, false);
+  assert.equal(facts.has_alter, false);
+});
+
+test('dump-privilege diagnostic SQL is read-only', async () => {
+  const sql = await readFile(join(dir, '../sql/inspect-nodexpro-backup-dump-privileges.sql'), 'utf8');
+  const facts = inspectDumpPrivilegeDiagnosticSql(sql);
+  assert.equal(facts.has_grant, false);
+  assert.equal(facts.has_revoke, false);
+  assert.equal(facts.has_set_role, false);
+  assert.equal(facts.has_alter, false);
+  assert.equal(facts.named_backup_role, true);
+  assert.equal(facts.lists_tables, true);
+  assert.equal(facts.lists_sequences, true);
+  assert.equal(facts.lists_types, true);
 });
 
 test('enable-login SQL is a separate post-verify step', async () => {

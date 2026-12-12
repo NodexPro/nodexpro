@@ -147,13 +147,11 @@ test('pg_dump of admin-owned enum schemas fails without type USAGE and succeeds 
   const denied = await dumpPostgresSchemas(deniedDir, pgEnv, {
     onStage: (line) => deniedStages.push(line),
   });
+  assert.equal(denied.preflight_blocked, true);
   assert.ok(deniedStages.some((line) => line.includes('missing_type_usage=1')));
-  if (denied.schemas.auth?.dump_exit_code !== 0) {
-    const deniedText = (denied.errors || []).join('\n');
-    assert.match(deniedText, /permission denied|pg_dump auth/i);
-    assert.ok(deniedStages.some((line) => line.startsWith('STAGE=dump.stderr name=auth')));
-    assert.doesNotMatch(deniedStages.join('\n'), /postgresql:\/\//);
-  }
+  assert.ok(deniedStages.some((line) => line.includes('dump.preflight.blocked')));
+  assert.match((denied.errors || []).join('\n'), /Dump preflight blocked|type:auth\.aal_level/i);
+  assert.equal(denied.schemas.auth, undefined);
   assert.equal(
     engineStatusFrom({
       postgres: true,

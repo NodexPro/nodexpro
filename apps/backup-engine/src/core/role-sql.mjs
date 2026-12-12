@@ -137,3 +137,83 @@ export function inspectPublicExecuteSql(sql) {
     includes_recursive_membership: /backup_role_tree/.test(stripped),
   };
 }
+
+export function inspectDumpReadGrantSql(sql) {
+  const body = String(sql ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/--[^\n]*/g, '');
+  const lower = body.toLowerCase();
+  const lockAt = body.search(/set local lock_timeout/i);
+  const advisoryAt = body.search(/pg_advisory_xact_lock/i);
+  return {
+    atomic_do_block: /do \$backup_dump_read\$/.test(lower),
+    grants_postgres: /grant\s+postgres\s+to\s+nodexpro_backup/.test(lower),
+    grant_schema_usage: /grant usage on schema/.test(lower),
+    grant_table_select: /grant select on table/.test(lower),
+    grant_sequence_select: /grant select on sequence/.test(lower),
+    grant_type_usage: /grant usage on type/.test(lower),
+    grant_execute: /grant\s+execute/.test(lower),
+    table_writes: /grant\s+(insert|update|delete|truncate)\b/.test(lower),
+    grant_to_public: /to public/.test(lower),
+    leftover_fail_closed: /still missing dump-read privileges/.test(lower),
+    lock_timeout_before_advisory: lockAt >= 0 && advisoryAt > lockAt,
+    alters_role: /alter role/.test(lower),
+    covers_auth_storage_realtime: /'auth'/.test(lower) && /'storage'/.test(lower) && /'realtime'/.test(lower),
+  };
+}
+
+export function inspectPgReadAllDataGrantSql(sql) {
+  const body = String(sql ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/--[^\n]*/g, '');
+  const lower = body.toLowerCase();
+  const lockAt = body.search(/set local lock_timeout/i);
+  const advisoryAt = body.search(/pg_advisory_xact_lock/i);
+  return {
+    atomic_do_block: /do \$backup_read_all\$/.test(lower),
+    grants_postgres: /grant\s+postgres\s+to\s+nodexpro_backup/.test(lower),
+    grants_pg_read_all_data: /grant pg_read_all_data to nodexpro_backup/.test(lower),
+    grants_pg_write_all_data: /grant pg_write_all_data/.test(lower),
+    grants_authenticated: /grant authenticated to nodexpro_backup/.test(lower),
+    grant_execute: /grant\s+execute/.test(lower),
+    table_writes: /grant\s+(insert|update|delete|truncate)\b/.test(lower),
+    creates_role: /create role/.test(lower),
+    alters_login: /alter role nodexpro_backup login/.test(lower),
+    set_false: /set false/.test(lower),
+    admin_false: /admin false/.test(lower),
+    leftover_fail_closed: /leftover capabilities for nodexpro_backup/.test(lower),
+    leftover_definer: /prosecdef/.test(lower) && /prokind in \('f', 'p'\)/.test(lower),
+    leftover_definer_execute: /has_function_privilege\('nodexpro_backup'/.test(lower) && /'execute'/.test(lower),
+    leftover_definer_system_schemas: /definer_ns/.test(lower),
+    leftover_definer_not_prosrc: !/prosrc/.test(lower),
+    leftover_uses_acl_catalog: /proacl/.test(lower) || /attacl/.test(lower) || /aclexplode\(/.test(lower),
+    leftover_column_write:
+      /has_column_privilege\('nodexpro_backup'/.test(lower)
+      && /'insert'/.test(lower)
+      && /'update'/.test(lower),
+    leftover_sequence_write: /has_sequence_privilege\('nodexpro_backup'/.test(lower) && /'usage'/.test(lower),
+    leftover_schema_create: /schema_create:/.test(lower),
+    leftover_includes_lo_create: /function:lo_create/.test(lower),
+    revokes_from_backup_only: /revoke[\s\S]{0,80}from nodexpro_backup/.test(lower),
+    revokes_from_public: /revoke[\s\S]{0,80}from public/.test(lower),
+    lock_timeout_before_advisory: lockAt >= 0 && advisoryAt > lockAt,
+    requires_bypassrls: /rolbypassrls/.test(lower),
+  };
+}
+
+export function inspectDumpPrivilegeDiagnosticSql(sql) {
+  const lower = String(sql ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/--[^\n]*/g, '')
+    .toLowerCase();
+  return {
+    has_grant: /\bgrant\b/.test(lower),
+    has_revoke: /\brevoke\b/.test(lower),
+    has_set_role: /set role/.test(lower),
+    has_alter: /\balter\b/.test(lower),
+    named_backup_role: /has_schema_privilege\('nodexpro_backup'/.test(lower),
+    lists_tables: /has_table_privilege\('nodexpro_backup'/.test(lower),
+    lists_sequences: /has_sequence_privilege\('nodexpro_backup'/.test(lower),
+    lists_types: /has_type_privilege\('nodexpro_backup'/.test(lower),
+  };
+}

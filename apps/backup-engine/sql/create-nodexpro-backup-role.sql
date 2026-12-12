@@ -19,6 +19,10 @@
 -- can read columns owned by supabase_auth_admin / supabase_storage_admin /
 -- supabase_realtime_admin. PostgreSQL has no GRANT ... ON ALL TYPES IN SCHEMA.
 -- This is not EXECUTE and not a table write.
+-- GRANT SELECT ON ALL TABLES / GRANT USAGE ON SCHEMA is a snapshot. Tables
+-- created later (storage.migrations, realtime.schema_migrations) need
+-- grant-nodexpro-backup-dump-read.sql. ALTER DEFAULT PRIVILEGES here is only
+-- IN SCHEMA public FOR ROLE postgres.
 
 do $backup_role$
 declare

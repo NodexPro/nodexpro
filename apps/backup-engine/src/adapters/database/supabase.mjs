@@ -32,6 +32,100 @@ from pg_extension
 
 const PG_VERSION_SQL = `select current_setting('server_version')`;
 
+const DUMP_SCHEMAS_SQL = `'public','auth','storage','vault','extensions','realtime','graphql_public','net','cron'`;
+
+const DUMP_IDENTITY_SQL = `
+select json_build_object(
+  'current_user', current_user::text,
+  'session_user', session_user::text,
+  'current_role', current_role::text,
+  'setting_role', current_setting('role', true),
+  'transaction_read_only', current_setting('transaction_read_only', true),
+  'default_transaction_read_only', current_setting('default_transaction_read_only', true),
+  'database', current_database()
+)::text
+`;
+
+const DUMP_MISSING_PRIVILEGES_SQL = `
+with
+dump_ns as materialized (
+  select n.oid as nspoid, n.nspname
+  from pg_namespace n
+  where n.nspname in (${DUMP_SCHEMAS_SQL})
+),
+tables as materialized (
+  select c.oid, n.nspoid, n.nspname, c.relname
+  from pg_class c
+  join dump_ns n on n.nspoid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and c.relpersistence <> 't'
+),
+sequences as materialized (
+  select c.oid, n.nspoid, n.nspname, c.relname
+  from pg_class c
+  join dump_ns n on n.nspoid = c.relnamespace
+  where c.relkind = 'S'
+),
+types as materialized (
+  select t.oid, n.nspoid, n.nspname, t.typname
+  from pg_type t
+  join dump_ns n on n.nspoid = t.typnamespace
+  where t.typisdefined
+    and (
+      t.typtype in ('e', 'd')
+      or (
+        t.typtype = 'c'
+        and exists (
+          select 1 from pg_class cls
+          where cls.oid = t.typrelid and cls.relkind = 'c'
+        )
+      )
+    )
+)
+select coalesce(string_agg(q.item, '|' order by q.item), '')
+from (
+  select format('schema:%s USAGE', n.nspname) as item
+  from dump_ns n
+  where not has_schema_privilege(n.nspoid, 'USAGE')
+  union all
+  select format('table:%s.%s SELECT', t.nspname, t.relname)
+  from tables t
+  where has_schema_privilege(t.nspoid, 'USAGE')
+    and not has_table_privilege(t.oid, 'SELECT')
+  union all
+  select format('sequence:%s.%s SELECT', s.nspname, s.relname)
+  from sequences s
+  where has_schema_privilege(s.nspoid, 'USAGE')
+    and not has_sequence_privilege(s.oid, 'SELECT')
+  union all
+  select format('type:%s.%s USAGE', y.nspname, y.typname)
+  from types y
+  where has_schema_privilege(y.nspoid, 'USAGE')
+    and not has_type_privilege(y.oid, 'USAGE')
+) q
+`;
+
+const DUMP_LOCK_TARGETS_SQL = `
+with tables as materialized (
+  select c.oid, n.oid as nspoid, n.nspname, c.relname
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname in ('public', 'auth', 'storage', 'realtime')
+    and c.relkind in ('r', 'p')
+    and c.relpersistence <> 't'
+)
+select coalesce(json_agg(json_build_object('schema', schema_name, 'table', table_name) order by schema_name), '[]'::json)::text
+from (
+  select distinct on (t.nspname)
+    t.nspname as schema_name,
+    t.relname as table_name
+  from tables t
+  where has_schema_privilege(t.nspoid, 'USAGE')
+    and has_table_privilege(t.oid, 'SELECT')
+  order by t.nspname, t.relname
+) targets
+`;
+
 async function psqlText(pgEnv, sql) {
   const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
     env: dumpClientEnv(pgEnv),
@@ -67,6 +161,89 @@ where has_schema_privilege(n.oid, 'USAGE')
 export async function missingTypeUsage(pgEnv) {
   const raw = (await psqlText(pgEnv, MISSING_TYPE_USAGE_SQL)).trim().split(/\r?\n/).find(Boolean) || '';
   return raw && raw !== '' ? raw : '';
+}
+
+function parseJsonText(raw, fallback) {
+  try {
+    return JSON.parse(String(raw || '').trim().split(/\r?\n/).find(Boolean) || '');
+  } catch {
+    return fallback;
+  }
+}
+
+export async function dumpIdentity(pgEnv) {
+  const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', DUMP_IDENTITY_SQL], {
+    env: dumpClientEnv(pgEnv),
+  });
+  if (out.code !== 0) return { error: sanitizeDumpStderr(out.stderr || out.stdout || '') };
+  return parseJsonText(out.stdout, {});
+}
+
+export async function dumpMissingPrivileges(pgEnv) {
+  const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', DUMP_MISSING_PRIVILEGES_SQL], {
+    env: dumpClientEnv(pgEnv),
+  });
+  if (out.code !== 0) {
+    const err = sanitizeDumpStderr(out.stderr || out.stdout || 'preflight privilege query failed');
+    return [`preflight_sql_error:${err}`];
+  }
+  const raw = String(out.stdout || '').trim().split(/\r?\n/).find(Boolean) || '';
+  if (!raw) return [];
+  return raw.split('|').map((item) => item.trim()).filter(Boolean);
+}
+
+export async function dumpLockProbe(pgEnv) {
+  const targets = parseJsonText(await psqlText(pgEnv, DUMP_LOCK_TARGETS_SQL), []);
+  const results = [];
+  for (const target of Array.isArray(targets) ? targets : []) {
+    const schema = String(target?.schema || '');
+    const table = String(target?.table || '');
+    if (!schema || !table) continue;
+    const sql = [
+      "set default_transaction_read_only = off",
+      'begin',
+      "set local lock_timeout = '1s'",
+      "set local statement_timeout = '2s'",
+      `lock table ${JSON.stringify(schema)}.${JSON.stringify(table)} in access share mode`,
+      'rollback',
+    ].join('; ');
+    const out = await runCommand('psql', ['--no-password', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+      env: dumpClientEnv(pgEnv),
+    });
+    const stderr = sanitizeDumpStderr(out.stderr || out.stdout || '');
+    results.push({
+      schema,
+      table,
+      ok: out.code === 0,
+      error: out.code === 0 ? '' : stderr,
+    });
+  }
+  return results;
+}
+
+export async function dumpReadinessPreflight(pgEnv, input = {}) {
+  const identity = await dumpIdentity(pgEnv);
+  const pgUser = String(pgEnv?.PGUSER ?? '');
+  emitStage(
+    input,
+    `STAGE=dump.identity current_user=${identity.current_user || ''} session_user=${identity.session_user || ''} current_role=${identity.current_role || ''} pguser=${pgUser} read_only=${identity.default_transaction_read_only || ''}`,
+  );
+  const missing = [...(identity.error ? [`preflight_sql_error:${identity.error}`] : []), ...(await dumpMissingPrivileges(pgEnv))];
+  emitStage(input, `STAGE=dump.preflight missing_privileges=${missing.length}`);
+  for (const item of missing.slice(0, 40)) {
+    emitStage(input, `STAGE=dump.preflight.missing ${item}`);
+  }
+  const lockResults = missing.length ? [] : await dumpLockProbe(pgEnv);
+  const lockFailed = lockResults.filter((row) => !row.ok);
+  for (const row of lockResults) {
+    emitStage(
+      input,
+      `STAGE=dump.lock_probe schema=${row.schema} table=${row.table} ok=${row.ok ? '1' : '0'}${row.error ? ` ${row.error}` : ''}`,
+    );
+  }
+  const blocked = missing.length > 0 || lockFailed.length > 0;
+  if (blocked) emitStage(input, 'STAGE=dump.preflight.blocked');
+  return { identity, missing, lockResults, blocked };
 }
 
 export function missingTypeUsageBySchema(list) {
@@ -148,13 +325,23 @@ async function dumpSchema(workDir, pgEnv, schema) {
 export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   await mkdir(workDir, { recursive: true });
   const inventory = { schemas: {}, queries: {}, errors: [] };
-  const missingTypes = await missingTypeUsage(pgEnv);
-  const missingBySchema = missingTypeUsageBySchema(missingTypes);
-  if (missingTypes) {
-    inventory.errors.push(`missing type USAGE: ${missingTypes}`);
-    emitStage(input, `STAGE=dump.preflight missing_type_usage=1`);
-  } else {
-    emitStage(input, 'STAGE=dump.preflight missing_type_usage=0');
+  const readiness = await dumpReadinessPreflight(pgEnv, input);
+  inventory.dump_identity = readiness.identity;
+  inventory.dump_role = readiness.identity.current_user || String(pgEnv.PGUSER ?? '');
+  inventory.missing_privileges = readiness.missing;
+  const missingTypes = readiness.missing.filter((item) => item.startsWith('type:'));
+  const missingBySchema = missingTypeUsageBySchema(
+    missingTypes.map((item) => item.replace(/^type:/, '').replace(/ USAGE$/, '')).join(', '),
+  );
+  emitStage(input, `STAGE=dump.preflight missing_type_usage=${missingTypes.length ? 1 : 0}`);
+  if (readiness.blocked) {
+    inventory.preflight_blocked = true;
+    const detail = readiness.missing.join(', ') || readiness.lockResults
+      .filter((row) => !row.ok)
+      .map((row) => `lock ${row.schema}.${row.table}: ${row.error}`)
+      .join(', ') || 'dump privileges missing';
+    inventory.errors.push(`Dump preflight blocked: ${detail}`);
+    return inventory;
   }
   emitStage(input, 'STAGE=dump.namespaces');
   const namespaces = await psqlCount(
@@ -215,7 +402,7 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   }
   emitStage(input, 'STAGE=dump.globals');
   inventory.globals = await dumpGlobals(workDir, pgEnv);
-  inventory.dump_role = String(pgEnv.PGUSER ?? '');
+  inventory.dump_role = readiness.identity.current_user || String(pgEnv.PGUSER ?? '');
   inventory.pg_version = inventory.globals.pg_version;
   inventory.extensions = inventory.globals.extensions;
   emitStage(
