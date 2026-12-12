@@ -5,6 +5,7 @@ import {
   bulkAssignClientHandler,
   getClientOperationsCase,
   refreshClientOperationsRegistryAfterMutation,
+  updateClientOperationsClientOfficeStatus,
   updateClientOperationsClientProfile,
 } from './client-operations.service.js';
 import { canManageClientHandlerAssignment } from './organization-client-access.js';
@@ -22,6 +23,34 @@ export async function executeClientOperationsProfileCommand(
   command: string,
   payload: unknown
 ) {
+  if (command === 'update_client_office_status') {
+    const raw =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : {};
+    const registryQuery = parseRegistryQueryInput(raw.registry_query);
+    const hasRegistryQuery = Boolean(
+      raw.registry_query && typeof raw.registry_query === 'object' && !Array.isArray(raw.registry_query),
+    );
+    const status = typeof raw.status === 'string' ? raw.status : '';
+    const endedAtProvided = Object.prototype.hasOwnProperty.call(raw, 'ended_at');
+    await updateClientOperationsClientOfficeStatus(ctx, clientId, {
+      status,
+      ended_at: endedAtProvided
+        ? raw.ended_at == null || String(raw.ended_at).trim() === ''
+          ? undefined
+          : String(raw.ended_at)
+        : undefined,
+      operational_period_key: registryQuery.operational_period_key,
+    });
+    const [caseOut, registry] = await Promise.all([
+      getClientOperationsCase(ctx, clientId),
+      hasRegistryQuery
+        ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
+        : Promise.resolve(undefined),
+    ]);
+    return registry ? { ...caseOut, client_operations_registry: registry } : caseOut;
+  }
   if (command === 'assign_client_handler') {
     if (!canManageClientHandlerAssignment(ctx.membership?.roleCode)) {
       throw forbidden('Only Owner or Admin may assign client handlers', 'CLIENT_HANDLER_ASSIGNMENT_FORBIDDEN');

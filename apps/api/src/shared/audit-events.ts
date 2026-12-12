@@ -152,6 +152,7 @@ export const AUDIT_ACTIONS = {
   CLIENT_DOCUMENTS_WORKSPACE_UPDATED: 'client_documents_workspace.updated',
   /** שמירת כרטיס "פרטי לקוח" במסך תפעול הלקוח (לא שינוי סכימת audit_log) */
   CLIENT_OPERATIONS_WORKSPACE_PROFILE_UPDATED: 'client_operations.workspace_profile.updated',
+  CLIENT_OPERATIONS_CLIENT_OFFICE_STATUS_UPDATED: 'client_operations.client_office_status.updated',
   MEMBER_CLIENT_ACCESS_SET: 'member_client_access.set',
   MEMBER_MODULE_ACCESS_SET: 'member_module_access.set',
   MEMBER_PROFILE_SET: 'member_profile.set',

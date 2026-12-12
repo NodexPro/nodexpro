@@ -236,6 +236,18 @@ export function mapAuditRowToHistoryEvent(row: AuditRow): MappedEvent | null {
   const entityType = String(row.entity_type ?? '');
   const payload = parsePayload(row.payload_json);
 
+  if (action === AUDIT_ACTIONS.CLIENT_OPERATIONS_CLIENT_OFFICE_STATUS_UPDATED) {
+    const changes = payload.changes && typeof payload.changes === 'object' ? (payload.changes as Record<string, unknown>) : {};
+    return {
+      section_key: 'client_profile',
+      action_type: 'client_office_status_update',
+      summary_he: 'עודכן סטטוס לקוח',
+      summary_key: CO_UI.history.summaries.clientProfileUpdated,
+      summary_params: {},
+      metadata_preview: { changes },
+    };
+  }
+
   if (action === AUDIT_ACTIONS.CLIENT_OPERATIONS_WORKSPACE_PROFILE_UPDATED) {
     const changes = payload.changes && typeof payload.changes === 'object' ? (payload.changes as Record<string, unknown>) : {};
     const keys = Object.keys(changes);

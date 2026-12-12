@@ -134,7 +134,7 @@
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal:not(.nx-workspace-modal) [style*="#b91c1c"],
 .nx-modal.nx-workspace-modal .nx-annual-dialog [style*="#b91c1c"],
 .nx-modal-overlay.nx-history-section-overlay > .nx-modal.nx-history-section-modal [style*="#b91c1c"] {
-  color: #b91c1c !important;
+  color: #eef6ff !important;
 }
 
 .nx-modal.nx-workspace-modal .nx-modal-overlay > .nx-modal:not(.nx-workspace-modal) [style*="#6b7280"],
@@ -181,7 +181,7 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-co-prompt-error {
-  color: #fecaca !important;
+  color: #eef6ff !important;
   font-size: 13px;
   font-weight: 600;
   margin: 8px 0 0;
@@ -473,5 +473,14 @@
 }
 
 .nx-co-prompt-error {
-  color: #fecaca;
+  color: #eef6ff;
+}
+
+.nx-modal.nx-workspace-modal .nx-cdocs-err,
+.nx-modal.nx-workspace-modal .nx-oblig-error,
+.nx-modal.nx-workspace-modal .nx-history-err,
+.nx-modal.nx-workspace-modal .nx-accounting-tab-error-banner {
+  background: rgba(16, 45, 73, 0.55) !important;
+  border-color: rgba(54, 169, 198, 0.58) !important;
+  color: #eef6ff !important;
 }

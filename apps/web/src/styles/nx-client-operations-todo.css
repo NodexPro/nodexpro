@@ -191,7 +191,7 @@
   border-radius: 6px;
   background: rgba(220, 38, 38, 0.15);
   border: 1px solid rgba(220, 38, 38, 0.4);
-  color: #fecaca;
+  color: #eef6ff;
   font-size: 14px;
 }
 
@@ -910,7 +910,7 @@
 }
 
 .nx-co-todo-form__save-state.is-error {
-  color: #b91c1c;
+  color: #eef6ff;
 }
 
 /* Archive column: restrained green only for a non-empty reason. */

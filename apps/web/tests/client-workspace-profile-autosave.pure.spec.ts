@@ -65,6 +65,19 @@ test('debounce is 700–900 ms and the named update_profile command is reused', 
   assert.doesNotMatch(registrySrc, /onSaveSuccess=\{\(\) => \{\s*setModalOpen\(false\)/);
 });
 
+test('existing-client status uses a named office-status command without profile completeness', () => {
+  const endpoints = readFileSync(join(dir, '../src/api/endpoints.ts'), 'utf8');
+  assert.match(panelSrc, /moduleClientOperationsUpdateClientOfficeStatus/);
+  assert.match(panelSrc, /commitOfficeStatusFields/);
+  assert.match(endpoints, /profile\/commands\/update_client_office_status/);
+  assert.doesNotMatch(
+    panelSrc,
+    /onChange=\{\(e\) => applyDraftPatch\(\(s\) => \(\{ \.\.\.s, status: e\.target\.value \}\)\)\}/,
+  );
+  const incomplete = validateClientProfileDraft(sample({ business_type: '', phone: '', email: '', status: 'inactive' }));
+  assert.equal(incomplete.ok, false);
+});
+
 test('validation preserves the same required contact/business rules', () => {
   assert.equal(validateClientProfileDraft(sample()).ok, true);
   const missing = validateClientProfileDraft(sample({ business_type: '', phone: '', email: '' }));

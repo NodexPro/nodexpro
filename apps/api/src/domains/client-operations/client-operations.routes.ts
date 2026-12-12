@@ -427,6 +427,23 @@ router.post('/clients/:clientId/history/export', ...withView, async (req, res, n
   }
 });
 
+router.post('/clients/:clientId/profile/commands/update_client_office_status', ...withEdit, async (req, res, next) => {
+  try {
+    const ctx = req.context as RequestContext;
+    const clientId = String(req.params.clientId ?? '');
+    if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
+    const out = await executeClientOperationsProfileCommand(
+      ctx,
+      clientId,
+      'update_client_office_status',
+      req.body ?? {},
+    );
+    return res.json(out);
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.post('/clients/:clientId/profile/commands/update_profile', ...withEdit, async (req, res, next) => {
   try {
     const ctx = req.context as RequestContext;

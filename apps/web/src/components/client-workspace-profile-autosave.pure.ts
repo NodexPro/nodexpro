@@ -307,6 +307,10 @@ export function createClientProfileAutosaver(options: {
       clearTimer();
       emit({ status: 'idle', error: null });
     },
+    alignConfirmed(patch: Partial<ClientProfileDraft>) {
+      confirmed = { ...confirmed, ...patch };
+      latest = { ...latest, ...patch };
+    },
     isDirty: dirty,
     getState: () => state,
     getLatest: () => cloneDraft(latest),

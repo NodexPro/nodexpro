@@ -61,6 +61,11 @@ import {
   type RegistryObligationSemantics,
 } from './client-operations-operational-period.pure.js';
 import {
+  isOfficeWorkInactiveInOperationalPeriod,
+  type OfficeInactivityInterval,
+} from './client-operations-office-status.pure.js';
+import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
+import {
   completeCapitalDeclarationInstance,
   fileClientOperationsAnnualReport,
   fileClientOperationsCapitalDeclaration,
@@ -538,17 +543,56 @@ const INACTIVE_BLOCKED_REGISTRY_COMMANDS = new Set([
   'set_client_operations_cell_manual_status',
 ]);
 
-async function assertClientOfficeWorkAllowed(orgId: string, clientId: string): Promise<void> {
+async function assertClientOfficeWorkAllowed(
+  orgId: string,
+  clientId: string,
+  operationalPeriodKey?: string | null,
+): Promise<void> {
   const { data: client, error } = await supabaseAdmin
     .from('clients')
-    .select('id, status, is_archived')
+    .select('id, status, is_archived, ended_at')
     .eq('organization_id', orgId)
     .eq('id', clientId)
     .maybeSingle();
   assertQueryError(error, 'Failed to validate client office status');
-  const row = client as { status?: string | null; is_archived?: boolean } | null;
+  const row = client as {
+    status?: string | null;
+    is_archived?: boolean;
+    ended_at?: string | null;
+  } | null;
   if (!row || row.is_archived) throw forbidden('Client not found');
-  if (String(row.status ?? '').trim() === 'inactive') {
+  const periodKey =
+    typeof operationalPeriodKey === 'string' && operationalPeriodKey.trim()
+      ? operationalPeriodKey.trim()
+      : resolveDefaultOperationalPeriodKey();
+  const { data: intervalRows, error: intervalError } = await supabaseAdmin
+    .from('client_operations_office_inactivity_periods')
+    .select('from_period_key, to_period_key')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId);
+  const intervals: OfficeInactivityInterval[] = [];
+  if (intervalError) {
+    if (!isSupabaseMissingTableError(intervalError, 'client_operations_office_inactivity_periods')) {
+      assertQueryError(intervalError, 'Failed to load office inactivity');
+    }
+  } else {
+    for (const item of intervalRows ?? []) {
+      const from = String((item as { from_period_key?: string }).from_period_key ?? '');
+      if (!from) continue;
+      intervals.push({
+        from_period_key: from,
+        to_period_key: (item as { to_period_key?: string | null }).to_period_key ?? null,
+      });
+    }
+  }
+  if (
+    isOfficeWorkInactiveInOperationalPeriod({
+      status: row.status,
+      ended_at: row.ended_at,
+      operationalPeriodKey: periodKey,
+      intervals,
+    })
+  ) {
     throw forbidden('Inactive clients cannot be updated from the working row', 'CLIENT_OFFICE_INACTIVE');
   }
 }
@@ -807,7 +851,13 @@ export async function executeClientOperationsRegistryCommand(
   if (body.client_id !== undefined && body.client_id !== null && String(body.client_id).trim() !== '') {
     await assertCanAccessClientFromContext(ctx, idFrom(body.client_id, 'client_id'));
     if (INACTIVE_BLOCKED_REGISTRY_COMMANDS.has(command)) {
-      await assertClientOfficeWorkAllowed(orgId, idFrom(body.client_id, 'client_id'));
+      const periodKey =
+        typeof body.operational_period_key === 'string'
+          ? body.operational_period_key
+          : typeof body.query?.operational_period_key === 'string'
+            ? body.query.operational_period_key
+            : null;
+      await assertClientOfficeWorkAllowed(orgId, idFrom(body.client_id, 'client_id'), periodKey);
     }
   }
 

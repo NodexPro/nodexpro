@@ -1,7 +1,11 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { recordRequestOperationMeta } from '../../shared/request-timing.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
-import { isSupabaseMissingRpcError, PUBLIC_DATABASE_ERROR_MESSAGE } from '../../shared/supabase-errors.js';
+import {
+  isSupabaseMissingRpcError,
+  isSupabaseMissingTableError,
+  PUBLIC_DATABASE_ERROR_MESSAGE,
+} from '../../shared/supabase-errors.js';
 import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
@@ -81,6 +85,10 @@ import { mergeUserCustomCellsIntoRowPeriodAware } from './client-operations-user
 import {
   buildClientOperationsRowWorkPresentation,
   disableWorkCellWhenInactive,
+  nextOfficeInactivityIntervals,
+  normalizeClientOfficeWorkStatus,
+  officeInactivityIntervalsEqual,
+  type OfficeInactivityInterval,
 } from './client-operations-office-status.pure.js';
 import {
   buildManualStatusCapabilitiesForRow,
@@ -1077,6 +1085,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     tax_id: string | null;
     created_at: string | null;
     is_archived: boolean;
+    status?: string | null;
+    ended_at?: string | null;
   };
 
   // Assigned-only scope: empty authorized set ⇒ empty client rows (no org-wide leak).
@@ -1513,7 +1523,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
   let activeClientsQuery = supabaseAdmin
     .from('clients')
-    .select('id, display_name, tax_id, created_at, is_archived, status')
+    .select('id, display_name, tax_id, created_at, is_archived, status, ended_at')
     .eq('organization_id', orgId)
     .eq('is_archived', false)
     .order('display_name', { ascending: true });
@@ -1671,6 +1681,18 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const clientIds = safeClients.map((c) => c.id);
+  const officeStatusFactsPromise = rpcFacts
+    ? timed(
+        'office_status_facts',
+        setupMs,
+        loadClientOfficeStatusFacts(orgId, clientIds),
+      )
+    : Promise.resolve(null);
+  const officeInactivityPromise = timed(
+    'office_inactivity_intervals',
+    setupMs,
+    loadClientOfficeInactivityIntervals(orgId, clientIds),
+  );
   const niMonthSettingsPromise = rpcFacts
     ? Promise.resolve(rpcFacts.niMonthSettingsByClient)
     : (niMonthSettingsEarlyPromise
@@ -2305,8 +2327,12 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const presentationMs = Date.now();
+  const officeStatusById = (await officeStatusFactsPromise) ?? new Map<string, ClientOfficeStatusFact>();
+  const officeInactivityById = await officeInactivityPromise;
   const builtRows: ClientOperationsRegistryRow[] = facetSeeds.flatMap((seed) => {
     const c = seed.client;
+    const officeStatus = officeStatusById.get(c.id);
+    const inactivityIntervals = officeInactivityById.get(c.id) ?? [];
     if (!matchingIdSet.has(c.id)) return [];
     const snapshot = snapshots.get(c.id);
     const p = profilesByClientId.get(c.id);
@@ -2448,7 +2474,12 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       handling: seed.obligation.income_tax_advance.handling,
     });
     const workPresentation = buildClientOperationsRowWorkPresentation(
-      (c as { status?: string | null }).status,
+      officeStatus?.status ?? (c as { status?: string | null }).status,
+      {
+        ended_at: officeStatus?.ended_at ?? (c as { ended_at?: string | null }).ended_at ?? null,
+        operationalPeriodKey: selectedPeriodKey,
+        intervals: inactivityIntervals,
+      },
     );
     const national_insurance_status = niFromTax ?? (p?.national_insurance_status as string | null) ?? null;
     const national_insurance_deductions_status =
@@ -2984,6 +3015,178 @@ function parseAddressCombined(addressText: string): { street: string | null; cit
   return { street: trimmed, city: null };
 }
 
+type ClientOfficeStatusFact = {
+  status: string | null;
+  ended_at: string | null;
+};
+
+async function loadClientOfficeInactivityIntervals(
+  orgId: string,
+  clientIds: string[],
+): Promise<Map<string, OfficeInactivityInterval[]>> {
+  const byId = new Map<string, OfficeInactivityInterval[]>();
+  if (clientIds.length === 0) return byId;
+  const { data, error } = await supabaseAdmin
+    .from('client_operations_office_inactivity_periods')
+    .select('client_id, from_period_key, to_period_key')
+    .eq('organization_id', orgId)
+    .in('client_id', clientIds);
+  if (error) {
+    if (!isSupabaseMissingTableError(error, 'client_operations_office_inactivity_periods')) {
+      console.error('[client-operations] office inactivity load failed', error.message);
+    }
+    return byId;
+  }
+  for (const row of data ?? []) {
+    const clientId = String((row as { client_id?: string }).client_id ?? '');
+    const from = String((row as { from_period_key?: string }).from_period_key ?? '');
+    if (!clientId || !from) continue;
+    const list = byId.get(clientId) ?? [];
+    list.push({
+      from_period_key: from,
+      to_period_key: (row as { to_period_key?: string | null }).to_period_key ?? null,
+    });
+    byId.set(clientId, list);
+  }
+  return byId;
+}
+
+const APPLY_CLIENT_OPERATIONS_OFFICE_STATUS_RPC = 'apply_client_operations_office_status';
+
+function mapOfficeStatusRpcError(error: { message?: string; code?: string }): never {
+  const message = error.message || 'Failed to update office status';
+  if (error.code === '42501' || /not an active member/i.test(message)) {
+    throw forbidden('Office status write was rejected by tenant checks');
+  }
+  if (
+    error.code === '22023' ||
+    error.code === '23505' ||
+    error.code === '23P01' ||
+    /invalid|required|not found|only one open|overlap/i.test(message)
+  ) {
+    throw badRequest(message);
+  }
+  throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_STATUS_UPDATE_FAILED');
+}
+
+async function persistOfficeInactivityIntervals(params: {
+  organizationId: string;
+  clientId: string;
+  actorUserId: string;
+  intervals: OfficeInactivityInterval[];
+}): Promise<void> {
+  const now = new Date().toISOString();
+  const { error: deleteError } = await supabaseAdmin
+    .from('client_operations_office_inactivity_periods')
+    .delete()
+    .eq('organization_id', params.organizationId)
+    .eq('client_id', params.clientId);
+  if (deleteError) {
+    if (isSupabaseMissingTableError(deleteError, 'client_operations_office_inactivity_periods')) return;
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_INACTIVITY_UPDATE_FAILED');
+  }
+  if (params.intervals.length === 0) return;
+  const { error: insertError } = await supabaseAdmin
+    .from('client_operations_office_inactivity_periods')
+    .insert(
+      params.intervals.map((interval) => ({
+        organization_id: params.organizationId,
+        client_id: params.clientId,
+        from_period_key: interval.from_period_key,
+        to_period_key: interval.to_period_key,
+        created_by: params.actorUserId,
+        updated_at: now,
+      })),
+    );
+  if (insertError) {
+    if (isSupabaseMissingTableError(insertError, 'client_operations_office_inactivity_periods')) return;
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_INACTIVITY_UPDATE_FAILED');
+  }
+}
+
+async function applyClientOperationsOfficeStatusSequential(params: {
+  organizationId: string;
+  clientId: string;
+  actorUserId: string;
+  status: string;
+  endedAt: string | null;
+  writeEndedAt: boolean;
+  intervals: OfficeInactivityInterval[];
+}): Promise<void> {
+  const patch: { updated_at: string; status: string; ended_at?: string | null } = {
+    updated_at: new Date().toISOString(),
+    status: params.status,
+  };
+  if (params.writeEndedAt) patch.ended_at = params.endedAt;
+  const { error: updateError } = await supabaseAdmin
+    .from('clients')
+    .update(patch)
+    .eq('organization_id', params.organizationId)
+    .eq('id', params.clientId);
+  if (updateError) {
+    console.error('[client-operations] office status update failed', updateError.message);
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'CLIENT_OFFICE_STATUS_UPDATE_FAILED');
+  }
+  await persistOfficeInactivityIntervals({
+    organizationId: params.organizationId,
+    clientId: params.clientId,
+    actorUserId: params.actorUserId,
+    intervals: params.intervals,
+  });
+}
+
+async function applyClientOperationsOfficeStatusAtomic(params: {
+  organizationId: string;
+  clientId: string;
+  actorUserId: string;
+  status: string;
+  endedAt: string | null;
+  writeEndedAt: boolean;
+  intervals: OfficeInactivityInterval[];
+}): Promise<void> {
+  const { error } = await supabaseAdmin.rpc(APPLY_CLIENT_OPERATIONS_OFFICE_STATUS_RPC, {
+    p_organization_id: params.organizationId,
+    p_actor_user_id: params.actorUserId,
+    p_client_id: params.clientId,
+    p_status: params.status,
+    p_ended_at: params.endedAt,
+    p_write_ended_at: params.writeEndedAt,
+    p_intervals: params.intervals,
+  });
+  if (!error) return;
+  if (!isSupabaseMissingRpcError(error, APPLY_CLIENT_OPERATIONS_OFFICE_STATUS_RPC)) {
+    mapOfficeStatusRpcError(error);
+  }
+  await applyClientOperationsOfficeStatusSequential(params);
+}
+
+async function loadClientOfficeStatusFacts(
+  orgId: string,
+  clientIds: string[],
+): Promise<Map<string, ClientOfficeStatusFact>> {
+  const byId = new Map<string, ClientOfficeStatusFact>();
+  if (clientIds.length === 0) return byId;
+  const { data, error } = await supabaseAdmin
+    .from('clients')
+    .select('id, status, ended_at')
+    .eq('organization_id', orgId)
+    .eq('is_archived', false)
+    .in('id', clientIds);
+  if (error) {
+    console.error('[client-operations] office status facts failed', error.message);
+    return byId;
+  }
+  for (const row of data ?? []) {
+    const id = String((row as { id?: string }).id ?? '');
+    if (!id) continue;
+    byId.set(id, {
+      status: (row as { status?: string | null }).status ?? null,
+      ended_at: (row as { ended_at?: string | null }).ended_at ?? null,
+    });
+  }
+  return byId;
+}
+
 function parseEndedAtDate(dateValue: unknown): string | null {
   if (dateValue === undefined) return null;
   if (dateValue === null) return null;
@@ -3233,6 +3436,97 @@ export async function updateClientOperationsClientProfile(
       payload: { client_id: clientId, changes },
     });
   }
+}
+
+/**
+ * Named command: change existing-client office status without profile completeness
+ * (business_type / phone / email). Does not invent or clear ended_at.
+ * Optional ended_at is written only when the caller provided a date.
+ */
+export async function updateClientOperationsClientOfficeStatus(
+  ctx: RequestContext,
+  clientId: string,
+  body: { status: string; ended_at?: string | null; operational_period_key?: string | null },
+): Promise<void> {
+  const orgId = assertOrg(ctx);
+  if (!isCurrentAuthorizedClient(orgId, clientId)) {
+    await assertCanAccessClientFromContext(ctx, clientId);
+    enterAuthorizedClient(orgId, clientId);
+  }
+
+  const status = String(body.status ?? '').trim();
+  if (!status || !ALLOWED_CLIENT_STATUSES.has(status)) throw badRequest('Invalid client status');
+
+  const { data: existingClient, error: existingError } = await supabaseAdmin
+    .from('clients')
+    .select('id, status, ended_at, is_archived')
+    .eq('organization_id', orgId)
+    .eq('id', clientId)
+    .maybeSingle();
+  if (existingError || !existingClient) throw forbidden('Client not found');
+  if ((existingClient as { is_archived?: boolean }).is_archived) throw forbidden('Client not found');
+
+  const existingEndedAt = (existingClient as { ended_at?: string | null }).ended_at ?? null;
+  const nextEndedAt =
+    body.ended_at !== undefined && body.ended_at !== null && String(body.ended_at).trim() !== ''
+      ? parseEndedAtDate(body.ended_at)
+      : existingEndedAt;
+  const writeEndedAt = nextEndedAt !== existingEndedAt;
+  const previousStatus = normalizeClientOfficeWorkStatus(
+    (existingClient as { status?: string | null }).status,
+  );
+  const selectedPeriod =
+    typeof body.operational_period_key === 'string' ? body.operational_period_key.trim() : '';
+  const existingIntervals = (await loadClientOfficeInactivityIntervals(orgId, [clientId])).get(clientId) ?? [];
+  const legacyInactiveResave =
+    status === 'inactive' && previousStatus === 'inactive' && existingIntervals.length === 0;
+  if (!legacyInactiveResave && !selectedPeriod) throw badRequest('operational_period_key required');
+  const nextIntervals = nextOfficeInactivityIntervals({
+    previousStatus,
+    nextStatus: status,
+    existingIntervals,
+    selectedPeriodKey: selectedPeriod,
+    ended_at: nextEndedAt,
+  });
+  if (
+    previousStatus === status &&
+    !writeEndedAt &&
+    officeInactivityIntervalsEqual(existingIntervals, nextIntervals)
+  ) {
+    return;
+  }
+
+  await applyClientOperationsOfficeStatusAtomic({
+    organizationId: orgId,
+    clientId,
+    actorUserId: ctx.user.id,
+    status,
+    endedAt: nextEndedAt,
+    writeEndedAt,
+    intervals: nextIntervals,
+  });
+
+  const changes: Record<string, { before: unknown; after: unknown }> = {};
+  if (previousStatus !== status) {
+    changes.status = { before: (existingClient as { status?: string | null }).status, after: status };
+  }
+  if (writeEndedAt) {
+    changes.ended_at = { before: existingEndedAt, after: nextEndedAt };
+  }
+  if (!officeInactivityIntervalsEqual(existingIntervals, nextIntervals)) {
+    changes.inactivity_periods = { before: existingIntervals, after: nextIntervals };
+  }
+  if (Object.keys(changes).length === 0) return;
+
+  await writeAudit({
+    organizationId: orgId,
+    actorUserId: ctx.user.id,
+    moduleCode: 'client-operations',
+    entityType: 'client_operations_client_office_status',
+    entityId: clientId,
+    action: AUDIT_ACTIONS.CLIENT_OPERATIONS_CLIENT_OFFICE_STATUS_UPDATED,
+    payload: { client_id: clientId, changes },
+  });
 }
 
 async function upsertAssignedHandler(params: {

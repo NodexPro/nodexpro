@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, apiJson } from '../api/client';
-import { moduleClientOperationsUpdateClientProfile } from '../api/endpoints';
+import {
+  moduleClientOperationsUpdateClientOfficeStatus,
+  moduleClientOperationsUpdateClientProfile,
+} from '../api/endpoints';
 import logoSrc from '../templates/template-1/assets/nodexpro-logo.png';
 import { ClientTaxesTab, type ClientTaxSettingsBundle } from './ClientTaxesTab';
 import type { TaxTabWorkspaceResponse } from './tax-tab-types';
@@ -30,6 +33,7 @@ import {
   createClientProfileAutosaver,
   draftFromClientOperationsCase,
   hydrateClientProfileBusinessType,
+  isoToDateInputValue,
   shouldIgnoreStaleProfileResponse,
   type ClientProfileDraft,
   type ClientProfileSaveState,
@@ -598,6 +602,58 @@ export function ClientWorkspacePanel({
     });
   };
 
+  const officeStatusSeqRef = useRef(0);
+  const [officeStatusBusy, setOfficeStatusBusy] = useState(false);
+
+  const commitOfficeStatusFields = (patch: Pick<ClientProfileDraft, 'status'> & { ended_at?: string }) => {
+    setDraft((s) => {
+      const next = { ...s, ...patch };
+      autosaverRef.current?.alignConfirmed({ status: next.status, ended_at: next.ended_at });
+      return next;
+    });
+    const requestClientId = clientIdRef.current;
+    const seq = ++officeStatusSeqRef.current;
+    setOfficeStatusBusy(true);
+    setProfileSaveState({ status: 'saving', error: null });
+    void (async () => {
+      try {
+        const updated = await apiJson<
+          ClientOperationsCaseResponse & { client_operations_registry?: unknown }
+        >(moduleClientOperationsUpdateClientOfficeStatus(requestClientId), {
+          method: 'POST',
+          body: JSON.stringify({
+            status: patch.status,
+            ...(patch.ended_at && patch.ended_at.trim() ? { ended_at: patch.ended_at } : {}),
+            ...(registryQueryRef.current ? { registry_query: registryQueryRef.current } : {}),
+          }),
+        });
+        if (seq !== officeStatusSeqRef.current) return;
+        if (shouldIgnoreStaleProfileResponse(requestClientId, clientIdRef.current)) return;
+        const nextStatus = String(updated.client?.status ?? patch.status);
+        const nextEnded = isoToDateInputValue(updated.client?.ended_at);
+        setLocalWorkspace((prev) =>
+          prev.client.id === updated.client.id
+            ? { ...prev, client: { ...prev.client, ...updated.client } }
+            : prev,
+        );
+        setDraft((s) => ({ ...s, status: nextStatus, ended_at: nextEnded }));
+        autosaverRef.current?.alignConfirmed({ status: nextStatus, ended_at: nextEnded });
+        setProfileSaveState({ status: 'saved', error: null });
+        onClientProfileSavedRef.current?.(
+          (updated as { client_operations_registry?: unknown }).client_operations_registry,
+        );
+      } catch (e) {
+        if (seq !== officeStatusSeqRef.current) return;
+        setProfileSaveState({
+          status: 'error',
+          error: e instanceof Error && e.message ? e.message : 'Failed to save',
+        });
+      } finally {
+        if (seq === officeStatusSeqRef.current) setOfficeStatusBusy(false);
+      }
+    })();
+  };
+
   const requestWorkspaceClose = () => {
     void flushProfileAutosave();
     onClose?.();
@@ -759,8 +815,10 @@ export function ClientWorkspacePanel({
               <ClientFieldDecorIcon kind="status" />
               <select
                 value={draft.status}
-                onChange={(e) => applyDraftPatch((s) => ({ ...s, status: e.target.value }))}
-                disabled={clientFieldsLocked}
+                onChange={(e) =>
+                  commitOfficeStatusFields({ status: e.target.value, ended_at: draft.ended_at })
+                }
+                disabled={clientFieldsLocked || officeStatusBusy}
                 aria-label={t('clientOperations.fields.clientStatus')}
                 style={{
                   border: 'none',
@@ -986,8 +1044,10 @@ export function ClientWorkspacePanel({
               <input
                 type="date"
                 value={draft.ended_at}
-                onChange={(e) => applyDraftPatch((s) => ({ ...s, ended_at: e.target.value }))}
-                readOnly={clientFieldsLocked}
+                onChange={(e) =>
+                  commitOfficeStatusFields({ status: draft.status, ended_at: e.target.value })
+                }
+                readOnly={clientFieldsLocked || officeStatusBusy}
                 aria-label={t('clientOperations.fields.endedAt')}
                 style={{
                   border: 'none',
@@ -1088,9 +1148,9 @@ export function ClientWorkspacePanel({
             margin: '0 16px 8px',
             padding: '10px 12px',
             borderRadius: 8,
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#b91c1c',
+            background: 'rgba(16, 45, 73, 0.55)',
+            border: '1px solid rgba(54, 169, 198, 0.58)',
+            color: '#eef6ff',
             fontWeight: 600,
             fontSize: 14,
           }}
@@ -1355,7 +1415,7 @@ export function ClientWorkspaceModal({
               </div>
             ) : error ? (
               <div className="nx-workspace-loading" style={{ minHeight: 200 }}>
-                <p style={{ color: '#b91c1c', padding: 0, margin: 0 }}>{error}</p>
+                <p style={{ color: '#eef6ff', padding: 0, margin: 0 }}>{error}</p>
               </div>
             ) : (
               <div className="nx-workspace-loading" style={{ minHeight: 200 }}>
@@ -1384,7 +1444,7 @@ export function ClientWorkspacePage({
 }) {
   const { t } = useI18n();
   if (loading) return <p style={{ color: '#6b7280', padding: 24 }}>{t('clientOperations.loading')}</p>;
-  if (error) return <p style={{ color: '#b91c1c', padding: 24 }}>{error}</p>;
+  if (error) return <p style={{ color: '#eef6ff', padding: 24 }}>{error}</p>;
   if (!workspace) return <p style={{ color: '#6b7280', padding: 24 }}>{t('clientOperations.noData')}</p>;
 
   return <ClientWorkspacePanel workspace={workspace} initialTab={initialTab} />;

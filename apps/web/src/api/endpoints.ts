@@ -247,6 +247,8 @@ export const moduleClientOperationsClientQuickProfile = (clientId: string) =>
   `/m/client-operations/clients/${clientId}/quick-profile`;
 export const moduleClientOperationsUpdateClientProfile = (clientId: string) =>
   `/m/client-operations/clients/${clientId}/profile/commands/update_profile`;
+export const moduleClientOperationsUpdateClientOfficeStatus = (clientId: string) =>
+  `/m/client-operations/clients/${clientId}/profile/commands/update_client_office_status`;
 export const moduleClientOperationsFeesCommands = (clientId: string) =>
   `/m/client-operations/clients/${clientId}/fees/commands`;
 export const moduleClientOperationsPayrollCommands = (clientId: string) =>

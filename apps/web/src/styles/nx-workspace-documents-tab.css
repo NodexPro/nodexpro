@@ -127,7 +127,7 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-documents .nx-cdocs-linkish--danger {
-  color: #fecaca;
+  color: #eef6ff;
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-documents .nx-cdocs-icon-action {
@@ -230,6 +230,7 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-documents .nx-cdocs-err {
-  background: rgba(254, 242, 242, 0.92);
-  border-color: rgba(252, 165, 165, 0.9);
+  background: rgba(16, 45, 73, 0.55);
+  border-color: rgba(54, 169, 198, 0.58);
+  color: #eef6ff;
 }
