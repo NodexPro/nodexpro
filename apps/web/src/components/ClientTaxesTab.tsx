@@ -278,6 +278,7 @@ function IncomeTaxFileNumberInline({
   }, [value]);
   return (
     <input
+      className="nx-ws-taxes-file-number-input"
       value={draft}
       disabled={disabled}
       aria-label={ariaLabel}
@@ -285,16 +286,6 @@ function IncomeTaxFileNumberInline({
       inputMode="numeric"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => onCommit(draft)}
-      style={{
-        width: '100%',
-        maxWidth: 220,
-        padding: '4px 8px',
-        borderRadius: 6,
-        border: '1px solid #d1d5db',
-        fontSize: 13.5,
-        fontWeight: 500,
-        color: '#111827',
-      }}
     />
   );
 }
@@ -493,9 +484,13 @@ export function ClientTaxesTab({
     onClose: closeTaxEditors,
   });
   const taxSaveBusy = taxSave.saving || taxSave.saved;
+  const taxCloseLocked = taxSave.saving;
   /** מסתיר חלון שרת-מוביל מיד בלחיצת שמירה (כל עוד ui עדיין מסמן חוסר) */
   const [vatCreditServerModalDismissed, setVatCreditServerModalDismissed] = useState(false);
   const [itCreditServerModalDismissed, setItCreditServerModalDismissed] = useState(false);
+  const [advanceModalDismissed, setAdvanceModalDismissed] = useState(false);
+  const [deductionsModalDismissed, setDeductionsModalDismissed] = useState(false);
+  const [niModalDismissed, setNiModalDismissed] = useState(false);
   /** true = ביטול בחלון מחזיר את draft לפני בחירת אשראי/אחר; false = רק סגירה (עריכה מכרטיס סיכום) */
   const vatCreditModalCancelReverts = useRef(true);
   const vatOtherModalCancelReverts = useRef(true);
@@ -508,6 +503,10 @@ export function ClientTaxesTab({
   useEffect(() => {
     if (!taxTab) return;
     setModalDraft(cloneSettings(taxTab.baseline.settings));
+  }, [taxTab]);
+
+  useEffect(() => {
+    taxSave.reset();
     setSaveError('');
     setSaveSuccess('');
     setActiveSectionModal(null);
@@ -515,7 +514,14 @@ export function ClientTaxesTab({
     setVatPaymentOtherModalOpen(false);
     setIncomeTaxPaymentCreditModalOpen(false);
     setIncomeTaxPaymentOtherModalOpen(false);
-  }, [taxTab]);
+    setAdvanceModalDismissed(false);
+    setDeductionsModalDismissed(false);
+    setNiModalDismissed(false);
+    setVatCreditServerModalDismissed(false);
+    setItCreditServerModalDismissed(false);
+    // Reset editors when switching clients; aggregate refresh must not trap an open modal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clientId is the intentional reset key
+  }, [clientId]);
 
   useEffect(() => {
     if (!taxTab?.ui.vat_credit_modal) setVatCreditServerModalDismissed(false);
@@ -526,15 +532,26 @@ export function ClientTaxesTab({
   }, [taxTab?.ui.income_tax_credit_modal]);
 
   useEffect(() => {
-    setVatCreditServerModalDismissed(false);
-    setItCreditServerModalDismissed(false);
-  }, [clientId]);
+    if (!taxTab?.ui.income_tax_advance_modal) setAdvanceModalDismissed(false);
+  }, [taxTab?.ui.income_tax_advance_modal]);
+
+  useEffect(() => {
+    if (!taxTab?.ui.income_tax_deductions_modal) setDeductionsModalDismissed(false);
+  }, [taxTab?.ui.income_tax_deductions_modal]);
+
+  useEffect(() => {
+    if (!taxTab?.ui.national_insurance_modal) setNiModalDismissed(false);
+  }, [taxTab?.ui.national_insurance_modal]);
 
   const runTaxCommand = useCallback(
     async (
       type: TaxTabCommandType,
       payload: Record<string, unknown>,
-      options?: { reopenCreditOnError?: 'vat' | 'income_tax'; keepEditorOpen?: boolean }
+      options?: {
+        reopenCreditOnError?: 'vat' | 'income_tax';
+        keepEditorOpen?: boolean;
+        dismissServerModal?: 'advances' | 'deductions' | 'national_insurance';
+      }
     ) => {
       setSaveError('');
       await taxSave.run(
@@ -553,6 +570,9 @@ export function ClientTaxesTab({
             if (out.tax_tab?.baseline.settings) {
               setModalDraft(cloneSettings(out.tax_tab.baseline.settings));
             }
+            if (options?.dismissServerModal === 'advances') setAdvanceModalDismissed(true);
+            if (options?.dismissServerModal === 'deductions') setDeductionsModalDismissed(true);
+            if (options?.dismissServerModal === 'national_insurance') setNiModalDismissed(true);
             setSaveSuccess(t('clientOperations.saved'));
             setVatCard({ card_number: '', expiry: '', card_holder_name: '' });
             setItCard({ card_number: '', expiry: '', card_holder_name: '' });
@@ -791,6 +811,7 @@ export function ClientTaxesTab({
   const handleIncomeTaxAdvanceSelectChange = (v: 'choose' | 'yes' | 'no') => {
     setSaveError('');
     if (v === 'yes') {
+      setAdvanceModalDismissed(false);
       setModalDraft((s) => ({
         ...s,
         income_tax_advance_ui_selection: 'yes',
@@ -817,15 +838,20 @@ export function ClientTaxesTab({
   };
 
   const handleAdvanceModalSave = () => {
-    void runTaxCommand('update_tax_income_advances', {
-      income_tax_advance_ui_selection: 'yes',
-      income_tax_advance_enabled: true,
-      income_tax_advance_percent: modalDraft.income_tax_advance_percent,
-      income_tax_advance_frequency: modalDraft.income_tax_advance_frequency,
-    });
+    void runTaxCommand(
+      'update_tax_income_advances',
+      {
+        income_tax_advance_ui_selection: 'yes',
+        income_tax_advance_enabled: true,
+        income_tax_advance_percent: modalDraft.income_tax_advance_percent,
+        income_tax_advance_frequency: modalDraft.income_tax_advance_frequency,
+      },
+      { dismissServerModal: 'advances' },
+    );
   };
 
   const commitIncomeTaxFileNumber = (nextRaw: string) => {
+    if (taxSave.saving) return;
     const next = nextRaw.trim();
     const current = String(
       snapshot.income_tax_file_number_display ?? snapshot.income_tax_file_number ?? snapshot.client_tax_id ?? '',
@@ -839,8 +865,12 @@ export function ClientTaxesTab({
   };
 
   const handleAdvanceModalCancel = () => {
+    if (taxSave.saving) return;
+    const skipRevert = taxSave.saved;
     taxSave.reset();
+    setAdvanceModalDismissed(true);
     setActiveSectionModal(null);
+    if (skipRevert) return;
     setModalDraft((s) => ({
       ...s,
       income_tax_advance_enabled: snapshot.income_tax_advance_enabled,
@@ -855,6 +885,7 @@ export function ClientTaxesTab({
   const handleIncomeTaxDeductionsSelectChange = (v: 'choose' | 'yes' | 'no') => {
     setSaveError('');
     if (v === 'yes') {
+      setDeductionsModalDismissed(false);
       setModalDraft((s) => ({
         ...s,
         income_tax_deductions_ui_selection: 'yes',
@@ -880,16 +911,25 @@ export function ClientTaxesTab({
   };
 
   const handleDeductionsModalSave = () => {
-    void runTaxCommand('update_tax_income_deductions', {
-      income_tax_deductions_ui_selection: 'yes',
-      income_tax_deductions_enabled: true,
-      income_tax_deductions_file_number: modalDraft.income_tax_deductions_file_number,
-      income_tax_deductions_frequency: modalDraft.income_tax_deductions_frequency,
-    });
+    void runTaxCommand(
+      'update_tax_income_deductions',
+      {
+        income_tax_deductions_ui_selection: 'yes',
+        income_tax_deductions_enabled: true,
+        income_tax_deductions_file_number: modalDraft.income_tax_deductions_file_number,
+        income_tax_deductions_frequency: modalDraft.income_tax_deductions_frequency,
+      },
+      { dismissServerModal: 'deductions' },
+    );
   };
 
   const handleDeductionsModalCancel = () => {
+    if (taxSave.saving) return;
+    const skipRevert = taxSave.saved;
+    taxSave.reset();
+    setDeductionsModalDismissed(true);
     setActiveSectionModal(null);
+    if (skipRevert) return;
     setModalDraft((s) => ({
       ...s,
       income_tax_deductions_enabled: snapshot.income_tax_deductions_enabled,
@@ -904,6 +944,7 @@ export function ClientTaxesTab({
   const handleNationalInsuranceSelectChange = (v: string) => {
     setSaveError('');
     if (v === 'yes') {
+      setNiModalDismissed(false);
       setModalDraft((s) => ({
         ...s,
         national_insurance_type: 'yes',
@@ -944,14 +985,23 @@ export function ClientTaxesTab({
       return;
     }
     setSaveError('');
-    void runTaxCommand('update_tax_national_insurance', {
-      national_insurance_type: 'yes',
-      national_insurance_monthly_amount: modalDraft.national_insurance_monthly_amount,
-    });
+    void runTaxCommand(
+      'update_tax_national_insurance',
+      {
+        national_insurance_type: 'yes',
+        national_insurance_monthly_amount: modalDraft.national_insurance_monthly_amount,
+      },
+      { dismissServerModal: 'national_insurance' },
+    );
   };
 
   const handleNationalInsuranceModalCancel = () => {
+    if (taxSave.saving) return;
+    const skipRevert = taxSave.saved;
+    taxSave.reset();
+    setNiModalDismissed(true);
     setActiveSectionModal(null);
+    if (skipRevert) return;
     setModalDraft((s) => ({
       ...s,
       national_insurance_type: snapshot.national_insurance_type,
@@ -1071,6 +1121,9 @@ export function ClientTaxesTab({
   const openSectionEditor = (key: TaxTabSectionKey) => {
     taxSave.reset();
     setModalDraft(cloneSettings(snapshot));
+    if (key === 'income_tax_advances') setAdvanceModalDismissed(false);
+    if (key === 'income_tax_deductions') setDeductionsModalDismissed(false);
+    if (key === 'national_insurance') setNiModalDismissed(false);
     setActiveSectionModal(key);
     setSaveError('');
   };
@@ -1155,7 +1208,7 @@ export function ClientTaxesTab({
       )}
 
       {saveError ? (
-        <p style={{ color: '#b91c1c', fontWeight: 700, margin: '10px 0 0', fontSize: 14 }}>{saveError}</p>
+        <p style={{ color: '#eef6ff', fontWeight: 700, margin: '10px 0 0', fontSize: 14 }}>{saveError}</p>
       ) : null}
 
       {vatRegistrationModalOpen ? (
@@ -1163,7 +1216,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatRegistration')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={() => setActiveSectionModal(null)} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={() => setActiveSectionModal(null)} />
             </div>
             <div className="nx-modal-body">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1232,7 +1285,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.notes')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={() => setActiveSectionModal(null)} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={() => setActiveSectionModal(null)} />
             </div>
             <div className="nx-modal-body">
               <textarea
@@ -1253,7 +1306,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.vatPayment')}</h3>
               <WorkspaceNestedDialogClose
-                disabled={taxSaveBusy}
+                disabled={taxCloseLocked}
                 onClick={() => {
                   setActiveSectionModal(null);
                   setModalDraft(cloneSettings(snapshot));
@@ -1307,7 +1360,7 @@ export function ClientTaxesTab({
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.cards.incomeTaxPayment')}</h3>
               <WorkspaceNestedDialogClose
-                disabled={taxSaveBusy}
+                disabled={taxCloseLocked}
                 onClick={() => {
                   setActiveSectionModal(null);
                   setModalDraft(cloneSettings(snapshot));
@@ -1352,7 +1405,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {/* מקדמות — חלון מרכזי (שרת מסמן חוסר / או בחירת כן) */}
-      {(ui?.income_tax_advance_modal ?? false) || advanceModalOpen ? (
+      {((ui?.income_tax_advance_modal ?? false) && !advanceModalDismissed) || advanceModalOpen ? (
         <div
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
@@ -1390,7 +1443,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.incomeTaxAdvances')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleAdvanceModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleAdvanceModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1507,45 +1560,6 @@ export function ClientTaxesTab({
                     ))}
                   </select>
                 </label>
-                <label
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: '#1f2937',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  {t('clientOperations.taxes.fields.incomeTaxFileNumber')}
-                  <input
-                    value={
-                      modalDraft.income_tax_file_number_display ??
-                      modalDraft.income_tax_file_number ??
-                      modalDraft.client_tax_id ??
-                      ''
-                    }
-                    onChange={(e) =>
-                      setModalDraft((s) => ({
-                        ...s,
-                        income_tax_file_number: e.target.value,
-                        income_tax_file_number_display: e.target.value,
-                      }))
-                    }
-                    onBlur={(e) => commitIncomeTaxFileNumber(e.target.value)}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    style={{
-                      padding: '7px 10px',
-                      borderRadius: 6,
-                      border: '1px solid #d1d5db',
-                      fontSize: 13.5,
-                      fontWeight: 500,
-                      color: '#111827',
-                    }}
-                    aria-label={t('clientOperations.taxes.fields.incomeTaxFileNumber')}
-                  />
-                </label>
               </div>
             </div>
             {taxSaveChrome(handleAdvanceModalSave, handleAdvanceModalCancel)}
@@ -1554,7 +1568,7 @@ export function ClientTaxesTab({
       ) : null}
 
       {/* ניכויים — חלון מרכזי (שרת מסמן חוסר / או בחירת כן) */}
-      {(ui?.income_tax_deductions_modal ?? false) || deductionsModalOpen ? (
+      {((ui?.income_tax_deductions_modal ?? false) && !deductionsModalDismissed) || deductionsModalOpen ? (
         <div
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
@@ -1592,7 +1606,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.incomeTaxDeductions')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleDeductionsModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleDeductionsModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1709,7 +1723,7 @@ export function ClientTaxesTab({
         </div>
       ) : null}
 
-      {(ui?.national_insurance_modal ?? false) || nationalInsuranceModalOpen ? (
+      {((ui?.national_insurance_modal ?? false) && !niModalDismissed) || nationalInsuranceModalOpen ? (
         <div
           className="nx-modal-overlay"
           style={{ zIndex: 10000 }}
@@ -1747,7 +1761,7 @@ export function ClientTaxesTab({
               >
                 {t('clientOperations.taxes.cards.niSelfEmployed')}
               </h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleNationalInsuranceModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleNationalInsuranceModalCancel} />
             </div>
             <div className="nx-modal-body" style={{ paddingTop: 4 }}>
               <label
@@ -1829,7 +1843,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatCreditTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleVatCreditModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleVatCreditModalCancel} />
             </div>
             <div className="nx-modal-body">
               <p style={{ fontSize: 12, color: '#374151', margin: '0 0 10px' }}>
@@ -1898,7 +1912,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxCreditTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleItCreditModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleItCreditModalCancel} />
             </div>
             <div className="nx-modal-body">
               <p style={{ fontSize: 12, color: '#374151', margin: '0 0 6px' }}>
@@ -1970,7 +1984,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.vatOtherTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleVatOtherModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleVatOtherModalCancel} />
             </div>
             <div className="nx-modal-body">
               <textarea
@@ -1992,7 +2006,7 @@ export function ClientTaxesTab({
           <div className="nx-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <h3 className="nx-modal-title">{t('clientOperations.taxes.modals.incomeTaxOtherTitle')}</h3>
-              <WorkspaceNestedDialogClose disabled={taxSaveBusy} onClick={handleItOtherModalCancel} />
+              <WorkspaceNestedDialogClose disabled={taxCloseLocked} onClick={handleItOtherModalCancel} />
             </div>
             <div className="nx-modal-body">
               <textarea

@@ -8409,7 +8409,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                           return (
                             <label
                               key={key}
-                              className={`nx-co-ni-modal__option${settingsSelectedPeriods.includes(key) ? ' is-selected' : ''}`}
+                              className={`nx-co-ni-modal__option${!beforeStart && settingsSelectedPeriods.includes(key) ? ' is-selected' : ''}`}
                             >
                               <input
                                 type="checkbox"
@@ -8500,7 +8500,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       ) : null}
 
       <SectionCard style={{ padding: 20 }}>
-        {error && <div style={{ color: '#b91c1c', marginBottom: 12 }}>{error}</div>}
+        {error && <div style={{ color: '#eef6ff', marginBottom: 12 }}>{error}</div>}
         {loading ? (
           <p style={{ color: '#6b7280' }}>{t('clientOperations.loading')}</p>
         ) : (

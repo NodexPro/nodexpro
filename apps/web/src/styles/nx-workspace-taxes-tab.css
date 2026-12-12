@@ -244,6 +244,32 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
+.nx-modal.nx-workspace-modal .nx-ws-taxes .nx-modal-overlay > .nx-modal select {
+  padding-inline: 10px 28px;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-taxes-row__value .nx-ws-taxes-file-number-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: inherit !important;
+  -webkit-text-fill-color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color-scheme: dark;
+}
+
 .nx-modal.nx-workspace-modal .nx-ws-taxes-row--muted .nx-ws-taxes-row__value,
 .nx-modal.nx-workspace-modal .nx-ws-taxes-row--not_relevant .nx-ws-taxes-row__value {
   color: #b8d9ff;

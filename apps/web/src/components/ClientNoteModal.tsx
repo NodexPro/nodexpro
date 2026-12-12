@@ -155,8 +155,6 @@ function NotesModalBody({
         <div className="nx-modal-body">
           {children}
 
-          {!children && <div className="nx-empty-note">{t('clientOperations.noNotesYet')}</div>}
-
           <div className="nx-divider" />
 
           <div className="nx-form-grid">
@@ -243,21 +241,20 @@ function NotesModalBody({
               />
             </div>
           </div>
-
-          <ClientOperationsModalSaveChrome
-            phase={savePhase}
-            error={saveError ?? null}
-            unknownOutcome={saveUnknownOutcome ?? null}
-            onSave={onSave}
-            onCancel={onClose}
-            saveLabel={t('clientOperations.save')}
-            savingLabel={t('clientOperations.saving')}
-            savedLabel={t('clientOperations.saved')}
-            cancelLabel={t('clientOperations.cancel')}
-            unknownLabel={t('clientOperations.saveOutcomeUnknown')}
-            disabled={saveDisabled || !noteText.trim()}
-          />
         </div>
+        <ClientOperationsModalSaveChrome
+          phase={savePhase}
+          error={saveError ?? null}
+          unknownOutcome={saveUnknownOutcome ?? null}
+          onSave={onSave}
+          onCancel={onClose}
+          saveLabel={t('clientOperations.save')}
+          savingLabel={t('clientOperations.saving')}
+          savedLabel={t('clientOperations.saved')}
+          cancelLabel={t('clientOperations.cancel')}
+          unknownLabel={t('clientOperations.saveOutcomeUnknown')}
+          disabled={saveDisabled || !noteText.trim()}
+        />
       </div>
     </div>
   );
