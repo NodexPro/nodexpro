@@ -86,7 +86,7 @@ export const BACKUP_RETENTION_DAYS = 30;
 export const BACKUP_AUTO_DELETE_ENABLED = false;
 export const BACKUP_AUTO_ATTEMPTS_MAX = 3;
 export const BACKUP_CLAIM_STALE_MS = 4 * 60 * 60 * 1000;
-export const BACKUP_CRON_SCHEDULE = '7,37 * * * *';
+export const BACKUP_CRON_SCHEDULE = '30 0 * * *';
 export const RENDER_CRON_MIN_USD = 1;
 export const R2_FREE_GB = 10;
 export const R2_STORAGE_USD_PER_GB = 0.015;
@@ -239,22 +239,22 @@ export function decideAutomaticBackupCycle(input: {
 export function backupGrowthWarning(input: { gbMonth: number; autoDelete: boolean }): { tone: BackupTone; label: string } {
   const growth = input.autoDelete
     ? ''
-    : 'Automatic deletion is off. R2 volume grows with each retained archive.';
+    : 'Automatic deletion is off. Each daily logical archive and DR kit stays in R2, so volume grows with retained copies.';
   if (input.gbMonth > R2_FREE_GB) {
     return {
       tone: 'error',
-      label: `Projected ${input.gbMonth.toFixed(1)} GB-month exceeds the 10 GB R2 free allowance (then $0.015/GB-month). ${growth} Render Hobby bandwidth is 5 GB then $0.15/GB, shared with the API.`,
+      label: `Projected ${input.gbMonth.toFixed(1)} GB-month exceeds the 10 GB R2 free allowance (then $0.015/GB-month). ${growth} Render Cron is once daily (${BACKUP_CRON_SCHEDULE} UTC) at the $1 floor.`,
     };
   }
   if (input.gbMonth > 8) {
     return {
       tone: 'warning',
-      label: `Projected ${input.gbMonth.toFixed(1)} GB-month is approaching the 10 GB R2 free allowance. ${growth} Render Hobby bandwidth is 5 GB then $0.15/GB, shared with the API.`,
+      label: `Projected ${input.gbMonth.toFixed(1)} GB-month is approaching the 10 GB R2 free allowance. ${growth} Render Cron is once daily (${BACKUP_CRON_SCHEDULE} UTC) at the $1 floor.`,
     };
   }
   return {
     tone: 'warning',
-    label: `${growth} Forecast uses last archive size × ${BACKUP_RETENTION_DAYS} days. Render Cron poll is every 30 minutes (not every 15).`,
+    label: `${growth} Forecast uses last archive size × ${BACKUP_RETENTION_DAYS} retained days (accumulation, not a rolling delete). Render Cron is once daily (${BACKUP_CRON_SCHEDULE} UTC), not every 30 minutes.`,
   };
 }
 
@@ -295,7 +295,7 @@ export function backupCostForecast(input: { archiveBytes: number | null | undefi
     render_bandwidth_usd: Number(bandwidth.toFixed(4)),
     total_usd: Number(total.toFixed(4)),
     gb_month: Number(gbMonth.toFixed(4)),
-    label: `About $${total.toFixed(2)}/mo at current archive size (Render Cron min $1, R2 free through ${R2_FREE_GB} GB, Hobby bandwidth ${RENDER_HOBBY_BANDWIDTH_GB} GB shared with the API).`,
+    label: `About $${total.toFixed(2)}/mo: Render Cron once daily stays at the $1 floor; R2 assumes last logical+kit size × ${BACKUP_RETENTION_DAYS} retained days because automatic deletion is off (not a 30-day rolling delete). R2 free through ${R2_FREE_GB} GB; Hobby bandwidth ${RENDER_HOBBY_BANDWIDTH_GB} GB shared with the API.`,
   };
 }
 
