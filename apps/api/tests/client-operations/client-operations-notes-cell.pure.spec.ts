@@ -184,13 +184,14 @@ test('Excel notes cell uses existing custom-cell editor and one named command', 
   assert.match(migration, /operational_period_key/);
   assert.match(migration, /idx_client_operational_notes_org_client_period/);
   assert.match(migration, /client_operational_notes_assert_tenant/);
-  assert.match(migration, /organizations_for_current_auth_user/);
+  assert.match(migration, /drop policy if exists "client_operational_notes_select_org_member"/);
   assert.match(migration, /drop policy if exists "client_operational_notes_insert_org_member"/);
   assert.match(migration, /drop policy if exists "client_operational_notes_update_org_member"/);
   assert.match(migration, /drop policy if exists "client_operational_notes_delete_org_member"/);
   assert.match(migration, /revoke all on table public.client_operational_notes from authenticated/);
-  assert.match(migration, /grant select on table public.client_operational_notes to authenticated/);
   assert.match(migration, /grant all on table public.client_operational_notes to service_role/);
+  assert.match(migration, /SECURITY DEFINER/);
+  assert.doesNotMatch(migration, /grant select on table public.client_operational_notes to authenticated/);
   assert.doesNotMatch(migration, /grant select, insert, update, delete/);
   assert.match(view, /applyAggregate: false/);
   assert.doesNotMatch(view, /commitNotesCellEdit[\s\S]{0,250}onReloadRegistry/);

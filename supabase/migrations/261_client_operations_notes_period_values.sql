@@ -8,15 +8,14 @@
 -- tabs with no period pin at or before them.
 --
 -- Tenant isolation / RLS / RBAC:
---   RLS + FORCE RLS. Authenticated INSERT/UPDATE/DELETE policies from 033 are
---   dropped: those were org-wide and bypassed named commands and assigned-client
---   RBAC via PostgREST. First-party API/Web never write this table with the
---   user JWT (supabaseAdmin / service_role only).
---   SELECT policy from 033 stays as leftover-read defense via
---   organizations_for_current_auth_user (org membership, not assigned-client).
---   Authenticated has SELECT grant only — no INSERT/UPDATE/DELETE.
---   Named commands enforce organization membership + client.organization_id
---   match + assertCanAccessClientFromContext.
+--   RLS + FORCE RLS. All authenticated table policies from 033 are dropped.
+--   Authenticated/anon/public have no table privileges: no PostgREST SELECT,
+--   INSERT, UPDATE, or DELETE. Assigned-client RBAC cannot be bypassed here.
+--   Reads: backend aggregate / loadNotesAggregatesByClient via service_role.
+--   Writes: named commands via service_role + assertCanAccessClientFromContext.
+--   Registry RPC client_operations_registry_facts is SECURITY DEFINER and
+--   EXECUTE is granted only to service_role (244/246). It does not depend on
+--   authenticated SELECT. API uses supabaseAdmin (BYPASSRLS).
 --   Trigger below rejects cross-tenant client_id / organization_id pairs.
 --   Unique index: at most one period-scoped row per org+client+YYYY-MM.
 --   Multiple NULL-period history rows remain allowed.
@@ -77,6 +76,7 @@ create trigger client_operational_notes_assert_tenant
 alter table public.client_operational_notes enable row level security;
 alter table public.client_operational_notes force row level security;
 
+drop policy if exists "client_operational_notes_select_org_member" on public.client_operational_notes;
 drop policy if exists "client_operational_notes_insert_org_member" on public.client_operational_notes;
 drop policy if exists "client_operational_notes_update_org_member" on public.client_operational_notes;
 drop policy if exists "client_operational_notes_delete_org_member" on public.client_operational_notes;
@@ -84,7 +84,6 @@ drop policy if exists "client_operational_notes_delete_org_member" on public.cli
 revoke all on table public.client_operational_notes from public;
 revoke all on table public.client_operational_notes from anon;
 revoke all on table public.client_operational_notes from authenticated;
-grant select on table public.client_operational_notes to authenticated;
 grant all on table public.client_operational_notes to service_role;
 
 comment on column public.client_operational_notes.operational_period_key is
