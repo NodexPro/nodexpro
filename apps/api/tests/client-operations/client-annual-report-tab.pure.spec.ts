@@ -569,3 +569,31 @@ test('annual attached-not-received hint is backend-owned and commands log safe d
   assert.match(routesSrc, /named_command_ms/);
   assert.match(routesSrc, /refreshed_case_ms/);
 });
+
+test('annual document commands keep expected_version, unlink without storage delete, and reuse client-files signed PUT', () => {
+  assert.match(serviceSrc, /begin_annual_document_direct_upload/);
+  assert.match(serviceSrc, /complete_annual_document_direct_upload/);
+  assert.match(serviceSrc, /createSignedUploadUrl/);
+  assert.match(serviceSrc, /client-files/);
+  assert.match(serviceSrc, /requireGuardedUpload/);
+  assert.match(serviceSrc, /runExclusiveByKey/);
+  assert.match(serviceSrc, /document_upload_sessions/);
+  assert.match(serviceSrc, /canCompleteDocumentUploadSession/);
+  assert.match(serviceSrc, /upload_session_id is required/);
+  assert.match(serviceSrc, /upsert: false/);
+  assert.match(serviceSrc, /Boolean\(row\.received\) === received/);
+  assert.match(serviceSrc, /\.not\('file_asset_id', 'is', null\)/);
+  const removeCase = serviceSrc.slice(
+    serviceSrc.indexOf("case 'remove_annual_document_file'"),
+    serviceSrc.indexOf("case 'begin_annual_document_direct_upload'"),
+  );
+  assert.match(removeCase, /file_asset_id: null/);
+  assert.doesNotMatch(removeCase, /storage\.from\(BUCKET\)\.remove/);
+  assert.match(serviceSrc, /assertExpectedVersion/);
+  assert.match(serviceSrc, /cmd === 'begin_annual_document_direct_upload'/);
+  assert.doesNotMatch(serviceSrc, /expected_version:\s*null/);
+  const completeIdx = serviceSrc.indexOf('function completeAnnualDocumentDirectUpload');
+  const removeOrphanIdx = serviceSrc.indexOf('.remove([storageKey])', completeIdx);
+  assert.ok(completeIdx > 0 && removeOrphanIdx > completeIdx);
+  assert.match(serviceSrc, /if \(!registered\) \{/);
+});

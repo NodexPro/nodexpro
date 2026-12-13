@@ -295,6 +295,9 @@ export async function completeDocumentDirectUpload(
   if (!sessionId) throw badRequest('upload_session_id is required');
   const session = await loadSession(orgId, sessionId);
   if (!session) throw forbidden('Upload session not found');
+  if (session.bucket && session.bucket !== BUCKET) {
+    throw forbidden('Upload session is not a document-files session');
+  }
   if (session.actor_user_id !== ctx.user.id) throw forbidden('Upload session belongs to another user');
   const gate = canCompleteDocumentUploadSession({
     status: session.status,
@@ -511,7 +514,7 @@ export async function documentStorageObservabilitySnapshot(): Promise<{
 export async function expireStaleDocumentUploadSessions(nowMs = Date.now()): Promise<number> {
   const { data, error } = await supabaseAdmin
     .from('document_upload_sessions')
-    .select('id, organization_id, expires_at, status, storage_key, completed_document_id')
+    .select('id, organization_id, expires_at, status, storage_key, bucket, file_asset_id, completed_document_id')
     .in('status', ['pending_upload', 'uploaded', 'scanning'])
     .limit(50);
   if (error) return 0;
@@ -521,12 +524,36 @@ export async function expireStaleDocumentUploadSessions(nowMs = Date.now()): Pro
     expires_at: string;
     status: string;
     storage_key: string;
+    bucket: string | null;
+    file_asset_id: string | null;
     completed_document_id: string | null;
   }>;
   let expired = 0;
   for (const row of rows) {
-    if (row.completed_document_id) continue;
+    if (row.completed_document_id || row.file_asset_id) continue;
     if (!isExpiredUploadSession(row.expires_at, nowMs)) continue;
+    if (row.storage_key) {
+      const registered = await supabaseAdmin
+        .from('file_assets')
+        .select('id')
+        .eq('organization_id', row.organization_id)
+        .eq('storage_key', row.storage_key)
+        .maybeSingle();
+      if (registered.data) {
+        await supabaseAdmin
+          .from('document_upload_sessions')
+          .update({
+            status: 'completed',
+            file_asset_id: String((registered.data as { id: string }).id),
+            reserved_bytes: 0,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', row.id)
+          .eq('organization_id', row.organization_id)
+          .is('file_asset_id', null);
+        continue;
+      }
+    }
     const expiredRow = await supabaseAdmin
       .from('document_upload_sessions')
       .update({ status: 'expired', reserved_bytes: 0, updated_at: new Date().toISOString() })
@@ -534,11 +561,13 @@ export async function expireStaleDocumentUploadSessions(nowMs = Date.now()): Pro
       .eq('organization_id', row.organization_id)
       .eq('status', row.status)
       .is('completed_document_id', null)
+      .is('file_asset_id', null)
       .select('id')
       .maybeSingle();
     if (!expiredRow.data) continue;
     if (row.storage_key) {
-      await supabaseAdmin.storage.from(BUCKET).remove([row.storage_key]).catch(() => undefined);
+      const bucket = row.bucket === 'client-files' ? 'client-files' : BUCKET;
+      await supabaseAdmin.storage.from(bucket).remove([row.storage_key]).catch(() => undefined);
     }
     expired += 1;
   }

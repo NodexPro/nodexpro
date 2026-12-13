@@ -237,6 +237,9 @@
     "annual": {
       "attachFile": "Прикрепить файл",
       "removeFile": "Удалить файл",
+      "uploading": "Загрузка",
+      "uploadFailed": "Не удалось загрузить",
+      "retryUpload": "Повторить",
       "filedStatus": "Подано",
       "notFiledStatus": "Не подано",
       "yearFolders": "Папки по налоговому году",

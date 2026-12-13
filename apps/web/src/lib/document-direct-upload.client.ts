@@ -96,20 +96,56 @@ async function tusUploadToSignedEndpoint(input: {
   return { started: true, completed, location };
 }
 
-export async function putFileToSignedUploadUrl(signedUrl: string, file: File): Promise<void> {
-  let delay = 400;
-  let lastError: Error | null = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+function putFileToSignedUploadUrlOnce(
+  signedUrl: string,
+  file: File,
+  onProgress?: (ratio: number) => void,
+): Promise<{ ok: boolean; status: number }> {
+  if (!onProgress) {
     const body = new FormData();
     body.append('cacheControl', '3600');
     body.append('', file);
-    const res = await fetch(signedUrl, {
+    return fetch(signedUrl, {
       method: 'PUT',
       body,
       headers: { 'x-upsert': 'false' },
-    });
-    if (res.ok) return;
+    }).then((res) => ({ ok: res.ok, status: res.status }));
+  }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', signedUrl);
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status });
+    xhr.onerror = () => reject(new Error('Direct upload failed'));
+    xhr.onabort = () => reject(new Error('Direct upload failed'));
+    const body = new FormData();
+    body.append('cacheControl', '3600');
+    body.append('', file);
+    xhr.send(body);
+  });
+}
+
+export async function putFileToSignedUploadUrl(
+  signedUrl: string,
+  file: File,
+  onProgress?: (ratio: number) => void,
+): Promise<void> {
+  let delay = 400;
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await putFileToSignedUploadUrlOnce(signedUrl, file, attempt === 0 ? onProgress : undefined);
+    if (res.ok) {
+      onProgress?.(1);
+      return;
+    }
     lastError = new Error('Direct upload failed');
+    if (attempt > 0 && (res.status === 400 || res.status === 409)) {
+      onProgress?.(1);
+      return;
+    }
     if (res.status >= 400 && res.status < 500 && res.status !== 429) {
       throw lastError;
     }

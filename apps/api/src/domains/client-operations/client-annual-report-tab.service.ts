@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
@@ -14,6 +15,12 @@ import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
 import { syncAnnualScopeMaterialWorkEvent } from './client-operations-work-engine-bridge.js';
 import {
+  DOCUMENT_DIRECT_UPLOAD_TTL_MS,
+  canCompleteDocumentUploadSession,
+  objectSizeWithinDeclaredLimit,
+  sanitizeDocumentUploadFileName,
+} from '../documents/document-direct-upload.pure.js';
+import {
   applyAnnualDocumentClientListSelection,
   buildAnnualClientDocumentListSection,
   generateAnnualClientDocumentListPdf,
@@ -25,6 +32,7 @@ import {
 } from './client-annual-client-document-list.service.js';
 import { defaultIncludeInClientList } from './client-annual-client-document-list.pure.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
+import { runExclusiveByKey } from './client-operations-registry-incremental.pure.js';
 import {
   ANNUAL_CONTROL_STATUS_LABEL_KEY,
   ANNUAL_DOC_STATUS_LABEL_KEY,
@@ -509,7 +517,9 @@ export type AnnualAnnualCommandType =
   | 'set_annual_document_client_list_inclusion'
   | 'generate_client_document_list_pdf'
   | 'send_client_document_list_via_docflow'
-  | 'send_client_document_list_via_email';
+  | 'send_client_document_list_via_email'
+  | 'begin_annual_document_direct_upload'
+  | 'complete_annual_document_direct_upload';
 
 function assertOrg(ctx: RequestContext): string {
   const orgId = ctx.organizationId;
@@ -2328,7 +2338,7 @@ async function fetchDocumentRow(orgId: string, clientId: string, rowId: string, 
   const scoped = await supportsAnnualScopeColumns();
   let q = supabaseAdmin
     .from('client_annual_document_rows')
-    .select('id, source_type, system_key, file_asset_id')
+    .select('id, source_type, system_key, file_asset_id, received')
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
     .eq('id', rowId);
@@ -2519,6 +2529,371 @@ export async function uploadAnnualReportDocument(
   return { file_asset_id: String((asset as { id: string }).id), file_name: String((asset as { file_name?: string }).file_name ?? fileName) };
 }
 
+function annualClientStoragePrefix(orgId: string, clientId: string, scope: AnnualTabScope): string {
+  const storageScope = scope === 'capital_declaration' ? 'capital-declaration' : 'annual-report';
+  return `${orgId}/${storageScope}/${clientId}/`;
+}
+
+function assertAnnualDirectUploadStorageKey(
+  orgId: string,
+  clientId: string,
+  scope: AnnualTabScope,
+  storageKey: string,
+): string {
+  const key = String(storageKey ?? '').trim();
+  const prefix = annualClientStoragePrefix(orgId, clientId, scope);
+  if (!key || key.includes('..') || key.includes('\\') || key.includes('//') || key !== key.replace(/^\//, '')) {
+    throw forbidden('File not linked to this client annual report');
+  }
+  if (!key.startsWith(prefix) || key.slice(prefix.length).includes('/')) {
+    throw forbidden('File not linked to this client annual report');
+  }
+  return key;
+}
+
+export type AnnualDirectUploadBeginResponse = {
+  signed_url: string;
+  token: string;
+  storage_key: string;
+  path: string;
+  method: 'PUT';
+  max_bytes: number;
+  upload_session_id: string;
+};
+
+function annualUploadSessionChecksum(input: { rowId?: string; submissionId?: string }): string {
+  const rowId = String(input.rowId ?? '').trim();
+  const submissionId = String(input.submissionId ?? '').trim();
+  if (rowId) return `annual_row:${rowId}`;
+  if (submissionId) return `annual_submission:${submissionId}`;
+  throw badRequest('row_id וקובץ נדרשים');
+}
+
+function parseAnnualUploadSessionChecksum(checksum: string | null | undefined): {
+  rowId: string | null;
+  submissionId: string | null;
+} {
+  const raw = String(checksum ?? '').trim();
+  if (raw.startsWith('annual_row:')) return { rowId: raw.slice('annual_row:'.length), submissionId: null };
+  if (raw.startsWith('annual_submission:')) {
+    return { rowId: null, submissionId: raw.slice('annual_submission:'.length) };
+  }
+  return { rowId: null, submissionId: null };
+}
+
+async function beginAnnualDocumentDirectUpload(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  scope: AnnualTabScope;
+  fileName: string;
+  fileSize: number;
+  claimedMime: string | null;
+  rowId?: string;
+  submissionId?: string;
+}): Promise<AnnualDirectUploadBeginResponse> {
+  const fileName = sanitizeDocumentUploadFileName(input.fileName);
+  if (!fileName) throw badRequest('file_name is required');
+  const fileSize = Number(input.fileSize);
+  if (!Number.isFinite(fileSize) || fileSize <= 0) throw badRequest('file_size is required');
+  if (fileSize > MAX_FILE) throw badRequest('File too large');
+  const checksum = annualUploadSessionChecksum({ rowId: input.rowId, submissionId: input.submissionId });
+  await ensureAnnualBucket();
+  const sessionId = randomUUID();
+  const storageKey = `${annualClientStoragePrefix(input.orgId, input.clientId, input.scope)}${sessionId}`;
+  const expiresAt = new Date(Date.now() + DOCUMENT_DIRECT_UPLOAD_TTL_MS).toISOString();
+  const { error: sessionErr } = await supabaseAdmin.from('document_upload_sessions').insert({
+    id: sessionId,
+    organization_id: input.orgId,
+    actor_user_id: input.ctx.user.id,
+    client_id: input.clientId,
+    document_id: null,
+    kind: 'create',
+    bucket: BUCKET,
+    storage_key: storageKey,
+    file_name: fileName,
+    claimed_mime: input.claimedMime,
+    declared_size: fileSize,
+    reserved_bytes: 0,
+    status: 'pending_upload',
+    checksum,
+    expires_at: expiresAt,
+  });
+  if (sessionErr) throw annualDbError('Failed to create upload session', sessionErr);
+  const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(storageKey, { upsert: false });
+  if (signed.error || !signed.data?.signedUrl) {
+    await supabaseAdmin
+      .from('document_upload_sessions')
+      .update({ status: 'failed', reserved_bytes: 0, updated_at: new Date().toISOString() })
+      .eq('id', sessionId)
+      .eq('organization_id', input.orgId);
+    throw annualDbError('Failed to create signed upload URL', signed.error);
+  }
+  return {
+    signed_url: signed.data.signedUrl,
+    token: String(signed.data.token ?? ''),
+    storage_key: storageKey,
+    path: String(signed.data.path ?? storageKey),
+    method: 'PUT',
+    max_bytes: MAX_FILE,
+    upload_session_id: sessionId,
+  };
+}
+
+async function insertAnnualFileAssetFromBuffer(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  storageKey: string;
+  fileName: string;
+  claimedMime: string | null | undefined;
+  buf: Buffer;
+  auditContext: string;
+}): Promise<{ file_asset_id: string; file_name: string }> {
+  const guarded = await requireGuardedUpload({
+    buf: input.buf,
+    fileName: input.fileName,
+    claimedMime: input.claimedMime,
+    maxBytes: MAX_FILE,
+  });
+  const { data: asset, error: faErr } = await supabaseAdmin
+    .from('file_assets')
+    .insert({
+      organization_id: input.orgId,
+      storage_provider: 'supabase',
+      storage_key: input.storageKey,
+      file_name: guarded.fileName,
+      mime_type: guarded.mime,
+      file_size: input.buf.length,
+      uploaded_by: input.ctx.user.id,
+      access_level: 'organization',
+      scan_status: guarded.scanStatus,
+    })
+    .select('id, file_name')
+    .single();
+  if (faErr && isSupabaseUniqueViolation(faErr)) {
+    const { data: existing } = await supabaseAdmin
+      .from('file_assets')
+      .select('id, file_name')
+      .eq('organization_id', input.orgId)
+      .eq('storage_key', input.storageKey)
+      .maybeSingle();
+    if (existing) {
+      return {
+        file_asset_id: String((existing as { id: string }).id),
+        file_name: String((existing as { file_name?: string }).file_name ?? guarded.fileName),
+      };
+    }
+  }
+  if (faErr || !asset) throw annualDbError('file_assets insert failed', faErr);
+  await writeAudit({
+    organizationId: input.orgId,
+    actorUserId: input.ctx.user.id,
+    moduleCode: 'client-operations',
+    entityType: 'client_annual_report_file',
+    entityId: input.clientId,
+    action: AUDIT_ACTIONS.CLIENT_FILE_ATTACHED,
+    payload: {
+      client_id: input.clientId,
+      file_asset_id: (asset as { id: string }).id,
+      context: input.auditContext,
+    },
+  });
+  return {
+    file_asset_id: String((asset as { id: string }).id),
+    file_name: String((asset as { file_name?: string }).file_name ?? guarded.fileName),
+  };
+}
+
+async function loadAnnualUploadSession(
+  orgId: string,
+  clientId: string,
+  sessionId: string,
+): Promise<{
+  id: string;
+  organization_id: string;
+  actor_user_id: string;
+  client_id: string | null;
+  bucket: string;
+  storage_key: string;
+  file_name: string;
+  claimed_mime: string | null;
+  declared_size: number;
+  status: string;
+  checksum: string | null;
+  file_asset_id: string | null;
+  expires_at: string;
+} | null> {
+  const { data } = await supabaseAdmin
+    .from('document_upload_sessions')
+    .select(
+      'id, organization_id, actor_user_id, client_id, bucket, storage_key, file_name, claimed_mime, declared_size, status, checksum, file_asset_id, expires_at',
+    )
+    .eq('id', sessionId)
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+  return (data as {
+    id: string;
+    organization_id: string;
+    actor_user_id: string;
+    client_id: string | null;
+    bucket: string;
+    storage_key: string;
+    file_name: string;
+    claimed_mime: string | null;
+    declared_size: number;
+    status: string;
+    checksum: string | null;
+    file_asset_id: string | null;
+    expires_at: string;
+  } | null) ?? null;
+}
+
+async function markAnnualUploadSessionCompleted(input: {
+  orgId: string;
+  sessionId: string;
+  fileAssetId: string;
+}): Promise<void> {
+  await supabaseAdmin
+    .from('document_upload_sessions')
+    .update({
+      status: 'completed',
+      file_asset_id: input.fileAssetId,
+      reserved_bytes: 0,
+      completed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.sessionId)
+    .eq('organization_id', input.orgId);
+}
+
+async function completeAnnualDocumentDirectUpload(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  scope: AnnualTabScope;
+  storageKey: string;
+  fileName: string;
+  claimedMime: string | null | undefined;
+  uploadSessionId?: string;
+  rowId?: string;
+  submissionId?: string;
+}): Promise<{ file_asset_id: string; file_name: string; rowId: string | null; submissionId: string | null }> {
+  const sessionId = String(input.uploadSessionId ?? '').trim();
+  if (!sessionId) throw badRequest('upload_session_id is required');
+  const session = await loadAnnualUploadSession(input.orgId, input.clientId, sessionId);
+  if (!session) throw forbidden('Upload session not found');
+  if (session.actor_user_id !== input.ctx.user.id) throw forbidden('Upload session belongs to another user');
+  if (session.client_id !== input.clientId) throw forbidden('Upload session belongs to another client');
+  if (session.bucket !== BUCKET) throw forbidden('Upload session is not an annual-report upload');
+  const bound = parseAnnualUploadSessionChecksum(session.checksum);
+  const rowId = String(input.rowId ?? '').trim() || bound.rowId;
+  const submissionId = String(input.submissionId ?? '').trim() || bound.submissionId;
+  if (bound.rowId && rowId !== bound.rowId) throw forbidden('Upload session is bound to another document row');
+  if (bound.submissionId && submissionId !== bound.submissionId) {
+    throw forbidden('Upload session is bound to another document row');
+  }
+  if (!rowId && !submissionId) throw badRequest('row_id וקובץ נדרשים');
+  const storageKey = assertAnnualDirectUploadStorageKey(
+    input.orgId,
+    input.clientId,
+    input.scope,
+    input.storageKey || session.storage_key,
+  );
+  const gate = canCompleteDocumentUploadSession({
+    status: session.status,
+    expiresAt: session.expires_at,
+    nowMs: Date.now(),
+    requestedOrganizationId: input.orgId,
+    sessionOrganizationId: session.organization_id,
+    requestedStorageKey: storageKey,
+    sessionStorageKey: session.storage_key,
+  });
+  if (!gate.ok) throw badRequest(gate.reason, gate.code);
+  const fileName = sanitizeDocumentUploadFileName(input.fileName || session.file_name);
+  if (session.file_asset_id) {
+    return {
+      file_asset_id: session.file_asset_id,
+      file_name: fileName,
+      rowId,
+      submissionId,
+    };
+  }
+  const { data: existing } = await supabaseAdmin
+    .from('file_assets')
+    .select('id, file_name')
+    .eq('organization_id', input.orgId)
+    .eq('storage_key', storageKey)
+    .maybeSingle();
+  if (existing) {
+    const fileAssetId = String((existing as { id: string }).id);
+    await markAnnualUploadSessionCompleted({ orgId: input.orgId, sessionId: session.id, fileAssetId });
+    return {
+      file_asset_id: fileAssetId,
+      file_name: String((existing as { file_name?: string }).file_name ?? fileName),
+      rowId,
+      submissionId,
+    };
+  }
+  const downloaded = await supabaseAdmin.storage.from(BUCKET).download(storageKey);
+  if (downloaded.error || !downloaded.data) {
+    throw badRequest('הקובץ לא הועלה');
+  }
+  const buf = Buffer.from(await downloaded.data.arrayBuffer());
+  if (
+    !objectSizeWithinDeclaredLimit({
+      objectSize: buf.length,
+      declaredSize: Number(session.declared_size),
+      maxBytes: MAX_FILE,
+    })
+  ) {
+    await supabaseAdmin.storage.from(BUCKET).remove([storageKey]);
+    await supabaseAdmin
+      .from('document_upload_sessions')
+      .update({ status: 'rejected', reserved_bytes: 0, updated_at: new Date().toISOString() })
+      .eq('id', session.id)
+      .eq('organization_id', input.orgId)
+      .is('file_asset_id', null);
+    throw badRequest('Uploaded object exceeds the declared size', 'OBJECT_SIZE_MISMATCH');
+  }
+  try {
+    const asset = await insertAnnualFileAssetFromBuffer({
+      ctx: input.ctx,
+      orgId: input.orgId,
+      clientId: input.clientId,
+      storageKey,
+      fileName,
+      claimedMime: input.claimedMime ?? session.claimed_mime,
+      buf,
+      auditContext: 'annual_report_direct_upload',
+    });
+    await markAnnualUploadSessionCompleted({
+      orgId: input.orgId,
+      sessionId: session.id,
+      fileAssetId: asset.file_asset_id,
+    });
+    return { ...asset, rowId, submissionId };
+  } catch (err) {
+    const { data: registered } = await supabaseAdmin
+      .from('file_assets')
+      .select('id')
+      .eq('organization_id', input.orgId)
+      .eq('storage_key', storageKey)
+      .maybeSingle();
+    if (!registered) {
+      await supabaseAdmin.storage.from(BUCKET).remove([storageKey]);
+      await supabaseAdmin
+        .from('document_upload_sessions')
+        .update({ status: 'failed', reserved_bytes: 0, updated_at: new Date().toISOString() })
+        .eq('id', session.id)
+        .eq('organization_id', input.orgId)
+        .is('file_asset_id', null);
+    }
+    throw err;
+  }
+}
+
 const SIGNED_URL_SEC = 120;
 
 export async function getAnnualReportDocumentFileOpenUrl(
@@ -2575,8 +2950,12 @@ async function annualHasMissingDocuments(
 }
 
 export type AnnualTabCommandResult = {
-  /** Existing Work Engine intake; awaited by the route before HTTP 200. */
+  /** Persist work_events then scheduler reprocess; awaited by the route unless awaitWorkEngine is false. */
   workEngineSync: Promise<void> | null;
+  /** Route overlaps persist with case GET; HTTP 200 only after work_events is stored. */
+  awaitWorkEngine: boolean;
+  /** begin_annual_document_direct_upload returns a signed PUT session instead of the case. */
+  directUploadBegin?: AnnualDirectUploadBeginResponse;
 };
 
 export async function executeAnnualTabCommand(
@@ -2609,9 +2988,6 @@ export async function executeAnnualTabCommand(
   if (body == null || typeof body.type !== 'string') throw badRequest('פקודה לא תקינה');
   const expected = Number(body.expected_version);
   if (!Number.isFinite(expected)) throw badRequest('גרסה לא תקינה');
-  const versionMs = Date.now();
-  await assertExpectedVersion(orgId, clientId, expected, scope);
-  mark('assert_expected_version', versionMs);
   const payload = asObj(body.payload);
   const cmd = body.type as AnnualAnnualCommandType;
   const resolveRowId = (rowId: string) =>
@@ -2623,6 +2999,16 @@ export async function executeAnnualTabCommand(
       workingTaxYear,
       yearColumnSupported,
     });
+
+  return runExclusiveByKey(`annual-tab-cmd:${orgId}:${clientId}:${scope}`, async () => {
+  let skipVersionBump = cmd === 'begin_annual_document_direct_upload';
+  let skipWorkEngine = skipVersionBump;
+  let directUploadBegin: AnnualDirectUploadBeginResponse | undefined;
+  if (!skipVersionBump) {
+    const versionMs = Date.now();
+    await assertExpectedVersion(orgId, clientId, expected, scope);
+    mark('assert_expected_version', versionMs);
+  }
 
   switch (cmd) {
     case 'add_annual_document_row': {
@@ -2707,6 +3093,13 @@ export async function executeAnnualTabCommand(
     case 'toggle_annual_document_received': {
       const rowId = await resolveRowId(String(payload.row_id ?? ''));
       const received = payload.received === true || payload.received === 'yes' || payload.received === 'כן';
+      const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+      if (!row) throw badRequest('שורה לא נמצאה');
+      if (Boolean(row.received) === received) {
+        skipVersionBump = true;
+        skipWorkEngine = true;
+        break;
+      }
       const { error } = await supabaseAdmin
         .from('client_annual_document_rows')
         .update({ received })
@@ -2723,6 +3116,13 @@ export async function executeAnnualTabCommand(
       const fileAssetId = String(payload.file_asset_id ?? '');
       if (!fileAssetId) throw badRequest('row_id וקובץ נדרשים');
       await assertAnnualReportFileOpenAllowed(orgId, clientId, fileAssetId, scope);
+      const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+      if (!row) throw badRequest('שורה לא נמצאה');
+      if (String(row.file_asset_id ?? '') === fileAssetId) {
+        skipVersionBump = true;
+        skipWorkEngine = true;
+        break;
+      }
       const { error } = await supabaseAdmin
         .from('client_annual_document_rows')
         .update({ file_asset_id: fileAssetId })
@@ -2736,15 +3136,110 @@ export async function executeAnnualTabCommand(
     }
     case 'remove_annual_document_file': {
       const rowId = await resolveRowId(String(payload.row_id ?? ''));
-      const { error } = await supabaseAdmin
+      let upd = supabaseAdmin
         .from('client_annual_document_rows')
         .update({ file_asset_id: null })
         .eq('id', rowId)
         .eq('organization_id', orgId)
         .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
+        .not('file_asset_id', 'is', null);
+      if (scoped) upd = upd.eq('tab_scope', scope);
+      const { data: unlinked, error } = await upd.select('id');
       if (error) throw annualDbError('remove file failed', error);
+      if (!unlinked?.length) {
+        const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+        if (!row) throw badRequest('שורה לא נמצאה');
+        skipVersionBump = true;
+        skipWorkEngine = true;
+        break;
+      }
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId });
+      break;
+    }
+    case 'begin_annual_document_direct_upload': {
+      const rowIdRaw = String(payload.row_id ?? '').trim();
+      const submissionId = String(payload.submission_id ?? '').trim();
+      let rowId: string | undefined;
+      if (rowIdRaw) {
+        rowId = await resolveRowId(rowIdRaw);
+        const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+        if (!row) throw badRequest('שורה לא נמצאה');
+      } else if (submissionId) {
+        const row = await fetchSubmissionRow(orgId, clientId, submissionId, scope);
+        if (!row) throw badRequest('רשומת הגשה לא נמצאה');
+      } else {
+        throw badRequest('row_id וקובץ נדרשים');
+      }
+      directUploadBegin = await beginAnnualDocumentDirectUpload({
+        ctx,
+        orgId,
+        clientId,
+        scope,
+        fileName: String(payload.file_name ?? ''),
+        fileSize: Number(payload.file_size),
+        claimedMime: payload.mime_type == null ? null : String(payload.mime_type),
+        rowId,
+        submissionId: rowId ? undefined : submissionId,
+      });
+      await auditAnnual(ctx, orgId, clientId, cmd, {
+        file_name: String(payload.file_name ?? ''),
+        file_size: Number(payload.file_size),
+        row_id: rowId ?? null,
+        submission_id: rowId ? null : submissionId || null,
+      });
+      break;
+    }
+    case 'complete_annual_document_direct_upload': {
+      const completeMs = Date.now();
+      const rowIdRaw = String(payload.row_id ?? '').trim();
+      const asset = await completeAnnualDocumentDirectUpload({
+        ctx,
+        orgId,
+        clientId,
+        scope,
+        storageKey: String(payload.storage_key ?? ''),
+        fileName: String(payload.file_name ?? ''),
+        claimedMime: payload.mime_type == null ? null : String(payload.mime_type),
+        uploadSessionId: String(payload.upload_session_id ?? ''),
+        rowId: rowIdRaw ? await resolveRowId(rowIdRaw) : undefined,
+        submissionId: String(payload.submission_id ?? '').trim() || undefined,
+      });
+      mark('direct_upload_complete_storage', completeMs);
+      if (asset.rowId) {
+        const row = await fetchDocumentRow(orgId, clientId, asset.rowId, scope);
+        if (!row) throw badRequest('שורה לא נמצאה');
+        if (String(row.file_asset_id ?? '') !== asset.file_asset_id) {
+          const { error } = await supabaseAdmin
+            .from('client_annual_document_rows')
+            .update({ file_asset_id: asset.file_asset_id })
+            .eq('id', asset.rowId)
+            .eq('organization_id', orgId)
+            .eq('client_id', clientId)
+            .match(scoped ? { tab_scope: scope } : {});
+          if (error) throw annualDbError('attach failed', error);
+        }
+        await auditAnnual(ctx, orgId, clientId, cmd, {
+          row_id: asset.rowId,
+          file_asset_id: asset.file_asset_id,
+        });
+      } else if (asset.submissionId) {
+        const row = await fetchSubmissionRow(orgId, clientId, asset.submissionId, scope);
+        if (!row) throw badRequest('רשומת הגשה לא נמצאה');
+        const { error } = await supabaseAdmin
+          .from('client_annual_submission_rows')
+          .update({ file_asset_id: asset.file_asset_id })
+          .eq('id', asset.submissionId)
+          .eq('organization_id', orgId)
+          .eq('client_id', clientId)
+          .match(scoped ? { tab_scope: scope } : {});
+        if (error) throw annualDbError('attach submission file failed', error);
+        await auditAnnual(ctx, orgId, clientId, cmd, {
+          submission_id: asset.submissionId,
+          file_asset_id: asset.file_asset_id,
+        });
+      } else {
+        throw badRequest('row_id וקובץ נדרשים');
+      }
       break;
     }
     case 'add_annual_submission_date': {
@@ -3007,9 +3502,11 @@ export async function executeAnnualTabCommand(
       throw badRequest('סוג פקודה לא מוכר');
   }
 
-  const bumpMs = Date.now();
-  await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
-  mark('bump_version', bumpMs);
+  if (!skipVersionBump) {
+    const bumpMs = Date.now();
+    await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
+    mark('bump_version', bumpMs);
+  }
   const skipRegistryInvalidate =
     cmd === 'set_annual_document_client_list_inclusion' ||
     cmd === 'generate_client_document_list_pdf' ||
@@ -3018,20 +3515,12 @@ export async function executeAnnualTabCommand(
 
   const orgIdCtx = ctx.organizationId;
   let workEngineSync: Promise<void> | null = null;
-  if (orgIdCtx && !skipRegistryInvalidate) {
-    workEngineSync = (async () => {
+  if (orgIdCtx && !skipRegistryInvalidate && !skipWorkEngine) {
+    workEngineSync = runExclusiveByKey(`annual-we:${orgId}:${clientId}:${scope}`, async () => {
       const missingMs = Date.now();
       const hasMissingDocs = await annualHasMissingDocuments(orgId, clientId, scope);
       mark('missing_docs_flag', missingMs);
       await syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
-    })().catch((err) => {
-      // eslint-disable-next-line no-console
-      console.warn('[annual_tab → work_engine] sync failed', {
-        organization_id: orgId,
-        client_id: clientId,
-        command: cmd,
-        error: (err as { message?: string } | undefined)?.message ?? String(err),
-      });
     });
   }
   logClientOperationsTiming({
@@ -3041,5 +3530,11 @@ export async function executeAnnualTabCommand(
     stage_timings,
     organization_id: orgId,
   });
-  return { workEngineSync };
+  return {
+    workEngineSync,
+    /** Overlap intake with case GET; HTTP 200 only after work_events is persisted. */
+    awaitWorkEngine: Boolean(workEngineSync),
+    directUploadBegin,
+  };
+  });
 }

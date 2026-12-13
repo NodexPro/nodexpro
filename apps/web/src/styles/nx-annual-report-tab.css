@@ -639,6 +639,45 @@
   gap: 8px;
   flex-wrap: nowrap;
   min-height: 24px;
+  position: relative;
+  overflow: hidden;
+  max-height: 32px;
+}
+
+.nx-annual-file-cell--progress,
+.nx-annual-file-cell--error {
+  min-width: 0;
+  width: 100%;
+}
+
+.nx-annual-file-upload-status {
+  font-size: 12px;
+  line-height: 1.2;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nx-annual-file-cell--error .nx-annual-file-upload-status {
+  color: #b91c1c;
+}
+
+.nx-annual-file-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(14, 165, 233, 0.16);
+  pointer-events: none;
+}
+
+.nx-annual-file-progress-bar {
+  display: block;
+  height: 100%;
+  background: #0ea5e9;
 }
 
 .nx-annual-file-cell-icon {

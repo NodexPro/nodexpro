@@ -77,8 +77,31 @@ test('annual received toggle overlaps Work Engine intake with case GET and still
   assert.match(annualSrc, /send_client_document_list_via_email/);
   assert.match(annualSrc, /applyAnnualDocumentClientListSelection/);
   assert.doesNotMatch(annualSrc, /void syncAnnualScopeMaterialWorkEvent/);
+  assert.match(annualSrc, /runExclusiveByKey\(`annual-we:/);
+  assert.match(annualSrc, /awaitWorkEngine: Boolean\(workEngineSync\)/);
+  assert.match(annualSrc, /toggle_annual_document_received/);
+  assert.doesNotMatch(annualSrc, /annual_tab → work_engine/);
   assert.match(routesSrc, /Promise\.all\(\[\s*getClientOperationsCase/);
   assert.match(routesSrc, /workEngineSync \?\? Promise\.resolve\(\)/);
+  assert.match(routesSrc, /result\.awaitWorkEngine/);
+  assert.match(routesSrc, /if \(!result\.awaitWorkEngine\) void workEngineSync/);
+});
+
+test('annual Work Engine persist uses scheduler retry instead of swallowing intake', () => {
+  const bridgeSrc = read('../../src/domains/client-operations/client-operations-work-engine-bridge.ts');
+  const intakeSrc = read('../../src/domains/work-engine/work-engine.event-intake.service.ts');
+  const mappingSrc = read('../../src/domains/work-engine/work-engine.event-mapping.service.ts');
+  const annualFnStart = bridgeSrc.indexOf('export async function syncAnnualScopeMaterialWorkEvent');
+  const payrollFnStart = bridgeSrc.indexOf('export async function syncPayrollMaterialWorkEvent');
+  const annualFn = bridgeSrc.slice(annualFnStart, payrollFnStart);
+  assert.match(intakeSrc, /export async function persistPendingWorkEventForScheduler/);
+  assert.match(intakeSrc, /insertIntakeEventRow\(v, null, 'accepted_pending_mapping'\)/);
+  assert.match(mappingSrc, /accepted_pending_mapping/);
+  assert.match(intakeSrc, /export async function reprocessPendingWorkEventsForOrg/);
+  assert.match(annualFn, /persistPendingWorkEventForScheduler/);
+  assert.match(annualFn, /reprocessPendingWorkEventsForOrg/);
+  assert.doesNotMatch(annualFn, /emitClientOperationsMaterialMissing/);
+  assert.match(bridgeSrc, /emitClientOperationsMaterialMissing/);
 });
 
 test('capital case GET skips duplicate client checks and profile seeding', () => {

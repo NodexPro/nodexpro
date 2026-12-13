@@ -666,6 +666,67 @@ async function auditIntake(
   });
 }
 
+export type PersistPendingWorkEventResult = {
+  work_event_id: string;
+  already_existed: boolean;
+  processing_outcome: string;
+};
+
+/**
+ * Durable Work Engine persist for module bridges: write `work_events` with
+ * `accepted_pending_mapping` so `reprocessPendingWorkEventsForOrg` (scheduler)
+ * can retry mapping / work_item creation. Throws if the row cannot be stored.
+ * Callers must not swallow this error — HTTP 200 would mean the event exists.
+ */
+export async function persistPendingWorkEventForScheduler(
+  caller: IntakeWorkEventCaller,
+  payloadInput: unknown,
+): Promise<PersistPendingWorkEventResult> {
+  const raw = ensureRecord(payloadInput);
+  const v =
+    caller.kind === 'office_request'
+      ? validateIntakePayload(caller.ctx, raw)
+      : validateIntakePayloadForTrustedOrg(caller.orgId, raw);
+  await assertClientInOrg(v.org_id, v.client_id);
+  await assertIncomeDocumentIntakeSourceEntity({
+    org_id: v.org_id,
+    client_id: v.client_id,
+    source_module: v.source_module,
+    source_entity_type: v.source_entity_type,
+    source_entity_id: v.source_entity_id,
+    event_type: v.event_type,
+  });
+
+  const actorUserId =
+    caller.kind === 'office_request' ? caller.ctx.user.id : caller.auditActorUserId;
+
+  const existing = await findExistingIntakeEvent(
+    v.org_id,
+    v.event_id,
+    v.source_module,
+    v.dedup_key,
+  );
+  if (existing) {
+    return {
+      work_event_id: existing.id,
+      already_existed: true,
+      processing_outcome: 'already_persisted',
+    };
+  }
+
+  await auditIntake(v, actorUserId, AUDIT_ACTIONS.WORK_EVENT_RECEIVED, null, null, {
+    emitted_by_type: v.emitted_by_type,
+    persist_for_scheduler: true,
+  });
+
+  const workEventId = await insertIntakeEventRow(v, null, 'accepted_pending_mapping');
+  return {
+    work_event_id: workEventId,
+    already_existed: false,
+    processing_outcome: 'accepted_pending_mapping',
+  };
+}
+
 /**
  * Stage 3A canonical event intake command handler.
  *

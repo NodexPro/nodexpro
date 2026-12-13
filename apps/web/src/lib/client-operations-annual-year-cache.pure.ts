@@ -109,6 +109,7 @@ export function isAnnualVersionConflict(error: unknown): boolean {
 const ANNUAL_VERSION_CONFLICT_RETRY_SAFE_COMMANDS = new Set<string>([
   'attach_annual_document_file',
   'attach_annual_submission_file',
+  'complete_annual_document_direct_upload',
   'remove_annual_document_file',
   'toggle_annual_document_received',
   'update_annual_document_row',

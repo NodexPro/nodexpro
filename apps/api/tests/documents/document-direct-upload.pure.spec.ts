@@ -255,6 +255,9 @@ test('complete stays metadata-only and the document worker is not Work Engine', 
   assert.match(completeSrc, /storage\.from\(BUCKET\)\.info/);
   assert.match(completeSrc, /document_upload_session_reserve/);
   assert.match(completeSrc, /document_upload_session_attach_commit/);
+  assert.match(completeSrc, /Upload session is not a document-files session/);
+  assert.match(completeSrc, /file_asset_id/);
+  assert.match(completeSrc, /row\.bucket === 'client-files'/);
   assert.match(workerSrc, /requireGuardedUpload/);
   assert.match(workerSrc, /document_upload_session_claim_job/);
   assert.match(workerSrc, /freezeUploadedObjectToPublishedKey/);

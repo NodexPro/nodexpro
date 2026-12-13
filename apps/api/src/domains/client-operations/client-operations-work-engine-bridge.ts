@@ -7,7 +7,11 @@
 
 import type { RequestContext } from '../../shared/context.js';
 import { businessYmd } from '../../shared/business-time.js';
-import { intakeWorkEvent } from '../work-engine/work-engine.event-intake.service.js';
+import {
+  intakeWorkEvent,
+  persistPendingWorkEventForScheduler,
+  reprocessPendingWorkEventsForOrg,
+} from '../work-engine/work-engine.event-intake.service.js';
 import {
   PLATFORM_EVENT_CLIENT_OPERATIONS_ANNUAL_REPORT_DOCUMENTS_MISSING,
   PLATFORM_EVENT_CLIENT_OPERATIONS_CAPITAL_DECLARATION_DOCUMENTS_MISSING,
@@ -59,8 +63,30 @@ export function vatMaterialPeriodKey(monthKey: string): string {
   return clientOperationsPeriodKey('vat', monthKey);
 }
 
+function clientOperationsMaterialMissingIntakePayload(
+  signal: ClientOperationsMaterialMissingSignal,
+  workType: string,
+): Record<string, unknown> {
+  return {
+    org_id: signal.orgId,
+    client_id: signal.clientId,
+    source_module: SOURCE_MODULE,
+    source_entity_type: 'client_operations_material',
+    source_entity_id: signal.sourceEntityId,
+    event_type: signal.eventType,
+    work_type: workType,
+    period_key: signal.periodKey,
+    occurred_at: new Date().toISOString(),
+    schema_version: SCHEMA_VERSION,
+    emitted_by_type: 'system',
+    emitted_by_id: null,
+    payload: signal.payloadJson ?? {},
+  };
+}
+
 /**
  * Fire-and-forget intake. Idempotent via Work Engine dedup tuple.
+ * Payroll / VAT keep this swallow; annual uses persist-then-scheduler instead.
  */
 export async function emitClientOperationsMaterialMissing(
   signal: ClientOperationsMaterialMissingSignal,
@@ -69,21 +95,10 @@ export async function emitClientOperationsMaterialMissing(
   if (!workType || !signal.periodKey) return;
 
   try {
-    await intakeWorkEvent({ kind: 'office_request', ctx: signal.ctx }, {
-      org_id: signal.orgId,
-      client_id: signal.clientId,
-      source_module: SOURCE_MODULE,
-      source_entity_type: 'client_operations_material',
-      source_entity_id: signal.sourceEntityId,
-      event_type: signal.eventType,
-      work_type: workType,
-      period_key: signal.periodKey,
-      occurred_at: new Date().toISOString(),
-      schema_version: SCHEMA_VERSION,
-      emitted_by_type: 'system',
-      emitted_by_id: null,
-      payload: signal.payloadJson ?? {},
-    });
+    await intakeWorkEvent(
+      { kind: 'office_request', ctx: signal.ctx },
+      clientOperationsMaterialMissingIntakePayload(signal, workType),
+    );
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn('[client_operations → work_engine] intake failed', {
@@ -111,8 +126,10 @@ export async function syncAnnualScopeMaterialWorkEvent(
     scope === 'capital_declaration'
       ? PLATFORM_EVENT_CLIENT_OPERATIONS_CAPITAL_DECLARATION_DOCUMENTS_MISSING
       : PLATFORM_EVENT_CLIENT_OPERATIONS_ANNUAL_REPORT_DOCUMENTS_MISSING;
+  const workType = EVENT_TO_WORK_TYPE[eventType];
+  if (!workType) return;
 
-  await emitClientOperationsMaterialMissing({
+  const signal: ClientOperationsMaterialMissingSignal = {
     ctx,
     orgId,
     clientId,
@@ -120,7 +137,26 @@ export async function syncAnnualScopeMaterialWorkEvent(
     periodKey,
     sourceEntityId: `${clientId}::${scope}::${periodKey}`,
     payloadJson: { scope, missing_material: true },
-  });
+  };
+
+  // Persist first (throws if work_events cannot be stored). Mapping / work_item
+  // is the existing scheduler path: reprocessPendingWorkEventsForOrg.
+  await persistPendingWorkEventForScheduler(
+    { kind: 'office_request', ctx },
+    clientOperationsMaterialMissingIntakePayload(signal, workType),
+  );
+  try {
+    await reprocessPendingWorkEventsForOrg({ orgId, limit: 20 });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn('[client_operations → work_engine] scheduler reprocess after persist failed', {
+      org_id: orgId,
+      client_id: clientId,
+      event_type: eventType,
+      period_key: periodKey,
+      error: (err as { message?: string })?.message ?? String(err),
+    });
+  }
 }
 
 export async function syncPayrollMaterialWorkEvent(

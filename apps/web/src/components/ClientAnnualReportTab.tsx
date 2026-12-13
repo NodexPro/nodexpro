@@ -18,6 +18,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nProvider';
 import { fillI18n, localizeSystemLabel } from '../lib/co-display-label.pure';
 import {
+  createSerialAsyncQueue,
+  isAnnualDocumentRowBusy,
+  nextMonotonicAnnualVersion,
+  shouldApplyAnnualCommandCase,
+  shouldSkipUnchangedReceivedToggle,
+} from '../lib/client-operations-annual-command-queue.pure';
+import {
   annualTabVersionFromCase,
   getAnnualYearSnapshot,
   invalidateAnnualYearSnapshotsForClient,
@@ -27,6 +34,7 @@ import {
   resolveDisplayedAnnualTaxYear,
   shouldApplyAnnualYearPersistResponse,
 } from '../lib/client-operations-annual-year-cache.pure';
+import { putFileToSignedUploadUrl } from '../lib/document-direct-upload.client';
 import type { ClientOperationsCaseResponse } from './ClientWorkspacePanel';
 import { displayedPendingIsoDate } from '../lib/client-operations-filing-date-field.pure';
 import type { AnnualDocumentRowDto, AnnualSubmissionRowDto, AnnualTabModel } from './annual-tab-types';
@@ -120,6 +128,11 @@ type SubmissionDialogState =
 
 type UploadTarget = { kind: 'document'; id: string } | { kind: 'submission'; id: string } | null;
 
+type RowFileOp =
+  | { kind: 'upload'; progress: number }
+  | { kind: 'remove' }
+  | { kind: 'error'; message: string; retry: File; storageKey?: string; uploadSessionId?: string };
+
 export function ClientAnnualReportTab({
   clientId,
   annualTab,
@@ -166,6 +179,8 @@ export function ClientAnnualReportTab({
   >(null);
   const [optimisticReceived, setOptimisticReceived] = useState<Record<string, boolean>>({});
   const receivedGenRef = useRef<Record<string, number>>({});
+  const [rowFileOps, setRowFileOps] = useState<Record<string, RowFileOp>>({});
+  const enqueueAnnualWrite = useRef(createSerialAsyncQueue()).current;
   const capitalDateGenRef = useRef(0);
   const [yearPersistPending, setYearPersistPending] = useState(false);
   const yearCacheRef = useRef(new Map<string, (typeof yearViews)[number]>());
@@ -183,7 +198,7 @@ export function ClientAnnualReportTab({
   useEffect(() => {
     const version = annualTab.read_model_version;
     if (typeof version === 'number' && Number.isFinite(version)) {
-      expectedVersionRef.current = version;
+      expectedVersionRef.current = nextMonotonicAnnualVersion(expectedVersionRef.current, version);
     }
     workingYearRef.current = annualTab.working_tax_year ?? workingYearRef.current;
   }, [annualTab.read_model_version, annualTab.working_tax_year]);
@@ -270,43 +285,58 @@ export function ClientAnnualReportTab({
 
   const applyReturnedVersion = (out: ClientOperationsCaseResponse) => {
     const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
-    if (nextVersion != null) expectedVersionRef.current = nextVersion;
+    expectedVersionRef.current = nextMonotonicAnnualVersion(expectedVersionRef.current, nextVersion);
+  };
+
+  const applyReturnedCase = (out: ClientOperationsCaseResponse) => {
+    const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
+    if (
+      !shouldApplyAnnualCommandCase({
+        returnedVersion: nextVersion,
+        currentVersion: expectedVersionRef.current,
+      })
+    ) {
+      return;
+    }
+    applyReturnedVersion(out);
+    onCaseUpdated(out);
   };
 
   const postAnnualCommand = async (
     type: string,
     payload: Record<string, unknown>,
   ): Promise<ClientOperationsCaseResponse> => {
-    const body = () =>
-      JSON.stringify({
-        type,
-        payload,
-        expected_version: expectedVersionRef.current,
-        tab_scope: annualTab.tab_key,
-      });
-    try {
-      return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
-        method: 'POST',
-        body: body(),
-      });
-    } catch (attachErr) {
-      if (!isAnnualVersionConflict(attachErr)) throw attachErr;
-      const refreshed = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), {
-        method: 'GET',
-      });
-      applyReturnedVersion(refreshed);
-      onCaseUpdated(refreshed);
-      if (
-        !mayRetryAnnualCommandAfterVersionConflict(type) ||
-        annualTabVersionFromCase(refreshed, annualTab.tab_key) == null
-      ) {
-        throw attachErr;
+    return enqueueAnnualWrite(async () => {
+      const body = () =>
+        JSON.stringify({
+          type,
+          payload,
+          expected_version: expectedVersionRef.current,
+          tab_scope: annualTab.tab_key,
+        });
+      try {
+        return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
+          method: 'POST',
+          body: body(),
+        });
+      } catch (attachErr) {
+        if (!isAnnualVersionConflict(attachErr)) throw attachErr;
+        const refreshed = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), {
+          method: 'GET',
+        });
+        applyReturnedCase(refreshed);
+        if (
+          !mayRetryAnnualCommandAfterVersionConflict(type) ||
+          annualTabVersionFromCase(refreshed, annualTab.tab_key) == null
+        ) {
+          throw attachErr;
+        }
+        return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
+          method: 'POST',
+          body: body(),
+        });
       }
-      return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
-        method: 'POST',
-        body: body(),
-      });
-    }
+    });
   };
 
   const postCmd = async (type: string, payload: Record<string, unknown>) => {
@@ -314,8 +344,7 @@ export function ClientAnnualReportTab({
     setErr('');
     try {
       const out = await postAnnualCommand(type, payload);
-      applyReturnedVersion(out);
-      onCaseUpdated(out);
+      applyReturnedCase(out);
     } catch (e) {
       setErr(userFacingApiMessage(e));
     } finally {
@@ -323,7 +352,8 @@ export function ClientAnnualReportTab({
     }
   };
 
-  const toggleReceived = async (rowId: string, nextReceived: boolean) => {
+  const toggleReceived = async (rowId: string, currentReceived: boolean, nextReceived: boolean) => {
+    if (shouldSkipUnchangedReceivedToggle(currentReceived, nextReceived)) return;
     const gen = (receivedGenRef.current[rowId] ?? 0) + 1;
     receivedGenRef.current[rowId] = gen;
     setOptimisticReceived((current) => ({ ...current, [rowId]: nextReceived }));
@@ -334,8 +364,7 @@ export function ClientAnnualReportTab({
         received: nextReceived,
       });
       if (receivedGenRef.current[rowId] !== gen) return;
-      applyReturnedVersion(out);
-      onCaseUpdated(out);
+      applyReturnedCase(out);
       setOptimisticReceived((current) => {
         const next = { ...current };
         delete next[rowId];
@@ -360,8 +389,7 @@ export function ClientAnnualReportTab({
     setErr('');
     try {
       const out = await postAnnualCommand(type, payload);
-      applyReturnedVersion(out);
-      onCaseUpdated(out);
+      applyReturnedCase(out);
       return out;
     } catch (e) {
       setErr(userFacingApiMessage(e));
@@ -382,8 +410,7 @@ export function ClientAnnualReportTab({
         operational_period_key: annualTab.capital_workspace?.working_panel.operational_period_key,
       });
       if (gen !== capitalDateGenRef.current) return;
-      applyReturnedVersion(out);
-      onCaseUpdated(out);
+      applyReturnedCase(out);
     } catch (e) {
       if (gen !== capitalDateGenRef.current) return;
       setPendingDueDate(null);
@@ -411,8 +438,7 @@ export function ClientAnnualReportTab({
       const generation = ++persistGenRef.current;
       try {
         const out = await postAnnualCommand('select_annual_working_tax_year', { tax_year: nextYear });
-        const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
-        if (nextVersion != null) expectedVersionRef.current = nextVersion;
+        applyReturnedVersion(out);
         workingYearRef.current = nextYear;
         const apply = shouldApplyAnnualYearPersistResponse({
           selectedYear: selectedYearRef.current,
@@ -483,7 +509,12 @@ export function ClientAnnualReportTab({
   };
 
   const pickFileForRow = (rowId: string) => {
-    if (busy) return;
+    if (isAnnualDocumentRowBusy({
+      uploadPending: rowFileOps[rowId]?.kind === 'upload',
+      removePending: rowFileOps[rowId]?.kind === 'remove',
+    })) {
+      return;
+    }
     setUploadTarget({ kind: 'document', id: rowId });
     fileRef.current?.click();
   };
@@ -493,17 +524,41 @@ export function ClientAnnualReportTab({
     fileRef.current?.click();
   };
 
-  const onFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    const target = uploadTarget;
-    setUploadTarget(null);
-    if (!file || !target) return;
-    setBusy(true);
-    setErr('');
-    try {
-      const file_base64 = await fileToBase64(file);
-      const { file_asset_id } = await apiJson<{ file_asset_id: string }>(moduleClientOperationsAnnualUpload(clientId), {
+  const setRowFileOp = (id: string, op: RowFileOp | null) => {
+    setRowFileOps((current) => {
+      if (!op) {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      return { ...current, [id]: op };
+    });
+  };
+
+  const completeDirectUpload = async (
+    target: Exclude<UploadTarget, null>,
+    file: File,
+    storageKey: string,
+    uploadSessionId: string,
+  ) => {
+    const out = await postAnnualCommand('complete_annual_document_direct_upload', {
+      storage_key: storageKey,
+      upload_session_id: uploadSessionId,
+      file_name: file.name,
+      mime_type: file.type || null,
+      ...(target.kind === 'document' ? { row_id: target.id } : { submission_id: target.id }),
+    });
+    applyReturnedCase(out);
+  };
+
+  const fallbackBase64Upload = async (target: Exclude<UploadTarget, null>, file: File) => {
+    const rowKey = target.id;
+    setRowFileOp(rowKey, { kind: 'upload', progress: 0.15 });
+    const file_base64 = await fileToBase64(file);
+    const { file_asset_id } = await apiJson<{ file_asset_id: string }>(
+      moduleClientOperationsAnnualUpload(clientId),
+      {
         method: 'POST',
         body: JSON.stringify({
           file_name: file.name,
@@ -511,16 +566,122 @@ export function ClientAnnualReportTab({
           file_base64,
           tab_scope: annualTab.tab_key,
         }),
-      });
-      const commandType = target.kind === 'document' ? 'attach_annual_document_file' : 'attach_annual_submission_file';
-      const payload = target.kind === 'document' ? { row_id: target.id, file_asset_id } : { submission_id: target.id, file_asset_id };
-      const out = await postAnnualCommand(commandType, payload);
-      applyReturnedVersion(out);
-      onCaseUpdated(out);
+      },
+    );
+    setRowFileOp(rowKey, { kind: 'upload', progress: 0.85 });
+    const commandType =
+      target.kind === 'document' ? 'attach_annual_document_file' : 'attach_annual_submission_file';
+    const payload =
+      target.kind === 'document' ? { row_id: target.id, file_asset_id } : { submission_id: target.id, file_asset_id };
+    const out = await postAnnualCommand(commandType, payload);
+    applyReturnedCase(out);
+  };
+
+  const attachUploadedFile = async (
+    target: Exclude<UploadTarget, null>,
+    file: File,
+    existing?: { storageKey?: string; uploadSessionId?: string },
+  ) => {
+    const rowKey = target.id;
+    setErr('');
+    setRowFileOp(rowKey, { kind: 'upload', progress: existing?.storageKey ? 0.9 : 0 });
+    let storageKey = existing?.storageKey ?? null;
+    let uploadSessionId = existing?.uploadSessionId ?? null;
+    try {
+      if (!storageKey || !uploadSessionId) {
+        try {
+          const begin = await apiJson<{ signed_url: string; storage_key: string; upload_session_id: string }>(
+            moduleClientOperationsAnnualCommands(clientId),
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                type: 'begin_annual_document_direct_upload',
+                payload: {
+                  file_name: file.name,
+                  file_size: file.size,
+                  mime_type: file.type || null,
+                  ...(target.kind === 'document' ? { row_id: target.id } : { submission_id: target.id }),
+                },
+                expected_version: expectedVersionRef.current,
+                tab_scope: annualTab.tab_key,
+              }),
+            },
+          );
+          if (!begin?.signed_url || !begin.storage_key || !begin.upload_session_id) {
+            throw new Error('Direct upload failed');
+          }
+          storageKey = begin.storage_key;
+          uploadSessionId = begin.upload_session_id;
+          await putFileToSignedUploadUrl(begin.signed_url, file, (ratio) => {
+            setRowFileOp(rowKey, { kind: 'upload', progress: ratio });
+          });
+        } catch (beginErr) {
+          const status = Number((beginErr as { status?: number }).status ?? 0);
+          const code = String((beginErr as { code?: string }).code ?? '');
+          const message = String((beginErr as { message?: string }).message ?? '');
+          const unknownCommand = status === 400 && /סוג פקודה לא מוכר/.test(message);
+          if (unknownCommand || status === 404 || code === 'DIRECT_UPLOAD_UNAVAILABLE') {
+            await fallbackBase64Upload(target, file);
+            setRowFileOp(rowKey, null);
+            return;
+          }
+          throw beginErr;
+        }
+      }
+      setRowFileOp(rowKey, { kind: 'upload', progress: 0.95 });
+      await completeDirectUpload(target, file, storageKey, uploadSessionId);
+      setRowFileOp(rowKey, null);
     } catch (e) {
+      const message = userFacingApiMessage(e);
+      const raw = String((e as { message?: string }).message ?? '');
+      const code = String((e as { code?: string }).code ?? '');
+      const objectMissing = /הקובץ לא הועלה/.test(raw);
+      const sessionClosed = code === 'SESSION_EXPIRED' || code === 'SESSION_CLOSED' || /Upload session expired/.test(raw);
+      setRowFileOp(rowKey, {
+        kind: 'error',
+        message,
+        retry: file,
+        storageKey: objectMissing || sessionClosed ? undefined : storageKey ?? undefined,
+        uploadSessionId: objectMissing || sessionClosed ? undefined : uploadSessionId ?? undefined,
+      });
+      setErr(message);
+    }
+  };
+
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = uploadTarget;
+    setUploadTarget(null);
+    if (!file || !target) return;
+    void attachUploadedFile(target, file);
+  };
+
+  const retryRowUpload = (rowId: string) => {
+    const op = rowFileOps[rowId];
+    if (op?.kind !== 'error') return;
+    void attachUploadedFile({ kind: 'document', id: rowId }, op.retry, {
+      storageKey: op.storageKey,
+      uploadSessionId: op.uploadSessionId,
+    });
+  };
+
+  const removeRowFile = async (rowId: string) => {
+    if (isAnnualDocumentRowBusy({
+      uploadPending: rowFileOps[rowId]?.kind === 'upload',
+      removePending: rowFileOps[rowId]?.kind === 'remove',
+    })) {
+      return;
+    }
+    setRowFileOp(rowId, { kind: 'remove' });
+    setErr('');
+    try {
+      const out = await postAnnualCommand('remove_annual_document_file', { row_id: rowId });
+      applyReturnedCase(out);
+      setRowFileOp(rowId, null);
+    } catch (e) {
+      setRowFileOp(rowId, null);
       setErr(userFacingApiMessage(e));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -966,14 +1127,23 @@ export function ClientAnnualReportTab({
                         received: optimisticReceived[row.row_id] ?? row.received,
                       }}
                       capital={!isAnnualBoard}
-                      busy={busy}
+                      busy={isAnnualDocumentRowBusy({
+                        uploadPending: rowFileOps[row.row_id]?.kind === 'upload',
+                        removePending: rowFileOps[row.row_id]?.kind === 'remove',
+                      })}
+                      fileOp={rowFileOps[row.row_id] ?? null}
                       togglePending={optimisticReceived[row.row_id] != null}
                       onToggle={() =>
-                        void toggleReceived(row.row_id, !(optimisticReceived[row.row_id] ?? row.received))
+                        void toggleReceived(
+                          row.row_id,
+                          optimisticReceived[row.row_id] ?? row.received,
+                          !(optimisticReceived[row.row_id] ?? row.received),
+                        )
                       }
                       onPickFile={() => pickFileForRow(row.row_id)}
                       onOpenFile={() => row.file.file_asset_id && void openFile(row.file.file_asset_id)}
-                      onRemoveFile={() => void postCmd('remove_annual_document_file', { row_id: row.row_id })}
+                      onRemoveFile={() => void removeRowFile(row.row_id)}
+                      onRetryUpload={() => retryRowUpload(row.row_id)}
                       onRowNoteBlur={(note) => {
                         const next = note.trim() === '' ? null : note;
                         if (next === row.row_note) return;
@@ -1284,11 +1454,13 @@ function DocumentRow({
   row,
   capital,
   busy,
+  fileOp,
   togglePending,
   onToggle,
   onPickFile,
   onOpenFile,
   onRemoveFile,
+  onRetryUpload,
   onRowNoteBlur,
   onRemoveRow,
   onRename,
@@ -1296,11 +1468,13 @@ function DocumentRow({
   row: AnnualDocumentRowDto;
   capital: boolean;
   busy: boolean;
+  fileOp?: RowFileOp | null;
   togglePending?: boolean;
   onToggle: () => void;
   onPickFile: () => void;
   onOpenFile: () => void;
   onRemoveFile: () => void;
+  onRetryUpload: () => void;
   onRowNoteBlur: (note: string) => void;
   onRemoveRow: () => void;
   onRename: () => void;
@@ -1315,6 +1489,9 @@ function DocumentRow({
     row.row_style === 'success'
       ? `nx-annual-doc-row nx-annual-doc-row--success nx-annual-doc-row--completed`
       : `nx-annual-doc-row nx-annual-doc-row--${row.row_style}`;
+  const uploading = fileOp?.kind === 'upload';
+  const uploadError = fileOp?.kind === 'error';
+  const progressPct = fileOp?.kind === 'upload' ? Math.max(2, Math.round(fileOp.progress * 100)) : 0;
 
   return (
     <tr className={rowClass}>
@@ -1328,7 +1505,7 @@ function DocumentRow({
           <input
             type="checkbox"
             checked={row.received}
-            disabled={!row.actions.can_toggle_received || (busy && !togglePending)}
+            disabled={!row.actions.can_toggle_received || busy}
             aria-busy={togglePending ? true : undefined}
             onChange={onToggle}
           />
@@ -1371,7 +1548,7 @@ function DocumentRow({
         </div>
       </td>
       <td className="nx-annual-td nx-annual-td--file">
-        {row.file.state === 'attached' && row.file.file_asset_id ? (
+        {row.file.state === 'attached' && row.file.file_asset_id && !uploading ? (
           <div className="nx-annual-file-cell">
             <span className="nx-annual-file-cell-icon" aria-hidden>
               <IconDocument />
@@ -1390,6 +1567,24 @@ function DocumentRow({
                 {t('clientOperations.annual.removeFile')}
               </button>
             ) : null}
+          </div>
+        ) : uploading ? (
+          <div className="nx-annual-file-cell nx-annual-file-cell--progress" aria-busy="true">
+            <span className="nx-annual-file-upload-status">
+              {t('clientOperations.annual.uploading')} {progressPct}%
+            </span>
+            <span className="nx-annual-file-progress" aria-hidden>
+              <span className="nx-annual-file-progress-bar" style={{ width: `${progressPct}%` }} />
+            </span>
+          </div>
+        ) : uploadError ? (
+          <div className="nx-annual-file-cell nx-annual-file-cell--error">
+            <span className="nx-annual-file-upload-status" title={fileOp?.kind === 'error' ? fileOp.message : undefined}>
+              {t('clientOperations.annual.uploadFailed')}
+            </span>
+            <button type="button" className="nx-annual-file-remove" onClick={onRetryUpload}>
+              {t('clientOperations.annual.retryUpload')}
+            </button>
           </div>
         ) : row.actions.can_attach_file ? (
           <button

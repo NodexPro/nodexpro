@@ -535,12 +535,29 @@ router.post('/clients/:clientId/annual/commands', ...withAnnualEdit, async (req,
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const feesPv = parseFeesPriceChartView((req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view);
     const writeMs = Date.now();
-    const { workEngineSync } = await executeAnnualTabCommand(ctx, clientId, body);
+    const result = await executeAnnualTabCommand(ctx, clientId, body);
     const afterWrite = Date.now();
-    const [out] = await Promise.all([
-      getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv }),
-      workEngineSync ?? Promise.resolve(),
-    ]);
+    if (result.directUploadBegin) {
+      logClientOperationsTiming({
+        event: 'annual_command_direct_upload_begin',
+        command,
+        duration_ms: Date.now() - started,
+        stage_timings: {
+          named_command_ms: afterWrite - writeMs,
+        },
+        organization_id: ctx.organizationId ?? null,
+        http_status: 200,
+      });
+      return res.json(result.directUploadBegin);
+    }
+    const workEngineSync = result.workEngineSync ?? Promise.resolve();
+    const [out] = result.awaitWorkEngine
+      ? await Promise.all([
+          getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv }),
+          workEngineSync,
+        ])
+      : [await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv })];
+    if (!result.awaitWorkEngine) void workEngineSync;
     logClientOperationsTiming({
       event: 'annual_command_with_refreshed_case',
       command,
@@ -548,6 +565,7 @@ router.post('/clients/:clientId/annual/commands', ...withAnnualEdit, async (req,
       stage_timings: {
         named_command_ms: afterWrite - writeMs,
         refreshed_case_ms: Date.now() - afterWrite,
+        await_work_engine: result.awaitWorkEngine ? 1 : 0,
       },
       organization_id: ctx.organizationId ?? null,
       http_status: 200,
