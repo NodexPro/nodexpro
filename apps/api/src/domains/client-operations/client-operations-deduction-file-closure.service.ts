@@ -12,11 +12,9 @@ import { assertCanAccessClientFromContext } from './organization-client-access.j
 import {
   deductionFileKindForCommand,
   isDeductionFileKind,
-  nextDeductionFileClosureIntervals,
   type DeductionFileClosureInterval,
   type DeductionFileKind,
 } from './client-operations-deduction-file-closure.pure.js';
-import { officeInactivityIntervalsEqual } from './client-operations-office-status.pure.js';
 import { isOperationalPeriodKey } from './client-operations-operational-period.pure.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
 
@@ -96,7 +94,7 @@ function mapApplyRpcError(error: { message?: string; code?: string }): never {
     error.code === '22023' ||
     error.code === '23505' ||
     error.code === '23P01' ||
-    /invalid|required|not found|only one open|overlap/i.test(message)
+    /invalid|required|not found|only one open|overlap|cannot rewrite|selected tab/i.test(message)
   ) {
     throw badRequest(message);
   }
@@ -108,20 +106,24 @@ async function applyDeductionFileClosureAtomic(params: {
   actorUserId: string;
   clientId: string;
   fileKind: DeductionFileKind;
-  intervals: DeductionFileClosureInterval[];
-}): Promise<void> {
-  const { error } = await supabaseAdmin.rpc(APPLY_RPC, {
+  selectedPeriodKey: string;
+  inactive: boolean;
+}): Promise<boolean> {
+  const { data, error } = await supabaseAdmin.rpc(APPLY_RPC, {
     p_organization_id: params.organizationId,
     p_actor_user_id: params.actorUserId,
     p_client_id: params.clientId,
     p_file_kind: params.fileKind,
-    p_intervals: params.intervals,
+    p_selected_period_key: params.selectedPeriodKey,
+    p_inactive: params.inactive,
   });
-  if (!error) return;
-  if (isSupabaseMissingTableError(error, TABLE) || isSupabaseMissingRpcError(error, APPLY_RPC)) {
-    throw new AppError(409, 'Deduction file closure schema is required', SCHEMA_REQUIRED);
+  if (error) {
+    if (isSupabaseMissingTableError(error, TABLE) || isSupabaseMissingRpcError(error, APPLY_RPC)) {
+      throw new AppError(409, 'Deduction file closure schema is required', SCHEMA_REQUIRED);
+    }
+    mapApplyRpcError(error);
   }
-  mapApplyRpcError(error);
+  return data === true;
 }
 
 export async function setClientOperationsDeductionFileInactive(
@@ -140,26 +142,15 @@ export async function setClientOperationsDeductionFileInactive(
   if (!isOperationalPeriodKey(periodKey)) {
     throw badRequest('operational_period_key must be YYYY-MM', 'OPERATIONAL_PERIOD_KEY_REQUIRED');
   }
-  const existingByClient = await loadDeductionFileClosureIntervals({
-    organizationId: orgId,
-    clientIds: [input.clientId],
-  });
-  const existing = deductionFileClosureForClient(existingByClient, input.clientId, input.fileKind);
-  const next = nextDeductionFileClosureIntervals({
-    inactive: input.inactive,
-    existing,
-    selectedPeriodKey: periodKey,
-  });
-  if (officeInactivityIntervalsEqual(existing, next)) {
-    return { wrote: false };
-  }
-  await applyDeductionFileClosureAtomic({
+  const wrote = await applyDeductionFileClosureAtomic({
     organizationId: orgId,
     actorUserId: ctx.user.id,
     clientId: input.clientId,
     fileKind: input.fileKind,
-    intervals: next,
+    selectedPeriodKey: periodKey,
+    inactive: input.inactive,
   });
+  if (!wrote) return { wrote: false };
   await recomputeClientObligationsAndTasks(ctx, input.clientId, new Date(), periodKey);
   await writeAudit({
     organizationId: orgId,
@@ -173,7 +164,6 @@ export async function setClientOperationsDeductionFileInactive(
       file_kind: input.fileKind,
       inactive: input.inactive,
       operational_period_key: periodKey,
-      intervals: next,
     },
   });
   return { wrote: true };

@@ -16,9 +16,7 @@ import {
   type NiDeductionsRegistryCell,
 } from './client-operations-ni-deductions-126.pure.js';
 import {
-  closeOpenInactivityIntervals,
   nextOperationalPeriodKey,
-  openInactivityInterval,
   periodCoveredByInactivity,
   previousOperationalPeriodKey,
   type OfficeInactivityInterval,
@@ -50,10 +48,117 @@ export function deductionFileClosedForPeriod(
   return periodCoveredByInactivity(periodKey, intervals);
 }
 
+function isOpenEndedTo(toPeriodKey: string | null | undefined): boolean {
+  return toPeriodKey == null || toPeriodKey === '';
+}
+
+function sortClosureIntervals(
+  intervals: readonly DeductionFileClosureInterval[],
+): DeductionFileClosureInterval[] {
+  return [...intervals].sort((a, b) =>
+    a.from_period_key < b.from_period_key ? -1 : a.from_period_key > b.from_period_key ? 1 : 0,
+  );
+}
+
+function laterToPeriodKey(a: string | null, b: string | null): string | null {
+  if (isOpenEndedTo(a) || isOpenEndedTo(b)) return null;
+  return a! >= b! ? a : b;
+}
+
+/** Adjacent or overlapping closed ranges become one interval. */
+function mergeAdjacentDeductionFileClosureIntervals(
+  intervals: readonly DeductionFileClosureInterval[],
+): DeductionFileClosureInterval[] {
+  const out: DeductionFileClosureInterval[] = [];
+  for (const interval of sortClosureIntervals(intervals)) {
+    const from = interval.from_period_key;
+    const to = isOpenEndedTo(interval.to_period_key) ? null : interval.to_period_key;
+    const last = out[out.length - 1];
+    if (!last) {
+      out.push({ from_period_key: from, to_period_key: to });
+      continue;
+    }
+    if (isOpenEndedTo(last.to_period_key)) continue;
+    const lastEndNext = nextOperationalPeriodKey(last.to_period_key!);
+    if (lastEndNext && lastEndNext >= from) {
+      last.to_period_key = laterToPeriodKey(last.to_period_key, to);
+      continue;
+    }
+    out.push({ from_period_key: from, to_period_key: to });
+  }
+  return out;
+}
+
+function coveringDeductionFileClosureInterval(
+  periodKey: string,
+  intervals: readonly DeductionFileClosureInterval[],
+): DeductionFileClosureInterval | null {
+  return intervals.find((interval) => periodCoveredByInactivity(periodKey, [interval])) ?? null;
+}
+
+/**
+ * Close from the selected tab until the next explicit closed range (or open-ended).
+ * Previous months stay as they were. A later completed interval is merged when
+ * it is the next explicit state, not skipped.
+ */
+function closeDeductionFileFromSelected(
+  existing: readonly DeductionFileClosureInterval[],
+  selected: string,
+): DeductionFileClosureInterval[] {
+  const before: DeductionFileClosureInterval[] = [];
+  const later: DeductionFileClosureInterval[] = [];
+  for (const interval of sortClosureIntervals(existing)) {
+    if (!isOpenEndedTo(interval.to_period_key) && interval.to_period_key! < selected) {
+      before.push(interval);
+    } else if (interval.from_period_key > selected) {
+      later.push(interval);
+    }
+  }
+  const next = later[0];
+  const closed: DeductionFileClosureInterval = {
+    from_period_key: selected,
+    to_period_key: next ? (isOpenEndedTo(next.to_period_key) ? null : next.to_period_key) : null,
+  };
+  const rest = next ? later.slice(1) : [];
+  return mergeAdjacentDeductionFileClosureIntervals([...before, closed, ...rest]);
+}
+
+/**
+ * Reopen from the selected tab until the next explicit state (end of the covering
+ * closed range). Works inside a completed interval, not only an open tail.
+ */
+function reopenDeductionFileFromSelected(
+  existing: readonly DeductionFileClosureInterval[],
+  selected: string,
+): DeductionFileClosureInterval[] {
+  const covering = coveringDeductionFileClosureInterval(selected, existing);
+  if (!covering) return sortClosureIntervals(existing);
+  const prefixTo = previousOperationalPeriodKey(selected);
+  const next: DeductionFileClosureInterval[] = [];
+  for (const interval of existing) {
+    const sameRange =
+      interval.from_period_key === covering.from_period_key &&
+      (interval.to_period_key ?? null) === (covering.to_period_key ?? null);
+    if (!sameRange) {
+      next.push(interval);
+      continue;
+    }
+    if (
+      covering.from_period_key < selected &&
+      prefixTo &&
+      prefixTo >= covering.from_period_key
+    ) {
+      next.push({ from_period_key: covering.from_period_key, to_period_key: prefixTo });
+    }
+  }
+  return mergeAdjacentDeductionFileClosureIntervals(next);
+}
+
 /**
  * Next persisted intervals for one named close/reopen command.
- * Selected tab is the freeze point. Already-closed / already-open is a no-op
- * so previous months are never rewritten.
+ * Change applies from the selected tab until the next explicit state.
+ * Already-closed / already-open at that tab is a no-op so previous months
+ * are never rewritten.
  */
 export function nextDeductionFileClosureIntervals(input: {
   inactive: boolean;
@@ -65,10 +170,41 @@ export function nextDeductionFileClosureIntervals(input: {
   const currentlyClosed = deductionFileClosedForPeriod(selected, input.existing);
   if (input.inactive) {
     if (currentlyClosed) return [...input.existing];
-    return openInactivityInterval(input.existing, selected);
+    return closeDeductionFileFromSelected(input.existing, selected);
   }
   if (!currentlyClosed) return [...input.existing];
-  return closeOpenInactivityIntervals(input.existing, selected);
+  return reopenDeductionFileFromSelected(input.existing, selected);
+}
+
+/**
+ * Close / reopen from `selectedPeriodKey` must not change closed/open status
+ * of any earlier YYYY-MM, including across repeated cycles.
+ */
+export function deductionFileClosureEarlierPeriodsUnchanged(input: {
+  existing: readonly DeductionFileClosureInterval[];
+  next: readonly DeductionFileClosureInterval[];
+  selectedPeriodKey: string;
+}): boolean {
+  const selected = String(input.selectedPeriodKey ?? '').trim();
+  if (!isOperationalPeriodKey(selected)) return false;
+  const prev = previousOperationalPeriodKey(selected);
+  if (!prev) return true;
+  const starts = [
+    ...input.existing.map((interval) => interval.from_period_key),
+    ...input.next.map((interval) => interval.from_period_key),
+  ].filter((key) => isOperationalPeriodKey(key));
+  let cursor = starts.length > 0 ? starts.reduce((min, key) => (key < min ? key : min)) : prev;
+  if (cursor > prev) return true;
+  while (cursor && cursor <= prev) {
+    if (
+      deductionFileClosedForPeriod(cursor, input.existing) !==
+      deductionFileClosedForPeriod(cursor, input.next)
+    ) {
+      return false;
+    }
+    cursor = nextOperationalPeriodKey(cursor);
+  }
+  return true;
 }
 
 /** Last month the file was still active at or before periodKey. */
