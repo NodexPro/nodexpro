@@ -2091,7 +2091,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
     });
   } else if (presentationFromRpc && rpcFacts) {
-    notesByClient = rpcFacts.notesByClient;
+    notesByClient = await loadNotesAggregatesByClient(orgId, matchingClientIds);
     customValuesByClientAndColumn = projectPeriodCustomColumnValues({
       selectedPeriodKey,
       clientIds: matchingClientIds,
@@ -2364,7 +2364,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     if (!matchingIdSet.has(c.id)) return [];
     const snapshot = snapshots.get(c.id);
     const p = profilesByClientId.get(c.id);
-    const noteAgg = buildNotesCellDisplayHe(notesByClient.get(c.id) ?? []);
+    const noteAgg = buildNotesCellDisplayHe(notesByClient.get(c.id) ?? [], selectedPeriodKey);
     const tax = taxByClient.get(c.id);
     const bt = (p?.business_type as string | null) ?? null;
     const vatTypeForDisplay = seed.obligation.vat.vat_type;

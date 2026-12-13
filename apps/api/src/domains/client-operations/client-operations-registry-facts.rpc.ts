@@ -113,7 +113,13 @@ export type ClientOperationsRegistryFactsBundle = {
   niMonthSettingsByClient: Map<string, RegistryFactsNiMonthRow[]>;
   notesByClient: Map<
     string,
-    Array<{ body: string; reminder_at: string | null; updated_at: string; type_code?: string | null }>
+    Array<{
+      body: string;
+      reminder_at: string | null;
+      updated_at: string;
+      type_code?: string | null;
+      operational_period_key?: string | null;
+    }>
   >;
   customColumnPeriodValueRows: Array<PeriodValueRow & { client_id: string; column_id: string }>;
   itdPeriodRows: RegistryFactsItdPeriodRow[];
@@ -330,7 +336,13 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
 
   const notesByClient = new Map<
     string,
-    Array<{ body: string; reminder_at: string | null; updated_at: string; type_code?: string | null }>
+    Array<{
+      body: string;
+      reminder_at: string | null;
+      updated_at: string;
+      type_code?: string | null;
+      operational_period_key?: string | null;
+    }>
   >();
   for (const item of asArray(root.notes)) {
     const row = asObject(item);
@@ -343,6 +355,7 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       reminder_at: row.reminder_at == null ? null : String(row.reminder_at),
       updated_at: row.updated_at == null ? '' : String(row.updated_at),
       type_code: row.type_code == null ? null : String(row.type_code),
+      operational_period_key: row.operational_period_key == null ? null : String(row.operational_period_key),
     });
     notesByClient.set(clientId, list);
   }

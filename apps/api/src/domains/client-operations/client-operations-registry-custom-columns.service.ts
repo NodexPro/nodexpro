@@ -2065,7 +2065,11 @@ export async function executeClientOperationsRegistryCommand(
   } else if (command === 'set_client_operations_notes_cell') {
     const clientId = idFrom(body.client_id, 'client_id');
     const nextBody = typeof body.value === 'string' ? body.value : '';
-    const result = await setClientOperationsNotesCellText(ctx, clientId, nextBody);
+    const operationalPeriodKey = requiredOperationalPeriodKeyFrom(
+      body.operational_period_key ??
+        (body.query as { operational_period_key?: unknown } | undefined)?.operational_period_key,
+    );
+    const result = await setClientOperationsNotesCellText(ctx, clientId, nextBody, operationalPeriodKey);
     if (!result.wrote) reuseMaterializationCache = true;
   } else if (command === 'archive_client_operations_custom_column') {
     const column = await loadOwnedColumn(orgId, body.column_id);

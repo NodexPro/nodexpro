@@ -80,7 +80,7 @@ test('VAT period identity — monthly and bi-monthly 2026', () => {
 
 test('notes use named commands, caller query, and audit', () => {
   assert.match(view, /set_client_operations_notes_cell/);
-  assert.match(view, /query: query \?\? \{\}/);
+  assert.match(view, /operational_period_key: start.identity.operationalPeriodKey/);
   assert.match(notes, /setClientOperationsNotesCellText/);
   assert.match(notes, /assertCanAccessClientFromContext/);
   assert.match(notes, /CLIENT_OPERATIONS_NOTE_CREATED/);

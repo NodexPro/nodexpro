@@ -1,19 +1,26 @@
 import { supabaseAdmin } from '../../db/client.js';
-import { AppError, forbidden, badRequest } from '../../shared/errors.js';
+import { AppError, forbidden, badRequest, serviceUnavailable } from '../../shared/errors.js';
+import {
+  isSupabaseMissingColumnError,
+  isSupabaseUniqueViolation,
+} from '../../shared/supabase-errors.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
+import { isOperationalPeriodKey } from './client-operations-operational-period.pure.js';
 import {
   buildNotesCellDisplayHe,
   notesCellTextEquals,
+  resolveNotesCellTextForPeriod,
   type OperationalNoteAggregateRow,
 } from './client-operations-notes.pure.js';
 
 export {
   buildNotesCellDisplayHe,
   notesCellTextEquals,
+  resolveNotesCellTextForPeriod,
   type NotesCellDisplay,
   type NotesCellTooltip,
 } from './client-operations-notes.pure.js';
@@ -98,12 +105,54 @@ function truncateBody(s: string, max: number): string {
   return t.slice(0, max) + '…';
 }
 
+function pushNoteRow(
+  map: Map<string, OperationalNoteAggregateRow[]>,
+  row: {
+    client_id: string;
+    body: string;
+    reminder_at: string | null;
+    updated_at: string;
+    type_code?: string | null;
+    operational_period_key?: string | null;
+  },
+): void {
+  if (!map.has(row.client_id)) map.set(row.client_id, []);
+  map.get(row.client_id)!.push({
+    body: row.body,
+    reminder_at: row.reminder_at,
+    updated_at: row.updated_at,
+    type_code: row.type_code ?? null,
+    operational_period_key: row.operational_period_key ?? null,
+  });
+}
+
 export async function loadNotesAggregatesByClient(
   orgId: string,
   clientIds: string[],
 ): Promise<Map<string, OperationalNoteAggregateRow[]>> {
   const map = new Map<string, OperationalNoteAggregateRow[]>();
   if (!clientIds.length) return map;
+  const withPeriod = await supabaseAdmin
+    .from('client_operational_notes')
+    .select('client_id, body, reminder_at, updated_at, type_code, operational_period_key')
+    .eq('organization_id', orgId)
+    .in('client_id', clientIds);
+  if (!withPeriod.error) {
+    for (const row of (withPeriod.data ?? []) as Array<{
+      client_id: string;
+      body: string;
+      reminder_at: string | null;
+      updated_at: string;
+      type_code?: string | null;
+      operational_period_key?: string | null;
+    }>) {
+      pushNoteRow(map, row);
+    }
+    return map;
+  }
+  if (!isSupabaseMissingColumnError(withPeriod.error, 'operational_period_key')) {
+    throw new AppError(500, withPeriod.error.message ?? 'client_operational_notes query failed', 'SUPABASE_ERROR');
+  }
   const { data, error } = await supabaseAdmin
     .from('client_operational_notes')
     .select('client_id, body, reminder_at, updated_at, type_code')
@@ -117,13 +166,7 @@ export async function loadNotesAggregatesByClient(
     updated_at: string;
     type_code?: string | null;
   }>) {
-    if (!map.has(row.client_id)) map.set(row.client_id, []);
-    map.get(row.client_id)!.push({
-      body: row.body,
-      reminder_at: row.reminder_at,
-      updated_at: row.updated_at,
-      type_code: row.type_code ?? null,
-    });
+    pushNoteRow(map, row);
   }
   return map;
 }
@@ -285,29 +328,80 @@ export async function getDueReminders(ctx: RequestContext): Promise<{ reminders:
   return { reminders: [] };
 }
 
-/** Named command: set the registry הערות cell text. Does not delete history. */
+function notesPeriodSchemaRequired(): never {
+  throw serviceUnavailable(
+    'לא ניתן לשמור הערות לפני עדכון מסד הנתונים.',
+    'CLIENT_OPERATIONS_NOTES_PERIOD_SCHEMA_REQUIRED',
+  );
+}
+
+async function updatePeriodNotesCellRow(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  noteId: string,
+  nextBody: string,
+  periodKey: string,
+): Promise<{ wrote: boolean }> {
+  const { error } = await supabaseAdmin
+    .from('client_operational_notes')
+    .update({ body: nextBody })
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('id', noteId)
+    .eq('operational_period_key', periodKey);
+  if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+  await auditNote(ctx, orgId, clientId, noteId, AUDIT_ACTIONS.CLIENT_OPERATIONS_NOTE_UPDATED, {
+    source: 'notes_cell',
+    operational_period_key: periodKey,
+  });
+  return { wrote: true };
+}
+
+async function loadPeriodNotesCellRow(
+  orgId: string,
+  clientId: string,
+  periodKey: string,
+): Promise<{ id: string; body: string } | null> {
+  const { data, error } = await supabaseAdmin
+    .from('client_operational_notes')
+    .select('id, body')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('operational_period_key', periodKey)
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    if (isSupabaseMissingColumnError(error, 'operational_period_key')) notesPeriodSchemaRequired();
+    throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+  }
+  return data ? { id: String(data.id), body: String(data.body ?? '') } : null;
+}
+
+/** Named command: set the registry הערות cell for one operational period. Does not delete history. */
 export async function setClientOperationsNotesCellText(
   ctx: RequestContext,
   clientId: string,
   bodyText: string,
+  operationalPeriodKey?: string | null,
 ): Promise<{ wrote: boolean }> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   await assertCanAccessClientFromContext(ctx, clientId);
   const nextBody = typeof bodyText === 'string' ? bodyText : '';
+  const periodKey = String(operationalPeriodKey ?? '').trim();
+  if (!isOperationalPeriodKey(periodKey)) {
+    throw badRequest('operational_period_key required', 'OPERATIONAL_PERIOD_KEY_REQUIRED');
+  }
 
-  const { data: latest, error: latestError } = await supabaseAdmin
-    .from('client_operational_notes')
-    .select('id, body')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .order('updated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (latestError) throw new AppError(500, latestError.message ?? 'Database error', 'SUPABASE_ERROR');
+  const notesByClient = await loadNotesAggregatesByClient(orgId, [clientId]);
+  const notes = notesByClient.get(clientId) ?? [];
+  const current = resolveNotesCellTextForPeriod({ selectedPeriodKey: periodKey, notes }) ?? '';
+  if (notesCellTextEquals(current, nextBody)) return { wrote: false };
 
-  if (!latest) {
-    if (nextBody === '') return { wrote: false };
+  const existing = await loadPeriodNotesCellRow(orgId, clientId, periodKey);
+  if (!existing) {
     const { data: created, error } = await supabaseAdmin
       .from('client_operational_notes')
       .insert({
@@ -316,30 +410,30 @@ export async function setClientOperationsNotesCellText(
         type_code: NOTES_CELL_INSERT_TYPE_CODE,
         body: nextBody,
         reminder_at: null,
+        operational_period_key: periodKey,
         created_by_user_id: ctx.user.id,
       })
       .select('id')
       .single();
-    if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+    if (error) {
+      if (isSupabaseMissingColumnError(error, 'operational_period_key')) notesPeriodSchemaRequired();
+      if (isSupabaseUniqueViolation(error)) {
+        const raced = await loadPeriodNotesCellRow(orgId, clientId, periodKey);
+        if (!raced) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+        if (notesCellTextEquals(raced.body, nextBody)) return { wrote: false };
+        return updatePeriodNotesCellRow(ctx, orgId, clientId, raced.id, nextBody, periodKey);
+      }
+      throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
+    }
     await auditNote(ctx, orgId, clientId, String(created.id), AUDIT_ACTIONS.CLIENT_OPERATIONS_NOTE_CREATED, {
       source: 'notes_cell',
+      operational_period_key: periodKey,
     });
     return { wrote: true };
   }
 
-  if (notesCellTextEquals(String(latest.body ?? ''), nextBody)) return { wrote: false };
-
-  const { error } = await supabaseAdmin
-    .from('client_operational_notes')
-    .update({ body: nextBody })
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .eq('id', latest.id);
-  if (error) throw new AppError(500, error.message ?? 'Database error', 'SUPABASE_ERROR');
-  await auditNote(ctx, orgId, clientId, String(latest.id), AUDIT_ACTIONS.CLIENT_OPERATIONS_NOTE_UPDATED, {
-    source: 'notes_cell',
-  });
-  return { wrote: true };
+  if (notesCellTextEquals(existing.body, nextBody)) return { wrote: false };
+  return updatePeriodNotesCellRow(ctx, orgId, clientId, existing.id, nextBody, periodKey);
 }
 
 const CONFLICT_UI = {

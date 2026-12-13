@@ -1215,7 +1215,6 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const [editingHeaderColumnId, setEditingHeaderColumnId] = useState<string | null>(null);
   const [headerDraft, setHeaderDraft] = useState('');
   const [editingCellKey, setEditingCellKey] = useState<string | null>(null);
-  const notesCommitInFlightRef = useRef<string | null>(null);
   const [cellDraft, setCellDraft] = useState('');
   /**
    * Optimistic manual drafts keyed by period::row::col — period-scoped so month A
@@ -2531,6 +2530,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           column: ClientOperationsRegistryColumn;
           identity: CustomCellSaveIdentity;
         }
+      | {
+          kind: 'notes';
+          clientId: string;
+          column: ClientOperationsRegistryColumn;
+          identity: CustomCellSaveIdentity;
+        }
     >
   >(new Map());
   const rowsRef = useRef(rows);
@@ -2639,8 +2644,25 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     return { organizationId, clientId: rowKey, columnId: columnKey, operationalPeriodKey };
   };
 
+  const makeNotesCellIdentity = (
+    clientId: string,
+    operationalPeriodKey: string,
+  ): CustomCellSaveIdentity | null => {
+    const organizationId = widthScope?.organizationId?.trim() ?? '';
+    if (!organizationId || !clientId || !operationalPeriodKey) return null;
+    return { organizationId, clientId, columnId: 'notes', operationalPeriodKey };
+  };
+
+  const notesCellDraftForDisplay = (row: ClientOperationsRegistryRow): string | null => {
+    void customCellDirtyEpoch;
+    const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
+    const identity = makeNotesCellIdentity(row.client_id, periodKey);
+    if (!identity) return null;
+    return getCustomCellSlot(customCellSlotsRef.current, customCellSaveKey(identity)).latestDraft;
+  };
+
   const serverValueForMeta = (meta: {
-    kind?: 'custom' | 'manual';
+    kind?: 'custom' | 'manual' | 'notes';
     clientId?: string;
     rowKey?: string;
     column: ClientOperationsRegistryColumn;
@@ -2667,7 +2689,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const preserveEditorDraftIfNeeded = (
     key: string,
     meta: {
-      kind?: 'custom' | 'manual';
+      kind?: 'custom' | 'manual' | 'notes';
       clientId?: string;
       rowKey?: string;
       column: ClientOperationsRegistryColumn;
@@ -2707,6 +2729,21 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               period?: { selected_period_key?: string | null };
               query?: { operational_period_key?: string | null };
             })
+          : meta.kind === 'notes'
+            ? ((await onRegistryCommand(
+                {
+                  command: 'set_client_operations_notes_cell',
+                  client_id: start.identity.clientId,
+                  value: start.value,
+                  operational_period_key: start.identity.operationalPeriodKey,
+                },
+                { applyAggregate: false },
+              )) as {
+                rows?: ClientOperationsRegistryRow[];
+                manual_rows?: ClientOperationsManualRegistryRow[];
+                period?: { selected_period_key?: string | null };
+                query?: { operational_period_key?: string | null };
+              })
           : ((await onRegistryCommand(
               {
                 command: 'set_client_operations_custom_column_value',
@@ -2726,6 +2763,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 
       if (
         meta.kind !== 'manual' &&
+        meta.kind !== 'notes' &&
         !skipUndoPushRef.current &&
         previousValue !== start.value &&
         start.identity.organizationId &&
@@ -2947,30 +2985,34 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     selectActiveFormatCell(row.client_id, column);
     if (editingCellKeyRef.current === pk) return;
     setEditingCellKey(pk);
-    setCellDraft(row.notes_cell_text_he ?? '');
+    setCellDraft(notesCellDraftForDisplay(row) ?? row.notes_cell_text_he ?? '');
   };
 
-  const commitNotesCellEdit = async (row: ClientOperationsRegistryRow, value: string) => {
+  const rememberNotesCellDraft = (
+    row: ClientOperationsRegistryRow,
+    column: ClientOperationsRegistryColumn,
+    value: string,
+  ): string | null => {
+    const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
+    const identity = makeNotesCellIdentity(row.client_id, periodKey);
+    if (!identity) return null;
+    const key = rememberCustomCellDraft(customCellSlotsRef.current, identity, value);
+    customCellMetaRef.current.set(key, { kind: 'notes', clientId: row.client_id, column, identity });
+    setCustomCellDirtyEpoch((epoch) => epoch + 1);
+    return key;
+  };
+
+  const commitNotesCellEdit = (
+    row: ClientOperationsRegistryRow,
+    column: ClientOperationsRegistryColumn,
+    value: string,
+  ) => {
     if (!canEdit || row.work_cells_enabled === false || !onRegistryCommand) return;
-    const pk = cellKey(row.client_id, 'notes');
+    const key = rememberNotesCellDraft(row, column, value);
+    const pk = cellKey(row.client_id, column.key);
     setEditingCellKey((current) => (current === pk ? null : current));
-    if (value === (row.notes_cell_text_he ?? '')) return;
-    const inflightKey = `${row.client_id}:${value}`;
-    if (notesCommitInFlightRef.current === inflightKey) return;
-    notesCommitInFlightRef.current = inflightKey;
-    setCommandError('');
-    try {
-      await onRegistryCommand({
-        command: 'set_client_operations_notes_cell',
-        client_id: row.client_id,
-        value,
-        operational_period_key: query?.operational_period_key ?? period?.selected_period_key ?? null,
-        query: query ?? {},
-      });
-    } catch (error) {
-      if (notesCommitInFlightRef.current === inflightKey) notesCommitInFlightRef.current = null;
-      setCommandError(error instanceof Error ? error.message : t('clientOperations.saveValueFailed'));
-    }
+    if (!key) return;
+    void flushCustomCellKey(key);
   };
 
   const scheduleManualRowCellAutosave = (
@@ -6419,6 +6461,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             >
               {visibleColumns.map((column) => {
                 const pk = cellKey(row.client_id, column.key);
+                const notesDisplayText = notesCellDraftForDisplay(row) ?? row.notes_cell_text_he ?? '';
                 const presentation = cellPresentation[pk];
                 const focused =
                   Boolean(focusedCell?.clientId) &&
@@ -6514,7 +6557,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                           : column.cell_kind === 'custom'
                             ? displayCustomColumnValue(row, column, customCellDraftForDisplay(row, column)) || undefined
                             : column.cell_kind === 'notes'
-                              ? row.notes_cell_text_he || undefined
+                              ? notesDisplayText || undefined
                             : undefined
                     }
                     onMouseDown={(event) => {
@@ -6581,40 +6624,45 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                               value={cellDraft}
                               autoFocus
                               aria-label={(column.label ?? '').trim() || t('clientOperations.registry.columns.notes')}
-                              onChange={(event) => setCellDraft(event.target.value)}
+                              onChange={(event) => {
+                                const next = event.target.value;
+                                setCellDraft(next);
+                                rememberNotesCellDraft(row, column, next);
+                              }}
                               onClick={(event) => event.stopPropagation()}
-                              onBlur={() => {
-                                void commitNotesCellEdit(row, cellDraft);
+                              onBlur={(event) => {
+                                commitNotesCellEdit(row, column, event.currentTarget.value);
                               }}
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') {
                                   event.preventDefault();
-                                  void commitNotesCellEdit(row, cellDraft);
+                                  commitNotesCellEdit(row, column, cellDraft);
                                 }
                                 if (event.key === 'Escape') {
                                   event.preventDefault();
-                                  setCellDraft(row.notes_cell_text_he ?? '');
+                                  const serverText = row.notes_cell_text_he ?? '';
+                                  setCellDraft(serverText);
+                                  rememberNotesCellDraft(row, column, serverText);
                                   setEditingCellKey((current) => (current === pk ? null : current));
                                 }
                                 if (event.key === 'Tab') {
                                   event.preventDefault();
-                                  void commitNotesCellEdit(row, cellDraft).then(() => {
-                                    moveExcelEditToNextCell({
-                                      rowKind: 'client',
-                                      rowId: row.client_id,
-                                      columnKey: column.key,
-                                    });
+                                  commitNotesCellEdit(row, column, cellDraft);
+                                  moveExcelEditToNextCell({
+                                    rowKind: 'client',
+                                    rowId: row.client_id,
+                                    columnKey: column.key,
                                   });
                                 }
                               }}
                             />
                           )
                           : (
-                            <span className={`nx-co-sheet__custom-cell${row.notes_cell_text_he ? '' : ' is-blank'}`}>
-                              {row.notes_cell_text_he ?? ''}
+                            <span className={`nx-co-sheet__custom-cell${notesDisplayText ? '' : ' is-blank'}`}>
+                              {notesDisplayText}
                             </span>
                           )
-                        : (row.notes_cell_text_he ?? '')
+                        : notesDisplayText
                       : column.cell_kind === 'custom'
                       ? canEdit && column.editable && row.work_cells_enabled !== false
                         ? editingCellKey === pk
