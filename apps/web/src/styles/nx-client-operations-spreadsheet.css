@@ -2118,15 +2118,24 @@ button.nx-co-sheet__ni-clip:disabled {
 }
 
 .nx-co-sheet__command-notice {
-  margin: 0 0 8px;
+  position: absolute;
+  z-index: 40;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
   padding: 8px 12px;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.35;
   color: #7decf7;
-  background: rgba(8, 38, 82, 0.42);
+  background: rgba(8, 38, 82, 0.92);
   border: 1px solid rgba(125, 236, 247, 0.55);
+  box-shadow: 0 8px 20px rgba(6, 26, 51, 0.28);
+  pointer-events: none;
 }
 
 .nx-co-sheet__loading {
@@ -2162,11 +2171,16 @@ button.nx-co-sheet__ni-clip:disabled {
 }
 
 .nx-co-sheet__save-indicator {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #9aa3ad;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
 }
 
 .nx-co-sheet__period-pending {

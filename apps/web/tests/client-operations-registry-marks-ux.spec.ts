@@ -64,6 +64,17 @@ test('command notice sits next to the sheet and uses the cyan notice class', () 
   assert.ok(noticeIdx >= 0 && canvasIdx > noticeIdx);
   assert.match(css, /\.nx-co-sheet__command-notice \{[^}]*color:\s*#7decf7/);
   assert.doesNotMatch(css, /\.nx-co-sheet__command-notice \{[^}]*#b91c1c/);
+  assert.match(css, /\.nx-co-sheet__command-notice \{[^}]*position:\s*absolute/);
+});
+
+test('cell autosave does not insert a layout-shifting saving banner', () => {
+  const indicatorIdx = view.indexOf('data-testid="client-operations-save-indicator"');
+  assert.ok(indicatorIdx >= 0);
+  const snippet = view.slice(Math.max(0, indicatorIdx - 280), indicatorIdx + 40);
+  assert.match(snippet, /nx-co-sheet__sr-only/);
+  assert.doesNotMatch(snippet, /nx-co-sheet__save-indicator/);
+  assert.doesNotMatch(css, /\.nx-co-sheet__save-indicator \{[^}]*margin:\s*0 0 6px/);
+  assert.match(css, /\.nx-co-sheet__command-notice \{[^}]*position:\s*absolute/);
 });
 
 test('mark click uses pending state; optimistic fill is presentation-only until aggregate returns', () => {

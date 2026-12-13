@@ -7915,19 +7915,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         {isHistoricalSheet ? null : renderSpreadsheetToolbar()}
         {isHistoricalSheet ? null : renderFilterBar()}
         {error ? <div className="nx-co-sheet__error">{error}</div> : null}
-        {commandError ? (
-          <div
-            className="nx-co-sheet__command-notice"
-            role="status"
-            aria-live="polite"
-            data-testid="client-operations-command-notice"
-          >
-            {commandError}
-          </div>
-        ) : null}
         {backgroundSavePending ? (
           <p
-            className="nx-co-sheet__save-indicator"
+            className="nx-co-sheet__sr-only"
             role="status"
             aria-live="polite"
             data-testid="client-operations-save-indicator"
@@ -7940,6 +7930,16 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             periodContentPending ? ' is-period-pending' : ''
           }`}
         >
+          {commandError ? (
+            <div
+              className="nx-co-sheet__command-notice"
+              role="status"
+              aria-live="assertive"
+              data-testid="client-operations-command-notice"
+            >
+              {commandError}
+            </div>
+          ) : null}
           {loading ? <p className="nx-co-sheet__loading nx-co-sheet__loading--inline">{t('clientOperations.loadingPeriod')}</p> : null}
           {period?.work_start_data_protection?.banner_visible === true ? (
             <p className="nx-co-sheet__historical-banner" role="status">
