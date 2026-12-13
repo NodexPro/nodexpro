@@ -8,10 +8,12 @@ import {
   isCustomCellInFlight,
   listDirtyCustomCellKeys,
   manualDraftOverlayKey,
+  notesDraftOverlayKey,
   parseCustomCellSaveKey,
   reconcileManualRowsWithDirtyDrafts,
   rememberCustomCellDraft,
   resolveCustomCellEditorDraft,
+  resolvePendingNotesCellText,
   shouldApplyCellSaveAggregate,
   shouldCacheCellSaveAggregate,
   shouldWriteManualDraftOverlay,
@@ -499,4 +501,44 @@ test('resolveCustomCellEditorDraft prefers newer local over stale server', () =>
     }),
     'ABC',
   );
+});
+
+test('pending notes text stays visible while in flight and empty pending hides old body', () => {
+  assert.equal(
+    resolvePendingNotesCellText({
+      serverText: '',
+      latestDraft: 'הערה חדשה',
+      sentValue: 'הערה חדשה',
+      inFlight: true,
+    }),
+    'הערה חדשה',
+  );
+  assert.equal(
+    resolvePendingNotesCellText({
+      serverText: 'ישן',
+      latestDraft: '',
+      sentValue: '',
+      inFlight: true,
+    }),
+    '',
+  );
+  assert.equal(
+    resolvePendingNotesCellText({
+      serverText: 'ישן',
+      latestDraft: null,
+      sentValue: 'חדש',
+      inFlight: true,
+    }),
+    'חדש',
+  );
+  assert.equal(
+    resolvePendingNotesCellText({
+      serverText: 'ישן',
+      latestDraft: null,
+      sentValue: null,
+      inFlight: false,
+    }),
+    'ישן',
+  );
+  assert.equal(notesDraftOverlayKey(PERIOD_09, CLIENT_A), `${PERIOD_09}::${CLIENT_A}`);
 });

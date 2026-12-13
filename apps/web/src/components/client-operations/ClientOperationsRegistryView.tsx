@@ -169,8 +169,10 @@ import {
   getCustomCellSlot,
   isCustomCellInFlight,
   manualDraftOverlayKey,
+  notesDraftOverlayKey,
   reconcileManualRowsWithDirtyDrafts,
   rememberCustomCellDraft,
+  resolvePendingNotesCellText,
   shouldApplyCellSaveAggregate,
   shouldCacheCellSaveAggregate,
   shouldWriteManualDraftOverlay,
@@ -1221,6 +1223,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
    * never paints into month B while a late save resolves.
    */
   const [manualDraftOverlay, setManualDraftOverlay] = useState<Record<string, string>>({});
+  const [notesDraftOverlay, setNotesDraftOverlay] = useState<Record<string, string>>({});
   const [statusPaintMode, setStatusPaintMode] = useState<
     'ready' | 'sent_for_approval' | 'completed' | 'clear' | null
   >(null);
@@ -2656,9 +2659,21 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const notesCellDraftForDisplay = (row: ClientOperationsRegistryRow): string | null => {
     void customCellDirtyEpoch;
     const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
+    const overlayPk = notesDraftOverlayKey(periodKey, row.client_id);
+    if (Object.prototype.hasOwnProperty.call(notesDraftOverlay, overlayPk)) {
+      return notesDraftOverlay[overlayPk] ?? '';
+    }
     const identity = makeNotesCellIdentity(row.client_id, periodKey);
     if (!identity) return null;
-    return getCustomCellSlot(customCellSlotsRef.current, customCellSaveKey(identity)).latestDraft;
+    const slot = getCustomCellSlot(customCellSlotsRef.current, customCellSaveKey(identity));
+    const pending = resolvePendingNotesCellText({
+      serverText: row.notes_cell_text_he ?? '',
+      latestDraft: slot.latestDraft,
+      sentValue: slot.sentValue,
+      inFlight: slot.inFlight,
+    });
+    if (slot.latestDraft != null || (slot.inFlight && slot.sentValue != null)) return pending;
+    return null;
   };
 
   const serverValueForMeta = (meta: {
@@ -2810,6 +2825,24 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         serverValueAfter,
       );
 
+      if (meta.kind === 'notes') {
+        const overlayPk = notesDraftOverlayKey(start.identity.operationalPeriodKey, start.identity.clientId);
+        const slotAfter = getCustomCellSlot(customCellSlotsRef.current, start.key);
+        setNotesDraftOverlay((prev) => {
+          if (slotAfter.latestDraft != null) {
+            if (prev[overlayPk] === slotAfter.latestDraft) return prev;
+            return { ...prev, [overlayPk]: slotAfter.latestDraft };
+          }
+          if (start.value === serverValueAfter) {
+            if (!(overlayPk in prev)) return prev;
+            const next = { ...prev };
+            delete next[overlayPk];
+            return next;
+          }
+          return prev;
+        });
+      }
+
       if (meta.kind === 'manual') {
         const writePeriod = start.identity.operationalPeriodKey;
         if (
@@ -2865,6 +2898,12 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     } catch (error) {
       completeCustomCellSaveFailure(customCellSlotsRef.current, start.key);
       preserveEditorDraftIfNeeded(start.key, meta);
+      if (meta.kind === 'notes') {
+        const failed = getCustomCellSlot(customCellSlotsRef.current, start.key);
+        const keep = failed.latestDraft ?? failed.sentValue ?? start.value;
+        const overlayPk = notesDraftOverlayKey(start.identity.operationalPeriodKey, start.identity.clientId);
+        setNotesDraftOverlay((prev) => (prev[overlayPk] === keep ? prev : { ...prev, [overlayPk]: keep }));
+      }
       notifyCustomCellFlightSettled(start.key);
       setCustomCellDirtyEpoch((epoch) => epoch + 1);
       setCommandError(
@@ -2998,6 +3037,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (!identity) return null;
     const key = rememberCustomCellDraft(customCellSlotsRef.current, identity, value);
     customCellMetaRef.current.set(key, { kind: 'notes', clientId: row.client_id, column, identity });
+    const overlayPk = notesDraftOverlayKey(periodKey, row.client_id);
+    setNotesDraftOverlay((prev) => (prev[overlayPk] === value ? prev : { ...prev, [overlayPk]: value }));
     setCustomCellDirtyEpoch((epoch) => epoch + 1);
     return key;
   };
@@ -3013,6 +3054,28 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setEditingCellKey((current) => (current === pk ? null : current));
     if (!key) return;
     void flushCustomCellKey(key);
+  };
+
+  const cancelNotesCellEdit = (row: ClientOperationsRegistryRow, column: ClientOperationsRegistryColumn) => {
+    const periodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
+    const identity = makeNotesCellIdentity(row.client_id, periodKey);
+    const overlayPk = notesDraftOverlayKey(periodKey, row.client_id);
+    if (identity) {
+      const key = customCellSaveKey(identity);
+      clearCustomCellDebounce(key);
+      customCellSlotsRef.current.delete(key);
+      customCellMetaRef.current.delete(key);
+    }
+    setNotesDraftOverlay((prev) => {
+      if (!(overlayPk in prev)) return prev;
+      const next = { ...prev };
+      delete next[overlayPk];
+      return next;
+    });
+    setCellDraft(row.notes_cell_text_he ?? '');
+    const pk = cellKey(row.client_id, column.key);
+    setEditingCellKey((current) => (current === pk ? null : current));
+    setCustomCellDirtyEpoch((epoch) => epoch + 1);
   };
 
   const scheduleManualRowCellAutosave = (
@@ -5069,20 +5132,25 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 !focusedCell?.rowKey &&
                 isClientOperationsFormulaBarColumn(formulaColumn),
             );
+            const formulaIsNotes = formulaColumn?.cell_kind === 'notes';
             const formulaEditable = Boolean(
               formulaActive &&
                 formulaColumn &&
+                formulaRow &&
+                formulaRow.work_cells_enabled !== false &&
                 isClientOperationsFormulaBarEditable({ column: formulaColumn, canEdit }),
             );
             const formulaPk =
               formulaRow && formulaColumn ? cellKey(formulaRow.client_id, formulaColumn.key) : null;
             const displayedFormula =
               formulaActive && formulaRow && formulaColumn
-                ? displayCustomColumnValue(
-                    formulaRow,
-                    formulaColumn,
-                    customCellDraftForDisplay(formulaRow, formulaColumn),
-                  )
+                ? formulaIsNotes
+                  ? notesCellDraftForDisplay(formulaRow) ?? formulaRow.notes_cell_text_he ?? ''
+                  : displayCustomColumnValue(
+                      formulaRow,
+                      formulaColumn,
+                      customCellDraftForDisplay(formulaRow, formulaColumn),
+                    )
                 : '';
             const formulaText =
               formulaActive && (formulaBarActive || editingCellKey === formulaPk)
@@ -5106,21 +5174,31 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                     formulaBarFocusedRef.current = true;
                     setFormulaBarActive(true);
                     setCellDraft(
-                      displayCustomColumnValue(
-                        formulaRow,
-                        formulaColumn,
-                        customCellDraftForDisplay(formulaRow, formulaColumn),
-                      ),
+                      formulaColumn.cell_kind === 'notes'
+                        ? notesCellDraftForDisplay(formulaRow) ?? formulaRow.notes_cell_text_he ?? ''
+                        : displayCustomColumnValue(
+                            formulaRow,
+                            formulaColumn,
+                            customCellDraftForDisplay(formulaRow, formulaColumn),
+                          ),
                     );
                   }}
-                  onBlur={() => {
+                  onBlur={(event) => {
                     formulaBarFocusedRef.current = false;
                     setFormulaBarActive(false);
+                    if (!formulaEditable || !formulaRow || !formulaColumn) return;
+                    if (formulaColumn.cell_kind !== 'notes') return;
+                    const next = (event.currentTarget as HTMLTextAreaElement).value;
+                    commitNotesCellEdit(formulaRow, formulaColumn, next);
                   }}
                   onChange={(event) => {
                     if (!formulaEditable || !formulaRow || !formulaColumn) return;
                     const next = event.target.value;
                     setCellDraft(next);
+                    if (formulaColumn.cell_kind === 'notes') {
+                      rememberNotesCellDraft(formulaRow, formulaColumn, next);
+                      return;
+                    }
                     scheduleCustomCellAutosave(formulaRow, formulaColumn, next);
                   }}
                   onKeyDown={(event) => {
@@ -5128,10 +5206,19 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault();
                       const next = (event.currentTarget as HTMLTextAreaElement).value;
-                      if (formulaEditable) void commitCustomCellEdit(formulaRow, formulaColumn, next);
+                      if (!formulaEditable) return;
+                      if (formulaColumn.cell_kind === 'notes') {
+                        commitNotesCellEdit(formulaRow, formulaColumn, next);
+                        return;
+                      }
+                      void commitCustomCellEdit(formulaRow, formulaColumn, next);
                     }
                     if (event.key === 'Escape') {
                       event.preventDefault();
+                      if (formulaColumn.cell_kind === 'notes') {
+                        cancelNotesCellEdit(formulaRow, formulaColumn);
+                        return;
+                      }
                       cancelCustomCellEdit(formulaRow, formulaColumn);
                     }
                   }}
@@ -6631,6 +6718,13 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                               }}
                               onClick={(event) => event.stopPropagation()}
                               onBlur={(event) => {
+                                const next = event.relatedTarget;
+                                if (
+                                  next instanceof Element &&
+                                  next.closest('.nx-co-sheet__formula-bar')
+                                ) {
+                                  return;
+                                }
                                 commitNotesCellEdit(row, column, event.currentTarget.value);
                               }}
                               onKeyDown={(event) => {
@@ -6640,10 +6734,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                                 }
                                 if (event.key === 'Escape') {
                                   event.preventDefault();
-                                  const serverText = row.notes_cell_text_he ?? '';
-                                  setCellDraft(serverText);
-                                  rememberNotesCellDraft(row, column, serverText);
-                                  setEditingCellKey((current) => (current === pk ? null : current));
+                                  cancelNotesCellEdit(row, column);
                                 }
                                 if (event.key === 'Tab') {
                                   event.preventDefault();

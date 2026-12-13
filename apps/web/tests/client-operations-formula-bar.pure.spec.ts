@@ -17,9 +17,13 @@ const he = readFileSync(join(dir, '../src/i18n/he.json'), 'utf8');
 const en = readFileSync(join(dir, '../src/i18n/en.json'), 'utf8');
 const ru = readFileSync(join(dir, '../src/i18n/ru.json'), 'utf8');
 
-test('formula bar is custom-column only', () => {
+test('formula bar is custom-column and notes only', () => {
   assert.equal(
     isClientOperationsFormulaBarColumn({ cell_kind: 'custom', custom_column_id: 'col-1' }),
+    true,
+  );
+  assert.equal(
+    isClientOperationsFormulaBarColumn({ cell_kind: 'notes' }),
     true,
   );
   assert.equal(
@@ -44,6 +48,13 @@ test('formula bar is custom-column only', () => {
     }),
     false,
   );
+  assert.equal(
+    isClientOperationsFormulaBarEditable({
+      canEdit: true,
+      column: { cell_kind: 'notes', editable: true },
+    }),
+    true,
+  );
 });
 
 test('formula bar lives on the existing toolbar and shares custom-cell save', () => {
@@ -52,6 +63,10 @@ test('formula bar lives on the existing toolbar and shares custom-cell save', ()
   assert.match(viewSource, /scheduleCustomCellAutosave\(formulaRow, formulaColumn, next\)/);
   assert.match(viewSource, /commitCustomCellEdit\(formulaRow, formulaColumn, next\)/);
   assert.match(viewSource, /cancelCustomCellEdit\(formulaRow, formulaColumn\)/);
+  assert.match(viewSource, /formulaColumn.cell_kind === 'notes'/);
+  assert.match(viewSource, /commitNotesCellEdit\(formulaRow, formulaColumn, next\)/);
+  assert.match(viewSource, /cancelNotesCellEdit\(formulaRow, formulaColumn\)/);
+  assert.match(viewSource, /notesDraftOverlay/);
   assert.doesNotMatch(viewSource, /localStorage|sessionStorage|indexedDB/i);
 });
 

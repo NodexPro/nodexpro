@@ -162,6 +162,26 @@ export function manualDraftOverlayKey(
   return `${String(periodKey ?? '').trim()}::${String(rowKey ?? '').trim()}::${String(colKey ?? '').trim()}`;
 }
 
+/** Period-scoped notes overlay — presentation only until the aggregate confirms. */
+export function notesDraftOverlayKey(periodKey: string, clientId: string): string {
+  return `${String(periodKey ?? '').trim()}::${String(clientId ?? '').trim()}`;
+}
+
+/**
+ * Visible notes text: pending user input wins over server until the matching
+ * aggregate lands. Empty pending is a real clear — do not flash the old body.
+ */
+export function resolvePendingNotesCellText(input: {
+  serverText: string;
+  latestDraft: string | null;
+  sentValue: string | null;
+  inFlight: boolean;
+}): string {
+  if (input.latestDraft != null) return input.latestDraft;
+  if (input.inFlight && input.sentValue != null) return input.sentValue;
+  return input.serverText;
+}
+
 /** Overlay writes only while viewing the draft's own period (blocks cross-month bleed). */
 export function shouldWriteManualDraftOverlay(input: {
   writePeriodKey: string | null | undefined;
