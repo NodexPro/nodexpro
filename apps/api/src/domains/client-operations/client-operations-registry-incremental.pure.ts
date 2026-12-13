@@ -96,6 +96,8 @@ export const SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS = new Set([
   'set_income_tax_deductions_reported',
   'set_client_operations_custom_column_value',
   'set_client_operations_notes_cell',
+  'set_income_tax_deductions_file_inactive',
+  'set_national_insurance_deductions_file_inactive',
   'set_client_operations_cell_manual_status',
   'mark_client_operations_obligation_reported',
   'mark_client_operations_obligation_not_reported',

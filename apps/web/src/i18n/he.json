@@ -1615,6 +1615,7 @@
         "reportingFrequency": "תדירות דיווח",
         "incomeTaxFileNumber": "תיק במס הכנסה",
         "deductionsFile": "תיק ניכויים",
+        "fileInactive": "לא פעיל",
         "monthlyAmount": "סכום חודשי",
         "howPaysVat": "איך משלם מע״מ",
         "howPaysIncomeTax": "איך משלם מס הכנסה",

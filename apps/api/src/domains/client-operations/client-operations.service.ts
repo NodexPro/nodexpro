@@ -97,6 +97,21 @@ import {
   type OfficeInactivityInterval,
 } from './client-operations-office-status.pure.js';
 import {
+  applyIncomeTaxDeductionsFileClosureCell,
+  applyNiDeductionsFileClosureCell,
+  deductionFileClosedForPeriod,
+  filterDerivedNiDeductions126CyclesForClosure,
+  latestActiveDeductionFilePeriodKey,
+  niDeductions126RemainsAfterFileClosure,
+  resolvePayrollApplicabilityWithDeductionFileClosure,
+} from './client-operations-deduction-file-closure.pure.js';
+import {
+  deductionFileClosureForClient,
+  loadDeductionFileClosureIntervals,
+  type DeductionFileClosureByClient,
+} from './client-operations-deduction-file-closure.service.js';
+import { resolveOutstandingNiDeductions126Cycles } from './client-operations-ni-deductions-126.pure.js';
+import {
   buildManualStatusCapabilitiesForRow,
   countMaterialOperationalSquares,
   countNiDeductionsOperationalSquares,
@@ -1702,6 +1717,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     setupMs,
     loadClientOfficeInactivityIntervals(orgId, clientIds),
   );
+  const deductionFileClosurePromise = timed(
+    'deduction_file_closure_intervals',
+    setupMs,
+    loadDeductionFileClosureIntervals({ organizationId: orgId, clientIds }),
+  );
   const niMonthSettingsPromise = rpcFacts
     ? Promise.resolve(rpcFacts.niMonthSettingsByClient)
     : (niMonthSettingsEarlyPromise
@@ -1836,6 +1856,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
 
   // Early membership + filter facets (before expensive presentation loads).
   // Registry membership != cell applicability — shouldEmitOperationalPeriodRegistryRow owns row visibility.
+  const deductionFileClosureByClient: DeductionFileClosureByClient =
+    await deductionFileClosurePromise;
   const facetBuildMs = Date.now();
   type FacetSeed = {
     client: (typeof safeClients)[number];
@@ -1917,11 +1939,29 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       },
       snapshot,
     });
+    const itdClosed = deductionFileClosedForPeriod(
+      selectedPeriodKey,
+      deductionFileClosureForClient(deductionFileClosureByClient, c.id, 'income_tax_deductions'),
+    );
+    const niDedClosed = deductionFileClosedForPeriod(
+      selectedPeriodKey,
+      deductionFileClosureForClient(
+        deductionFileClosureByClient,
+        c.id,
+        'national_insurance_deductions',
+      ),
+    );
     const vatConfigured = obligation.vat.configured;
     const vatDue = obligation.vat.due;
     const vatApplicable = vatDue;
-    const hasPayroll = obligation.payroll.due;
-    const payrollConfigured = obligation.payroll.configured;
+    const hasPayroll = resolvePayrollApplicabilityWithDeductionFileClosure({
+      income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
+      national_insurance_deductions_file_number:
+        tax?.national_insurance_deductions_file_number ?? null,
+      incomeTaxDeductionsClosed: itdClosed,
+      nationalInsuranceDeductionsClosed: niDedClosed,
+    });
+    const payrollConfigured = hasPayroll;
     const advanceConfigured = obligation.income_tax_advance.configured;
     const advanceDue = obligation.income_tax_advance.due;
     const niConfigured = obligation.national_insurance.configured;
@@ -1952,8 +1992,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       payroll_due: hasPayroll,
       salary_data_received: payrollWorkflowByClient.get(c.id)?.salary_data_received,
     });
-    const incomeTaxDeductionsDue = obligation.income_tax_deductions.due;
-    const incomeTaxDeductionsConfigured = obligation.income_tax_deductions.configured;
+    const incomeTaxDeductionsDue = obligation.income_tax_deductions.due && !itdClosed;
+    const incomeTaxDeductionsConfigured = obligation.income_tax_deductions.configured && !itdClosed;
     const material_cells = buildMaterialCells({
       vat: materialBroughtCell,
       income_tax_advance: incomeTaxAdvanceCell,
@@ -1966,7 +2006,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_advance_handling: obligation.income_tax_advance.handling,
       income_tax_deductions_applicable: incomeTaxDeductionsDue,
       national_insurance_applicable: niConfigured,
-      national_insurance_deductions_applicable: niDeductionsConfigured,
+      national_insurance_deductions_applicable: niDeductionsConfigured && !niDedClosed,
       row_visible: snapshot?.row_visible ?? true,
     };
     const manual_cell_statuses = buildManualStatusCapabilitiesForRow({
@@ -2476,20 +2516,65 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       },
     };
     // NI deductions: configured (= file) is due every month when configured (no separate cadence).
-    const national_insurance_deductions_cell = buildNiDeductionsRegistryCellForClient({
+    const niDedClosureIntervals = deductionFileClosureForClient(
+      deductionFileClosureByClient,
+      c.id,
+      'national_insurance_deductions',
+    );
+    const niDedClosedThisPeriod = deductionFileClosedForPeriod(
+      selectedPeriodKey,
+      niDedClosureIntervals,
+    );
+    let national_insurance_deductions_cell = buildNiDeductionsRegistryCellForClient({
       configured: niDeductionsConfigured,
-      due: niDeductionsConfigured,
+      due: niDeductionsConfigured && !niDedClosedThisPeriod,
       periodFlags: niDeductionsPeriodFlagsByClient.get(c.id),
       cycleFacts: niDeductions126FactsByClient.get(c.id),
       operationalPeriodKey: selectedPeriodKey,
       earliestApplicablePeriodKey: earliestNiDeductionsApplicableByClient.get(c.id) ?? null,
     });
-    const income_tax_deductions_cell = buildIncomeTaxDeductionsRegistryCell({
-      configured: seed.incomeTaxDeductionsConfigured,
-      due: seed.incomeTaxDeductionsDue,
-      completed: incomeTaxDeductionsReportedByClient.get(c.id) ?? false,
-      handling: seed.obligation.income_tax_deductions.handling,
-    });
+    if (niDedClosedThisPeriod && niDeductionsConfigured) {
+      const outstanding126 = filterDerivedNiDeductions126CyclesForClosure(
+        resolveOutstandingNiDeductions126Cycles({
+          operationalPeriodKey: selectedPeriodKey,
+          storedFacts: niDeductions126FactsByClient.get(c.id) ?? [],
+          earliestApplicablePeriodKey: earliestNiDeductionsApplicableByClient.get(c.id) ?? null,
+        }),
+        niDedClosureIntervals,
+      );
+      const keep126 = niDeductions126RemainsAfterFileClosure({
+        filePresent: niDeductionsConfigured,
+        closedThisPeriod: true,
+        periodKey: selectedPeriodKey,
+        lastActivePeriodKey: latestActiveDeductionFilePeriodKey(
+          selectedPeriodKey,
+          niDedClosureIntervals,
+        ),
+        outstanding126Count: outstanding126.length,
+      });
+      national_insurance_deductions_cell = applyNiDeductionsFileClosureCell({
+        cell: national_insurance_deductions_cell,
+        closedThisPeriod: true,
+        keep126,
+        outstanding126Count: outstanding126.length,
+      });
+    }
+    const income_tax_deductions_cell = applyIncomeTaxDeductionsFileClosureCell(
+      buildIncomeTaxDeductionsRegistryCell({
+        configured: seed.incomeTaxDeductionsConfigured,
+        due: seed.incomeTaxDeductionsDue,
+        completed: incomeTaxDeductionsReportedByClient.get(c.id) ?? false,
+        handling: seed.obligation.income_tax_deductions.handling,
+      }),
+      deductionFileClosedForPeriod(
+        selectedPeriodKey,
+        deductionFileClosureForClient(
+          deductionFileClosureByClient,
+          c.id,
+          'income_tax_deductions',
+        ),
+      ),
+    );
     const pcn_cell = resolvePcnRegistryCell({
       vat_due_type: tax?.vat_due_type ?? null,
       vat_applicable: vatApplicable,
@@ -2566,7 +2651,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         income_tax_advance_handling: seed.obligation.income_tax_advance.handling,
         income_tax_deductions_applicable: seed.incomeTaxDeductionsDue,
         national_insurance_applicable: niConfigured,
-        national_insurance_deductions_applicable: niDeductionsConfigured,
+        national_insurance_deductions_applicable:
+          Boolean(national_insurance_deductions_cell.applicable) && !niDedClosedThisPeriod,
         row_visible: snapshot?.row_visible ?? true,
       },
       material_brought_cell: materialBroughtCell,
@@ -2743,6 +2829,8 @@ export type ClientOperationsCaseReadOptions = {
   skipEnsureClientDocumentFolders?: boolean;
   /** Non-persistent detail state for history tab (set only via `history/commands`). */
   historyOpenSection?: ClientHistoryOpenSectionOptions | null;
+  /** Selected Client Operations tab — drives תיק ניכויים לא פעיל checkboxes. */
+  operationalPeriodKey?: string | null;
 };
 
 export async function getClientOperationsCase(
@@ -2913,6 +3001,33 @@ export async function getClientOperationsCase(
 
   const asNullableString = (value: unknown): string | null =>
     value == null || value === '' ? null : String(value);
+  const taxTabPeriodKey =
+    typeof options?.operationalPeriodKey === 'string' && options.operationalPeriodKey.trim()
+      ? options.operationalPeriodKey.trim()
+      : resolveDefaultOperationalPeriodKey();
+  const deductionFileClosureByClient = await loadDeductionFileClosureIntervals({
+    organizationId: orgId,
+    clientIds: [clientId],
+  });
+  const taxTabClosure = {
+    operationalPeriodKey: taxTabPeriodKey,
+    incomeTaxDeductionsFileInactive: deductionFileClosedForPeriod(
+      taxTabPeriodKey,
+      deductionFileClosureForClient(
+        deductionFileClosureByClient,
+        clientId,
+        'income_tax_deductions',
+      ),
+    ),
+    nationalInsuranceDeductionsFileInactive: deductionFileClosedForPeriod(
+      taxTabPeriodKey,
+      deductionFileClosureForClient(
+        deductionFileClosureByClient,
+        clientId,
+        'national_insurance_deductions',
+      ),
+    ),
+  };
   return {
     client: {
       id: String(client.id),
@@ -2969,7 +3084,7 @@ export async function getClientOperationsCase(
       };
     })(),
     tax_settings,
-    tax_tab: buildTaxTabWorkspaceReadModel(tax_settings),
+    tax_tab: buildTaxTabWorkspaceReadModel(tax_settings, taxTabClosure),
     accounting,
     accounting_settings_tab,
     fees_tab,

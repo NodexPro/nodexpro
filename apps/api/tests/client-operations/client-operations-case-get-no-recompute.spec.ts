@@ -50,7 +50,7 @@ test('recompute_obligations is a named edit command that reuses the existing eng
   assert.match(taxSettings, /updated\.obligation_identity_changed/);
   assert.match(taxSettings, /recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
   assert.match(taxTab, /updated\.obligation_identity_changed/);
-  assert.match(taxTab, /recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)\)/);
+  assert.match(taxTab, /recomputeClientObligationsAndTasks\(ctx, clientId, new Date\(\)(?:, selectedPeriodKey)?\)/);
   assert.match(taxTab, /update_tax_notes/);
 });
 

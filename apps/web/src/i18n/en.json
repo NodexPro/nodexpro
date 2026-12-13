@@ -1615,6 +1615,7 @@
         "reportingFrequency": "Reporting frequency",
         "incomeTaxFileNumber": "Income-tax file number",
         "deductionsFile": "Deductions file",
+        "fileInactive": "Inactive",
         "monthlyAmount": "Monthly amount",
         "howPaysVat": "How VAT is paid",
         "howPaysIncomeTax": "How income tax is paid",

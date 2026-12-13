@@ -10,9 +10,18 @@ import type {
   ClientTaxUiHints,
 } from './client-tax-settings.service.js';
 
-export const TAX_TAB_READ_MODEL_VERSION = 4;
+export const TAX_TAB_READ_MODEL_VERSION = 5;
 
 export type TaxTabDisplayTone = 'default' | 'muted' | 'warning' | 'not_relevant';
+
+export type TaxTabInactiveCheckboxControl = {
+  kind: 'inactive_checkbox';
+  checked: boolean;
+  command: TaxTabCommandType;
+  enabled: boolean;
+  label_he: string;
+  label_key?: string;
+};
 
 export type TaxTabDisplayRow = {
   row_key: string;
@@ -23,6 +32,7 @@ export type TaxTabDisplayRow = {
   tone?: TaxTabDisplayTone;
   /** When false the row stays in storage/edit models but is not rendered. */
   visible?: boolean;
+  inactive_checkbox?: TaxTabInactiveCheckboxControl | null;
 };
 
 /** Edit button + command routing (affordance only). */
@@ -150,6 +160,8 @@ export type TaxTabHeaderReadModel = {
 
 export type TaxTabWorkspaceResponse = {
   read_model_version: number;
+  /** Selected Client Operations tab used for תיק ניכויים לא פעיל. */
+  operational_period_key: string | null;
   /** Server-driven modal flags (same as `tax_settings.ui` on the case). */
   ui: ClientTaxUiHints;
   /** Full settings snapshot for command payloads / modal drafts without reading `tax_settings` in the web UI. */
@@ -190,6 +202,7 @@ const TAX_HE_LABEL_KEY: Record<string, string> = {
   אחוז: CO_UI.taxes.fields.percent,
   'תדירות דיווח': CO_UI.taxes.fields.reportingFrequency,
   'תיק ניכויים': CO_UI.taxes.fields.deductionsFile,
+  'לא פעיל': CO_UI.taxes.fields.fileInactive,
   'סכום חודשי': CO_UI.taxes.fields.monthlyAmount,
   'איך משלם מע״מ': CO_UI.taxes.fields.howPaysVat,
   'איך משלם מס הכנסה': CO_UI.taxes.fields.howPaysIncomeTax,
@@ -799,7 +812,16 @@ function buildCreditPaymentPanel(
   };
 }
 
-export function buildTaxTabWorkspaceReadModel(bundle: ClientTaxSettingsResponse): TaxTabWorkspaceResponse {
+export type TaxTabDeductionFileClosurePresentation = {
+  operationalPeriodKey?: string | null;
+  incomeTaxDeductionsFileInactive?: boolean;
+  nationalInsuranceDeductionsFileInactive?: boolean;
+};
+
+export function buildTaxTabWorkspaceReadModel(
+  bundle: ClientTaxSettingsResponse,
+  closure?: TaxTabDeductionFileClosurePresentation | null,
+): TaxTabWorkspaceResponse {
   const s = bundle.settings;
   const ui = bundle.ui;
 
@@ -913,7 +935,21 @@ export function buildTaxTabWorkspaceReadModel(bundle: ClientTaxSettingsResponse)
         row_key: 'ded_frequency',
         label_he: 'תדירות דיווח',
         value_he: heReportFreq(s.income_tax_deductions_frequency),
-      }
+      },
+      {
+        row_key: 'ded_file_inactive',
+        label_he: 'לא פעיל',
+        label_key: 'clientOperations.taxes.fields.fileInactive',
+        value_he: '',
+        inactive_checkbox: {
+          kind: 'inactive_checkbox',
+          checked: Boolean(closure?.incomeTaxDeductionsFileInactive),
+          command: 'set_income_tax_deductions_file_inactive',
+          enabled: true,
+          label_he: 'לא פעיל',
+          label_key: 'clientOperations.taxes.fields.fileInactive',
+        },
+      },
     );
   }
 
@@ -939,6 +975,22 @@ export function buildTaxTabWorkspaceReadModel(bundle: ClientTaxSettingsResponse)
       : dash(s.national_insurance_deductions_file_number),
     tone: ui.national_insurance_deductions_disabled ? 'not_relevant' : undefined,
   });
+  if (!ui.national_insurance_deductions_disabled && String(s.national_insurance_deductions_file_number ?? '').trim()) {
+    niRows.push({
+      row_key: 'ni_deductions_file_inactive',
+      label_he: 'לא פעיל',
+      label_key: 'clientOperations.taxes.fields.fileInactive',
+      value_he: '',
+      inactive_checkbox: {
+        kind: 'inactive_checkbox',
+        checked: Boolean(closure?.nationalInsuranceDeductionsFileInactive),
+        command: 'set_national_insurance_deductions_file_inactive',
+        enabled: true,
+        label_he: 'לא פעיל',
+        label_key: 'clientOperations.taxes.fields.fileInactive',
+      },
+    });
+  }
 
   const vatPayRows: TaxTabDisplayRow[] = [
     {
@@ -1066,6 +1118,7 @@ export function buildTaxTabWorkspaceReadModel(bundle: ClientTaxSettingsResponse)
 
   return {
     read_model_version: TAX_TAB_READ_MODEL_VERSION,
+    operational_period_key: closure?.operationalPeriodKey ?? null,
     ui,
     baseline: { settings: s },
     header: {

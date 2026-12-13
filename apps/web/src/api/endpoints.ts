@@ -236,11 +236,15 @@ export const moduleClientOperationsRegistryClientSearch = (params?: {
 /** GET אגרגט תיק; `fees_price_chart_view=all` — גרף מחירים מלא (ברירת מחדל בשרת: last_15) */
 export function moduleClientOperationsCase(
   clientId: string,
-  opts?: { fees_price_chart_view?: 'last_15' | 'all' }
+  opts?: { fees_price_chart_view?: 'last_15' | 'all'; operational_period_key?: string | null }
 ): string {
   const base = `/m/client-operations/clients/${clientId}`;
-  if (opts?.fees_price_chart_view === 'all') return `${base}?fees_price_chart_view=all`;
-  return base;
+  const sp = new URLSearchParams();
+  if (opts?.fees_price_chart_view === 'all') sp.set('fees_price_chart_view', 'all');
+  const period = String(opts?.operational_period_key ?? '').trim();
+  if (period) sp.set('operational_period_key', period);
+  const qs = sp.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 /** GET compact client-name Quick Profile aggregate (not the full client case). */
 export const moduleClientOperationsClientQuickProfile = (clientId: string) =>

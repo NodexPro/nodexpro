@@ -1778,7 +1778,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setModalLoading(true);
     setModalError('');
     setModalData(buildPlaceholderClientCaseFromRegistryRow(r));
-    apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(r.client_id))
+    apiJson<ClientOperationsCaseResponse>(
+      moduleClientOperationsCase(r.client_id, {
+        operational_period_key: viewedCheckboxPeriodKey || undefined,
+      }),
+    )
       .then((res) => setModalData(res))
       .catch((e) => setModalError(userFacingApiMessage(e)))
       .finally(() => setModalLoading(false));

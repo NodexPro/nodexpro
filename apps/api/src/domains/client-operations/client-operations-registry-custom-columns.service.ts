@@ -88,6 +88,16 @@ import { setClientOperationsManualRowCellValue, initializeManualRowsForPeriod } 
 import { copyClientOperationsUserPeriodData } from './client-operations-user-period-data-copy.service.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import { setClientOperationsNotesCellText } from './client-operations-notes.service.js';
+import {
+  deductionFileClosureForClient,
+  loadDeductionFileClosureIntervals,
+  setClientOperationsDeductionFileInactiveFromCommand,
+} from './client-operations-deduction-file-closure.service.js';
+import {
+  deductionFileClosedForPeriod,
+  SET_INCOME_TAX_DEDUCTIONS_FILE_INACTIVE_COMMAND,
+  SET_NATIONAL_INSURANCE_DEDUCTIONS_FILE_INACTIVE_COMMAND,
+} from './client-operations-deduction-file-closure.pure.js';
 import { SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS } from './client-operations-registry-incremental.pure.js';
 import {
   isValidClientOperationsManualCellStatus,
@@ -820,13 +830,34 @@ async function loadMaterialCommandObligation(input: {
       inputs: live,
     }],
   });
-  return resolveRegistryObligationSemantics({
+  const obligation = resolveRegistryObligationSemantics({
     periodKey: input.operationalPeriodKey,
     openPeriodKey: resolveDefaultOperationalPeriodKey(),
     live,
     snapshot: snapshots.get(input.clientId) ?? null,
     business_type: profile?.business_type ?? null,
   });
+  const closures = await loadDeductionFileClosureIntervals({
+    organizationId: input.orgId,
+    clientIds: [input.clientId],
+  });
+  const itdClosed = deductionFileClosedForPeriod(
+    input.operationalPeriodKey,
+    deductionFileClosureForClient(closures, input.clientId, 'income_tax_deductions'),
+  );
+  const niClosed = deductionFileClosedForPeriod(
+    input.operationalPeriodKey,
+    deductionFileClosureForClient(closures, input.clientId, 'national_insurance_deductions'),
+  );
+  return {
+    ...obligation,
+    income_tax_deductions: itdClosed
+      ? { ...obligation.income_tax_deductions, configured: false, due: false }
+      : obligation.income_tax_deductions,
+    national_insurance_deductions: niClosed
+      ? { ...obligation.national_insurance_deductions, due: false }
+      : obligation.national_insurance_deductions,
+  };
 }
 
 function incrementalRegistryClientId(
@@ -2062,6 +2093,12 @@ export async function executeClientOperationsRegistryCommand(
       operationalPeriodKey,
     });
     if (!ensured.created && !ensured.updated) reuseMaterializationCache = true;
+  } else if (
+    command === SET_INCOME_TAX_DEDUCTIONS_FILE_INACTIVE_COMMAND ||
+    command === SET_NATIONAL_INSURANCE_DEDUCTIONS_FILE_INACTIVE_COMMAND
+  ) {
+    const result = await setClientOperationsDeductionFileInactiveFromCommand(ctx, command, body);
+    if (!result.wrote) reuseMaterializationCache = true;
   } else if (command === 'set_client_operations_notes_cell') {
     const clientId = idFrom(body.client_id, 'client_id');
     const nextBody = typeof body.value === 'string' ? body.value : '';

@@ -19,6 +19,11 @@ import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-c
 import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
 import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
 import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
+import { setClientOperationsDeductionFileInactiveFromCommand } from './client-operations-deduction-file-closure.service.js';
+import {
+  SET_INCOME_TAX_DEDUCTIONS_FILE_INACTIVE_COMMAND,
+  SET_NATIONAL_INSURANCE_DEDUCTIONS_FILE_INACTIVE_COMMAND,
+} from './client-operations-deduction-file-closure.pure.js';
 
 export type TaxTabCommandType =
   | 'update_tax_vat_registration'
@@ -28,7 +33,9 @@ export type TaxTabCommandType =
   | 'update_tax_national_insurance'
   | 'update_tax_vat_payment'
   | 'update_tax_income_tax_payment'
-  | 'update_tax_notes';
+  | 'update_tax_notes'
+  | 'set_income_tax_deductions_file_inactive'
+  | 'set_national_insurance_deductions_file_inactive';
 
 const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettingsBody>> = {
   update_tax_vat_registration: ['vat_type', 'vat_frequency', 'vat_due_type'],
@@ -56,6 +63,8 @@ const ALLOW: Record<TaxTabCommandType, ReadonlyArray<keyof UpdateClientTaxSettin
     'income_tax_credit_card',
   ],
   update_tax_notes: ['notes'],
+  set_income_tax_deductions_file_inactive: [],
+  set_national_insurance_deductions_file_inactive: [],
 };
 
 function sliceCommandPayload(
@@ -117,16 +126,57 @@ export async function executeTaxTabCommand(
     throw badRequest(`Unknown tax command type: ${t || '(empty)'}`);
   }
   const type = t as TaxTabCommandType;
-  const partial = sliceCommandPayload(type, body.payload);
   const timer = clientOperationsStageTimer();
   try {
+  const registryQuery = parseRegistryQuery(body.registry_query);
+  const selectedPeriodKey = registryQuery?.operational_period_key ?? null;
+  if (
+    type === SET_INCOME_TAX_DEDUCTIONS_FILE_INACTIVE_COMMAND ||
+    type === SET_NATIONAL_INSURANCE_DEDUCTIONS_FILE_INACTIVE_COMMAND
+  ) {
+    const payload = body.payload ?? {};
+    const closurePeriodKey =
+      selectedPeriodKey ??
+      (typeof payload.operational_period_key === 'string' ? payload.operational_period_key : null);
+    await setClientOperationsDeductionFileInactiveFromCommand(ctx, type, {
+      ...payload,
+      client_id: clientId,
+      operational_period_key: closurePeriodKey,
+      query: registryQuery,
+    });
+    timer.mark('deduction_file_closure');
+    const feesPvClosed = parseFeesPriceChartView(body.fees_price_chart_view);
+    const optsClosed: ClientOperationsCaseReadOptions = {
+      feesPriceChartView: feesPvClosed,
+      operationalPeriodKey: closurePeriodKey,
+    };
+    const [caseOutClosed, registryClosed] = await Promise.all([
+      getClientOperationsCase(ctx, clientId, optsClosed),
+      registryQuery
+        ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery)
+        : Promise.resolve(undefined),
+    ]);
+    timer.mark('refreshed_aggregates');
+    const outClosed = registryClosed
+      ? { ...caseOutClosed, client_operations_registry: registryClosed }
+      : caseOutClosed;
+    logClientOperationsTiming({
+      event: 'tax_tab_command',
+      command: type,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: ctx.organizationId ?? null,
+      result: 'success',
+      http_status: 200,
+    });
+    return outClosed;
+  }
+  const partial = sliceCommandPayload(type, body.payload);
   assertClientTaxSettingsBodyEnums(partial);
   const updated = await updateClientTaxSettings(ctx, clientId, partial, { skipReadback: true });
   timer.mark('update_tax_settings');
   const orgId = ctx.organizationId;
   const afterWrite: Array<Promise<unknown>> = [];
-  const registryQuery = parseRegistryQuery(body.registry_query);
-  const selectedPeriodKey = registryQuery?.operational_period_key ?? null;
   if (updated.needs_period_reconcile && orgId) {
     afterWrite.push(
       reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
@@ -145,7 +195,10 @@ export async function executeTaxTabCommand(
   if (afterWrite.length) await Promise.all(afterWrite);
   timer.mark('recompute_obligations');
   const feesPv = parseFeesPriceChartView(body.fees_price_chart_view);
-  const opts: ClientOperationsCaseReadOptions = { feesPriceChartView: feesPv };
+  const opts: ClientOperationsCaseReadOptions = {
+    feesPriceChartView: feesPv,
+    operationalPeriodKey: selectedPeriodKey,
+  };
   const [caseOut, registry] = await Promise.all([
     getClientOperationsCase(ctx, clientId, opts),
     registryQuery

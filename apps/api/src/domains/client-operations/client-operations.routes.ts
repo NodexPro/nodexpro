@@ -368,7 +368,15 @@ router.get('/clients/:clientId', ...withView, async (req, res, next) => {
     const clientId = String(req.params.clientId ?? '');
     if (!clientId) return res.status(400).json({ code: 'BAD_REQUEST', message: 'clientId required' });
     const feesPv = parseFeesPriceChartView((req.query as { fees_price_chart_view?: unknown }).fees_price_chart_view);
-    const result = await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
+    const operationalPeriodKeyRaw = (req.query as { operational_period_key?: unknown }).operational_period_key;
+    const operationalPeriodKey =
+      typeof operationalPeriodKeyRaw === 'string' && operationalPeriodKeyRaw.trim()
+        ? operationalPeriodKeyRaw.trim()
+        : null;
+    const result = await getClientOperationsCase(ctx, clientId, {
+      feesPriceChartView: feesPv,
+      operationalPeriodKey,
+    });
     return res.json(result);
   } catch (e) {
     next(e);

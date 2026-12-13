@@ -89,7 +89,9 @@ export type TaxTabCommandType =
   | 'update_tax_national_insurance'
   | 'update_tax_vat_payment'
   | 'update_tax_income_tax_payment'
-  | 'update_tax_notes';
+  | 'update_tax_notes'
+  | 'set_income_tax_deductions_file_inactive'
+  | 'set_national_insurance_deductions_file_inactive';
 
 export type TaxTabDisplayTone = 'default' | 'muted' | 'warning' | 'not_relevant';
 
@@ -101,6 +103,14 @@ export type TaxTabDisplayRow = {
   value_key?: string;
   tone?: TaxTabDisplayTone;
   visible?: boolean;
+  inactive_checkbox?: {
+    kind: 'inactive_checkbox';
+    checked: boolean;
+    command: TaxTabCommandType;
+    enabled: boolean;
+    label_he: string;
+    label_key?: string;
+  } | null;
 };
 
 /** Edit button + command routing (affordance only). */
@@ -219,6 +229,7 @@ export type TaxTabCommandBaseline = {
 
 export type TaxTabWorkspaceResponse = {
   read_model_version: number;
+  operational_period_key?: string | null;
   ui: ClientTaxUiHints;
   baseline: TaxTabCommandBaseline;
   header: TaxTabHeaderReadModel;

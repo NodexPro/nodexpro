@@ -363,6 +363,7 @@ function TaxWorkspaceSectionCard({
   onPlainCopy,
   onSecureCopy,
   onIncomeTaxFileNumberCommit,
+  onDeductionFileInactiveChange,
   t,
 }: {
   sec: TaxTabSectionReadModel;
@@ -372,6 +373,7 @@ function TaxWorkspaceSectionCard({
   onPlainCopy: (raw: string | null | undefined) => void;
   onSecureCopy: (paymentType: PaymentType, secretKind: SecretKind) => void;
   onIncomeTaxFileNumberCommit?: (next: string) => void;
+  onDeductionFileInactiveChange?: (command: TaxTabCommandType, inactive: boolean) => void;
   t: (key: string) => string;
 }) {
   const title = localizeSystemLabel(t, sec.title_key, sec.title_he);
@@ -396,7 +398,24 @@ function TaxWorkspaceSectionCard({
           >
             <dt className="nx-ws-taxes-row__label">{localizeSystemLabel(t, row.label_key, row.label_he)}</dt>
             <dd className="nx-ws-taxes-row__value">
-              {row.row_key === 'income_tax_file_number' && onIncomeTaxFileNumberCommit ? (
+              {row.inactive_checkbox && onDeductionFileInactiveChange ? (
+                <label className="nx-ws-taxes-inactive-check">
+                  <input
+                    type="checkbox"
+                    className="nx-premium-check"
+                    checked={row.inactive_checkbox.checked}
+                    disabled={isSaving || !row.inactive_checkbox.enabled}
+                    onChange={(e) =>
+                      onDeductionFileInactiveChange(row.inactive_checkbox!.command, e.target.checked)
+                    }
+                    aria-label={localizeSystemLabel(
+                      t,
+                      row.inactive_checkbox.label_key,
+                      row.inactive_checkbox.label_he,
+                    )}
+                  />
+                </label>
+              ) : row.row_key === 'income_tax_file_number' && onIncomeTaxFileNumberCommit ? (
                 <IncomeTaxFileNumberInline
                   value={row.value_he}
                   disabled={isSaving}
@@ -561,7 +580,12 @@ export function ClientTaxesTab({
               method: 'POST',
               body: JSON.stringify({
                 type,
-                payload,
+                payload: {
+                  ...payload,
+                  ...(taxTab?.operational_period_key
+                    ? { operational_period_key: taxTab.operational_period_key }
+                    : {}),
+                },
                 fees_price_chart_view: feesPriceChartView ?? 'last_15',
                 ...(registryQuery ? { registry_query: registryQuery } : {}),
               }),
@@ -591,7 +615,7 @@ export function ClientTaxesTab({
         { closeOnSuccess: !options?.keepEditorOpen },
       );
     },
-    [clientId, feesPriceChartView, onTaxSettingsUpdated, registryQuery, t, taxSave]
+    [clientId, feesPriceChartView, onTaxSettingsUpdated, registryQuery, t, taxSave, taxTab?.operational_period_key]
   );
 
   const handleSaveVatRegistration = () => {
@@ -1150,6 +1174,9 @@ export function ClientTaxesTab({
     onPlainCopy: handlePlainFieldCopy,
     onSecureCopy: handleSecureCopySecret,
     onIncomeTaxFileNumberCommit: commitIncomeTaxFileNumber,
+    onDeductionFileInactiveChange: (command: TaxTabCommandType, inactive: boolean) => {
+      void runTaxCommand(command, { inactive }, { keepEditorOpen: true });
+    },
     t,
   } as const;
 

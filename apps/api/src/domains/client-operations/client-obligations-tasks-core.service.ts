@@ -49,6 +49,11 @@ import {
   shouldSkipNewOfficeWorkForPeriod,
   type OfficeInactivityInterval,
 } from './client-operations-office-status.pure.js';
+import {
+  deductionFileClosedForPeriod,
+  type DeductionFileClosureInterval,
+  type DeductionFileKind,
+} from './client-operations-deduction-file-closure.pure.js';
 import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
 import {
   incomeTaxAdvanceObligationCoversOperationalPeriod,
@@ -2757,8 +2762,28 @@ function annualDueDate(now: Date): string {
   return `${y}-05-31`;
 }
 
+function parseDeductionFileClosureRows(
+  rows: Array<{ file_kind?: string; from_period_key?: string; to_period_key?: string | null }> | null | undefined,
+): Record<DeductionFileKind, DeductionFileClosureInterval[]> {
+  const out: Record<DeductionFileKind, DeductionFileClosureInterval[]> = {
+    income_tax_deductions: [],
+    national_insurance_deductions: [],
+  };
+  for (const row of rows ?? []) {
+    const kind = String(row.file_kind ?? '');
+    const from = String(row.from_period_key ?? '');
+    if (kind !== 'income_tax_deductions' && kind !== 'national_insurance_deductions') continue;
+    if (!from) continue;
+    out[kind].push({
+      from_period_key: from,
+      to_period_key: row.to_period_key ?? null,
+    });
+  }
+  return out;
+}
+
 async function buildRelevantObligations(orgId: string, clientId: string, now: Date): Promise<RelevantObligationInput[]> {
-  const [{ data: profRow }, { data: taxRow }, { data: clientRow }, intervalRes] = await Promise.all([
+  const [{ data: profRow }, { data: taxRow }, { data: clientRow }, intervalRes, deductionClosureRes] = await Promise.all([
     supabaseAdmin
       .from('client_operational_profiles')
       .select('business_type,payroll_flag,material_brought_flag,salary_data_received_flag,income_data_received_flag')
@@ -2768,7 +2793,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
     supabaseAdmin
       .from('client_tax_settings')
       .select(
-        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_advance_frequency,income_tax_advance_handling,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until'
+        'vat_type,vat_frequency,vat_due_type,income_tax_advance_enabled,income_tax_advance_frequency,income_tax_advance_handling,income_tax_deductions_enabled,income_tax_deductions_file_number,income_tax_deductions_frequency,income_tax_deductions_handling,national_insurance_type,national_insurance_monthly_amount,national_insurance_standing_order_until,national_insurance_deductions_file_number'
       )
       .eq('organization_id', orgId)
       .eq('client_id', clientId)
@@ -2784,14 +2809,31 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       .select('from_period_key, to_period_key')
       .eq('organization_id', orgId)
       .eq('client_id', clientId),
+    supabaseAdmin
+      .from('client_operations_deduction_file_closure_periods')
+      .select('file_kind, from_period_key, to_period_key')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId),
   ]);
 
   const p = (profRow ?? {}) as Record<string, unknown>;
   const t = (taxRow ?? {}) as Record<string, unknown>;
-
   const out: RelevantObligationInput[] = [];
   const dueLookups: Array<Promise<RelevantObligationInput | null>> = [];
   const mm = monthKey(now);
+  const deductionClosures = deductionClosureRes.error
+    ? parseDeductionFileClosureRows([])
+    : parseDeductionFileClosureRows(
+        (deductionClosureRes.data ?? []) as Array<{
+          file_kind?: string;
+          from_period_key?: string;
+          to_period_key?: string | null;
+        }>,
+      );
+  const itdClosedThisMonth = deductionFileClosedForPeriod(mm, deductionClosures.income_tax_deductions);
+  const bothDeductionFilesClosedThisMonth =
+    itdClosedThisMonth &&
+    deductionFileClosedForPeriod(mm, deductionClosures.national_insurance_deductions);
   const day = businessDayOfMonth(now);
   const materialBrought = Boolean(p.material_brought_flag);
   const salaryReceived = Boolean(p.salary_data_received_flag);
@@ -2855,7 +2897,10 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   }
 
   const hasDeductionsFile = String(t.income_tax_deductions_file_number ?? '').trim() !== '';
-  if (hasDeductionsFile || Boolean(p.payroll_flag)) {
+  if (
+    (hasDeductionsFile || Boolean(p.payroll_flag)) &&
+    (!bothDeductionFilesClosedThisMonth || Boolean(p.payroll_flag))
+  ) {
     const due = `${mm}-10`;
     const status: ObligationStatus = salaryReceived ? 'ready_to_process' : day >= 10 ? 'missing_data' : 'waiting_for_salary_data';
     out.push({
@@ -2898,6 +2943,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
     if (
       Boolean(t.income_tax_deductions_enabled) &&
       hasItdFile &&
+      !itdClosedThisMonth &&
       !isIncomeTaxDeductionsExternalHandling(String(t.income_tax_deductions_handling ?? ''))
     ) {
       const freq = normalizeIncomeTaxDeductionsFrequency(String(t.income_tax_deductions_frequency ?? ''));
@@ -4401,7 +4447,23 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
   const niTaxApplicable =
     Boolean(taxSnapshot?.income_tax_deductions_enabled) &&
     String(taxSnapshot?.national_insurance_deductions_file_number ?? '').trim() !== '';
-  const niFlowActive = niTaxApplicable && payrollReadyForNi;
+  const { data: niDedClosureRows } = await supabaseAdmin
+    .from('client_operations_deduction_file_closure_periods')
+    .select('file_kind, from_period_key, to_period_key')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('file_kind', 'national_insurance_deductions');
+  const niDedClosedThisPeriod = deductionFileClosedForPeriod(
+    mm,
+    parseDeductionFileClosureRows(
+      (niDedClosureRows ?? []) as Array<{
+        file_kind?: string;
+        from_period_key?: string;
+        to_period_key?: string | null;
+      }>,
+    ).national_insurance_deductions,
+  );
+  const niFlowActive = niTaxApplicable && payrollReadyForNi && !niDedClosedThisPeriod;
 
   let niDeductionsAutoReminderModal: ClientObligationsTabResponse['ni_deductions_auto_reminder_modal'] = null;
   let niDeductionsManualModal: ClientObligationsTabResponse['ni_deductions_manual_modal'] = null;
