@@ -488,6 +488,9 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       tax_year: Number(row.tax_year),
       submitted_on: String(row.submitted_on ?? '').slice(0, 10),
       created_at: row.created_at ? String(row.created_at) : null,
+      filed_in_operational_period_key: row.filed_in_operational_period_key
+        ? String(row.filed_in_operational_period_key)
+        : null,
       tab_scope: row.tab_scope == null ? null : String(row.tab_scope),
       capital_declaration_instance_id: row.capital_declaration_instance_id
         ? String(row.capital_declaration_instance_id)

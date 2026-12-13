@@ -5,7 +5,10 @@
  */
 
 import { businessMonthKey } from '../../shared/business-time.js';
-import { parseOperationalPeriodKey } from './client-operations-operational-period.pure.js';
+import {
+  isOperationalPeriodKey,
+  parseOperationalPeriodKey,
+} from './client-operations-operational-period.pure.js';
 
 export type AnnualCapitalFilingSquareChrome = 'empty' | 'filed';
 
@@ -93,6 +96,8 @@ export type AnnualReportOperationalDateCell = {
   tax_year: number | null;
   instance_id: string | null;
   operational_target_date: string | null;
+  /** Backend-owned ISO date painted in the cell. Filed month shows submitted_on. */
+  visible_date: string | null;
   filing: AnnualReportFilingPresentation;
 };
 
@@ -104,6 +109,8 @@ export type CapitalDeclarationOperationalDateCell = {
   operational_target_date: string | null;
   sequence_no: number | null;
   instance_status: 'open' | 'completed' | null;
+  /** Backend-owned ISO date painted in the cell. Filed month shows submitted_on. */
+  visible_date: string | null;
   /**
    * Backend-owned assignment: missing instance is unassigned, not N/A.
    * filed is a completed assigned instance. not_applicable is reserved for a
@@ -179,6 +186,34 @@ export function operationalPeriodKeyFromEventTimestamp(
   const instant = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(instant.getTime())) return null;
   return businessMonthKey(instant);
+}
+
+/**
+ * Filing confirmation month is the work tab of the named command
+ * (`filed_in_operational_period_key`). Never `submitted_on`. Timestamp
+ * fallback is only for rows that predate the stamp.
+ */
+export function resolveFiledOperationalPeriodKey(
+  value: string | Date | null | undefined,
+): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (isOperationalPeriodKey(trimmed)) return trimmed;
+  }
+  return operationalPeriodKeyFromEventTimestamp(value);
+}
+
+export function annualCapitalVisibleIsoDate(input: {
+  squareChrome: AnnualCapitalFilingSquareChrome;
+  submittedOn: string | null | undefined;
+  operationalTargetDate: string | null | undefined;
+}): string | null {
+  if (input.squareChrome === 'filed') {
+    const submitted = String(input.submittedOn ?? '').trim();
+    if (submitted) return submitted;
+  }
+  const due = String(input.operationalTargetDate ?? '').trim();
+  return due || null;
 }
 
 export type AnnualCapitalPeriodCycle = {
@@ -369,7 +404,7 @@ export function buildAnnualPeriodCycles(input: {
     instance: input.instance,
     revisions: input.revisions,
   });
-  const filedPeriod = operationalPeriodKeyFromEventTimestamp(input.filingConfirmedAt);
+  const filedPeriod = resolveFiledOperationalPeriodKey(input.filingConfirmedAt);
   const date = input.instance.operational_target_date;
   const identity = String(input.instance.tax_year);
   const cycles: AnnualCapitalPeriodCycle[] = [
@@ -496,6 +531,7 @@ export function projectAnnualReportCellForOperationalPeriod(input: {
     tax_year: number;
     submitted_on: string | null;
     created_at?: string | null;
+    filed_in_operational_period_key?: string | null;
   }>;
   filesForCoveringYear?: readonly AnnualCapitalLinkedFile[];
   canEdit: boolean;
@@ -512,7 +548,10 @@ export function projectAnnualReportCellForOperationalPeriod(input: {
   for (const row of submissions) {
     if (!Number.isInteger(row.tax_year)) continue;
     if (!filingConfirmedAtByTaxYear.has(row.tax_year)) {
-      filingConfirmedAtByTaxYear.set(row.tax_year, row.created_at ?? null);
+      filingConfirmedAtByTaxYear.set(
+        row.tax_year,
+        row.filed_in_operational_period_key ?? row.created_at ?? null,
+      );
     }
   }
   const covering = selectCoveringAnnualInstanceForPeriod({
@@ -552,7 +591,8 @@ export function projectAnnualReportCellForOperationalPeriod(input: {
           ? { ...covering, operational_target_date: resolvedDate.operational_target_date }
           : null,
         revisions: coveringRevisions,
-        filingConfirmedAt: coveringSubmission?.created_at ?? null,
+        filingConfirmedAt:
+          coveringSubmission?.filed_in_operational_period_key ?? coveringSubmission?.created_at ?? null,
       }),
     }),
     resolvedDate,
@@ -568,14 +608,15 @@ export function buildCapitalPeriodCycles(
     opened_at?: string | null;
     completed_at?: string | null;
     filing_confirmed_at?: string | null;
+    filed_in_operational_period_key?: string | null;
   }>,
 ): AnnualCapitalPeriodCycle[] {
   return instances.map((row) => {
+    const stamped = resolveFiledOperationalPeriodKey(row.filed_in_operational_period_key);
     const filedAt = row.completed_at ?? row.filing_confirmed_at ?? null;
     const filedPeriod =
-      row.status === 'completed' || filedAt
-        ? operationalPeriodKeyFromEventTimestamp(filedAt)
-        : null;
+      stamped ??
+      (row.status === 'completed' || filedAt ? resolveFiledOperationalPeriodKey(filedAt) : null);
     return {
       identity: row.id,
       instance_id: row.id,
@@ -669,18 +710,24 @@ export function buildAnnualReportCell(input: {
   submissions?: ReadonlyArray<{ tax_year: number; submitted_on: string | null }>;
   filesForTabYear?: readonly AnnualCapitalLinkedFile[];
 }): AnnualReportOperationalDateCell {
+  const filing = buildAnnualReportFiling({
+    tabTaxYear: input.taxYear,
+    canEdit: input.canEdit,
+    submissions: input.submissions ?? [],
+    filesForTabYear: input.filesForTabYear,
+  });
   return {
     applicable: true,
     editable: input.canEdit,
     tax_year: input.taxYear,
     instance_id: input.instanceId,
     operational_target_date: input.operationalTargetDate,
-    filing: buildAnnualReportFiling({
-      tabTaxYear: input.taxYear,
-      canEdit: input.canEdit,
-      submissions: input.submissions ?? [],
-      filesForTabYear: input.filesForTabYear,
+    visible_date: annualCapitalVisibleIsoDate({
+      squareChrome: filing.square_chrome,
+      submittedOn: filing.tab_submitted_on,
+      operationalTargetDate: input.operationalTargetDate,
     }),
+    filing,
   };
 }
 
@@ -834,6 +881,7 @@ export function buildCapitalDeclarationCell(input: {
       instance_id: null,
       tax_year: null,
       operational_target_date: null,
+      visible_date: null,
       sequence_no: null,
       instance_status: null,
       assignment_state: 'unassigned',
@@ -845,28 +893,34 @@ export function buildCapitalDeclarationCell(input: {
   const isOpen = visible.status === 'open';
   const assignment_state: CapitalDeclarationAssignmentState = isOpen ? 'assigned' : 'filed';
   const allowed_actions = capitalActions({ assignmentState: assignment_state, canEdit: input.canEdit });
+  const filing = buildCapitalDeclarationFiling({
+    instance: {
+      id: visible.id,
+      sequence_no: visible.sequence_no,
+      operational_target_date: visible.operational_target_date,
+      status: visible.status,
+    },
+    canEdit: input.canEdit,
+    submittedOn: input.submittedOn ?? null,
+    files: input.files,
+  });
   return {
     applicable: true,
     editable: allowed_actions.can_set_date,
     instance_id: visible.id,
     tax_year: visible.tax_year,
     operational_target_date: visible.operational_target_date,
+    visible_date: annualCapitalVisibleIsoDate({
+      squareChrome: filing.square_chrome,
+      submittedOn: filing.submitted_on,
+      operationalTargetDate: visible.operational_target_date,
+    }),
     sequence_no: visible.sequence_no,
     instance_status: visible.status,
     assignment_state,
     allowed_actions,
     can_open: allowed_actions.can_open_new,
-    filing: buildCapitalDeclarationFiling({
-      instance: {
-        id: visible.id,
-        sequence_no: visible.sequence_no,
-        operational_target_date: visible.operational_target_date,
-        status: visible.status,
-      },
-      canEdit: input.canEdit,
-      submittedOn: input.submittedOn ?? null,
-      files: input.files,
-    }),
+    filing,
   };
 }
 
@@ -960,6 +1014,7 @@ export function applyAnnualPeriodProjection(
       editable: canEdit,
       instance_id: projection.instance_id ?? cell.instance_id,
       operational_target_date: null,
+      visible_date: null,
       filing: {
         ...cell.filing,
         square_chrome: 'empty',
@@ -968,14 +1023,20 @@ export function applyAnnualPeriodProjection(
     };
   }
   const frozen = projection.cycle_closed;
+  const square_chrome = projection.kind === 'filed' ? 'filed' : 'empty';
   return {
     ...cell,
     editable: canEdit && !frozen,
     instance_id: projection.instance_id ?? cell.instance_id,
     operational_target_date: projection.operational_target_date,
+    visible_date: annualCapitalVisibleIsoDate({
+      squareChrome: square_chrome,
+      submittedOn: cell.filing.tab_submitted_on,
+      operationalTargetDate: projection.operational_target_date,
+    }),
     filing: {
       ...cell.filing,
-      square_chrome: projection.kind === 'filed' ? 'filed' : 'empty',
+      square_chrome,
       filed_for_tab_tax_year: projection.kind === 'filed',
     },
   };
@@ -993,6 +1054,7 @@ export function applyCapitalPeriodProjection(
       editable: allowed_actions.can_set_date,
       instance_id: null,
       operational_target_date: null,
+      visible_date: null,
       sequence_no: null,
       instance_status: null,
       assignment_state: 'unassigned',
@@ -1004,18 +1066,24 @@ export function applyCapitalPeriodProjection(
   const assignment_state: CapitalDeclarationAssignmentState =
     projection.kind === 'filed' ? 'filed' : 'assigned';
   const allowed_actions = capitalActions({ assignmentState: assignment_state, canEdit });
+  const square_chrome = projection.kind === 'filed' ? 'filed' : 'empty';
   return {
     ...cell,
     editable: allowed_actions.can_set_date,
     instance_id: projection.instance_id,
     operational_target_date: projection.operational_target_date,
+    visible_date: annualCapitalVisibleIsoDate({
+      squareChrome: square_chrome,
+      submittedOn: cell.filing.submitted_on,
+      operationalTargetDate: projection.operational_target_date,
+    }),
     instance_status: projection.kind === 'filed' ? 'completed' : 'open',
     assignment_state,
     allowed_actions,
     can_open: allowed_actions.can_open_new,
     filing: {
       ...cell.filing,
-      square_chrome: projection.kind === 'filed' ? 'filed' : 'empty',
+      square_chrome,
       filed: projection.kind === 'filed',
       instance_id: projection.instance_id,
       operational_target_date: projection.operational_target_date,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1092,4 +1092,197 @@ test('annual registry GET stays read-only and tenant-scoped; DATE_SET follows co
   );
   assert.doesNotMatch(capitalProject, /selectCoveringAnnualInstanceForPeriod/);
   assert.doesNotMatch(capitalProject, /resolveAnnualDateCommandTaxYear/);
+});
+
+test('BUG-013 filing on 11.26 with submitted_on 30.10.2026 greens 11.26 and shows that date', async () => {
+  const {
+    projectAnnualReportCellForOperationalPeriod,
+    projectAnnualCapitalCycleOntoPeriod,
+    buildCapitalPeriodCycles,
+    applyCapitalPeriodProjection,
+    buildCapitalDeclarationCell,
+    resolveFiledOperationalPeriodKey,
+    annualCapitalVisibleIsoDate,
+  } = await import('../../src/domains/client-operations/client-operations-annual-capital-operational.pure.js');
+
+  assert.equal(resolveFiledOperationalPeriodKey('2026-11'), '2026-11');
+  assert.equal(resolveFiledOperationalPeriodKey('2026-12-13T10:00:00.000Z'), '2026-12');
+  assert.equal(
+    annualCapitalVisibleIsoDate({
+      squareChrome: 'filed',
+      submittedOn: '2026-10-30',
+      operationalTargetDate: '2026-11-15',
+    }),
+    '2026-10-30',
+  );
+  assert.equal(
+    annualCapitalVisibleIsoDate({
+      squareChrome: 'empty',
+      submittedOn: '2026-10-30',
+      operationalTargetDate: '2026-11-15',
+    }),
+    '2026-11-15',
+  );
+
+  const nov = projectAnnualReportCellForOperationalPeriod({
+    operationalPeriodKey: '2026-11',
+    tabTaxYear: 2025,
+    instances: [
+      {
+        id: 'annual-2025',
+        tax_year: 2025,
+        operational_target_date: null,
+        status: 'completed',
+        created_at: '2026-11-02T08:00:00.000Z',
+        updated_at: '2026-12-13T11:00:00.000Z',
+      },
+    ],
+    submissions: [
+      {
+        tax_year: 2025,
+        submitted_on: '2026-10-30',
+        created_at: '2026-12-13T11:00:00.000Z',
+        filed_in_operational_period_key: '2026-11',
+      },
+    ],
+    canEdit: true,
+  });
+  assert.equal(nov.filing.square_chrome, 'filed');
+  assert.equal(nov.visible_date, '2026-10-30');
+  assert.equal(nov.filing.tab_submitted_on, '2026-10-30');
+
+  const oct = projectAnnualReportCellForOperationalPeriod({
+    operationalPeriodKey: '2026-10',
+    tabTaxYear: 2025,
+    instances: [
+      {
+        id: 'annual-2025',
+        tax_year: 2025,
+        operational_target_date: null,
+        status: 'completed',
+        created_at: '2026-11-02T08:00:00.000Z',
+        updated_at: '2026-12-13T11:00:00.000Z',
+      },
+    ],
+    submissions: [
+      {
+        tax_year: 2025,
+        submitted_on: '2026-10-30',
+        created_at: '2026-12-13T11:00:00.000Z',
+        filed_in_operational_period_key: '2026-11',
+      },
+    ],
+    canEdit: true,
+  });
+  assert.equal(oct.filing.square_chrome, 'empty');
+  assert.equal(oct.visible_date, null);
+
+  const dec = projectAnnualReportCellForOperationalPeriod({
+    operationalPeriodKey: '2026-12',
+    tabTaxYear: 2025,
+    instances: [
+      {
+        id: 'annual-2025',
+        tax_year: 2025,
+        operational_target_date: null,
+        status: 'completed',
+        created_at: '2026-11-02T08:00:00.000Z',
+        updated_at: '2026-12-13T11:00:00.000Z',
+      },
+    ],
+    submissions: [
+      {
+        tax_year: 2025,
+        submitted_on: '2026-10-30',
+        created_at: '2026-12-13T11:00:00.000Z',
+        filed_in_operational_period_key: '2026-11',
+      },
+    ],
+    canEdit: true,
+  });
+  assert.equal(dec.filing.square_chrome, 'empty');
+  assert.equal(dec.visible_date, null);
+
+  const capitalCycles = buildCapitalPeriodCycles([
+    {
+      id: 'cap-1',
+      operational_target_date: null,
+      status: 'completed',
+      opened_at: '2026-11-02T08:00:00.000Z',
+      completed_at: '2026-12-13T11:00:00.000Z',
+      filing_confirmed_at: '2026-12-13T11:00:00.000Z',
+      filed_in_operational_period_key: '2026-11',
+    },
+  ]);
+  assert.equal(
+    projectAnnualCapitalCycleOntoPeriod({ operationalPeriodKey: '2026-11', cycles: capitalCycles }).kind,
+    'filed',
+  );
+  assert.equal(
+    projectAnnualCapitalCycleOntoPeriod({ operationalPeriodKey: '2026-10', cycles: capitalCycles }).kind,
+    'empty',
+  );
+  const capitalNov = applyCapitalPeriodProjection(
+    buildCapitalDeclarationCell({
+      openInstance: null,
+      datedCompletedInstance: {
+        id: 'cap-1',
+        tax_year: null,
+        operational_target_date: null,
+        sequence_no: 1,
+      },
+      canEdit: true,
+      submittedOn: '2026-10-30',
+    }),
+    projectAnnualCapitalCycleOntoPeriod({ operationalPeriodKey: '2026-11', cycles: capitalCycles }),
+    true,
+  );
+  assert.equal(capitalNov.filing.square_chrome, 'filed');
+  assert.equal(capitalNov.visible_date, '2026-10-30');
+});
+
+test('BUG-012 command aggregate paints submitted_on without created_at month or extra GET', async () => {
+  const serviceSource = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-annual-capital-operational.service.ts'),
+    'utf8',
+  );
+  const registrySource = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
+    'utf8',
+  );
+  const factsSource = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-facts.rpc.ts'),
+    'utf8',
+  );
+  assert.match(serviceSource, /filed_in_operational_period_key/);
+  assert.match(serviceSource, /stampFiledInOperationalPeriodKey/);
+  assert.match(registrySource, /annual_report_cell\.visible_date/);
+  assert.match(registrySource, /filedPeriodKeyByInstanceId/);
+  assert.match(factsSource, /filed_in_operational_period_key/);
+  assert.match(pureSource, /filed_in_operational_period_key/);
+  assert.doesNotMatch(pureSource, /filed_period_key:\s*resolveFiledOperationalPeriodKey\(.*submitted_on/);
+  const migration263 = readFileSync(
+    join(dir, '../../../../supabase/migrations/263_client_operations_registry_facts_filed_period.sql'),
+    'utf8',
+  );
+  assert.match(migration263, /filed_in_operational_period_key', s.filed_in_operational_period_key/);
+  assert.match(migration263, /client_operations_registry_facts/);
+});
+
+test('263 file is also expected in the canonical Zentax migrations folder', () => {
+  const worktree = readFileSync(
+    join(dir, '../../../../supabase/migrations/263_client_operations_registry_facts_filed_period.sql'),
+    'utf8',
+  );
+  const zentax = join(
+    process.env.USERPROFILE ?? '',
+    'OneDrive',
+    'שולחן העבודה',
+    'Zentax',
+    'supabase',
+    'migrations',
+    '263_client_operations_registry_facts_filed_period.sql',
+  );
+  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
+  assert.equal(readFileSync(zentax, 'utf8'), worktree);
 });

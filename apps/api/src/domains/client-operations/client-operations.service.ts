@@ -2324,6 +2324,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
   const capitalSubmittedOnByInstanceId = new Map<string, string>();
   const capitalFilingConfirmedAtByInstanceId = new Map<string, string>();
+  const capitalFiledPeriodByInstanceId = new Map<string, string>();
   const capitalSubmissionIdByInstanceId = new Map<string, string>();
   for (const row of capitalSubmissionFacts) {
     if (!row.capital_declaration_instance_id) continue;
@@ -2333,6 +2334,15 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     }
     if (row.created_at && !capitalFilingConfirmedAtByInstanceId.has(row.capital_declaration_instance_id)) {
       capitalFilingConfirmedAtByInstanceId.set(row.capital_declaration_instance_id, row.created_at);
+    }
+    if (
+      row.filed_in_operational_period_key &&
+      !capitalFiledPeriodByInstanceId.has(row.capital_declaration_instance_id)
+    ) {
+      capitalFiledPeriodByInstanceId.set(
+        row.capital_declaration_instance_id,
+        row.filed_in_operational_period_key,
+      );
     }
   }
   const [dateRevisionsByInstanceId, submissionFileMap] = await Promise.all([
@@ -2377,6 +2387,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     canEdit: canEditRegistry,
     submittedOnByInstanceId: capitalSubmittedOnByInstanceId,
     filingConfirmedAtByInstanceId: capitalFilingConfirmedAtByInstanceId,
+    filedPeriodKeyByInstanceId: capitalFiledPeriodByInstanceId,
     filesByInstanceId: capitalFilesByInstanceId,
   });
   const capitalOpenByClient = new Map<string, { operational_target_date: string | null; status: string }>();
@@ -2451,6 +2462,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       tax_year: annualReportTaxYear,
       instance_id: null,
       operational_target_date: null,
+      visible_date: null,
       filing: {
         square_chrome: 'empty',
         tab_tax_year: annualReportTaxYear,
@@ -2480,6 +2492,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       instance_id: null,
       tax_year: null,
       operational_target_date: null,
+      visible_date: null,
       sequence_no: null,
       instance_status: null,
       assignment_state: 'unassigned' as const,
@@ -2679,9 +2692,11 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       ...base,
       cells: buildRegistryRowCells({
         ...base,
-        annual_report_display_he: formatOperationalDateDisplayHe(annual_report_cell.operational_target_date),
+        annual_report_display_he: formatOperationalDateDisplayHe(
+          annual_report_cell.visible_date ?? annual_report_cell.operational_target_date,
+        ),
         capital_declaration_display_he: formatOperationalDateDisplayHe(
-          capital_declaration_cell.operational_target_date,
+          capital_declaration_cell.visible_date ?? capital_declaration_cell.operational_target_date,
         ),
         assigned_handler_display_he: formatAssignedFileEmployeesDisplay({
           handlerUserId: assigned_handler_user_id,

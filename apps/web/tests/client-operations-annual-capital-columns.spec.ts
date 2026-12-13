@@ -245,7 +245,7 @@ test('registry month tabs stay GET-only and paint annual/capital cells from back
   assert.match(serviceSource, /loadCapitalDeclarationInstancesForClients/);
   assert.match(serviceSource, /loadAnnualDateRevisionsForClients/);
   assert.match(serviceSource, /dateRevisionsByInstanceId/);
-  assert.match(viewSource, /operationalCell\.operational_target_date/);
+  assert.match(viewSource, /operationalCell\.visible_date \?\? operationalCell\.operational_target_date/);
   assert.doesNotMatch(viewSource, /new Date\(\)\.toISOString\(\)/);
 });
 

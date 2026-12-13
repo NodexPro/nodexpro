@@ -330,6 +330,7 @@ export type ClientOperationsAnnualReportCell = {
   tax_year: number | null;
   instance_id: string | null;
   operational_target_date: string | null;
+  visible_date?: string | null;
   filing?: ClientOperationsAnnualReportFiling;
 };
 
@@ -339,6 +340,7 @@ export type ClientOperationsCapitalDeclarationCell = {
   instance_id: string | null;
   tax_year: number | null;
   operational_target_date: string | null;
+  visible_date?: string | null;
   sequence_no?: number | null;
   instance_status?: 'open' | 'completed' | null;
   assignment_state?: 'unassigned' | 'assigned' | 'filed' | 'not_applicable';
@@ -4598,33 +4600,40 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setAnnualCapitalPending(true);
     setAnnualCapitalFeedback(null);
     try {
+      onInvalidateStaleLoads?.();
       if (annualCapitalModal.kind === 'annual_report') {
         const filing = liveRow.annual_report_cell?.filing;
         if (!filing) return;
-        await onRegistryCommand({
-          command: 'file_client_operations_annual_report',
-          client_id: liveRow.client_id,
-          operational_period_key: period,
-          tax_year: annualCapitalModal.taxYear,
-          submitted_on: annualCapitalModal.submittedOn || null,
-          confirm_other_tax_year: annualCapitalModal.confirmOtherTaxYear,
-          files: annualCapitalModal.pendingFiles,
-          query,
-        });
+        await onRegistryCommand(
+          {
+            command: 'file_client_operations_annual_report',
+            client_id: liveRow.client_id,
+            operational_period_key: period,
+            tax_year: annualCapitalModal.taxYear,
+            submitted_on: annualCapitalModal.submittedOn || null,
+            confirm_other_tax_year: annualCapitalModal.confirmOtherTaxYear,
+            files: annualCapitalModal.pendingFiles,
+            query,
+          },
+          { requireApplied: true },
+        );
       } else {
         const filing = liveRow.capital_declaration_cell?.filing;
         const canFile =
           liveRow.capital_declaration_cell?.allowed_actions?.can_file ?? Boolean(filing?.can_open_modal);
         if (!filing || !canFile) return;
-        await onRegistryCommand({
-          command: 'file_client_operations_capital_declaration',
-          client_id: liveRow.client_id,
-          operational_period_key: period,
-          instance_id: filing.instance_id,
-          submitted_on: annualCapitalModal.submittedOn || null,
-          files: annualCapitalModal.pendingFiles,
-          query,
-        });
+        await onRegistryCommand(
+          {
+            command: 'file_client_operations_capital_declaration',
+            client_id: liveRow.client_id,
+            operational_period_key: period,
+            instance_id: filing.instance_id,
+            submitted_on: annualCapitalModal.submittedOn || null,
+            files: annualCapitalModal.pendingFiles,
+            query,
+          },
+          { requireApplied: true },
+        );
       }
       setAnnualCapitalFeedback(null);
       setAnnualCapitalModal(null);
@@ -5781,7 +5790,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           </span>
         );
       }
-      const confirmedDate = operationalCell.operational_target_date ?? '';
+      const confirmedDate = operationalCell.visible_date ?? operationalCell.operational_target_date ?? '';
       const pendingDateKey = pendingFilingDateStateKey(r.client_id, col.key);
       const pendingDate = pendingFilingDates[pendingDateKey];
       const value = displayedPendingIsoDate({ confirmed: confirmedDate, pending: pendingDate });

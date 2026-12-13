@@ -117,7 +117,10 @@ test('successful filing still uses named commands then closes on refreshed aggre
     viewSource.indexOf('const createColumn'),
   );
   assert.match(successBranch, /setAnnualCapitalModal\(null\)/);
+  assert.match(successBranch, /onInvalidateStaleLoads/);
+  assert.match(successBranch, /requireApplied: true/);
   assert.doesNotMatch(successBranch, /pendingFiles: \[\]/);
+  assert.doesNotMatch(successBranch, /method: 'GET'/);
 });
 
 test('switching tax year does not keep the previous submitted date or tab-year files', () => {

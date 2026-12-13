@@ -72,6 +72,7 @@ export type AnnualSubmissionFactRow = {
   tax_year: number;
   submitted_on: string;
   created_at: string | null;
+  filed_in_operational_period_key: string | null;
   tab_scope: string | null;
   capital_declaration_instance_id: string | null;
 };
@@ -569,7 +570,7 @@ export async function loadAnnualSubmissionFactsForClients(input: {
   if (!input.clientIds.length) return [];
   let query = supabaseAdmin
     .from('client_annual_submission_rows')
-    .select('id, client_id, tax_year, submitted_on, created_at, tab_scope, capital_declaration_instance_id')
+    .select('id, client_id, tax_year, submitted_on, created_at, filed_in_operational_period_key, tab_scope, capital_declaration_instance_id')
     .eq('organization_id', input.organizationId)
     .in('client_id', input.clientIds)
     .order('created_at', { ascending: true });
@@ -588,6 +589,18 @@ export async function loadAnnualSubmissionFactsForClients(input: {
     submissionRows = retry.data as Array<Record<string, unknown>> | null;
     error = retry.error;
   }
+  if (error && isSupabaseMissingColumnError(error, 'filed_in_operational_period_key')) {
+    let retryQuery = supabaseAdmin
+      .from('client_annual_submission_rows')
+      .select('id, client_id, tax_year, submitted_on, created_at, tab_scope, capital_declaration_instance_id')
+      .eq('organization_id', input.organizationId)
+      .in('client_id', input.clientIds)
+      .order('created_at', { ascending: true });
+    if (input.tabScope) retryQuery = retryQuery.eq('tab_scope', input.tabScope);
+    const retry = await retryQuery;
+    submissionRows = retry.data as Array<Record<string, unknown>> | null;
+    error = retry.error;
+  }
   assertQueryError(error, 'Failed to load annual submission facts');
   return ((submissionRows ?? []) as AnnualSubmissionFactRow[]).map((row) => ({
     id: String(row.id),
@@ -595,6 +608,9 @@ export async function loadAnnualSubmissionFactsForClients(input: {
     tax_year: Number(row.tax_year),
     submitted_on: String(row.submitted_on).slice(0, 10),
     created_at: row.created_at ? String(row.created_at) : null,
+    filed_in_operational_period_key: row.filed_in_operational_period_key
+      ? String(row.filed_in_operational_period_key)
+      : null,
     tab_scope: row.tab_scope ?? input.tabScope ?? 'annual_report',
     capital_declaration_instance_id: row.capital_declaration_instance_id
       ? String(row.capital_declaration_instance_id)
@@ -671,7 +687,10 @@ export function projectAnnualReportCells(input: {
     const filingConfirmedAtByTaxYear = new Map<number, string | null>();
     for (const row of submissions) {
       if (!filingConfirmedAtByTaxYear.has(row.tax_year)) {
-        filingConfirmedAtByTaxYear.set(row.tax_year, row.created_at ?? null);
+        filingConfirmedAtByTaxYear.set(
+          row.tax_year,
+          row.filed_in_operational_period_key ?? row.created_at ?? null,
+        );
       }
     }
     const covering = selectCoveringAnnualInstanceForPeriod({
@@ -762,6 +781,7 @@ export function projectCapitalDeclarationCells(input: {
   canEdit: boolean;
   submittedOnByInstanceId?: Map<string, string>;
   filingConfirmedAtByInstanceId?: Map<string, string>;
+  filedPeriodKeyByInstanceId?: Map<string, string>;
   filesByInstanceId?: Map<string, AnnualCapitalLinkedFile[]>;
 }): Map<string, CapitalDeclarationOperationalDateCell> {
   const out = new Map<string, CapitalDeclarationOperationalDateCell>();
@@ -776,6 +796,7 @@ export function projectCapitalDeclarationCells(input: {
         opened_at: row.opened_at,
         completed_at: row.completed_at,
         filing_confirmed_at: input.filingConfirmedAtByInstanceId?.get(row.id) ?? null,
+        filed_in_operational_period_key: input.filedPeriodKeyByInstanceId?.get(row.id) ?? null,
       })),
     );
     const projection = projectAnnualCapitalCycleOntoPeriod({

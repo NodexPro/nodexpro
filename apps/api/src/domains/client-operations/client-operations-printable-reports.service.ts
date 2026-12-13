@@ -228,7 +228,10 @@ function annualHandleRows(input: {
     for (const row of submissions) {
       if (!Number.isInteger(row.tax_year)) continue;
       if (!filingConfirmedAtByTaxYear.has(row.tax_year as number)) {
-        filingConfirmedAtByTaxYear.set(row.tax_year as number, row.created_at ?? null);
+        filingConfirmedAtByTaxYear.set(
+          row.tax_year as number,
+          row.filed_in_operational_period_key ?? row.created_at ?? null,
+        );
       }
     }
     const covering = selectCoveringAnnualInstanceForPeriod({
@@ -293,7 +296,9 @@ function capitalHandleRows(input: {
   for (const row of input.submissions) {
     const instanceId = String(row.capital_declaration_instance_id ?? '').trim();
     if (!instanceId) continue;
-    if (!filingConfirmedAt.has(instanceId)) filingConfirmedAt.set(instanceId, row.created_at ?? null);
+    if (!filingConfirmedAt.has(instanceId)) {
+      filingConfirmedAt.set(instanceId, row.filed_in_operational_period_key ?? row.created_at ?? null);
+    }
   }
   const rows: HandleReportRow[] = [];
   for (const [clientId, instances] of instancesByClient) {
@@ -308,6 +313,7 @@ function capitalHandleRows(input: {
         opened_at: row.opened_at ?? null,
         completed_at: row.completed_at ?? null,
         filing_confirmed_at: filingConfirmedAt.get(row.id) ?? null,
+        filed_in_operational_period_key: filingConfirmedAt.get(row.id) ?? null,
       })),
     );
     const projection = projectAnnualCapitalCycleOntoPeriod({
