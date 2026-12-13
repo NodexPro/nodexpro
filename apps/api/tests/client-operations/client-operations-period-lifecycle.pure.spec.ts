@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  historicalPeriodUsesFrozenSnapshot,
   resolveIncomeTaxAdvancePeriodHandling,
   resolveRegistryObligationSemantics,
   type OperationalPeriodSnapshotInputs,
@@ -155,6 +156,72 @@ test('unpinned historical month keeps live חודשי/דו־חודשי cadence b
   assert.equal(nov.income_tax_advance.handling, 'external');
 });
 
+function vatOnlySnap(over: Record<string, unknown> = {}) {
+  return {
+    vat_type: 'yes',
+    vat_frequency: 'monthly',
+    ...over,
+  };
+}
+
+test('ITD settings on 11.26 do not add ניכויים squares to a frozen 10.26 tab', () => {
+  const octoberFrozen = vatOnlySnap();
+  assert.equal(historicalPeriodUsesFrozenSnapshot('2026-10', '2026-11', octoberFrozen), true);
+  const before = liveTax();
+  const octBefore = semantics('2026-10', '2026-11', before, octoberFrozen);
+  assert.equal(octBefore.income_tax_deductions.configured, false);
+  assert.equal(octBefore.income_tax_deductions.due, false);
+  assert.equal(octBefore.vat.due, true);
+
+  const after = liveTax({
+    income_tax_deductions_enabled: true,
+    income_tax_deductions_file_number: '935',
+    income_tax_deductions_frequency: 'monthly',
+  });
+  const octAfter = semantics('2026-10', '2026-11', after, octoberFrozen);
+  const novAfter = semantics('2026-11', '2026-11', after, null);
+  const decAfter = semantics('2026-12', '2026-11', after, null);
+  assert.equal(octAfter.income_tax_deductions.configured, false);
+  assert.equal(octAfter.income_tax_deductions.due, false);
+  assert.equal(octAfter.payroll.configured, false);
+  assert.equal(octAfter.vat.due, true);
+  assert.equal(novAfter.income_tax_deductions.configured, true);
+  assert.equal(novAfter.income_tax_deductions.due, true);
+  assert.equal(decAfter.income_tax_deductions.due, true);
+  assertReloadStable('2026-10', '2026-11', after, octoberFrozen);
+});
+
+test('ITD דו־חודשי from 11.26 still uses even tabs forward; frozen 10.26 stays empty', () => {
+  const octoberFrozen = vatOnlySnap();
+  const live = liveTax({
+    income_tax_deductions_enabled: true,
+    income_tax_deductions_file_number: '935',
+    income_tax_deductions_frequency: 'bi_monthly',
+  });
+  const oct = semantics('2026-10', '2026-11', live, octoberFrozen);
+  const nov = semantics('2026-11', '2026-11', live, null);
+  const dec = semantics('2026-12', '2026-11', live, null);
+  assert.equal(oct.income_tax_deductions.configured, false);
+  assert.equal(nov.income_tax_deductions.configured, true);
+  assert.equal(nov.income_tax_deductions.due, false, 'odd tab 11.26 not due');
+  assert.equal(dec.income_tax_deductions.due, true, 'even tab 12.26 due');
+});
+
+test('empty pre-setup snapshot still uses live חודשי/דו־חודשי cadence', () => {
+  const live = liveTax({
+    vat_frequency: 'bi_monthly',
+    income_tax_deductions_enabled: true,
+    income_tax_deductions_frequency: 'bi_monthly',
+    income_tax_deductions_file_number: '935',
+  });
+  const oct = semantics('2026-10', '2026-11', live, {});
+  assert.equal(historicalPeriodUsesFrozenSnapshot('2026-10', '2026-11', {}), false);
+  assert.equal(oct.vat.configured, true);
+  assert.equal(oct.vat.due, true);
+  assert.equal(oct.income_tax_deductions.configured, true);
+  assert.equal(oct.income_tax_deductions.due, true);
+});
+
 test('ITA handling helper: earlier months office, selected month forward external', () => {
   assert.equal(
     resolveIncomeTaxAdvancePeriodHandling({
@@ -299,6 +366,7 @@ test('NodexPro §10 does not replace Reporting Calendar and is not a hotfix', ()
   assert.match(rule, /חודשי/);
   assert.match(rule, /דו־חודשי/);
   assert.match(rule, /טיפול חיצוני в מקדמות/);
+  assert.match(rule, /ניכויים מס הכנסה/);
   assert.match(rule, /Asia\/Jerusalem/);
   assert.match(rule, /client-operations-period-lifecycle\.pure\.spec\.ts/);
   assert.doesNotMatch(rule, /BUG-010/);
@@ -327,6 +395,7 @@ test('source: ITA handling is not live-overlaid on earlier months; cadence helpe
     'utf8',
   );
   assert.match(periodPure, /resolveIncomeTaxAdvancePeriodHandling/);
+  assert.match(periodPure, /historicalPeriodUsesFrozenSnapshot/);
   assert.match(periodPure, /isVatPaturApplicableForOperationalPeriod|resolveVatApplicabilityForOperationalPeriod/);
   assert.doesNotMatch(periodPure, /periodSettingsUseLiveTax/);
   assert.doesNotMatch(

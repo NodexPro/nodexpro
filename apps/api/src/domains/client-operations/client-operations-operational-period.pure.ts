@@ -518,6 +518,41 @@ function hasText(value: string | null | undefined): boolean {
   return Boolean(String(value ?? '').trim());
 }
 
+/** Empty pre-setup `{}` must not pin; a captured historical row must. */
+export function isEmptyPreSetupObligationSnapshot(
+  snapshot: ObligationSnapshotConfiguration | null | undefined,
+): boolean {
+  const snap = snapshot ?? null;
+  if (snap == null) return true;
+  return !(
+    snap.vat_type != null ||
+    snap.vat_frequency != null ||
+    snap.income_tax_advance_enabled === true ||
+    hasText(snap.income_tax_advance_frequency) ||
+    snap.income_tax_deductions_enabled === true ||
+    hasText(snap.income_tax_deductions_frequency) ||
+    snap.national_insurance_type != null ||
+    hasText(snap.national_insurance_deductions_file_number) ||
+    snap.payroll_flag === true ||
+    snap.payroll_applicable === true
+  );
+}
+
+/**
+ * A captured historical snapshot freezes that month's configuration.
+ * Unpinned families stay not-configured — live tax must not add squares later.
+ * Cadence helpers still decide due vs inactive once a family is configured.
+ */
+export function historicalPeriodUsesFrozenSnapshot(
+  periodKey: string,
+  openPeriodKey: string,
+  snapshot?: ObligationSnapshotConfiguration | null,
+): boolean {
+  if (periodKey >= openPeriodKey) return false;
+  if (snapshot == null) return false;
+  return !isEmptyPreSetupObligationSnapshot(snapshot);
+}
+
 /**
  * מקדמות טיפול חיצוני only. Cadence (חודשי / דו־חודשי) stays on Reporting Calendar helpers.
  * Frozen snapshot for this month wins; earlier months never inherit today's live handling.
@@ -541,14 +576,13 @@ export function resolveIncomeTaxAdvancePeriodHandling(input: {
  * Canonical obligation squares for one operational period.
  *
  * Source of configured + frequency (unchanged Reporting Calendar cadence):
- * - current/open period, a later period, or a historical period with no pinned
- *   inputs for that family → live client tax settings
- * - historical period (before the open period) with pinned inputs → those frozen
- *   inputs, never today's settings and never the stored `*_applicable` boolean
+ * - current/open period, a later period, or a historical period with no captured
+ *   snapshot / empty pre-setup `{}` → live client tax settings
+ * - captured historical snapshot → frozen inputs for that month, including
+ *   families that were not configured (do not copy today's settings)
  *
- * ITA טיפול חיצוני is the only handling overlay exception: it must not paint
- * months before the change. Due is always recomputed from that source's frequency.
- * An empty pre-setup snapshot does not pin a family and cannot shadow a new client.
+ * ITA טיפול חיצוני must not paint months before the change.
+ * Due is always recomputed from that source's frequency.
  */
 export function resolveRegistryObligationSemantics(input: {
   periodKey: string;
@@ -559,6 +593,11 @@ export function resolveRegistryObligationSemantics(input: {
 }): RegistryObligationSemantics {
   const historical = input.periodKey < input.openPeriodKey && input.snapshot != null;
   const snap = input.snapshot ?? null;
+  const useLiveFallback = !historicalPeriodUsesFrozenSnapshot(
+    input.periodKey,
+    input.openPeriodKey,
+    snap,
+  );
 
   const vatPinned =
     historical && (snap?.vat_type != null || snap?.vat_frequency != null);
@@ -567,8 +606,12 @@ export function resolveRegistryObligationSemantics(input: {
     vat_type: input.live.vat_type,
     vat_frequency: input.live.vat_frequency,
   });
-  const vatType = vatPinned ? (snap?.vat_type ?? null) : liveVat.vat_type;
-  const vatFrequency = vatPinned ? (snap?.vat_frequency ?? null) : liveVat.vat_frequency;
+  const vatType = vatPinned ? (snap?.vat_type ?? null) : useLiveFallback ? liveVat.vat_type : null;
+  const vatFrequency = vatPinned
+    ? (snap?.vat_frequency ?? null)
+    : useLiveFallback
+      ? liveVat.vat_frequency
+      : null;
   const vatConfigured = resolveVatObligationConfigured({
     vat_type: vatType,
     vat_frequency: vatFrequency,
@@ -587,10 +630,14 @@ export function resolveRegistryObligationSemantics(input: {
       hasText(snap?.income_tax_advance_frequency));
   const advanceEnabled = advancePinned
     ? (snap?.income_tax_advance_enabled ?? null)
-    : input.live.income_tax_advance_enabled;
+    : useLiveFallback
+      ? input.live.income_tax_advance_enabled
+      : null;
   const advanceFrequency = advancePinned
     ? (snap?.income_tax_advance_frequency ?? null)
-    : input.live.income_tax_advance_frequency;
+    : useLiveFallback
+      ? input.live.income_tax_advance_frequency
+      : null;
   const advanceConfigured = resolveIncomeTaxAdvanceConfigured(advanceEnabled);
   const advanceFreqDue = isIncomeTaxFrequencyApplicableForOperationalPeriod(
     advanceFrequency,
@@ -613,14 +660,18 @@ export function resolveRegistryObligationSemantics(input: {
     historical &&
     (snap?.income_tax_deductions_enabled === true ||
       hasText(snap?.income_tax_deductions_frequency));
-  const itdFile = itdPinned ? null : input.live.income_tax_deductions_file_number;
+  const itdFile = itdPinned || !useLiveFallback ? null : input.live.income_tax_deductions_file_number;
   const itdEnabled = itdPinned
     ? (snap?.income_tax_deductions_enabled ?? null)
-    : input.live.income_tax_deductions_enabled;
+    : useLiveFallback
+      ? input.live.income_tax_deductions_enabled
+      : null;
   const itdFrequency = itdPinned
     ? (snap?.income_tax_deductions_frequency ?? null)
-    : input.live.income_tax_deductions_frequency;
-  const itdHandling = itdPinned
+    : useLiveFallback
+      ? input.live.income_tax_deductions_frequency
+      : null;
+  const itdHandling = itdPinned || !useLiveFallback
     ? 'office'
     : (input.live.income_tax_deductions_handling ?? 'office');
   const itdConfigured = resolveIncomeTaxDeductionsConfigured({
@@ -636,14 +687,18 @@ export function resolveRegistryObligationSemantics(input: {
   const niPinned = historical && snap?.national_insurance_type != null;
   const niType = niPinned
     ? (snap?.national_insurance_type ?? null)
-    : input.live.national_insurance_type;
+    : useLiveFallback
+      ? input.live.national_insurance_type
+      : null;
   const niConfigured = resolveNationalInsuranceApplicability(niType);
 
   const niDedPinned =
     historical && snap?.national_insurance_deductions_file_number != null;
   const niDedFile = niDedPinned
     ? snap?.national_insurance_deductions_file_number
-    : input.live.national_insurance_deductions_file_number;
+    : useLiveFallback
+      ? input.live.national_insurance_deductions_file_number
+      : null;
   const niDedConfigured = resolveNationalInsuranceDeductionsApplicability(niDedFile);
 
   const payrollPinned =
@@ -661,11 +716,13 @@ export function resolveRegistryObligationSemantics(input: {
         national_insurance_deductions_file_number:
           snap?.national_insurance_deductions_file_number,
       })
-    : resolvePayrollApplicabilityFromDeductionsFiles({
-        income_tax_deductions_file_number: input.live.income_tax_deductions_file_number,
-        national_insurance_deductions_file_number:
-          input.live.national_insurance_deductions_file_number,
-      });
+    : useLiveFallback
+      ? resolvePayrollApplicabilityFromDeductionsFiles({
+          income_tax_deductions_file_number: input.live.income_tax_deductions_file_number,
+          national_insurance_deductions_file_number:
+            input.live.national_insurance_deductions_file_number,
+        })
+      : false;
 
   return {
     vat: {

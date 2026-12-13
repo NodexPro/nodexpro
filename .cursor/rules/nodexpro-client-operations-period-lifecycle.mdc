@@ -9,6 +9,7 @@ alwaysApply: false
 Полный инвариант: **§10** `.cursor/rules/nodexpro-core-aggregate-ui.mdc`.
 
 - Не менять חודשי / דו־חודשי / Reporting Calendar / сроки / Country Pack.
-- טיפול חיצוני в מקדמות: с выбранного месяца вперёд; предыдущие месяцы без изменений; серый квадрат; вне KPI.
+- Live-настройки (включая ניכויים מס הכנסה и טיפול חיצוני) не добавляют квадраты на более ранние вкладки с captured snapshot.
+- טיפול חיצוני в מקדמות: с выбранного месяца вперёд; серый квадрат; вне KPI.
 - Деактивация / реактивация: календарный месяц команды (Asia/Jerusalem).
 - Regression: `apps/api/tests/client-operations/client-operations-period-lifecycle.pure.spec.ts`.
