@@ -193,8 +193,9 @@ export function deductionFileClosureEarlierPeriodsUnchanged(input: {
     ...input.existing.map((interval) => interval.from_period_key),
     ...input.next.map((interval) => interval.from_period_key),
   ].filter((key) => isOperationalPeriodKey(key));
-  let cursor = starts.length > 0 ? starts.reduce((min, key) => (key < min ? key : min)) : prev;
-  if (cursor > prev) return true;
+  let cursor: string | null =
+    starts.length > 0 ? starts.reduce((min, key) => (key < min ? key : min)) : prev;
+  if (cursor && cursor > prev) return true;
   while (cursor && cursor <= prev) {
     if (
       deductionFileClosedForPeriod(cursor, input.existing) !==
