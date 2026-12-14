@@ -42,6 +42,7 @@ import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import type { RequestContext } from '../../shared/context.js';
 import { resolveSessionShell } from './session-shell.service.js';
 import { loadSessionPreferenceSlices } from './session-preferences.service.js';
+import { loadCoreSessionShellFactsRpc } from './core-session-shell-facts.rpc.js';
 import { isIncomeOnboardingComplete } from '../income/income-issuer-profile-sync.service.js';
 import { filterSessionEnabledModuleCodes } from '../modules/entitlement.service.js';
 import { loadEnabledMemberModuleIdSet } from '../modules/member-module-access.service.js';
@@ -93,33 +94,50 @@ async function buildMeResponse(
 
   const candidateOrgId = opts?.preferredActiveOrganizationId ?? ctx.organizationId ?? null;
   let permissions = ctx.membership?.permissions ?? [];
-  const [activeOrgIds, preferenceSlices, orgRowsRes, modsRes, incomeComplete, refreshedMembership] = await Promise.all([
-    listUserActiveOrganizationIds(ctx.user.id),
-    loadSessionPreferenceSlices(ctx),
-    candidateOrgId
-      ? supabaseAdmin.from('organizations').select('id, name, country_code').eq('id', candidateOrgId)
-      : Promise.resolve({ data: [] as Array<{ id: string; name: string; country_code?: string | null }> }),
-    candidateOrgId
-      ? supabaseAdmin
-          .from('organization_modules')
-          .select('module_id, modules(code, nav_path, nav_label, nav_order, is_system, is_active)')
-          .eq('organization_id', candidateOrgId)
-          .eq('status', 'active')
-      : Promise.resolve({ data: [] as Array<{ module_id: string; modules: unknown }> }),
-    candidateOrgId ? isIncomeOnboardingComplete(candidateOrgId) : Promise.resolve(false),
-    candidateOrgId && permissions.length === 0
-      ? (async () => {
-          const { loadMembershipWithPermissions } = await import('../rbac/rbac.service.js');
-          return loadMembershipWithPermissions(ctx.user.id, candidateOrgId);
-        })()
-      : Promise.resolve(null),
-  ]);
+  const shellFacts = await loadCoreSessionShellFactsRpc({
+    authUserId: ctx.user.authUserId,
+    organizationId: candidateOrgId,
+  });
+  const activeOrgIds = shellFacts
+    ? shellFacts.organizations.map((org) => org.id)
+    : await listUserActiveOrganizationIds(ctx.user.id);
   const orgIdSet = new Set(activeOrgIds.filter(Boolean));
   let activeOrgId = candidateOrgId;
   if (activeOrgId && !orgIdSet.has(activeOrgId)) activeOrgId = null;
+  const [preferenceSlices, orgRowsRes, modsRes, incomeComplete, refreshedMembership] = await Promise.all([
+    loadSessionPreferenceSlices(ctx, shellFacts),
+    shellFacts
+      ? Promise.resolve({ data: shellFacts.organizations })
+      : activeOrgId
+        ? supabaseAdmin.from('organizations').select('id, name, country_code').eq('id', activeOrgId)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string; country_code?: string | null }> }),
+    shellFacts
+      ? Promise.resolve({
+          data: shellFacts.organization_modules.map((mod) => ({
+            module_id: mod.module_id,
+            modules: mod,
+          })),
+        })
+      : activeOrgId
+        ? supabaseAdmin
+            .from('organization_modules')
+            .select('module_id, modules(code, nav_path, nav_label, nav_order, is_system, is_active)')
+            .eq('organization_id', activeOrgId)
+            .eq('status', 'active')
+        : Promise.resolve({ data: [] as Array<{ module_id: string; modules: unknown }> }),
+    activeOrgId ? isIncomeOnboardingComplete(activeOrgId) : Promise.resolve(false),
+    activeOrgId && permissions.length === 0
+      ? (async () => {
+          const { loadMembershipWithPermissions } = await import('../rbac/rbac.service.js');
+          return loadMembershipWithPermissions(ctx.user.id, activeOrgId);
+        })()
+      : Promise.resolve(null),
+  ]);
   const extraOrgIds = activeOrgIds.filter((id) => id !== candidateOrgId);
   const extraOrgRowsRes = extraOrgIds.length
-    ? await supabaseAdmin.from('organizations').select('id, name, country_code').in('id', extraOrgIds)
+    ? shellFacts
+      ? { data: shellFacts.organizations.filter((org) => extraOrgIds.includes(org.id)) }
+      : await supabaseAdmin.from('organizations').select('id, name, country_code').in('id', extraOrgIds)
     : { data: [] as Array<{ id: string; name: string; country_code?: string | null }> };
 
   const orgList: Array<{ id: string; name: string }> = [];
@@ -188,12 +206,15 @@ async function buildMeResponse(
           is_active: m.nav.is_active,
           is_system: m.nav.is_system,
         })),
+        preloadedSubscriptions: shellFacts?.subscriptions,
+        preloadedTrialValid: shellFacts?.trial_valid,
       }),
       roleHasOfficeClientAccess(roleCode)
         ? Promise.resolve(null)
         : loadEnabledMemberModuleIdSet(activeOrgId, ctx.user.id, {
             membershipId: ctx.membership?.membershipId,
             roleCode: ctx.membership?.roleCode ?? refreshedMembership?.roleCode,
+            preloadedGrantIds: shellFacts ? shellFacts.member_module_ids : null,
           }),
     ]);
     enabledModules = sessionModules

@@ -44,7 +44,8 @@ import {
   recoveryCodeMatches,
 } from './mfa-recovery.pure.js';
 import { refreshSessionMatchesCaller } from './session-refresh.pure.js';
-import { resolveLoginMfaFactor } from '../../shared/mfa-session-state.pure.js';
+import { resolveLoginMfaFactor, totpFactorIdsFromListed } from '../../shared/mfa-session-state.pure.js';
+import { loadCoreMfaAccountFactsRpc, trustedDeviceViewsFromMfaFacts } from './core-mfa-account-facts.rpc.js';
 import { issueTrustedDevice, listTrustedDevices, revokeAllTrustedDevices, revokeTrustedDeviceForUser } from './mfa-trusted-device.service.js';
 
 function userClient(accessToken: string) {
@@ -360,6 +361,18 @@ async function totpFactors(accessToken: string): Promise<{ verifiedIds: string[]
   };
 }
 
+function recordedPromptVersionFromRows(
+  rows: Array<{ payload_json: unknown }> | null | undefined,
+): string | null {
+  for (const row of rows ?? []) {
+    const payload = row.payload_json as { warning_version?: unknown; decision?: unknown } | null;
+    if (payload?.warning_version === MFA_PROMPT_WARNING_VERSION && parseMfaPromptDecision(payload.decision)) {
+      return MFA_PROMPT_WARNING_VERSION;
+    }
+  }
+  return null;
+}
+
 async function recordedPromptVersion(userId: string): Promise<string | null> {
   const { data, error } = await supabaseAdmin
     .from('audit_log')
@@ -369,23 +382,26 @@ async function recordedPromptVersion(userId: string): Promise<string | null> {
     .order('created_at', { ascending: false })
     .limit(20);
   if (error) throw new AppError(503, 'MFA prompt state is not available', 'MFA_PROMPT_UNAVAILABLE');
-  for (const row of data ?? []) {
-    const payload = row.payload_json as { warning_version?: unknown; decision?: unknown } | null;
-    if (payload?.warning_version === MFA_PROMPT_WARNING_VERSION && parseMfaPromptDecision(payload.decision)) {
-      return MFA_PROMPT_WARNING_VERSION;
-    }
-  }
-  return null;
+  return recordedPromptVersionFromRows(data);
 }
 
 export async function buildMfaOnboardingAggregate(ctx: RequestContext, accessToken: string, assurance?: 'aal1' | 'aal2') {
   const copy = mfaPromptCopy();
   const screen = mfaSecurityCopy();
   const gate = getPrivilegedMfaGate();
+  const mfaFactsP = loadCoreMfaAccountFactsRpc(ctx);
   const [factors, recorded, devices] = await Promise.all([
-    totpFactors(accessToken),
-    recordedPromptVersion(ctx.user.id),
-    gate.trustedDevicesReady ? listTrustedDevices(ctx.user.id) : Promise.resolve([]),
+    ctx.sessionMfaListed != null
+      ? Promise.resolve(totpFactorIdsFromListed(ctx.sessionMfaListed))
+      : totpFactors(accessToken),
+    mfaFactsP.then((facts) =>
+      facts ? recordedPromptVersionFromRows(facts.prompt_rows) : recordedPromptVersion(ctx.user.id),
+    ),
+    gate.trustedDevicesReady
+      ? mfaFactsP.then((facts) =>
+          facts ? trustedDeviceViewsFromMfaFacts(facts) : listTrustedDevices(ctx.user.id),
+        )
+      : Promise.resolve([]),
   ]);
   const verified = factors.verifiedIds.length > 0;
   const show = mfaPromptVisibility({ verifiedFactor: verified, recordedWarningVersion: recorded });

@@ -69,6 +69,16 @@ export function classifyMfaEnrollmentFromListed(listed: unknown): MfaEnrollmentS
   return classifyMfaEnrollment(parseMfaFactorRecords(listed));
 }
 
+/** Same TOTP ids as user-client listFactors, from this-request admin listed payload. */
+export function totpFactorIdsFromListed(listed: unknown): { verifiedIds: string[]; pendingIds: string[] } {
+  const totp = parseMfaFactorRecords(listed).filter(isTotpFactor);
+  const id = (factor: MfaFactorRecord): string => (typeof factor.id === 'string' ? factor.id : '');
+  return {
+    verifiedIds: totp.filter((factor) => factor.status === 'verified').map(id).filter(Boolean),
+    pendingIds: totp.filter((factor) => factor.status === 'unverified').map(id).filter(Boolean),
+  };
+}
+
 /**
  * Challenge only when a verified factor exists (or high-risk already required aal2).
  * Pending enrollment and unenrolled users receive a full session.

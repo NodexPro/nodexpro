@@ -85,10 +85,10 @@ test('auth middleware uses live getUser then one security RPC; no permission TTL
   assert.match(securityRpc, /isSupabasePermissionDeniedError/);
   assert.match(securityRpc, /throw new Error/);
   assert.match(auth, /isHighRiskLoginPending\(authUser\.id\)/);
-  assert.match(auth, /if \(await highRiskPromise\)/);
+  assert.match(auth, /if \(highRiskGate\.block\)/);
   assert.match(auth, /assertRequestNotContained/);
   const handlerNext = auth.lastIndexOf('next();');
-  const highRiskAwait = auth.lastIndexOf('if (await highRiskPromise)');
+  const highRiskAwait = auth.lastIndexOf('if (highRiskGate.block)');
   assert.ok(highRiskAwait >= 0 && handlerNext > highRiskAwait);
 });
 

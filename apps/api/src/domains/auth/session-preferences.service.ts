@@ -1,6 +1,11 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
+import {
+  additionalEmailAllowedActions,
+  type AdditionalLoginEmailRow,
+} from '../account-security/account-security.pure.js';
 import { buildAccountSecurityAggregate } from '../account-security/account-security.service.js';
+import type { CoreSessionShellFacts } from './core-session-shell-facts.pure.js';
 import {
   normalizeCountryRegistryCode,
   selectUserFacingRegistryCountries,
@@ -77,32 +82,83 @@ function fallbackSlices(ctx: RequestContext): {
   };
 }
 
+function accountSecurityFromLoginEmails(
+  ctx: RequestContext,
+  emails: Array<{ email: string; status: string }>,
+): AccountSecurityAggregate {
+  const rows: AdditionalLoginEmailRow[] = emails
+    .filter((row) => row.status !== 'revoked')
+    .map((row) => ({
+      email: row.email,
+      status: row.status as AdditionalLoginEmailRow['status'],
+    }));
+  const verified = rows.find((row) => row.status === 'verified') ?? null;
+  const pending = rows.find(
+    (row) => row.status === 'pending_verification' || row.status === 'pending_replacement',
+  );
+  return {
+    primary_login_email: ctx.user.email,
+    primary_email_verified: Boolean(ctx.user.emailVerified),
+    additional_login_email: verified?.email ?? null,
+    additional_status: verified?.status ?? pending?.status ?? null,
+    additional_pending_email: pending?.email ?? null,
+    allowed_actions: additionalEmailAllowedActions(rows),
+    password_indicator: '••••••••••••',
+    password_reveal_forbidden: true,
+  };
+}
+
 export async function loadSessionPreferenceSlices(
   ctx: RequestContext,
+  preloaded?: CoreSessionShellFacts | null,
 ): Promise<{ account_security: AccountSecurityAggregate; localization: LocalizationAggregate }> {
   try {
+  const activeOrg = ctx.organizationId
+    ? preloaded?.organizations.find((org) => org.id === ctx.organizationId)
+    : undefined;
   const [{ data: userRow }, { data: orgRow }, { data: countryRows }, countrySettings, account_security] = await Promise.all([
-    supabaseAdmin
-      .from('users')
-      .select('timezone, date_format, display_currency_code, ui_language')
-      .eq('id', ctx.user.id)
-      .maybeSingle(),
-    ctx.organizationId
-      ? supabaseAdmin
-          .from('organizations')
-          .select('timezone, country_code')
-          .eq('id', ctx.organizationId)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
-    supabaseAdmin.from('countries').select('code, name, status').eq('status', 'active').order('code'),
-    ctx.organizationId
-      ? supabaseAdmin
-          .from('organization_country_settings')
-          .select('settings_status, country_code')
-          .eq('organization_id', ctx.organizationId)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
-    buildAccountSecurityAggregate(ctx, Boolean(ctx.user.emailVerified)),
+    preloaded
+      ? Promise.resolve({
+          data: {
+            timezone: preloaded.user_prefs.timezone,
+            date_format: preloaded.user_prefs.date_format,
+            display_currency_code: preloaded.user_prefs.display_currency_code,
+            ui_language: preloaded.user_prefs.ui_language,
+          },
+        })
+      : supabaseAdmin
+          .from('users')
+          .select('timezone, date_format, display_currency_code, ui_language')
+          .eq('id', ctx.user.id)
+          .maybeSingle(),
+    preloaded
+      ? Promise.resolve({
+          data: activeOrg
+            ? { timezone: activeOrg.timezone, country_code: activeOrg.country_code }
+            : null,
+        })
+      : ctx.organizationId
+        ? supabaseAdmin
+            .from('organizations')
+            .select('timezone, country_code')
+            .eq('id', ctx.organizationId)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    preloaded
+      ? Promise.resolve({ data: preloaded.countries })
+      : supabaseAdmin.from('countries').select('code, name, status').eq('status', 'active').order('code'),
+    preloaded
+      ? Promise.resolve({ data: preloaded.country_settings })
+      : ctx.organizationId
+        ? supabaseAdmin
+            .from('organization_country_settings')
+            .select('settings_status, country_code')
+            .eq('organization_id', ctx.organizationId)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    preloaded
+      ? Promise.resolve(accountSecurityFromLoginEmails(ctx, preloaded.login_emails))
+      : buildAccountSecurityAggregate(ctx, Boolean(ctx.user.emailVerified)),
   ]);
 
   const orgCountryCode =

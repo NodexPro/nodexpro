@@ -46,6 +46,8 @@ export type RegistryFactsClientRow = {
   tax_id: string | null;
   created_at: string | null;
   is_archived: boolean;
+  status?: string | null;
+  ended_at?: string | null;
 };
 
 export type RegistryFactsTaxRow = {
@@ -133,6 +135,16 @@ export type ClientOperationsRegistryFactsBundle = {
   obligationRows: RegistryFactsObligationRow[];
   snapshotsHistory: Array<PeriodApplicabilitySnapshotRow & { operational_period_key: string }>;
   dateRevisions: AnnualDateRevision[];
+  hasIncomeTaxAdvanceHandling: boolean;
+  hasOfficeStatusColumns: boolean;
+  hasNoteTypeCodes: boolean;
+  officeInactivityRows: Array<{ client_id: string; from_period_key: string; to_period_key: string | null }>;
+  deductionFileClosureRows: Array<{
+    client_id: string;
+    file_kind: string;
+    from_period_key: string;
+    to_period_key: string | null;
+  }>;
 };
 
 let factsRpcDisabled = false;
@@ -195,6 +207,16 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       tax_id: row.tax_id == null ? null : String(row.tax_id),
       created_at: row.created_at == null ? null : String(row.created_at),
       is_archived: Boolean(row.is_archived),
+      status: Object.prototype.hasOwnProperty.call(row, 'status')
+        ? row.status == null
+          ? null
+          : String(row.status)
+        : undefined,
+      ended_at: Object.prototype.hasOwnProperty.call(row, 'ended_at')
+        ? row.ended_at == null
+          ? null
+          : String(row.ended_at)
+        : undefined,
     });
   }
 
@@ -208,6 +230,7 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
   }
 
   const taxSettingsRows: RegistryFactsTaxRow[] = [];
+  let hasIncomeTaxAdvanceHandling = false;
   for (const item of asArray(root.tax_settings)) {
     const row = asObject(item);
     if (!row) continue;
@@ -221,8 +244,13 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
       income_tax_advance_enabled: Boolean(row.income_tax_advance_enabled),
       income_tax_advance_frequency:
         row.income_tax_advance_frequency == null ? null : String(row.income_tax_advance_frequency),
-      income_tax_advance_handling:
-        row.income_tax_advance_handling == null ? null : String(row.income_tax_advance_handling),
+      income_tax_advance_handling: (() => {
+        if (Object.prototype.hasOwnProperty.call(row, 'income_tax_advance_handling')) {
+          hasIncomeTaxAdvanceHandling = true;
+          return row.income_tax_advance_handling == null ? null : String(row.income_tax_advance_handling);
+        }
+        return null;
+      })(),
       national_insurance_type:
         row.national_insurance_type == null ? null : String(row.national_insurance_type),
       national_insurance_monthly_amount:
@@ -592,6 +620,49 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
     if (mapped) dateRevisions.push(mapped);
   }
 
+  const hasOfficeStatusColumns = clients.some((c) => c.status !== undefined);
+  let hasNoteTypeCodes = false;
+  for (const item of asArray(root.notes)) {
+    const row = asObject(item);
+    if (row && Object.prototype.hasOwnProperty.call(row, 'type_code')) {
+      hasNoteTypeCodes = true;
+      break;
+    }
+  }
+  const officeInactivityRows: Array<{ client_id: string; from_period_key: string; to_period_key: string | null }> = [];
+  for (const item of asArray(root.office_inactivity_periods)) {
+    const row = asObject(item);
+    if (!row) continue;
+    const clientId = str(row.client_id);
+    const from = str(row.from_period_key);
+    if (!clientId || !from) continue;
+    officeInactivityRows.push({
+      client_id: clientId,
+      from_period_key: from,
+      to_period_key: row.to_period_key == null ? null : String(row.to_period_key),
+    });
+  }
+  const deductionFileClosureRows: Array<{
+    client_id: string;
+    file_kind: string;
+    from_period_key: string;
+    to_period_key: string | null;
+  }> = [];
+  for (const item of asArray(root.deduction_file_closure_periods)) {
+    const row = asObject(item);
+    if (!row) continue;
+    const clientId = str(row.client_id);
+    const from = str(row.from_period_key);
+    const kind = str(row.file_kind);
+    if (!clientId || !from || !kind) continue;
+    deductionFileClosureRows.push({
+      client_id: clientId,
+      file_kind: kind,
+      from_period_key: from,
+      to_period_key: row.to_period_key == null ? null : String(row.to_period_key),
+    });
+  }
+
   return {
     usedRpc: true,
     hasPresentationFacts,
@@ -617,6 +688,11 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
     obligationRows,
     snapshotsHistory,
     dateRevisions,
+    hasIncomeTaxAdvanceHandling,
+    hasOfficeStatusColumns,
+    hasNoteTypeCodes,
+    officeInactivityRows,
+    deductionFileClosureRows,
   };
 }
 

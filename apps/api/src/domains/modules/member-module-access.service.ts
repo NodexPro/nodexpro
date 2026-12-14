@@ -335,9 +335,11 @@ export async function loadOrganizationAssignableModuleNames(
 export async function loadEnabledMemberModuleIdSet(
   organizationId: string,
   userId: string,
-  opts?: { membershipId?: string; roleCode?: string },
+  opts?: { membershipId?: string; roleCode?: string; preloadedGrantIds?: string[] | null },
 ): Promise<Set<string>> {
-  const granted = await loadExplicitMemberModuleGrantIdSet(organizationId, userId, opts);
+  const granted = Array.isArray(opts?.preloadedGrantIds)
+    ? new Set(opts.preloadedGrantIds.map((id) => String(id)).filter(Boolean))
+    : await loadExplicitMemberModuleGrantIdSet(organizationId, userId, opts);
   if (granted.size === 0) return new Set();
   return deriveEffectiveMemberModuleIds(await loadModuleCatalog(), granted);
 }

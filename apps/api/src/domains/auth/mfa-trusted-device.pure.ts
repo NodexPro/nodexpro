@@ -2,6 +2,20 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export const MFA_DEVICE_COOKIE = 'nx_mfa_device';
 export const MFA_DEVICE_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const MFA_TRUSTED_DEVICE_LIST_LIMIT = 20;
+
+export function mapTrustedDeviceListRows(
+  rows: Array<{ id?: unknown; expires_at?: unknown; revoked_at?: unknown }>,
+): Array<{ id: string; expires_at: string; revoked: boolean }> {
+  return rows
+    .slice(0, MFA_TRUSTED_DEVICE_LIST_LIMIT)
+    .map((row) => ({
+      id: String(row.id ?? ''),
+      expires_at: String(row.expires_at ?? ''),
+      revoked: Boolean(row.revoked_at),
+    }))
+    .filter((row) => row.id);
+}
 
 export type TrustedDeviceState = 'trusted' | 'recheck' | 'unavailable';
 

@@ -24,6 +24,7 @@ type ClaimedJob = {
   job_kind: 'reproject_metadata' | 'extract_text' | 'ocr_placeholder';
   attempts: number;
   content_sha256: string | null;
+  lease_token?: string | null;
 };
 
 function isMissingRelation(error: { message?: string } | null | undefined): boolean {
@@ -86,8 +87,24 @@ export async function reprojectSmartArchiveMetadata(input: {
   }
 }
 
-async function finishJob(id: string, status: 'done' | 'failed' | 'skipped' | 'queued', extra?: { errorCode?: string; nextAttemptAt?: string }): Promise<void> {
-  await supabaseAdmin
+async function finishJob(
+  job: ClaimedJob,
+  status: 'done' | 'failed' | 'skipped' | 'queued',
+  extra?: { errorCode?: string; nextAttemptAt?: string },
+): Promise<boolean> {
+  const lease = typeof job.lease_token === 'string' ? job.lease_token.trim() : '';
+  if (!lease) return false;
+  const finished = await supabaseAdmin.rpc('document_smart_archive_finish_job', {
+    p_id: job.id,
+    p_organization_id: job.organization_id,
+    p_lease: lease,
+    p_status: status,
+    p_error_code: extra?.errorCode ?? null,
+    p_next_attempt_at: extra?.nextAttemptAt ?? new Date().toISOString(),
+  });
+  if (!finished.error) return finished.data === true;
+  if (!isMissingRelation(finished.error)) return false;
+  const updated = await supabaseAdmin
     .from('document_smart_archive_jobs')
     .update({
       status,
@@ -96,7 +113,25 @@ async function finishJob(id: string, status: 'done' | 'failed' | 'skipped' | 'qu
       claimed_at: null,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', id);
+    .eq('id', job.id)
+    .eq('organization_id', job.organization_id)
+    .eq('lease_token', lease)
+    .eq('status', 'claimed');
+  return !updated.error;
+}
+
+async function touchArchiveLease(job: ClaimedJob): Promise<boolean> {
+  const lease = typeof job.lease_token === 'string' ? job.lease_token.trim() : '';
+  if (!lease) return false;
+  const touched = await supabaseAdmin.rpc('document_smart_archive_touch_lease', {
+    p_id: job.id,
+    p_organization_id: job.organization_id,
+    p_lease: lease,
+    p_lock_ms: 120000,
+  });
+  if (!touched.error) return touched.data === true;
+  if (!isMissingRelation(touched.error)) return false;
+  return false;
 }
 
 async function upsertContent(input: {
@@ -125,6 +160,30 @@ async function upsertContent(input: {
   if (error && !isMissingRelation(error)) throw new Error('Smart Archive projection update failed');
 }
 
+async function applyArchiveProjection(job: ClaimedJob, input: {
+  contentText: string;
+  contentStatus: SmartArchiveContentStatus;
+  sha: string;
+}): Promise<boolean> {
+  const lease = typeof job.lease_token === 'string' ? job.lease_token.trim() : '';
+  if (!lease) return false;
+  if (!(await touchArchiveLease(job))) return false;
+  const applied = await supabaseAdmin.rpc('document_smart_archive_apply_projection', {
+    p_id: job.id,
+    p_organization_id: job.organization_id,
+    p_lease: lease,
+    p_source_kind: job.source_kind,
+    p_record_id: job.record_id,
+    p_version_id: job.version_id,
+    p_content_text: input.contentText,
+    p_content_status: input.contentStatus,
+    p_sha: input.sha,
+  });
+  if (!applied.error) return applied.data === true;
+  if (!isMissingRelation(applied.error)) return false;
+  return false;
+}
+
 async function loadFileAsset(orgId: string, fileAssetId: string): Promise<{
   storage_bucket: string | null;
   storage_key: string;
@@ -150,35 +209,35 @@ async function loadFileAsset(orgId: string, fileAssetId: string): Promise<{
 
 async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skipped' | 'dead'> {
   if (!job.file_asset_id) {
-    await finishJob(job.id, 'skipped', { errorCode: 'missing_file' });
+    await finishJob(job, 'skipped', { errorCode: 'missing_file' });
     return 'skipped';
   }
+  if (!(await touchArchiveLease(job))) return 'skipped';
   const asset = await loadFileAsset(job.organization_id, job.file_asset_id);
   if (!asset) {
-    await finishJob(job.id, 'skipped', { errorCode: 'missing_asset' });
+    await finishJob(job, 'skipped', { errorCode: 'missing_asset' });
     return 'skipped';
   }
   if (!isFileAssetIndexableForExtract(asset.scan_status)) {
-    await upsertContent({
-      organizationId: job.organization_id,
-      sourceKind: job.source_kind,
-      recordId: job.record_id,
-      versionId: job.version_id,
+    if (!(await applyArchiveProjection(job, {
       contentText: '',
       contentStatus: 'skipped_unscanned',
       sha: job.content_sha256 ?? '',
-    });
-    await finishJob(job.id, 'skipped', { errorCode: 'unscanned' });
+    }))) {
+      return 'skipped';
+    }
+    await finishJob(job, 'skipped', { errorCode: 'unscanned' });
     return 'skipped';
   }
+  if (!(await touchArchiveLease(job))) return 'skipped';
   const bucket = asset.storage_bucket || (job.source_kind === 'workspace' ? 'client-files' : 'document-files');
   const downloaded = await supabaseAdmin.storage.from(bucket).download(asset.storage_key);
   if (downloaded.error || !downloaded.data) {
     if (job.attempts >= MAX_ATTEMPTS) {
-      await finishJob(job.id, 'failed', { errorCode: 'download_failed' });
+      await finishJob(job, 'failed', { errorCode: 'download_failed' });
       return 'dead';
     }
-    await finishJob(job.id, 'queued', {
+    await finishJob(job, 'queued', {
       errorCode: 'download_failed',
       nextAttemptAt: new Date(Date.now() + Math.min(15 * 60_000, 2 ** job.attempts * 15_000)).toISOString(),
     });
@@ -187,7 +246,7 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
   const bytes = Buffer.from(await downloaded.data.arrayBuffer());
   const sha = sha256Hex(bytes);
   if (job.content_sha256 && job.content_sha256 === sha) {
-    await finishJob(job.id, 'done');
+    await finishJob(job, 'done');
     return 'processed';
   }
   const extracted = extractDocumentTextLayer({
@@ -209,22 +268,17 @@ async function processExtractJob(job: ClaimedJob): Promise<'processed' | 'skippe
       contentStatus = 'extracted';
     }
   }
+  if (!(await touchArchiveLease(job))) return 'skipped';
   await reprojectSmartArchiveMetadata({
     organizationId: job.organization_id,
     sourceKind: job.source_kind,
     recordId: job.record_id,
   }).catch(() => undefined);
-  await upsertContent({
-    organizationId: job.organization_id,
-    sourceKind: job.source_kind,
-    recordId: job.record_id,
-    versionId: job.version_id,
-    contentText,
-    contentStatus,
-    sha,
-  });
+  if (!(await applyArchiveProjection(job, { contentText, contentStatus, sha }))) {
+    return 'skipped';
+  }
   await finishJob(
-    job.id,
+    job,
     contentStatus === 'failed' ? 'failed' : 'done',
     contentStatus === 'pending_ocr' ? { errorCode: 'ocr_unavailable' } : undefined,
   );
@@ -369,44 +423,57 @@ export async function enqueueSmartArchiveBackfill(input: {
   return { queued: result.reproject_queued + result.extract_queued };
 }
 
+let archiveClaimDisabled = false;
+
 export async function processSmartArchiveJobs(nowMs = Date.now()): Promise<{ processed: number; skipped: number; dead: number }> {
   void nowMs;
   let processed = 0;
   let skipped = 0;
   let dead = 0;
+  if (archiveClaimDisabled) return { processed, skipped, dead };
   const seenOrgs = new Set<string>();
   for (let i = 0; i < FAIR_BATCH; i += 1) {
-    const claimed = await supabaseAdmin.rpc('document_smart_archive_claim_job', { p_lock_ms: 120000 });
+    const claimed = await supabaseAdmin.rpc('document_smart_archive_claim_job', {
+      p_lock_ms: 120000,
+      p_exclude_orgs: [...seenOrgs],
+      p_max_attempts: MAX_ATTEMPTS,
+    });
     if (claimed.error) {
-      if (isMissingRelation(claimed.error)) return { processed, skipped, dead };
+      if (isMissingRelation(claimed.error)) {
+        archiveClaimDisabled = true;
+        return { processed, skipped, dead };
+      }
       break;
     }
     const row = Array.isArray(claimed.data) ? claimed.data[0] : claimed.data;
     if (!row) break;
     const job = row as ClaimedJob;
-    if (seenOrgs.has(job.organization_id)) {
-      await finishJob(job.id, 'queued', { nextAttemptAt: new Date(Date.now() + 5_000).toISOString() });
-      skipped += 1;
-      continue;
-    }
     seenOrgs.add(job.organization_id);
     if (job.job_kind === 'reproject_metadata') {
       try {
+        if (!(await touchArchiveLease(job))) {
+          skipped += 1;
+          continue;
+        }
         await reprojectSmartArchiveMetadata({
           organizationId: job.organization_id,
           sourceKind: job.source_kind,
           recordId: job.record_id,
         });
-        await finishJob(job.id, 'done');
+        if (!(await touchArchiveLease(job))) {
+          skipped += 1;
+          continue;
+        }
+        await finishJob(job, 'done');
         processed += 1;
       } catch {
-        await finishJob(job.id, job.attempts >= MAX_ATTEMPTS ? 'failed' : 'queued', { errorCode: 'reproject_failed' });
+        await finishJob(job, job.attempts >= MAX_ATTEMPTS ? 'failed' : 'queued', { errorCode: 'reproject_failed' });
         skipped += 1;
       }
       continue;
     }
     if (job.job_kind !== 'extract_text') {
-      await finishJob(job.id, 'skipped', { errorCode: 'ocr_deferred_infrastructure' });
+      await finishJob(job, 'skipped', { errorCode: 'ocr_deferred_infrastructure' });
       skipped += 1;
       continue;
     }

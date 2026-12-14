@@ -3,7 +3,9 @@ import { AppError } from '../../shared/errors.js';
 import { getPrivilegedMfaGate } from '../../shared/privileged-mfa-gate.js';
 import {
   MFA_DEVICE_TTL_SECONDS,
+  MFA_TRUSTED_DEVICE_LIST_LIMIT,
   hashDeviceCredential,
+  mapTrustedDeviceListRows,
   newDeviceCredential,
   trustedDeviceState,
 } from './mfa-trusted-device.pure.js';
@@ -37,13 +39,9 @@ export async function listTrustedDevices(userId: string): Promise<Array<{ id: st
     .select('id, expires_at, revoked_at')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
-    .limit(20);
+    .limit(MFA_TRUSTED_DEVICE_LIST_LIMIT);
   if (error) return [];
-  return (data ?? []).map((row) => ({
-    id: String(row.id),
-    expires_at: String(row.expires_at),
-    revoked: Boolean(row.revoked_at),
-  }));
+  return mapTrustedDeviceListRows(data ?? []);
 }
 
 export async function issueTrustedDevice(userId: string): Promise<{ id: string; credential: string }> {

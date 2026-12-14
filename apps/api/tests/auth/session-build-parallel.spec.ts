@@ -21,8 +21,11 @@ test('session shell does not wait sequentially on income onboarding then commerc
 
 test('auth session aggregate loads org list, preferences, modules, and income onboarding together', () => {
   const src = readFileSync(join(root, 'src/domains/auth/auth.routes.ts'), 'utf8');
-  assert.match(src, /Promise\.all\(\[[\s\S]*listUserActiveOrganizationIds[\s\S]*loadSessionPreferenceSlices/);
+  assert.match(src, /loadCoreSessionShellFactsRpc/);
+  assert.match(src, /listUserActiveOrganizationIds/);
+  assert.match(src, /Promise\.all\(\[[\s\S]*loadSessionPreferenceSlices/);
   assert.match(src, /Promise\.all\(\[[\s\S]*isIncomeOnboardingComplete/);
+  assert.match(src, /if \(activeOrgId && !orgIdSet\.has\(activeOrgId\)\) activeOrgId = null/);
   assert.match(src, /preloadedIncomeOnboardingComplete/);
   assert.match(src, /preloadedCommercialModuleCodes/);
   assert.doesNotMatch(src, /const preferenceSlices = await loadSessionPreferenceSlices\(ctx\);/);

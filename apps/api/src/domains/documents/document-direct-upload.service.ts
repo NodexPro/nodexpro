@@ -10,7 +10,11 @@ import { assertDocumentClientAccess } from './document-client-access.js';
 import { commitDocumentFromStoredObject, commitNewVersionFromStoredObject } from './document-upload.service.js';
 import { getDocumentCardData, type DocumentCardData } from './document-card.service.js';
 import { applyOfficeStorageUsageDeltaOnce } from './document-storage-ledger.service.js';
-import { freezeUploadedObjectToPublishedKey, processDocumentUploadJobs } from './document-processing.worker.js';
+import {
+  freezeUploadedObjectToPublishedKey,
+  processDocumentUploadJobs,
+  wakeDocumentProcessingWorker,
+} from './document-processing.worker.js';
 import {
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
   DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
@@ -486,6 +490,7 @@ export async function completeDocumentDirectUpload(
     quarantineBytes: objectSize,
   }).catch(() => undefined);
   void processDocumentUploadJobs().catch(() => undefined);
+  wakeDocumentProcessingWorker();
   const card = await getDocumentCardData(ctx, orgId, documentId);
   return { document_id: documentId, version_id: versionId, card, idempotent };
 }
@@ -516,6 +521,7 @@ export async function expireStaleDocumentUploadSessions(nowMs = Date.now()): Pro
     .from('document_upload_sessions')
     .select('id, organization_id, expires_at, status, storage_key, bucket, file_asset_id, completed_document_id')
     .in('status', ['pending_upload', 'uploaded', 'scanning'])
+    .lt('expires_at', new Date(nowMs).toISOString())
     .limit(50);
   if (error) return 0;
   const rows = (data ?? []) as Array<{

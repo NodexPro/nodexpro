@@ -44,6 +44,7 @@ import {
   loadCaseWorkspaceFactsRpc,
   runCaseWorkspaceFacts,
 } from './client-operations-tab-facts.rpc.js';
+import { loadCaseAuxFactsRpc } from './client-operations-case-aux-facts.rpc.js';
 import {
   getClientHistoryTabReadModel,
   type ClientHistoryOpenSectionOptions,
@@ -100,6 +101,7 @@ import {
   applyIncomeTaxDeductionsFileClosureCell,
   applyNiDeductionsFileClosureCell,
   deductionFileClosedForPeriod,
+  isDeductionFileKind,
   filterDerivedNiDeductions126CyclesForClosure,
   latestActiveDeductionFilePeriodKey,
   niDeductions126RemainsAfterFileClosure,
@@ -1705,23 +1707,32 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const clientIds = safeClients.map((c) => c.id);
-  const officeStatusFactsPromise = rpcFacts
-    ? timed(
-        'office_status_facts',
-        setupMs,
-        loadClientOfficeStatusFacts(orgId, clientIds),
-      )
-    : Promise.resolve(null);
-  const officeInactivityPromise = timed(
-    'office_inactivity_intervals',
-    setupMs,
-    loadClientOfficeInactivityIntervals(orgId, clientIds),
-  );
-  const deductionFileClosurePromise = timed(
-    'deduction_file_closure_intervals',
-    setupMs,
-    loadDeductionFileClosureIntervals({ organizationId: orgId, clientIds }),
-  );
+  const officeStatusFactsPromise =
+    rpcFacts?.hasOfficeStatusColumns
+      ? Promise.resolve(null)
+      : rpcFacts
+        ? timed(
+            'office_status_facts',
+            setupMs,
+            loadClientOfficeStatusFacts(orgId, clientIds),
+          )
+        : Promise.resolve(null);
+  const officeInactivityPromise =
+    rpcFacts && Array.isArray(rpcFacts.officeInactivityRows)
+      ? Promise.resolve(null)
+      : timed(
+          'office_inactivity_intervals',
+          setupMs,
+          loadClientOfficeInactivityIntervals(orgId, clientIds),
+        );
+  const deductionFileClosurePromise =
+    rpcFacts && Array.isArray(rpcFacts.deductionFileClosureRows)
+      ? Promise.resolve(null)
+      : timed(
+          'deduction_file_closure_intervals',
+          setupMs,
+          loadDeductionFileClosureIntervals({ organizationId: orgId, clientIds }),
+        );
   const niMonthSettingsPromise = rpcFacts
     ? Promise.resolve(rpcFacts.niMonthSettingsByClient)
     : (niMonthSettingsEarlyPromise
@@ -1813,7 +1824,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       income_tax_deductions_handling: t.income_tax_deductions_handling ?? null,
     });
   }
-  if (rpcFacts && taxByClient.size) {
+  if (rpcFacts && taxByClient.size && !rpcFacts.hasIncomeTaxAdvanceHandling) {
     const { data: handlingRows, error: handlingError } = await supabaseAdmin
       .from('client_tax_settings')
       .select('client_id, income_tax_advance_handling')
@@ -1857,7 +1868,24 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   // Early membership + filter facets (before expensive presentation loads).
   // Registry membership != cell applicability — shouldEmitOperationalPeriodRegistryRow owns row visibility.
   const deductionFileClosureByClient: DeductionFileClosureByClient =
-    await deductionFileClosurePromise;
+    rpcFacts && Array.isArray(rpcFacts.deductionFileClosureRows)
+      ? (() => {
+          const byId: DeductionFileClosureByClient = new Map();
+          for (const row of rpcFacts.deductionFileClosureRows) {
+            if (!isDeductionFileKind(row.file_kind)) continue;
+            const current = byId.get(row.client_id) ?? {
+              income_tax_deductions: [],
+              national_insurance_deductions: [],
+            };
+            current[row.file_kind].push({
+              from_period_key: row.from_period_key,
+              to_period_key: row.to_period_key,
+            });
+            byId.set(row.client_id, current);
+          }
+          return byId;
+        })()
+      : ((await deductionFileClosurePromise) ?? new Map());
   const facetBuildMs = Date.now();
   type FacetSeed = {
     client: (typeof safeClients)[number];
@@ -2131,7 +2159,9 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       knownWorkingPeriodKeys: sharedInputs.knownPeriodKeys,
     });
   } else if (presentationFromRpc && rpcFacts) {
-    notesByClient = await loadNotesAggregatesByClient(orgId, matchingClientIds);
+    notesByClient = rpcFacts.hasNoteTypeCodes
+      ? rpcFacts.notesByClient
+      : await loadNotesAggregatesByClient(orgId, matchingClientIds);
     customValuesByClientAndColumn = projectPeriodCustomColumnValues({
       selectedPeriodKey,
       clientIds: matchingClientIds,
@@ -2406,8 +2436,27 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   }
 
   const presentationMs = Date.now();
-  const officeStatusById = (await officeStatusFactsPromise) ?? new Map<string, ClientOfficeStatusFact>();
-  const officeInactivityById = await officeInactivityPromise;
+  const officeStatusById =
+    rpcFacts?.hasOfficeStatusColumns
+      ? new Map(
+          rpcFacts.clients.map((c) => [
+            c.id,
+            { status: c.status ?? null, ended_at: c.ended_at ?? null } satisfies ClientOfficeStatusFact,
+          ]),
+        )
+      : ((await officeStatusFactsPromise) ?? new Map<string, ClientOfficeStatusFact>());
+  const officeInactivityById =
+    rpcFacts && Array.isArray(rpcFacts.officeInactivityRows)
+      ? (() => {
+          const byId = new Map<string, OfficeInactivityInterval[]>();
+          for (const row of rpcFacts.officeInactivityRows) {
+            const list = byId.get(row.client_id) ?? [];
+            list.push({ from_period_key: row.from_period_key, to_period_key: row.to_period_key });
+            byId.set(row.client_id, list);
+          }
+          return byId;
+        })()
+      : ((await officeInactivityPromise) ?? new Map<string, OfficeInactivityInterval[]>());
   const builtRows: ClientOperationsRegistryRow[] = facetSeeds.flatMap((seed) => {
     const c = seed.client;
     const officeStatus = officeStatusById.get(c.id);
@@ -2902,6 +2951,7 @@ export async function getClientOperationsCase(
     ]);
   const historyP = timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen));
   const handlersEligibleP = timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId));
+  const auxFactsP = timed('case_aux_facts', loadCaseAuxFactsRpc(orgId, clientId));
   const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
   const workspaceFacts = await timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
   if (workspaceFacts === null) throw forbidden('Client not found');
@@ -2935,16 +2985,20 @@ export async function getClientOperationsCase(
         ])
       : fallbackFirstDb()) as Promise<FirstDbResult>,
   );
-  const handlerNamesP = firstDbP.then(([, , profileRow]) => {
-    const handlerId =
-      ((profileRow as { data?: { assigned_handler_user_id?: string | null } | null }).data
-        ?.assigned_handler_user_id ??
+  const handlerNamesP = Promise.all([firstDbP, auxFactsP, handlersEligibleP]).then(
+    ([, aux, eligible]) => {
+      const handlerId =
+        aux?.assignedHandler?.user_id ??
         (workspaceFacts?.profile?.assigned_handler_user_id as string | null | undefined) ??
-        null);
-    return handlerId
-      ? loadMemberDisplayNamesByUserIds([handlerId])
-      : Promise.resolve(new Map<string, string>());
-  });
+        null;
+      if (!handlerId) return new Map<string, string>();
+      if (aux?.assignedHandler?.user_id === handlerId && aux.assignedHandler.full_name) {
+        return new Map([[handlerId, aux.assignedHandler.full_name]]);
+      }
+      const eligibleName = eligible.find((m) => m.user_id === handlerId)?.display_name;
+      return eligibleName ? new Map([[handlerId, eligibleName]]) : new Map<string, string>();
+    },
+  );
   const [
     [{ data: client, error: clientErr }, { data: primaryContact }, { data: profile }],
     handlerDisplayMap,
@@ -3020,10 +3074,13 @@ export async function getClientOperationsCase(
     typeof options?.operationalPeriodKey === 'string' && options.operationalPeriodKey.trim()
       ? options.operationalPeriodKey.trim()
       : resolveDefaultOperationalPeriodKey();
-  const deductionFileClosureByClient = await loadDeductionFileClosureIntervals({
-    organizationId: orgId,
-    clientIds: [clientId],
-  });
+  const auxFacts = await auxFactsP;
+  const deductionFileClosureByClient = auxFacts
+    ? auxFacts.deductionFileClosureByClient
+    : await loadDeductionFileClosureIntervals({
+        organizationId: orgId,
+        clientIds: [clientId],
+      });
   const taxTabClosure = {
     operationalPeriodKey: taxTabPeriodKey,
     incomeTaxDeductionsFileInactive: deductionFileClosedForPeriod(

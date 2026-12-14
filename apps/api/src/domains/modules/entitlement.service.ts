@@ -73,6 +73,13 @@ export async function filterSessionEnabledModuleCodes(params: {
     is_active?: boolean | null;
     is_system?: boolean | null;
   }>;
+  preloadedSubscriptions?: Array<{
+    module_id: string;
+    status: string;
+    ends_at: string | null;
+    trial_ends_at: string | null;
+  }>;
+  preloadedTrialValid?: boolean;
 }): Promise<Set<string>> {
   const moduleIds = params.modules.map((m) => m.moduleId);
   if (!moduleIds.length) return new Set();
@@ -101,6 +108,8 @@ export async function filterSessionEnabledModuleCodes(params: {
 
   const entitlements = await resolveEntitlementsForOrganization(params.organizationId, moduleIds, {
     modules: (catalogRows ?? []) as Array<{ id: string; is_system?: boolean | null }>,
+    subscriptions: params.preloadedSubscriptions,
+    trialValid: params.preloadedTrialValid,
   });
   const allowed = new Set<string>();
   for (const mod of params.modules) {
@@ -118,6 +127,8 @@ export async function resolveEntitlementsForOrganization(
   moduleIds: string[],
   preloaded?: {
     modules?: Array<{ id: string; is_system?: boolean | null }>;
+    subscriptions?: Array<{ module_id: string; status: string; ends_at: string | null; trial_ends_at: string | null }>;
+    trialValid?: boolean;
   },
 ): Promise<Map<string, { status: EntitlementStatus; reason?: string }>> {
   const map = new Map<string, { status: EntitlementStatus; reason?: string }>();
@@ -127,14 +138,17 @@ export async function resolveEntitlementsForOrganization(
   const modulesQuery = preloaded?.modules
     ? Promise.resolve({ data: preloaded.modules })
     : supabaseAdmin.from('modules').select('id, is_system').in('id', ids);
+  const subsQuery = preloaded?.subscriptions
+    ? Promise.resolve({ data: preloaded.subscriptions })
+    : supabaseAdmin
+        .from('organization_module_subscriptions')
+        .select('module_id, status, ends_at, trial_ends_at')
+        .eq('organization_id', organizationId)
+        .in('module_id', ids);
   const [modulesRes, subsRes, trialValid] = await Promise.all([
     modulesQuery,
-    supabaseAdmin
-      .from('organization_module_subscriptions')
-      .select('module_id, status, ends_at, trial_ends_at')
-      .eq('organization_id', organizationId)
-      .in('module_id', ids),
-    hasValidTrial(organizationId),
+    subsQuery,
+    preloaded?.trialValid !== undefined ? Promise.resolve(preloaded.trialValid) : hasValidTrial(organizationId),
   ]);
 
   const moduleById = new Map(

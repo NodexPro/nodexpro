@@ -70,17 +70,23 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
           isHighRiskLoginPending(authUser.id),
           isMfaChallengePending(authUser.id),
           supabaseAdmin.auth.admin.mfa.listFactors({ userId: authUser.id }).catch(() => null),
-        ]).then(([highRisk, mfaPending, listed]) =>
-          aal1RequestRequiresMfaChallenge({
+        ]).then(([highRisk, mfaPending, listed]) => ({
+          block: aal1RequestRequiresMfaChallenge({
             identityBootstrap: false,
             assurance: authenticatorAssurance,
             enrollment: listed ? classifyMfaEnrollmentFromListed(listed) : null,
             highRiskPending: highRisk,
             mfaChallengePending: mfaPending,
           }),
-        )
-      : Promise.resolve(false);
-  highRiskPromise.catch(() => false);
+          listed,
+          highRiskPending: highRisk,
+        }))
+      : Promise.resolve({
+          block: false,
+          listed: undefined as unknown,
+          highRiskPending: undefined as boolean | undefined,
+        });
+  highRiskPromise.catch(() => ({ block: false, listed: undefined, highRiskPending: undefined }));
 
   const sessionMfaFactsPromise = identityBootstrap
     ? Promise.all([
@@ -203,10 +209,11 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
       : Promise.resolve(false);
 
   const membershipStarted = performance.now();
-  const [orgResult, trustedDevice, sessionMfaFacts] = await Promise.all([
+  const [orgResult, trustedDevice, sessionMfaFacts, highRiskGate] = await Promise.all([
     orgPromise,
     trustedDevicePromise,
     sessionMfaFactsPromise,
+    highRiskPromise.catch(() => ({ block: false, listed: undefined, highRiskPending: undefined })),
   ]);
   recordRequestStageTimings({ membership: performance.now() - membershipStarted });
   if (!orgResult.ok) {
@@ -236,8 +243,8 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     authenticatorAssurance,
     trustedDevice,
     suspiciousSignIn,
-    sessionMfaListed: sessionMfaFacts ? sessionMfaFacts[0] : undefined,
-    sessionHighRiskPending: sessionMfaFacts ? sessionMfaFacts[1] : undefined,
+    sessionMfaListed: sessionMfaFacts ? sessionMfaFacts[0] : highRiskGate.listed,
+    sessionHighRiskPending: sessionMfaFacts ? sessionMfaFacts[1] : highRiskGate.highRiskPending,
   } as RequestContext;
   try {
     await assertRequestNotContained({
@@ -251,7 +258,7 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     next(error);
     return;
   }
-  if (await highRiskPromise) {
+  if (highRiskGate.block) {
     next(unauthorized('Additional authentication is required', 'LOGIN_CHALLENGE_REQUIRED'));
     return;
   }
