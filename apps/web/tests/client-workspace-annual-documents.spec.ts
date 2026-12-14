@@ -50,6 +50,15 @@ test('annual tab uses named document commands, row-local progress, and no extra 
   assert.match(annualSrc, /complete_annual_document_direct_upload/);
   assert.match(annualSrc, /upload_session_id/);
   assert.match(annualSrc, /putFileToSignedUploadUrl/);
+  assert.match(annualSrc, /sendAnnualCommand/);
+  assert.match(annualSrc, /begin\.read_model_version/);
+  const attachSlice = annualSrc.slice(
+    annualSrc.indexOf('const attachUploadedFile'),
+    annualSrc.indexOf('const onFileChange'),
+  );
+  assert.match(attachSlice, /enqueueAnnualWrite/);
+  assert.match(attachSlice, /completeDirectUpload/);
+  assert.doesNotMatch(attachSlice, /postAnnualCommand/);
   assert.match(annualSrc, /remove_annual_document_file/);
   assert.match(annualSrc, /toggle_annual_document_received/);
   assert.match(annualSrc, /nx-annual-file-progress/);

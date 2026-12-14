@@ -302,41 +302,46 @@ export function ClientAnnualReportTab({
     onCaseUpdated(out);
   };
 
+  const sendAnnualCommand = async (
+    type: string,
+    payload: Record<string, unknown>,
+  ): Promise<ClientOperationsCaseResponse> => {
+    const body = () =>
+      JSON.stringify({
+        type,
+        payload,
+        expected_version: expectedVersionRef.current,
+        tab_scope: annualTab.tab_key,
+      });
+    try {
+      return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
+        method: 'POST',
+        body: body(),
+      });
+    } catch (attachErr) {
+      if (!isAnnualVersionConflict(attachErr)) throw attachErr;
+      const refreshed = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), {
+        method: 'GET',
+      });
+      applyReturnedCase(refreshed);
+      if (
+        !mayRetryAnnualCommandAfterVersionConflict(type) ||
+        annualTabVersionFromCase(refreshed, annualTab.tab_key) == null
+      ) {
+        throw attachErr;
+      }
+      return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
+        method: 'POST',
+        body: body(),
+      });
+    }
+  };
+
   const postAnnualCommand = async (
     type: string,
     payload: Record<string, unknown>,
   ): Promise<ClientOperationsCaseResponse> => {
-    return enqueueAnnualWrite(async () => {
-      const body = () =>
-        JSON.stringify({
-          type,
-          payload,
-          expected_version: expectedVersionRef.current,
-          tab_scope: annualTab.tab_key,
-        });
-      try {
-        return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
-          method: 'POST',
-          body: body(),
-        });
-      } catch (attachErr) {
-        if (!isAnnualVersionConflict(attachErr)) throw attachErr;
-        const refreshed = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), {
-          method: 'GET',
-        });
-        applyReturnedCase(refreshed);
-        if (
-          !mayRetryAnnualCommandAfterVersionConflict(type) ||
-          annualTabVersionFromCase(refreshed, annualTab.tab_key) == null
-        ) {
-          throw attachErr;
-        }
-        return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
-          method: 'POST',
-          body: body(),
-        });
-      }
-    });
+    return enqueueAnnualWrite(() => sendAnnualCommand(type, payload));
   };
 
   const postCmd = async (type: string, payload: Record<string, unknown>) => {
@@ -542,7 +547,7 @@ export function ClientAnnualReportTab({
     storageKey: string,
     uploadSessionId: string,
   ) => {
-    const out = await postAnnualCommand('complete_annual_document_direct_upload', {
+    const out = await sendAnnualCommand('complete_annual_document_direct_upload', {
       storage_key: storageKey,
       upload_session_id: uploadSessionId,
       file_name: file.name,
@@ -573,7 +578,7 @@ export function ClientAnnualReportTab({
       target.kind === 'document' ? 'attach_annual_document_file' : 'attach_annual_submission_file';
     const payload =
       target.kind === 'document' ? { row_id: target.id, file_asset_id } : { submission_id: target.id, file_asset_id };
-    const out = await postAnnualCommand(commandType, payload);
+    const out = await sendAnnualCommand(commandType, payload);
     applyReturnedCase(out);
   };
 
@@ -588,9 +593,15 @@ export function ClientAnnualReportTab({
     let storageKey = existing?.storageKey ?? null;
     let uploadSessionId = existing?.uploadSessionId ?? null;
     try {
+      await enqueueAnnualWrite(async () => {
       if (!storageKey || !uploadSessionId) {
         try {
-          const begin = await apiJson<{ signed_url: string; storage_key: string; upload_session_id: string }>(
+          const begin = await apiJson<{
+            signed_url: string;
+            storage_key: string;
+            upload_session_id: string;
+            read_model_version?: number;
+          }>(
             moduleClientOperationsAnnualCommands(clientId),
             {
               method: 'POST',
@@ -610,6 +621,10 @@ export function ClientAnnualReportTab({
           if (!begin?.signed_url || !begin.storage_key || !begin.upload_session_id) {
             throw new Error('Direct upload failed');
           }
+          expectedVersionRef.current = nextMonotonicAnnualVersion(
+            expectedVersionRef.current,
+            begin.read_model_version,
+          );
           storageKey = begin.storage_key;
           uploadSessionId = begin.upload_session_id;
           await putFileToSignedUploadUrl(begin.signed_url, file, (ratio) => {
@@ -631,6 +646,7 @@ export function ClientAnnualReportTab({
       setRowFileOp(rowKey, { kind: 'upload', progress: 0.95 });
       await completeDirectUpload(target, file, storageKey, uploadSessionId);
       setRowFileOp(rowKey, null);
+      });
     } catch (e) {
       const message = userFacingApiMessage(e);
       const raw = String((e as { message?: string }).message ?? '');

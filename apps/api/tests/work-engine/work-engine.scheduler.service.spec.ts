@@ -20,6 +20,8 @@ test('persistPendingWorkEventForScheduler writes the scheduler-retryable pending
     /insertIntakeEventRow\(v, null, 'accepted_pending_mapping'\)/,
   );
   assert.match(intakeSrc, /Callers must not swallow this error/);
+  assert.match(intakeSrc, /export async function retractUnmappedPendingWorkEvent/);
+  assert.match(intakeSrc, /\.is\('work_item_id', null\)/);
 });
 
 test('scheduler escalation hook predicate stays SLA-only for MVP', () => {

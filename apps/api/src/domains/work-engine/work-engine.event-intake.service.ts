@@ -728,6 +728,24 @@ export async function persistPendingWorkEventForScheduler(
 }
 
 /**
+ * Drop a pending-mapping row this command just inserted if OCC bump did not
+ * commit. Never deletes a row that already has a work_item (scheduler won).
+ */
+export async function retractUnmappedPendingWorkEvent(params: {
+  orgId: string;
+  workEventId: string;
+}): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from('work_events')
+    .delete()
+    .eq('id', params.workEventId)
+    .eq('org_id', params.orgId)
+    .is('work_item_id', null)
+    .in('processing_outcome', PENDING_MAPPING_PROCESSING_OUTCOMES as unknown as string[]);
+  if (error) throw error;
+}
+
+/**
  * Stage 3A canonical event intake command handler.
  *
  * Returns the metadata about the intake outcome; the caller (commands service)

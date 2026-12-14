@@ -13,7 +13,11 @@ import {
 } from '../../shared/supabase-errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
-import { syncAnnualScopeMaterialWorkEvent } from './client-operations-work-engine-bridge.js';
+import {
+  scheduleAnnualWorkEventMapping,
+  syncAnnualScopeMaterialWorkEvent,
+} from './client-operations-work-engine-bridge.js';
+import { retractUnmappedPendingWorkEvent } from '../work-engine/work-engine.event-intake.service.js';
 import {
   DOCUMENT_DIRECT_UPLOAD_TTL_MS,
   canCompleteDocumentUploadSession,
@@ -2559,6 +2563,8 @@ export type AnnualDirectUploadBeginResponse = {
   method: 'PUT';
   max_bytes: number;
   upload_session_id: string;
+  /** Current OCC token; begin does not bump it. Complete must send this value. */
+  read_model_version: number;
 };
 
 function annualUploadSessionChecksum(input: { rowId?: string; submissionId?: string }): string {
@@ -2591,7 +2597,7 @@ async function beginAnnualDocumentDirectUpload(input: {
   claimedMime: string | null;
   rowId?: string;
   submissionId?: string;
-}): Promise<AnnualDirectUploadBeginResponse> {
+}): Promise<Omit<AnnualDirectUploadBeginResponse, 'read_model_version'>> {
   const fileName = sanitizeDocumentUploadFileName(input.fileName);
   if (!fileName) throw badRequest('file_name is required');
   const fileSize = Number(input.fileSize);
@@ -2950,9 +2956,9 @@ async function annualHasMissingDocuments(
 }
 
 export type AnnualTabCommandResult = {
-  /** Persist work_events then scheduler reprocess; awaited by the route unless awaitWorkEngine is false. */
+  /** Mapping retry is scheduler-owned; persist already completed inside the command. */
   workEngineSync: Promise<void> | null;
-  /** Route overlaps persist with case GET; HTTP 200 only after work_events is stored. */
+  /** HTTP 200 waits on persist (done in the command) plus refreshed case, not on mapping. */
   awaitWorkEngine: boolean;
   /** begin_annual_document_direct_upload returns a signed PUT session instead of the case. */
   directUploadBegin?: AnnualDirectUploadBeginResponse;
@@ -3170,7 +3176,7 @@ export async function executeAnnualTabCommand(
       } else {
         throw badRequest('row_id וקובץ נדרשים');
       }
-      directUploadBegin = await beginAnnualDocumentDirectUpload({
+      const beginSession = await beginAnnualDocumentDirectUpload({
         ctx,
         orgId,
         clientId,
@@ -3181,6 +3187,11 @@ export async function executeAnnualTabCommand(
         rowId,
         submissionId: rowId ? undefined : submissionId,
       });
+      const versionRow = await loadAnnualProfile(orgId, clientId, scope, scoped);
+      directUploadBegin = {
+        ...beginSession,
+        read_model_version: versionRow?.read_model_version ?? expected,
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, {
         file_name: String(payload.file_name ?? ''),
         file_size: Number(payload.file_size),
@@ -3502,11 +3513,6 @@ export async function executeAnnualTabCommand(
       throw badRequest('סוג פקודה לא מוכר');
   }
 
-  if (!skipVersionBump) {
-    const bumpMs = Date.now();
-    await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
-    mark('bump_version', bumpMs);
-  }
   const skipRegistryInvalidate =
     cmd === 'set_annual_document_client_list_inclusion' ||
     cmd === 'generate_client_document_list_pdf' ||
@@ -3514,14 +3520,38 @@ export async function executeAnnualTabCommand(
     cmd === 'send_client_document_list_via_email';
 
   const orgIdCtx = ctx.organizationId;
-  let workEngineSync: Promise<void> | null = null;
+  let wePersist: { work_event_id: string; already_existed: boolean } | null = null;
   if (orgIdCtx && !skipRegistryInvalidate && !skipWorkEngine) {
-    workEngineSync = runExclusiveByKey(`annual-we:${orgId}:${clientId}:${scope}`, async () => {
-      const missingMs = Date.now();
-      const hasMissingDocs = await annualHasMissingDocuments(orgId, clientId, scope);
-      mark('missing_docs_flag', missingMs);
-      await syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
+    const persistMs = Date.now();
+    const hasMissingDocs = await annualHasMissingDocuments(orgId, clientId, scope);
+    mark('missing_docs_flag', persistMs);
+    wePersist = await runExclusiveByKey(`annual-we:${orgId}:${clientId}:${scope}`, async () => {
+      return syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
     });
+    mark('work_engine_persist', persistMs);
+  }
+
+  if (!skipVersionBump) {
+    const bumpMs = Date.now();
+    try {
+      await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
+    } catch (err) {
+      if (orgIdCtx && wePersist && !wePersist.already_existed) {
+        try {
+          await retractUnmappedPendingWorkEvent({
+            orgId: orgIdCtx,
+            workEventId: wePersist.work_event_id,
+          });
+        } catch {
+          // Keep the original OCC / bump error so the client can retry.
+        }
+      }
+      throw err;
+    }
+    mark('bump_version', bumpMs);
+  }
+  if (orgIdCtx && wePersist) {
+    scheduleAnnualWorkEventMapping(orgIdCtx);
   }
   logClientOperationsTiming({
     event: 'annual_tab_named_command',
@@ -3531,9 +3561,9 @@ export async function executeAnnualTabCommand(
     organization_id: orgId,
   });
   return {
-    workEngineSync,
-    /** Overlap intake with case GET; HTTP 200 only after work_events is persisted. */
-    awaitWorkEngine: Boolean(workEngineSync),
+    workEngineSync: null,
+    /** Persist + OCC committed; mapping is scheduler-owned after bump. */
+    awaitWorkEngine: false,
     directUploadBegin,
   };
   });

@@ -11,6 +11,7 @@ import {
   intakeWorkEvent,
   persistPendingWorkEventForScheduler,
   reprocessPendingWorkEventsForOrg,
+  type PersistPendingWorkEventResult,
 } from '../work-engine/work-engine.event-intake.service.js';
 import {
   PLATFORM_EVENT_CLIENT_OPERATIONS_ANNUAL_REPORT_DOCUMENTS_MISSING,
@@ -117,8 +118,8 @@ export async function syncAnnualScopeMaterialWorkEvent(
   clientId: string,
   scope: 'annual_report' | 'capital_declaration',
   hasMissingDocs: boolean,
-): Promise<void> {
-  if (!hasMissingDocs) return;
+): Promise<PersistPendingWorkEventResult | null> {
+  if (!hasMissingDocs) return null;
 
   const periodKey =
     scope === 'capital_declaration' ? capitalDeclarationPeriodKey() : annualReportPeriodKey();
@@ -127,7 +128,7 @@ export async function syncAnnualScopeMaterialWorkEvent(
       ? PLATFORM_EVENT_CLIENT_OPERATIONS_CAPITAL_DECLARATION_DOCUMENTS_MISSING
       : PLATFORM_EVENT_CLIENT_OPERATIONS_ANNUAL_REPORT_DOCUMENTS_MISSING;
   const workType = EVENT_TO_WORK_TYPE[eventType];
-  if (!workType) return;
+  if (!workType) return null;
 
   const signal: ClientOperationsMaterialMissingSignal = {
     ctx,
@@ -139,24 +140,22 @@ export async function syncAnnualScopeMaterialWorkEvent(
     payloadJson: { scope, missing_material: true },
   };
 
-  // Persist first (throws if work_events cannot be stored). Mapping / work_item
-  // is the existing scheduler path: reprocessPendingWorkEventsForOrg.
-  await persistPendingWorkEventForScheduler(
+  // Persist only. Mapping starts after OCC bump so a failed command cannot
+  // leave a work_item for an uncommitted write.
+  return persistPendingWorkEventForScheduler(
     { kind: 'office_request', ctx },
     clientOperationsMaterialMissingIntakePayload(signal, workType),
   );
-  try {
-    await reprocessPendingWorkEventsForOrg({ orgId, limit: 20 });
-  } catch (err) {
+}
+
+export function scheduleAnnualWorkEventMapping(orgId: string): void {
+  void reprocessPendingWorkEventsForOrg({ orgId, limit: 20 }).catch((err) => {
     // eslint-disable-next-line no-console
     console.warn('[client_operations → work_engine] scheduler reprocess after persist failed', {
       org_id: orgId,
-      client_id: clientId,
-      event_type: eventType,
-      period_key: periodKey,
       error: (err as { message?: string })?.message ?? String(err),
     });
-  }
+  });
 }
 
 export async function syncPayrollMaterialWorkEvent(
