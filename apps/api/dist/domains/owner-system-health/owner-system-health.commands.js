@@ -3,16 +3,28 @@
  * GET aggregate remains read-only.
  */
 import { assertPlatformOwner } from '../../shared/platform-owner.js';
-import { refreshDatabaseAvailability, refreshDiskIoFacts, refreshRuntimeFacts, } from '../../shared/performance-observability.js';
+import { tooManyRequests } from '../../shared/errors.js';
+import { isDiskIoDiagnosticsInFlight, refreshDiskIoFacts, } from '../../shared/performance-observability.js';
 import { buildOwnerSystemHealthAggregate } from './owner-system-health.service.js';
 export const REFRESH_PERFORMANCE_DIAGNOSTICS_COMMAND = 'refresh_performance_diagnostics';
+export const OWNER_DIAGNOSTICS_MIN_INTERVAL_MS = 120_000;
+let lastOwnerDiagnosticsStartedAt = 0;
+export function resetOwnerDiagnosticsRateLimitForTests() {
+    lastOwnerDiagnosticsStartedAt = 0;
+}
 export function isOwnerSystemHealthCommand(command) {
     return command === REFRESH_PERFORMANCE_DIAGNOSTICS_COMMAND;
 }
 export async function executeOwnerRefreshPerformanceDiagnostics(ctx, payload) {
     assertPlatformOwner(ctx);
-    await refreshDatabaseAvailability(true);
-    await refreshRuntimeFacts(true);
+    if (isDiskIoDiagnosticsInFlight()) {
+        throw tooManyRequests('Performance diagnostics are already running.', 'DIAGNOSTICS_IN_FLIGHT');
+    }
+    const now = Date.now();
+    if (lastOwnerDiagnosticsStartedAt > 0 && now - lastOwnerDiagnosticsStartedAt < OWNER_DIAGNOSTICS_MIN_INTERVAL_MS) {
+        throw tooManyRequests('Performance diagnostics can run at most once every 2 minutes.', 'DIAGNOSTICS_RATE_LIMIT');
+    }
+    lastOwnerDiagnosticsStartedAt = now;
     await refreshDiskIoFacts(true);
     const customerFilters = {
         severity: typeof payload.customer_severity === 'string' ? payload.customer_severity : null,

@@ -5,7 +5,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { cpuUsage, memoryUsage, uptime } from 'node:process';
 import { resolveApiDeployMarker } from '../domains/income/income-issue-diagnostic.js';
-import { DATABASE_AVAILABILITY_INTERVAL_MS, DISK_IO_SUCCESS_INTERVAL_MS, RUNTIME_FACTS_INTERVAL_MS, PERFORMANCE_BUDGETS, PERFORMANCE_SAMPLE_LIMIT, PERFORMANCE_TRACE_LOG_LIMIT, PROCESS_SAMPLER_INTERVAL_MS, RECENT_EXACT_SAMPLE_LIMIT, RPC_NAMES, allowlistedMetricRecord, clampSampleRate, diagnosticSnapshotFreshness, diskIoSampleIsDue, emptyHistogram, asNonNegativeNumber, buildOwnerDiskIoMonitoring, formatOwnerCount, formatOwnerDurationMs, formatOwnerPercentileDisplay, nextDiskIoBackoffMs, sanitizeOwnerSlowQuery, observeHistogram, percentileFromExactValues, percentileFromHistogram, rateFromCounts, ringPush, } from './performance-observability.pure.js';
+import { DATABASE_AVAILABILITY_INTERVAL_MS, DISK_IO_SUCCESS_INTERVAL_MS, RUNTIME_FACTS_INTERVAL_MS, PERFORMANCE_BUDGETS, PERFORMANCE_SAMPLE_LIMIT, PERFORMANCE_TRACE_LOG_LIMIT, PROCESS_SAMPLER_INTERVAL_MS, RECENT_EXACT_SAMPLE_LIMIT, RPC_NAMES, allowlistedMetricRecord, clampSampleRate, diagnosticSnapshotFreshness, diskIoSampleIsDue, emptyHistogram, asNonNegativeNumber, buildOwnerDiskIoMonitoring, formatOwnerCount, formatOwnerDurationMs, formatOwnerPercentileDisplay, sanitizeOwnerSlowQuery, observeHistogram, percentileFromExactValues, percentileFromHistogram, rateFromCounts, ringPush, } from './performance-observability.pure.js';
 const operationStats = new Map();
 const rpcStats = new Map();
 const samples = [];
@@ -29,6 +29,9 @@ let diskIoLoader = null;
 let diskIoInFlight = false;
 let diskIoFailures = 0;
 let diskIoNextAt = 0;
+let diskIoLastSuccessAt = null;
+let diskIoLastAttemptAt = null;
+let diskIoLastError = null;
 let runtimeCache = null;
 let runtimePrevious = null;
 let runtimeLoader = null;
@@ -36,6 +39,8 @@ let runtimeInFlight = false;
 let runtimeInFlightPromise = null;
 let runtimeFailures = 0;
 let runtimeNextAt = 0;
+let runtimeLastSuccessAt = null;
+let runtimeLastError = null;
 let availabilityLoader = null;
 let availabilityCache = null;
 let availabilityInFlightPromise = null;
@@ -214,21 +219,45 @@ function refreshProcessCpu() {
         processCpuPct = Math.round(((usage.user + usage.system) / elapsedUs) * 10000) / 100;
     }
 }
+export function isDiskIoDiagnosticsInFlight() {
+    return Boolean(diskIoInFlightPromise);
+}
+async function tickCheapObservability() {
+    if (diskIoInFlightPromise || availabilityInFlightPromise || runtimeInFlightPromise)
+        return;
+    const now = Date.now();
+    const availabilityDue = diskIoSampleIsDue({
+        nowMs: now,
+        nextAtMs: availabilityNextAt,
+        inFlight: false,
+        force: false,
+    });
+    if (availabilityDue) {
+        await refreshDatabaseAvailability(false);
+        return;
+    }
+    const runtimeDue = diskIoSampleIsDue({
+        nowMs: now,
+        nextAtMs: runtimeNextAt,
+        inFlight: false,
+        force: false,
+    });
+    if (runtimeDue) {
+        await refreshRuntimeFacts(false);
+    }
+}
 export function startPerformanceObservabilityRuntime() {
     if (samplerTimer)
         return;
     refreshProcessCpu();
+    runtimeNextAt = Date.now() + RUNTIME_FACTS_INTERVAL_MS;
     void refreshDatabaseAvailability(false);
-    void refreshRuntimeFacts(false);
-    void refreshDiskIoFacts(false);
     samplerTimer = setInterval(() => {
         try {
             refreshProcessCpu();
             if (!enabled)
                 return;
-            void refreshDatabaseAvailability(false);
-            void refreshRuntimeFacts(false);
-            void refreshDiskIoFacts(false);
+            void tickCheapObservability();
         }
         catch {
             dropped += 1;
@@ -237,6 +266,9 @@ export function startPerformanceObservabilityRuntime() {
     samplerTimer.unref?.();
 }
 export async function refreshDatabaseAvailability(force) {
+    if (!force && (diskIoInFlightPromise || runtimeInFlightPromise)) {
+        return availabilityCache;
+    }
     if (availabilityInFlightPromise) {
         await availabilityInFlightPromise;
         return availabilityCache;
@@ -270,6 +302,8 @@ export async function refreshDatabaseAvailability(force) {
 export async function refreshRuntimeFacts(force) {
     if (!enabled)
         return;
+    if (!force && (diskIoInFlightPromise || availabilityInFlightPromise))
+        return;
     if (runtimeInFlightPromise) {
         await runtimeInFlightPromise;
         return;
@@ -299,12 +333,14 @@ export async function refreshRuntimeFacts(force) {
             const result = await runtimeLoader();
             if (result.ok) {
                 runtimeFailures = 0;
-                runtimeNextAt = Date.now() + RUNTIME_FACTS_INTERVAL_MS;
-                if (runtimeCache?.status === 'included' && runtimeCache.facts) {
+                runtimeLastError = null;
+                runtimeLastSuccessAt = Date.now();
+                runtimeNextAt = runtimeLastSuccessAt + RUNTIME_FACTS_INTERVAL_MS;
+                if (runtimeCache?.facts) {
                     runtimePrevious = { at: runtimeCache.at, facts: runtimeCache.facts };
                 }
                 runtimeCache = {
-                    at: Date.now(),
+                    at: runtimeLastSuccessAt,
                     facts: result.facts,
                     status: 'included',
                     reason: 'PostgreSQL runtime statistics via service_role RPC.',
@@ -312,22 +348,24 @@ export async function refreshRuntimeFacts(force) {
                 return;
             }
             runtimeFailures += 1;
-            runtimeNextAt = Date.now() + nextDiskIoBackoffMs(runtimeFailures);
+            runtimeLastError = result.reason;
+            runtimeNextAt = Date.now() + RUNTIME_FACTS_INTERVAL_MS;
             runtimeCache = {
-                at: Date.now(),
-                facts: null,
-                status: 'blocked',
+                at: runtimeCache?.facts ? runtimeCache.at : Date.now(),
+                facts: runtimeCache?.facts ?? null,
+                status: runtimeCache?.facts ? 'included' : 'blocked',
                 reason: result.reason,
             };
         }
-        catch {
+        catch (error) {
             runtimeFailures += 1;
-            runtimeNextAt = Date.now() + nextDiskIoBackoffMs(runtimeFailures);
+            runtimeLastError = error instanceof Error ? error.message : 'Runtime facts RPC failed.';
+            runtimeNextAt = Date.now() + RUNTIME_FACTS_INTERVAL_MS;
             runtimeCache = {
-                at: Date.now(),
-                facts: null,
-                status: 'blocked',
-                reason: 'Runtime facts RPC failed. Business traffic was not affected.',
+                at: runtimeCache?.facts ? runtimeCache.at : Date.now(),
+                facts: runtimeCache?.facts ?? null,
+                status: runtimeCache?.facts ? 'included' : 'blocked',
+                reason: runtimeLastError,
             };
         }
         finally {
@@ -344,27 +382,22 @@ export async function refreshRuntimeFacts(force) {
 export async function refreshDiskIoFacts(force) {
     if (!enabled)
         return;
+    if (!force)
+        return;
     if (diskIoInFlightPromise) {
         await diskIoInFlightPromise;
         return;
     }
     const now = Date.now();
-    if (!diskIoSampleIsDue({
-        nowMs: now,
-        nextAtMs: diskIoNextAt,
-        inFlight: false,
-        force,
-    })) {
-        return;
-    }
+    diskIoLastAttemptAt = now;
     if (!diskIoLoader) {
+        diskIoLastError = 'Disk IO loader is not wired.';
         diskIoCache = {
-            at: now,
-            facts: null,
-            status: 'not_included',
-            reason: 'Disk IO loader is not wired.',
+            at: diskIoCache?.at ?? now,
+            facts: diskIoCache?.facts ?? null,
+            status: diskIoCache?.facts ? 'included' : 'not_included',
+            reason: diskIoLastError,
         };
-        diskIoNextAt = now + DISK_IO_SUCCESS_INTERVAL_MS;
         return;
     }
     diskIoInFlight = true;
@@ -373,35 +406,39 @@ export async function refreshDiskIoFacts(force) {
             const result = await diskIoLoader();
             if (result.ok) {
                 diskIoFailures = 0;
-                diskIoNextAt = Date.now() + DISK_IO_SUCCESS_INTERVAL_MS;
-                if (diskIoCache?.status === 'included' && diskIoCache.facts) {
+                diskIoLastError = null;
+                diskIoLastSuccessAt = Date.now();
+                diskIoLastAttemptAt = diskIoLastSuccessAt;
+                if (diskIoCache?.facts) {
                     diskIoPrevious = { at: diskIoCache.at, facts: diskIoCache.facts };
                 }
                 diskIoCache = {
-                    at: Date.now(),
+                    at: diskIoLastSuccessAt,
                     facts: result.facts,
                     status: 'included',
-                    reason: 'PostgreSQL statistics via service_role RPC.',
+                    reason: 'PostgreSQL statistics via service_role RPC. Owner command only.',
                 };
                 return;
             }
             diskIoFailures += 1;
-            diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
+            diskIoLastError = result.reason;
+            diskIoLastAttemptAt = Date.now();
             diskIoCache = {
-                at: Date.now(),
-                facts: null,
-                status: 'blocked',
+                at: diskIoCache?.facts ? diskIoCache.at : diskIoLastAttemptAt,
+                facts: diskIoCache?.facts ?? null,
+                status: diskIoCache?.facts ? 'included' : 'blocked',
                 reason: result.reason,
             };
         }
-        catch {
+        catch (error) {
             diskIoFailures += 1;
-            diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
+            diskIoLastError = error instanceof Error ? error.message : 'Disk IO facts RPC failed.';
+            diskIoLastAttemptAt = Date.now();
             diskIoCache = {
-                at: Date.now(),
-                facts: null,
-                status: 'blocked',
-                reason: 'Disk IO facts RPC failed. Business traffic was not affected.',
+                at: diskIoCache?.facts ? diskIoCache.at : diskIoLastAttemptAt,
+                facts: diskIoCache?.facts ?? null,
+                status: diskIoCache?.facts ? 'included' : 'blocked',
+                reason: diskIoLastError,
             };
         }
         finally {
@@ -432,12 +469,17 @@ export function resetPerformanceObservabilityForTests() {
     diskIoInFlightPromise = null;
     diskIoFailures = 0;
     diskIoNextAt = 0;
+    diskIoLastSuccessAt = null;
+    diskIoLastAttemptAt = null;
+    diskIoLastError = null;
     runtimeCache = null;
     runtimePrevious = null;
     runtimeInFlight = false;
     runtimeInFlightPromise = null;
     runtimeFailures = 0;
     runtimeNextAt = 0;
+    runtimeLastSuccessAt = null;
+    runtimeLastError = null;
     availabilityCache = null;
     availabilityInFlightPromise = null;
     availabilityNextAt = 0;
@@ -654,8 +696,8 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
             },
             {
                 source_key: 'postgres_disk_io_stats',
-                status: disk?.status ?? 'not_included',
-                reason: disk?.reason ?? 'Not sampled yet.',
+                status: disk?.status ?? (diskIoLastError ? 'blocked' : 'not_included'),
+                reason: diskIoLastError ?? disk?.reason ?? 'Waiting for Platform Owner diagnostics command.',
             },
             {
                 source_key: 'pg_stat_statements',
@@ -665,7 +707,7 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
                         ? 'included'
                         : 'blocked',
                 reason: !disk?.facts
-                    ? 'Waiting for first independent Disk IO sample.'
+                    ? diskIoLastError ?? 'Waiting for Platform Owner diagnostics command.'
                     : statementsAvailable
                         ? 'queryid and IO stats only. Query text is not collected.'
                         : statementsReason ?? 'pg_stat_statements is unavailable or not readable by service_role on this plan.',
@@ -692,7 +734,7 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
                 source_key: 'postgres_locks',
                 status: connections ? 'included' : disk?.status === 'included' ? 'blocked' : 'not_included',
                 reason: connections
-                    ? 'Lock wait and blocking session counts only. No lock details or SQL text.'
+                    ? 'Lock waits from pg_stat_activity; blockers from pg_blocking_pids. No lock details or SQL text.'
                     : 'Lock counts are not in the current Disk IO sample.',
             },
             {
@@ -723,11 +765,16 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
         slowest_operations: operations.slice(0, 8),
         rpc,
         disk_io: {
-            status: disk?.status ?? 'not_included',
-            reason: diagnosticFreshness === 'stale'
-                ? `Diagnostic snapshot is older than ${DISK_IO_SUCCESS_INTERVAL_MS / 60000} minutes and is not current.`
-                : disk?.reason ?? 'Waiting for first independent sample.',
+            status: diskIoLastError && !disk?.facts ? 'blocked' : disk?.status ?? 'not_included',
+            reason: diskIoLastError
+                ? diskIoLastError
+                : diagnosticFreshness === 'stale'
+                    ? `Diagnostic snapshot is older than ${DISK_IO_SUCCESS_INTERVAL_MS / 60000} minutes and is not current.`
+                    : disk?.reason ?? 'Waiting for Platform Owner diagnostics command.',
             last_updated_at: disk ? new Date(disk.at).toISOString() : null,
+            last_success_at: diskIoLastSuccessAt ? new Date(diskIoLastSuccessAt).toISOString() : null,
+            last_attempt_at: diskIoLastAttemptAt ? new Date(diskIoLastAttemptAt).toISOString() : null,
+            last_error: diskIoLastError,
             diagnostic_freshness: diagnosticFreshness,
             diagnostic_freshness_display: diagnosticFreshness === 'current'
                 ? 'current'
@@ -741,13 +788,15 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
                     ? 'stale — not current'
                     : 'missing',
             runtime_last_updated_at: runtimeCache ? new Date(runtimeCache.at).toISOString() : null,
+            runtime_last_success_at: runtimeLastSuccessAt ? new Date(runtimeLastSuccessAt).toISOString() : null,
+            runtime_last_error: runtimeLastError,
             facts: disk?.facts ?? null,
             actions: {
                 refresh_diagnostics: {
                     command: 'refresh_performance_diagnostics',
                     label: 'Run diagnostics',
-                    enabled: true,
-                    in_flight: Boolean(diskIoInFlightPromise || runtimeInFlightPromise),
+                    enabled: !diskIoInFlightPromise,
+                    in_flight: Boolean(diskIoInFlightPromise),
                 },
             },
             monitoring,

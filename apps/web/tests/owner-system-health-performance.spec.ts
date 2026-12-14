@@ -10,8 +10,11 @@ test('owner performance panel shows unavailable instead of invented zeros', () =
   const page = readFileSync(join(dir, '../src/pages/OwnerSystemHealthSection.tsx'), 'utf8');
   assert.match(page, /function measured\(/);
   assert.match(page, /return 'unavailable'/);
-  assert.match(page, /diskIo.status !== 'included'/);
+  assert.match(page, /!diskFacts/);
   assert.match(page, /Disk IO table and slow-query rows: unavailable/);
+  assert.match(page, /last_success_at/);
+  assert.match(page, /last_attempt_at/);
+  assert.match(page, /last_error/);
   assert.match(page, /n_tup_ins/);
   assert.match(page, /n_tup_upd/);
   assert.match(page, /workEngineTables/);
@@ -52,4 +55,9 @@ test('owner health aggregate does not sample disk IO inside the user request', (
   assert.doesNotMatch(service, /refreshDiskIoFacts/);
   assert.doesNotMatch(service, /refreshRuntimeFacts/);
   assert.match(command, /refreshDiskIoFacts\(true\)/);
+  assert.doesNotMatch(command, /refreshRuntimeFacts/);
+  assert.doesNotMatch(command, /refreshDatabaseAvailability/);
+  assert.match(command, /DIAGNOSTICS_RATE_LIMIT/);
+  assert.match(command, /DIAGNOSTICS_IN_FLIGHT/);
+  assert.match(command, /assertPlatformOwner/);
 });

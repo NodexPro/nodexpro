@@ -207,6 +207,10 @@ test('owner health read does not mix disk IO sampling into the request', () => {
   assert.doesNotMatch(serviceSource, /refreshDiskIoFacts/);
   assert.doesNotMatch(serviceSource, /refreshRuntimeFacts/);
   assert.match(commandSource, /refreshDiskIoFacts\(true\)/);
+  assert.doesNotMatch(commandSource, /refreshRuntimeFacts/);
+  assert.doesNotMatch(commandSource, /refreshDatabaseAvailability/);
+  assert.match(commandSource, /DIAGNOSTICS_RATE_LIMIT/);
+  assert.match(commandSource, /assertPlatformOwner/);
   assert.match(readSource, /loadSharedFailureFacts/);
   assert.match(readSource, /refreshDatabaseAvailability/);
   assert.match(readSource, /pingDatabase/);

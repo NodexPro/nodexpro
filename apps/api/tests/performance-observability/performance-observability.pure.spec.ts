@@ -567,14 +567,89 @@ test('migration 266 keeps owner metrics, splits runtime, and never returns query
   assert.doesNotMatch(sql, /set work_mem/i);
 });
 
-test('monitoring cadence is availability 5m, runtime 15m, diagnostics 60m', () => {
+test('monitoring cadence is availability 5m, runtime 15m, disk IO command-only', () => {
   assert.equal(DATABASE_AVAILABILITY_INTERVAL_MS, 5 * 60_000);
   assert.equal(RUNTIME_FACTS_INTERVAL_MS, 15 * 60_000);
   assert.equal(DISK_IO_SUCCESS_INTERVAL_MS, 60 * 60_000);
   const runtime = readFileSync(join(dir, '../../src/shared/performance-observability.ts'), 'utf8');
+  assert.match(runtime, /tickCheapObservability/);
   assert.match(runtime, /refreshDatabaseAvailability\(false\)/);
   assert.match(runtime, /refreshRuntimeFacts\(false\)/);
-  assert.match(runtime, /refreshDiskIoFacts\(false\)/);
+  assert.doesNotMatch(runtime, /refreshDiskIoFacts\(false\)/);
+  assert.match(runtime, /if \(!force\) return;/);
+  assert.match(runtime, /await refreshDatabaseAvailability\(false\);\s*return;/);
+  assert.match(runtime, /runtimeNextAt = Date\.now\(\) \+ RUNTIME_FACTS_INTERVAL_MS/);
+});
+
+test('automatic sampler never starts disk IO and does not retry a failed command sample', async () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true });
+  let calls = 0;
+  setDiskIoFactsLoader(async () => {
+    calls += 1;
+    return { ok: false, reason: '57014: canceling statement due to statement timeout' };
+  });
+  await refreshDiskIoFacts(false);
+  assert.equal(calls, 0);
+  await refreshDiskIoFacts(true);
+  assert.equal(calls, 1);
+  await refreshDiskIoFacts(false);
+  assert.equal(calls, 1);
+  const slice = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: { last_error: string | null; last_success_at: string | null; reason: string };
+  };
+  assert.match(slice.disk_io.last_error ?? '', /57014/);
+  assert.equal(slice.disk_io.last_success_at, null);
+  assert.match(slice.disk_io.reason, /57014/);
+});
+
+test('failed diagnostics keep the last successful snapshot and surface the error', async () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true });
+  let n = 0;
+  setDiskIoFactsLoader(async () => {
+    n += 1;
+    if (n === 1) {
+      return {
+        ok: true,
+        facts: {
+          stats_reset: '2026-02-12T00:00:00.000Z',
+          database: { temp_bytes: 10 * 1024 * 1024, temp_files: 1 },
+          connections: { total: 3, active: 1, idle: 2, available: true },
+        },
+      };
+    }
+    return { ok: false, reason: '57014: canceling statement due to statement timeout' };
+  });
+  await refreshDiskIoFacts(true);
+  await refreshDiskIoFacts(true);
+  const slice = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: {
+      last_error: string | null;
+      last_success_at: string | null;
+      facts: { database?: { temp_bytes?: number } } | null;
+    };
+  };
+  assert.match(slice.disk_io.last_error ?? '', /57014/);
+  assert.equal(typeof slice.disk_io.last_success_at, 'string');
+  assert.equal(slice.disk_io.facts?.database?.temp_bytes, 10 * 1024 * 1024);
+});
+
+test('migration 268 caps diagnostics, uses pg_blocking_pids, and never joins pg_locks', () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/268_platform_observability_disk_io_owner_command.sql'),
+    'utf8',
+  );
+  assert.match(sql, /set statement_timeout = '8s'/);
+  assert.match(sql, /set work_mem = '16MB'/);
+  assert.match(sql, /pg_blocking_pids/);
+  assert.doesNotMatch(sql, /set_config\('statement_timeout'/);
+  assert.match(sql, /grant execute on function public.platform_observability_disk_io_facts\(\) to service_role/i);
+  assert.match(sql, /revoke all on function public.platform_observability_disk_io_facts\(\) from anon, authenticated/i);
+  assert.doesNotMatch(sql, /from pg_locks/);
+  assert.doesNotMatch(sql, /join pg_locks/);
+  assert.doesNotMatch(sql, /s\.query[,\s]/);
+  assert.doesNotMatch(sql, /alter system/i);
 });
 
 test('security and backup alerts are not queued behind diagnostics', () => {

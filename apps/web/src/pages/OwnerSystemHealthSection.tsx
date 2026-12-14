@@ -524,13 +524,17 @@ export function OwnerSystemHealthSection() {
             </p>
           ) : null}
           <p className="nx-owner-modules__subtitle">
-            {measured(diskIo.status)} — {measured(diskIo.reason)}
+            {measured(diskIo.status)} — {measured(diskIo.last_error ?? diskIo.reason)}
+          </p>
+          <p className="nx-owner-modules__subtitle">
+            Last success {measured(diskIo.last_success_at)} · Last attempt {measured(diskIo.last_attempt_at)}
           </p>
           <p className="nx-owner-modules__subtitle">
             Diagnostics {measured(diskIo.diagnostic_freshness_display ?? diskIo.diagnostic_freshness)} · Runtime{' '}
             {measured(diskIo.runtime_freshness_display ?? diskIo.runtime_freshness)}
+            {diskIo.runtime_last_error ? ` · Runtime error ${measured(diskIo.runtime_last_error)}` : ''}
           </p>
-          {diskIo.status !== 'included' ? (
+          {!diskFacts ? (
             <p className="nx-owner-modules__subtitle">Disk IO table and slow-query rows: unavailable</p>
           ) : null}
           <table className="nx-owner-sheet">
