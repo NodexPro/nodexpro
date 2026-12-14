@@ -7,9 +7,11 @@ export const FE_PERF_HEADER = 'x-nx-fe-perf';
 export const PERFORMANCE_SAMPLE_LIMIT = 1500;
 export const PERFORMANCE_TRACE_LOG_LIMIT = 80;
 export const PROCESS_SAMPLER_INTERVAL_MS = 60_000;
-export const DISK_IO_SUCCESS_INTERVAL_MS = 15 * 60_000;
+export const DATABASE_AVAILABILITY_INTERVAL_MS = 5 * 60_000;
+export const RUNTIME_FACTS_INTERVAL_MS = 15 * 60_000;
+export const DISK_IO_SUCCESS_INTERVAL_MS = 60 * 60_000;
 export const DISK_IO_BACKOFF_INITIAL_MS = 60_000;
-export const DISK_IO_BACKOFF_MAX_MS = 15 * 60_000;
+export const DISK_IO_BACKOFF_MAX_MS = 60 * 60_000;
 export const MIN_SAMPLES_P50 = 20;
 export const MIN_SAMPLES_P95 = 50;
 export const MIN_SAMPLES_P99 = 100;
@@ -804,6 +806,16 @@ export function diskIoSampleIsDue(input: {
   if (input.inFlight) return false;
   if (input.force) return true;
   return input.nowMs >= input.nextAtMs;
+}
+
+export function diagnosticSnapshotFreshness(input: {
+  capturedAtMs: number | null;
+  nowMs: number;
+  ttlMs: number;
+}): 'current' | 'stale' | 'missing' {
+  if (input.capturedAtMs == null) return 'missing';
+  if (input.nowMs - input.capturedAtMs > input.ttlMs) return 'stale';
+  return 'current';
 }
 
 export function ringPush<T>(buffer: T[], item: T, limit: number): T[] {

@@ -56,10 +56,13 @@ import { correlationMiddleware, getRequestCorrelationId } from './middleware/cor
 import { requestTimingMiddleware } from './shared/request-timing.js';
 import {
   configurePerformanceObservability,
+  setAvailabilityPingLoader,
   setDiskIoFactsLoader,
+  setRuntimeFactsLoader,
   startPerformanceObservabilityRuntime,
 } from './shared/performance-observability.js';
-import { loadDiskIoFacts } from './shared/performance-disk-io.read.js';
+import { loadDiskIoFacts, loadRuntimeFacts } from './shared/performance-disk-io.read.js';
+import { pingDatabase } from './domains/owner-system-health/owner-system-health.shared-read.js';
 import { supabaseAdmin } from './db/client.js';
 import { ensureDbIpLiteDatabase, writeDbIpLiteProvisioningReadme } from './shared/geoip-dbip.service.js';
 import { securityContainmentMiddleware } from './shared/security-containment.service.js';
@@ -158,6 +161,8 @@ configurePerformanceObservability({
   sampleRate: config.performanceTraceSampleRate,
 });
 setDiskIoFactsLoader(loadDiskIoFacts);
+setRuntimeFactsLoader(loadRuntimeFacts);
+setAvailabilityPingLoader(pingDatabase);
 
 const corsOptions: cors.CorsOptions = {
   credentials: corsAllowCredentials,

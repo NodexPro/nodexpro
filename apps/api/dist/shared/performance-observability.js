@@ -5,7 +5,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { cpuUsage, memoryUsage, uptime } from 'node:process';
 import { resolveApiDeployMarker } from '../domains/income/income-issue-diagnostic.js';
-import { DISK_IO_SUCCESS_INTERVAL_MS, PERFORMANCE_BUDGETS, PERFORMANCE_SAMPLE_LIMIT, PERFORMANCE_TRACE_LOG_LIMIT, PROCESS_SAMPLER_INTERVAL_MS, RECENT_EXACT_SAMPLE_LIMIT, RPC_NAMES, allowlistedMetricRecord, clampSampleRate, diskIoSampleIsDue, emptyHistogram, formatOwnerCount, formatOwnerDurationMs, formatOwnerPercentileDisplay, nextDiskIoBackoffMs, observeHistogram, percentileFromExactValues, percentileFromHistogram, rateFromCounts, ringPush, } from './performance-observability.pure.js';
+import { DATABASE_AVAILABILITY_INTERVAL_MS, DISK_IO_SUCCESS_INTERVAL_MS, RUNTIME_FACTS_INTERVAL_MS, PERFORMANCE_BUDGETS, PERFORMANCE_SAMPLE_LIMIT, PERFORMANCE_TRACE_LOG_LIMIT, PROCESS_SAMPLER_INTERVAL_MS, RECENT_EXACT_SAMPLE_LIMIT, RPC_NAMES, allowlistedMetricRecord, clampSampleRate, diagnosticSnapshotFreshness, diskIoSampleIsDue, emptyHistogram, asNonNegativeNumber, buildOwnerDiskIoMonitoring, formatOwnerCount, formatOwnerDurationMs, formatOwnerPercentileDisplay, nextDiskIoBackoffMs, sanitizeOwnerSlowQuery, observeHistogram, percentileFromExactValues, percentileFromHistogram, rateFromCounts, ringPush, } from './performance-observability.pure.js';
 const operationStats = new Map();
 const rpcStats = new Map();
 const samples = [];
@@ -24,10 +24,23 @@ let processCpuPct = null;
 const eventLoop = monitorEventLoopDelay({ resolution: 20 });
 let samplerTimer = null;
 let diskIoCache = null;
+let diskIoPrevious = null;
 let diskIoLoader = null;
 let diskIoInFlight = false;
 let diskIoFailures = 0;
 let diskIoNextAt = 0;
+let runtimeCache = null;
+let runtimePrevious = null;
+let runtimeLoader = null;
+let runtimeInFlight = false;
+let runtimeInFlightPromise = null;
+let runtimeFailures = 0;
+let runtimeNextAt = 0;
+let availabilityLoader = null;
+let availabilityCache = null;
+let availabilityInFlightPromise = null;
+let availabilityNextAt = 0;
+let diskIoInFlightPromise = null;
 eventLoop.enable();
 function emptyOp() {
     return {
@@ -69,6 +82,15 @@ export function isPerformanceObservabilityEnabled() {
 }
 export function setDiskIoFactsLoader(loader) {
     diskIoLoader = loader;
+}
+export function setRuntimeFactsLoader(loader) {
+    runtimeLoader = loader;
+}
+export function setAvailabilityPingLoader(loader) {
+    availabilityLoader = loader;
+}
+export function getCachedDatabaseAvailability() {
+    return availabilityCache;
 }
 export function noteActiveRequest(delta) {
     activeRequests = Math.max(0, activeRequests + delta);
@@ -196,12 +218,16 @@ export function startPerformanceObservabilityRuntime() {
     if (samplerTimer)
         return;
     refreshProcessCpu();
+    void refreshDatabaseAvailability(false);
+    void refreshRuntimeFacts(false);
     void refreshDiskIoFacts(false);
     samplerTimer = setInterval(() => {
         try {
             refreshProcessCpu();
             if (!enabled)
                 return;
+            void refreshDatabaseAvailability(false);
+            void refreshRuntimeFacts(false);
             void refreshDiskIoFacts(false);
         }
         catch {
@@ -210,14 +236,123 @@ export function startPerformanceObservabilityRuntime() {
     }, PROCESS_SAMPLER_INTERVAL_MS);
     samplerTimer.unref?.();
 }
+export async function refreshDatabaseAvailability(force) {
+    if (availabilityInFlightPromise) {
+        await availabilityInFlightPromise;
+        return availabilityCache;
+    }
+    const now = Date.now();
+    if (!diskIoSampleIsDue({
+        nowMs: now,
+        nextAtMs: availabilityNextAt,
+        inFlight: false,
+        force,
+    })) {
+        return availabilityCache;
+    }
+    if (!availabilityLoader) {
+        availabilityNextAt = now + DATABASE_AVAILABILITY_INTERVAL_MS;
+        return availabilityCache;
+    }
+    availabilityInFlightPromise = (async () => {
+        const result = await availabilityLoader();
+        availabilityCache = { at: Date.now(), ok: result.ok };
+        availabilityNextAt = availabilityCache.at + DATABASE_AVAILABILITY_INTERVAL_MS;
+    })();
+    try {
+        await availabilityInFlightPromise;
+        return availabilityCache;
+    }
+    finally {
+        availabilityInFlightPromise = null;
+    }
+}
+export async function refreshRuntimeFacts(force) {
+    if (!enabled)
+        return;
+    if (runtimeInFlightPromise) {
+        await runtimeInFlightPromise;
+        return;
+    }
+    const now = Date.now();
+    if (!diskIoSampleIsDue({
+        nowMs: now,
+        nextAtMs: runtimeNextAt,
+        inFlight: false,
+        force,
+    })) {
+        return;
+    }
+    if (!runtimeLoader) {
+        runtimeCache = {
+            at: now,
+            facts: null,
+            status: 'not_included',
+            reason: 'Runtime facts loader is not wired.',
+        };
+        runtimeNextAt = now + RUNTIME_FACTS_INTERVAL_MS;
+        return;
+    }
+    runtimeInFlight = true;
+    runtimeInFlightPromise = (async () => {
+        try {
+            const result = await runtimeLoader();
+            if (result.ok) {
+                runtimeFailures = 0;
+                runtimeNextAt = Date.now() + RUNTIME_FACTS_INTERVAL_MS;
+                if (runtimeCache?.status === 'included' && runtimeCache.facts) {
+                    runtimePrevious = { at: runtimeCache.at, facts: runtimeCache.facts };
+                }
+                runtimeCache = {
+                    at: Date.now(),
+                    facts: result.facts,
+                    status: 'included',
+                    reason: 'PostgreSQL runtime statistics via service_role RPC.',
+                };
+                return;
+            }
+            runtimeFailures += 1;
+            runtimeNextAt = Date.now() + nextDiskIoBackoffMs(runtimeFailures);
+            runtimeCache = {
+                at: Date.now(),
+                facts: null,
+                status: 'blocked',
+                reason: result.reason,
+            };
+        }
+        catch {
+            runtimeFailures += 1;
+            runtimeNextAt = Date.now() + nextDiskIoBackoffMs(runtimeFailures);
+            runtimeCache = {
+                at: Date.now(),
+                facts: null,
+                status: 'blocked',
+                reason: 'Runtime facts RPC failed. Business traffic was not affected.',
+            };
+        }
+        finally {
+            runtimeInFlight = false;
+        }
+    })();
+    try {
+        await runtimeInFlightPromise;
+    }
+    finally {
+        runtimeInFlightPromise = null;
+    }
+}
 export async function refreshDiskIoFacts(force) {
     if (!enabled)
         return;
+    if (diskIoInFlightPromise) {
+        await diskIoInFlightPromise;
+        return;
+    }
     const now = Date.now();
     if (!diskIoSampleIsDue({
         nowMs: now,
         nextAtMs: diskIoNextAt,
-        inFlight: diskIoInFlight,
+        inFlight: false,
         force,
     })) {
         return;
@@ -233,40 +368,51 @@ export async function refreshDiskIoFacts(force) {
         return;
     }
     diskIoInFlight = true;
-    try {
-        const result = await diskIoLoader();
-        if (result.ok) {
-            diskIoFailures = 0;
-            diskIoNextAt = Date.now() + DISK_IO_SUCCESS_INTERVAL_MS;
+    diskIoInFlightPromise = (async () => {
+        try {
+            const result = await diskIoLoader();
+            if (result.ok) {
+                diskIoFailures = 0;
+                diskIoNextAt = Date.now() + DISK_IO_SUCCESS_INTERVAL_MS;
+                if (diskIoCache?.status === 'included' && diskIoCache.facts) {
+                    diskIoPrevious = { at: diskIoCache.at, facts: diskIoCache.facts };
+                }
+                diskIoCache = {
+                    at: Date.now(),
+                    facts: result.facts,
+                    status: 'included',
+                    reason: 'PostgreSQL statistics via service_role RPC.',
+                };
+                return;
+            }
+            diskIoFailures += 1;
+            diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
             diskIoCache = {
                 at: Date.now(),
-                facts: result.facts,
-                status: 'included',
-                reason: 'PostgreSQL statistics via service_role RPC.',
+                facts: null,
+                status: 'blocked',
+                reason: result.reason,
             };
-            return;
         }
-        diskIoFailures += 1;
-        diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
-        diskIoCache = {
-            at: Date.now(),
-            facts: null,
-            status: 'blocked',
-            reason: result.reason,
-        };
-    }
-    catch {
-        diskIoFailures += 1;
-        diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
-        diskIoCache = {
-            at: Date.now(),
-            facts: null,
-            status: 'blocked',
-            reason: 'Disk IO facts RPC failed. Business traffic was not affected.',
-        };
+        catch {
+            diskIoFailures += 1;
+            diskIoNextAt = Date.now() + nextDiskIoBackoffMs(diskIoFailures);
+            diskIoCache = {
+                at: Date.now(),
+                facts: null,
+                status: 'blocked',
+                reason: 'Disk IO facts RPC failed. Business traffic was not affected.',
+            };
+        }
+        finally {
+            diskIoInFlight = false;
+        }
+    })();
+    try {
+        await diskIoInFlightPromise;
     }
     finally {
-        diskIoInFlight = false;
+        diskIoInFlightPromise = null;
     }
 }
 export function resetPerformanceObservabilityForTests() {
@@ -281,9 +427,20 @@ export function resetPerformanceObservabilityForTests() {
     failedRequests = 0;
     windowStartedAt = Date.now();
     diskIoCache = null;
+    diskIoPrevious = null;
     diskIoInFlight = false;
+    diskIoInFlightPromise = null;
     diskIoFailures = 0;
     diskIoNextAt = 0;
+    runtimeCache = null;
+    runtimePrevious = null;
+    runtimeInFlight = false;
+    runtimeInFlightPromise = null;
+    runtimeFailures = 0;
+    runtimeNextAt = 0;
+    availabilityCache = null;
+    availabilityInFlightPromise = null;
+    availabilityNextAt = 0;
 }
 function source(status, reason) {
     return { status, reason };
@@ -405,9 +562,67 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
         };
     });
     const disk = diskIoCache;
+    const statementsAvailable = Boolean(disk?.facts && disk.facts.statements_available);
+    const statementsReason = typeof disk?.facts?.statements_reason === 'string'
+        ? String((disk?.facts).statements_reason)
+        : null;
     const slowQueries = Array.isArray(disk?.facts?.slow_queries)
         ? disk.facts.slow_queries
+            .map((row) => sanitizeOwnerSlowQuery(row))
+            .filter((row) => Boolean(row))
+            .map((row) => ({
+            ...row,
+            stats_reset_display: typeof disk?.facts?.stats_reset === 'string' ? disk.facts.stats_reset : null,
+        }))
         : [];
+    const nowMs = now.getTime();
+    const runtimeFacts = runtimeCache?.status === 'included' ? runtimeCache.facts : null;
+    const runtimeConnectionsRaw = runtimeFacts?.connections && typeof runtimeFacts.connections === 'object'
+        ? runtimeFacts.connections
+        : null;
+    const diskConnectionsRaw = disk?.facts?.connections && typeof disk.facts.connections === 'object'
+        ? disk.facts.connections
+        : null;
+    const connectionsRaw = runtimeConnectionsRaw || diskConnectionsRaw
+        ? { ...(diskConnectionsRaw ?? {}), ...(runtimeConnectionsRaw ?? {}) }
+        : null;
+    const connections = connectionsRaw && connectionsRaw.available !== false && asNonNegativeNumber(connectionsRaw.total) != null
+        ? connectionsRaw
+        : null;
+    const runtimeDatabase = runtimeFacts?.database && typeof runtimeFacts.database === 'object'
+        ? runtimeFacts.database
+        : null;
+    const diskDatabase = disk?.facts?.database && typeof disk.facts.database === 'object'
+        ? disk.facts.database
+        : null;
+    const database = runtimeDatabase ?? diskDatabase;
+    const runtimeForMonitoring = runtimeFacts && runtimeDatabase
+        ? { ...runtimeFacts, database: runtimeDatabase, wal: disk?.facts?.wal, table_io: disk?.facts?.table_io }
+        : null;
+    const monitoringCurrent = runtimeForMonitoring ?? disk?.facts ?? null;
+    const monitoringPrevious = runtimePrevious?.facts && runtimeForMonitoring
+        ? {
+            ...runtimePrevious.facts,
+            wal: diskIoPrevious?.facts?.wal ?? disk?.facts?.wal,
+            table_io: diskIoPrevious?.facts?.table_io ?? disk?.facts?.table_io,
+        }
+        : diskIoPrevious?.facts ?? null;
+    const monitoring = buildOwnerDiskIoMonitoring({
+        currentFacts: monitoringCurrent,
+        previousFacts: monitoringPrevious,
+        currentAtMs: runtimeForMonitoring ? runtimeCache?.at ?? null : disk?.at ?? null,
+        previousAtMs: runtimeForMonitoring ? runtimePrevious?.at ?? null : diskIoPrevious?.at ?? null,
+    });
+    const diagnosticFreshness = diagnosticSnapshotFreshness({
+        capturedAtMs: disk?.facts ? disk.at : null,
+        nowMs,
+        ttlMs: DISK_IO_SUCCESS_INTERVAL_MS,
+    });
+    const runtimeFreshness = diagnosticSnapshotFreshness({
+        capturedAtMs: runtimeFacts ? runtimeCache?.at ?? null : null,
+        nowMs,
+        ttlMs: RUNTIME_FACTS_INTERVAL_MS,
+    });
     return {
         section_key: 'performance_infrastructure',
         section_label: 'Performance & Infrastructure',
@@ -444,38 +659,116 @@ export function buildOwnerPerformanceInfrastructureSlice(now = new Date()) {
             },
             {
                 source_key: 'pg_stat_statements',
-                status: disk?.facts && disk.facts.statements_available
+                status: !disk?.facts
+                    ? 'not_included'
+                    : statementsAvailable
+                        ? 'included'
+                        : 'blocked',
+                reason: !disk?.facts
+                    ? 'Waiting for first independent Disk IO sample.'
+                    : statementsAvailable
+                        ? 'queryid and IO stats only. Query text is not collected.'
+                        : statementsReason ?? 'pg_stat_statements is unavailable or not readable by service_role on this plan.',
+            },
+            {
+                source_key: 'postgres_runtime_facts',
+                status: runtimeCache?.status ?? 'not_included',
+                reason: runtimeCache?.reason ?? 'Waiting for first independent runtime sample.',
+            },
+            {
+                source_key: 'postgres_sessions',
+                status: connections
                     ? 'included'
-                    : 'blocked',
-                reason: disk?.facts && disk.facts.statements_available
-                    ? 'queryid and IO stats only. Query text is not collected.'
-                    : 'pg_stat_statements is unavailable or not granted on this plan.',
+                    : runtimeCache?.status === 'included' || disk?.status === 'included'
+                        ? 'blocked'
+                        : 'not_included',
+                reason: connections
+                    ? runtimeConnectionsRaw
+                        ? 'pg_stat_activity counts from the runtime snapshot. Query text is not collected.'
+                        : 'pg_stat_activity counts only. Query text is not collected.'
+                    : 'PostgreSQL session counts are not in the current snapshot.',
+            },
+            {
+                source_key: 'postgres_locks',
+                status: connections ? 'included' : disk?.status === 'included' ? 'blocked' : 'not_included',
+                reason: connections
+                    ? 'Lock wait and blocking session counts only. No lock details or SQL text.'
+                    : 'Lock counts are not in the current Disk IO sample.',
+            },
+            {
+                source_key: 'render_region_plan',
+                ...source('blocked', 'Render region and plan are provider-dashboard facts, not exposed by this API process.'),
             },
         ],
         process: {
             uptime_s: Math.round(uptime()),
+            uptime_display: formatOwnerDurationMs(uptime() * 1000),
             rss_mb: Math.round(mem.rss / 1048576),
             heap_used_mb: Math.round(mem.heapUsed / 1048576),
             heap_total_mb: Math.round(mem.heapTotal / 1048576),
             cpu_pct: processCpuPct,
+            cpu_pct_display: processCpuPct == null ? null : `${processCpuPct} %`,
             event_loop_lag_ms: eventLoopMs == null ? null : Math.round(eventLoopMs * 100) / 100,
+            event_loop_lag_display: eventLoopMs == null ? null : formatOwnerDurationMs(eventLoopMs),
             active_requests: activeRequests,
             completed_requests: completedRequests,
             error_rate: rateFromCounts(failedRequests, completedRequests),
+            error_rate_display: rateFromCounts(failedRequests, completedRequests) == null
+                ? null
+                : `${Math.round((rateFromCounts(failedRequests, completedRequests) ?? 0) * 10000) / 100} %`,
             cpu_source: 'node_process',
-            render_cpu_ram: { status: 'blocked', reason: 'Render metrics API not connected.' },
+            render_cpu_ram: { status: 'blocked', reason: 'Render CPU/RAM/restart metrics API is not connected.' },
         },
         operations,
         slowest_operations: operations.slice(0, 8),
         rpc,
         disk_io: {
             status: disk?.status ?? 'not_included',
-            reason: disk?.reason ?? 'Waiting for first independent sample.',
+            reason: diagnosticFreshness === 'stale'
+                ? `Diagnostic snapshot is older than ${DISK_IO_SUCCESS_INTERVAL_MS / 60000} minutes and is not current.`
+                : disk?.reason ?? 'Waiting for first independent sample.',
             last_updated_at: disk ? new Date(disk.at).toISOString() : null,
+            diagnostic_freshness: diagnosticFreshness,
+            diagnostic_freshness_display: diagnosticFreshness === 'current'
+                ? 'current'
+                : diagnosticFreshness === 'stale'
+                    ? 'stale — not current'
+                    : 'missing',
+            runtime_freshness: runtimeFreshness,
+            runtime_freshness_display: runtimeFreshness === 'current'
+                ? 'current'
+                : runtimeFreshness === 'stale'
+                    ? 'stale — not current'
+                    : 'missing',
+            runtime_last_updated_at: runtimeCache ? new Date(runtimeCache.at).toISOString() : null,
             facts: disk?.facts ?? null,
+            actions: {
+                refresh_diagnostics: {
+                    command: 'refresh_performance_diagnostics',
+                    label: 'Run diagnostics',
+                    enabled: true,
+                    in_flight: Boolean(diskIoInFlightPromise || runtimeInFlightPromise),
+                },
+            },
+            monitoring,
+            postgres_sessions: connections
+                ? {
+                    total_display: formatOwnerCount(asNonNegativeNumber(connections.total), 'sessions'),
+                    active_display: formatOwnerCount(asNonNegativeNumber(connections.active), 'active'),
+                    idle_display: formatOwnerCount(asNonNegativeNumber(connections.idle), 'idle'),
+                    idle_in_transaction_display: formatOwnerCount(asNonNegativeNumber(connections.idle_in_transaction), 'idle_in_transaction'),
+                    waiting_on_lock_display: formatOwnerCount(asNonNegativeNumber(connections.waiting_on_lock), 'waiting_on_lock'),
+                    blocked_sessions_display: formatOwnerCount(asNonNegativeNumber(connections.blocked_sessions), 'blocked'),
+                    blocking_sessions_display: formatOwnerCount(asNonNegativeNumber(connections.blocking_sessions), 'blocking'),
+                    long_running_active_30s_display: formatOwnerCount(asNonNegativeNumber(connections.long_running_active_30s), 'active_over_30s'),
+                    max_connections_display: formatOwnerCount(asNonNegativeNumber(connections.max_connections), 'max'),
+                    deadlocks_display: formatOwnerCount(asNonNegativeNumber(database?.deadlocks), 'deadlocks'),
+                    conflicts_display: formatOwnerCount(asNonNegativeNumber(database?.conflicts), 'conflicts'),
+                }
+                : null,
             provider_budget: {
                 status: 'blocked',
-                reason: 'Supabase Disk IO budget is not queryable from the database API.',
+                reason: 'Supabase Disk IO budget is a dashboard metric for the FREE NANO plan and is not queryable via SQL.',
             },
         },
         slow_queries: slowQueries,

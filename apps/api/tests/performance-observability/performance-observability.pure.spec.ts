@@ -4,11 +4,15 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
+  DATABASE_AVAILABILITY_INTERVAL_MS,
   DISK_IO_BACKOFF_MAX_MS,
+  DISK_IO_SUCCESS_INTERVAL_MS,
+  RUNTIME_FACTS_INTERVAL_MS,
   allowlistedMetricRecord,
   classifyDbCallKind,
   classifyOperationKey,
   countSequentialWaves,
+  diagnosticSnapshotFreshness,
   diskIoSampleIsDue,
   emptyHistogram,
   looksLikeForbiddenTelemetry,
@@ -32,8 +36,10 @@ import {
   recordPerformanceSample,
   recordRpcOutcome,
   refreshDiskIoFacts,
+  refreshRuntimeFacts,
   resetPerformanceObservabilityForTests,
   setDiskIoFactsLoader,
+  setRuntimeFactsLoader,
   buildOwnerPerformanceInfrastructureSlice,
 } from '../../src/shared/performance-observability.js';
 import { isSupabasePermissionDeniedError } from '../../src/shared/supabase-errors.js';
@@ -493,4 +499,94 @@ test('migration 241 is service_role only and never returns query text', () => {
   assert.match(sql, /buffer_hit_ratio_pct/);
   assert.match(sql, /temp_files/);
   assert.match(sql, /work_engine_tables/);
+});
+
+test('stale diagnostic snapshots are labeled stale, not current', () => {
+  assert.equal(
+    diagnosticSnapshotFreshness({ capturedAtMs: null, nowMs: 10_000, ttlMs: 1000 }),
+    'missing',
+  );
+  assert.equal(
+    diagnosticSnapshotFreshness({ capturedAtMs: 9_000, nowMs: 9_500, ttlMs: 1000 }),
+    'current',
+  );
+  assert.equal(
+    diagnosticSnapshotFreshness({ capturedAtMs: 1_000, nowMs: 10_000, ttlMs: 1000 }),
+    'stale',
+  );
+});
+
+test('runtime facts do not start a second in-flight sample', async () => {
+  resetPerformanceObservabilityForTests();
+  configurePerformanceObservability({ enabled: true });
+  let calls = 0;
+  let release: ((value: { ok: true; facts: Record<string, unknown> }) => void) | null = null;
+  setRuntimeFactsLoader(
+    () =>
+      new Promise((resolve) => {
+        calls += 1;
+        release = resolve;
+      }),
+  );
+  const first = refreshRuntimeFacts(true);
+  const second = refreshRuntimeFacts(true);
+  assert.equal(calls, 1);
+  release!({
+    ok: true,
+    facts: {
+      connections: { total: 4, active: 1, idle: 3, available: true },
+      database: { temp_bytes: 1, temp_files: 0 },
+    },
+  });
+  await first;
+  await second;
+  const slice = buildOwnerPerformanceInfrastructureSlice() as {
+    disk_io: { runtime_freshness: string; postgres_sessions: { total_display: string | null } };
+  };
+  assert.equal(slice.disk_io.runtime_freshness, 'current');
+  assert.equal(slice.disk_io.postgres_sessions.total_display, '4 sessions');
+});
+
+test('migration 266 keeps owner metrics, splits runtime, and never returns query text', () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/266_platform_observability_runtime_and_disk_io.sql'),
+    'utf8',
+  );
+  assert.match(sql, /platform_observability_runtime_facts/);
+  assert.match(sql, /count\(\*\) filter \(where datname = current_database\(\)\)/);
+  assert.match(sql, /temp_blks_written > 0/);
+  assert.match(sql, /slow_queries/);
+  assert.match(sql, /blocking_sessions/);
+  assert.match(sql, /work_engine_tables/);
+  assert.match(sql, /grant execute on function public.platform_observability_runtime_facts\(\) to service_role/i);
+  assert.match(sql, /revoke all on function public.platform_observability_runtime_facts\(\) from anon, authenticated/i);
+  assert.doesNotMatch(sql, /s\.query[,\s]/);
+  assert.doesNotMatch(sql, /insert into public\./i);
+  assert.match(sql, /set_config\('work_mem', '16MB', true\)/);
+  assert.doesNotMatch(sql, /alter system/i);
+  assert.doesNotMatch(sql, /set work_mem/i);
+});
+
+test('monitoring cadence is availability 5m, runtime 15m, diagnostics 60m', () => {
+  assert.equal(DATABASE_AVAILABILITY_INTERVAL_MS, 5 * 60_000);
+  assert.equal(RUNTIME_FACTS_INTERVAL_MS, 15 * 60_000);
+  assert.equal(DISK_IO_SUCCESS_INTERVAL_MS, 60 * 60_000);
+  const runtime = readFileSync(join(dir, '../../src/shared/performance-observability.ts'), 'utf8');
+  assert.match(runtime, /refreshDatabaseAvailability\(false\)/);
+  assert.match(runtime, /refreshRuntimeFacts\(false\)/);
+  assert.match(runtime, /refreshDiskIoFacts\(false\)/);
+});
+
+test('security and backup alerts are not queued behind diagnostics', () => {
+  const security = readFileSync(join(dir, '../../src/shared/security-alert-delivery.service.ts'), 'utf8');
+  const events = readFileSync(join(dir, '../../src/shared/security-event.service.ts'), 'utf8');
+  const backup = readFileSync(
+    join(dir, '../../src/domains/owner-backup-recovery/owner-backup-recovery.service.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(security, /refreshDiskIoFacts/);
+  assert.doesNotMatch(security, /refreshRuntimeFacts/);
+  assert.doesNotMatch(events, /refreshDiskIoFacts/);
+  assert.doesNotMatch(backup, /refreshDiskIoFacts/);
+  assert.doesNotMatch(backup, /platform_observability/);
 });

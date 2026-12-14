@@ -97,6 +97,7 @@ export function OwnerSystemHealthSection() {
   const [customer_module, setCustomerModule] = useState('');
   const [customer_status, setCustomerStatus] = useState('');
   const [customer_problem_type, setCustomerProblemType] = useState('');
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -143,6 +144,7 @@ export function OwnerSystemHealthSection() {
   const walFacts = (diskFacts?.wal ?? {}) as UnknownRecord;
   const monitoring = (diskIo.monitoring ?? {}) as UnknownRecord;
   const postgresSessions = (diskIo.postgres_sessions ?? {}) as UnknownRecord;
+  const refreshDiagnostics = asRecord(asRecord(diskIo.actions)?.refresh_diagnostics);
 
   return (
     <div className="nx-owner-modules">
@@ -476,8 +478,57 @@ export function OwnerSystemHealthSection() {
             </tbody>
           </table>
           <h2>Disk IO</h2>
+          {refreshDiagnostics ? (
+            <p>
+              <button
+                type="button"
+                className="nx-btn nx-btn-taxes-compact"
+                disabled={diagnosticsBusy || refreshDiagnostics.enabled === false}
+                onClick={() => {
+                  const command = typeof refreshDiagnostics.command === 'string' ? refreshDiagnostics.command : '';
+                  if (!command) return;
+                  setDiagnosticsBusy(true);
+                  apiJson<{ refreshed?: { aggregate_key?: string; aggregate?: SystemHealthAggregate } }>(
+                    OWNER.command,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        command,
+                        payload: {
+                          customer_severity,
+                          customer_module,
+                          customer_status,
+                          customer_problem_type,
+                        },
+                      }),
+                    },
+                  )
+                    .then((out) => {
+                      if (out.refreshed?.aggregate_key === 'owner_system_health_aggregate' && out.refreshed.aggregate) {
+                        setAggregate(out.refreshed.aggregate);
+                        setError('');
+                      } else {
+                        setError('Diagnostics completed but refreshed aggregate was not returned.');
+                      }
+                    })
+                    .catch((e: unknown) => {
+                      setError(e instanceof ApiError ? e.message : 'Unable to run diagnostics.');
+                    })
+                    .finally(() => {
+                      setDiagnosticsBusy(false);
+                    });
+                }}
+              >
+                {text(refreshDiagnostics.label)}
+              </button>
+            </p>
+          ) : null}
           <p className="nx-owner-modules__subtitle">
             {measured(diskIo.status)} — {measured(diskIo.reason)}
+          </p>
+          <p className="nx-owner-modules__subtitle">
+            Diagnostics {measured(diskIo.diagnostic_freshness_display ?? diskIo.diagnostic_freshness)} · Runtime{' '}
+            {measured(diskIo.runtime_freshness_display ?? diskIo.runtime_freshness)}
           </p>
           {diskIo.status !== 'included' ? (
             <p className="nx-owner-modules__subtitle">Disk IO table and slow-query rows: unavailable</p>

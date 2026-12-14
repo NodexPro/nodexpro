@@ -5,12 +5,21 @@
 
 import { supabaseAdmin } from '../../db/client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
+import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import {
   DEFAULT_SLA_POLICY,
   type WorkTypeSlaPolicy,
   resolveWorkTypeSlaPolicy,
 } from './work-engine.policy.service.js';
 import type { SlaStatus, WorkEngineCommandType, WorkState } from './work-engine.types.js';
+import {
+  computeSlaStatusFromObligations,
+  slaPersistNeeded,
+  slaSideEffectsAfterPersist,
+  type SlaPersistDecision,
+} from './work-engine.sla.pure.js';
+
+export const APPLY_WORK_ITEM_SLA_FIELDS_RPC = 'apply_work_item_sla_fields';
 import {
   evaluateEscalationsForWorkItem,
   type EvaluateEscalationsForWorkItemResult,
@@ -358,26 +367,42 @@ async function markDueActiveObligationsBreached(
   }
 }
 
-function computeSlaStatusFromObligations(
-  obligations: WorkSlaObligationRow[],
-  policy: WorkTypeSlaPolicy,
-): SlaStatus {
-  const nowMs = Date.now();
-  const active = obligations.filter((o) => o.status === 'active' && !o.paused_at);
-  const breached = obligations.filter((o) => o.status === 'breached');
-  if (active.length === 0 && breached.length === 0) return 'none';
-  if (breached.length > 0) return 'breached';
-  if (active.some((o) => new Date(o.due_at).getTime() < nowMs)) return 'overdue';
-  const thresholdMs = policy.due_soon_threshold_minutes * 60_000;
-  if (
-    active.some((o) => {
-      const dueMs = new Date(o.due_at).getTime();
-      return dueMs >= nowMs && dueMs <= nowMs + thresholdMs;
-    })
-  ) {
-    return 'due_soon';
+async function persistWorkItemSlaFields(args: {
+  orgId: string;
+  workItemId: string;
+  slaStatus: SlaStatus;
+  dueAt: string | null;
+  expectedVersion: number;
+  observedStatus: string;
+  observedDue: string | null;
+}): Promise<boolean> {
+  const { data, error } = await supabaseAdmin.rpc(APPLY_WORK_ITEM_SLA_FIELDS_RPC, {
+    p_org_id: args.orgId,
+    p_work_item_id: args.workItemId,
+    p_sla_status: args.slaStatus,
+    p_due_at: args.dueAt,
+    p_expected_version: args.expectedVersion,
+    p_observed_sla_status: args.observedStatus,
+    p_observed_due_at: args.observedDue,
+  });
+  if (error) {
+    if (!isSupabaseMissingRpcError(error, APPLY_WORK_ITEM_SLA_FIELDS_RPC)) throw error;
+    const patch: Record<string, unknown> = { sla_status: args.slaStatus };
+    if (args.dueAt != null) patch.due_at = args.dueAt;
+    let query = supabaseAdmin
+      .from('work_items')
+      .update(patch, { count: 'exact' })
+      .eq('id', args.workItemId)
+      .eq('org_id', args.orgId)
+      .eq('version', args.expectedVersion)
+      .eq('sla_status', args.observedStatus);
+    query = args.observedDue == null ? query.is('due_at', null) : query.eq('due_at', args.observedDue);
+    const { error: updErr, count } = await query;
+    if (updErr) throw updErr;
+    return (count ?? 0) > 0;
   }
-  return 'on_track';
+  const payload = data && typeof data === 'object' && !Array.isArray(data) ? (data as { updated?: boolean }) : null;
+  return payload?.updated === true;
 }
 
 export type RecomputeWorkItemSlaStatusResult = {
@@ -439,19 +464,30 @@ export async function recomputeWorkItemSlaStatus(
     null;
 
   const currentDue = (item as { due_at?: string | null }).due_at ?? null;
-  const dueUnchanged = primaryDue == null || primaryDue === currentDue;
-  if (nextStatus !== previousStatus || !dueUnchanged) {
-    const patch: Record<string, unknown> = { sla_status: nextStatus };
-    if (primaryDue != null) patch.due_at = primaryDue;
-    const { error: updErr } = await supabaseAdmin
-      .from('work_items')
-      .update(patch)
-      .eq('id', workItemId)
-      .eq('org_id', orgId);
-    if (updErr) throw updErr;
+  const expectedVersion = Number((item as { version?: number }).version ?? 0);
+  let persistDecision: SlaPersistDecision = 'skip_unchanged';
+  if (
+    slaPersistNeeded({
+      previousStatus,
+      nextStatus,
+      currentDue,
+      primaryDue,
+    })
+  ) {
+    const updated = await persistWorkItemSlaFields({
+      orgId,
+      workItemId,
+      slaStatus: nextStatus,
+      dueAt: primaryDue,
+      expectedVersion,
+      observedStatus: previousStatus,
+      observedDue: currentDue,
+    });
+    persistDecision = updated ? 'apply' : 'skip_stale';
   }
 
-  if (opts?.auditOnStatusChange && nextStatus !== previousStatus) {
+  const sideEffects = slaSideEffectsAfterPersist(persistDecision);
+  if (opts?.auditOnStatusChange && sideEffects.auditStatusChange && nextStatus !== previousStatus) {
     await auditSla(orgId, opts.actorUserId ?? null, workItemId, AUDIT_ACTIONS.WORK_ITEM_SLA_STATUS_RECOMPUTED, {
       from_sla_status: previousStatus,
       to_sla_status: nextStatus,

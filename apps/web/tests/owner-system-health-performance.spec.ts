@@ -32,6 +32,10 @@ test('owner performance panel shows unavailable instead of invented zeros', () =
   assert.match(page, /postgresSessions/);
   assert.match(page, /cpu_pct_display/);
   assert.match(page, /growth_unavailable_reason/);
+  assert.match(page, /diagnostic_freshness_display/);
+  assert.match(page, /runtime_freshness_display/);
+  assert.match(page, /refreshDiagnostics/);
+  assert.match(page, /OWNER.command/);
   assert.doesNotMatch(page, /row\.query\b/);
   assert.doesNotMatch(page, /temp_bytes \?\? 0/);
 });
@@ -41,5 +45,11 @@ test('owner health aggregate does not sample disk IO inside the user request', (
     join(dir, '../../api/src/domains/owner-system-health/owner-system-health.service.ts'),
     'utf8',
   );
+  const command = readFileSync(
+    join(dir, '../../api/src/domains/owner-system-health/owner-system-health.commands.ts'),
+    'utf8',
+  );
   assert.doesNotMatch(service, /refreshDiskIoFacts/);
+  assert.doesNotMatch(service, /refreshRuntimeFacts/);
+  assert.match(command, /refreshDiskIoFacts\(true\)/);
 });

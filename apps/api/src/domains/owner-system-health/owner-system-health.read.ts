@@ -8,6 +8,7 @@ import {
   buildSchedulerSourceNote,
   loadPlatformHealthRows,
 } from './owner-system-health.platform-health.read.js';
+import { refreshDatabaseAvailability } from '../../shared/performance-observability.js';
 import { loadSharedFailureFacts, pingDatabase } from './owner-system-health.shared-read.js';
 
 export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
@@ -55,7 +56,10 @@ export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
     },
   ];
 
-  const pingP = pingDatabase();
+  const pingP = (async () => {
+    const cachedPing = await refreshDatabaseAvailability(false);
+    return cachedPing ? { ok: cachedPing.ok } : pingDatabase();
+  })();
   const sharedP = loadSharedFailureFacts();
   const [{ rows: platformHealthRows, legacyRows }, customerHealthRows] = await Promise.all([
     loadPlatformHealthRows(lastCheckedAt, pingP, sharedP),

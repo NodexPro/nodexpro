@@ -200,8 +200,16 @@ test('owner health does not scan entitlements sequentially per module', () => {
 });
 
 test('owner health read does not mix disk IO sampling into the request', () => {
+  const commandSource = readFileSync(
+    join(dir, '../../src/domains/owner-system-health/owner-system-health.commands.ts'),
+    'utf8',
+  );
   assert.doesNotMatch(serviceSource, /refreshDiskIoFacts/);
+  assert.doesNotMatch(serviceSource, /refreshRuntimeFacts/);
+  assert.match(commandSource, /refreshDiskIoFacts\(true\)/);
   assert.match(readSource, /loadSharedFailureFacts/);
+  assert.match(readSource, /refreshDatabaseAvailability/);
+  assert.match(readSource, /pingDatabase/);
 });
 
 test('rows sanitize secrets and stack traces from failure reasons', () => {

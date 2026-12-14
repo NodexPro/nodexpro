@@ -14,7 +14,7 @@ import { auditRoutes } from './domains/audit/audit.routes.js';
 import { trialRoutes } from './domains/trial/trial.routes.js';
 import { organizationSettingsRoutes } from './domains/organization-settings/organization-settings.routes.js';
 import { clientsRoutes } from './domains/clients/clients.routes.js';
-import { documentsRoutes } from './domains/documents/documents.routes.js';
+import { documentProcessingInternalRoutes, documentsRoutes } from './domains/documents/documents.routes.js';
 import { dashboardRoutes } from './domains/dashboard/dashboard.routes.js';
 import { config } from './config.js';
 import { AppError } from './shared/errors.js';
@@ -24,6 +24,7 @@ import { ENCRYPTION_NOT_CONFIGURED_CODE, getClientDataEncryptionEnvDiagnostic, }
 import { DEFAULT_LEGAL_IDENTITY_HASH_SALT, isUnsafeDefaultSecret, } from './shared/sensitive-logging.pure.js';
 import { clientOperationsModuleRouter } from './domains/client-operations/client-operations.routes.js';
 import { ownerCountryPackRoutes } from './routes/owner-country-pack.routes.js';
+import { backupEngineAgentRoutes } from './domains/owner-backup-recovery/backup-engine.agent.routes.js';
 import { ownerPasswordRecoveryRoutes } from './routes/owner-password-recovery.routes.js';
 import { docflowRoutes } from './routes/docflow.routes.js';
 import { workEngineRoutes } from './domains/work-engine/work-engine.routes.js';
@@ -33,11 +34,13 @@ import { publicCatalogRoutes } from './domains/public-catalog/public-catalog.rou
 import { paymentOfficeRoutes, paymentWebhookRoutes } from './domains/payments/payment.routes.js';
 import { billingRoutes } from './domains/billing/billing.routes.js';
 import { logNodexproApiBoot, resolveApiDeployMarker, } from './domains/income/income-issue-diagnostic.js';
-import { ensureDefaultPuppeteerCacheDir, getCachedPdfEngineCapability, hasCachedPdfEngineCapability, logPdfEngineStartupProbe, refreshPdfEngineCapability, } from './domains/income/income-document-pdf-browser.service.js';
+import { ensureDefaultPuppeteerCacheDir, logPdfEngineStartupProbe, } from './domains/income/income-document-pdf-browser.service.js';
+import { publicHealthResponse } from './shared/public-health.pure.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
 import { requestTimingMiddleware } from './shared/request-timing.js';
-import { configurePerformanceObservability, setDiskIoFactsLoader, startPerformanceObservabilityRuntime, } from './shared/performance-observability.js';
-import { loadDiskIoFacts } from './shared/performance-disk-io.read.js';
+import { configurePerformanceObservability, setAvailabilityPingLoader, setDiskIoFactsLoader, setRuntimeFactsLoader, startPerformanceObservabilityRuntime, } from './shared/performance-observability.js';
+import { loadDiskIoFacts, loadRuntimeFacts } from './shared/performance-disk-io.read.js';
+import { pingDatabase } from './domains/owner-system-health/owner-system-health.shared-read.js';
 import { supabaseAdmin } from './db/client.js';
 import { ensureDbIpLiteDatabase, writeDbIpLiteProvisioningReadme } from './shared/geoip-dbip.service.js';
 import { securityContainmentMiddleware } from './shared/security-containment.service.js';
@@ -46,6 +49,8 @@ import { securityActionForStatus } from './shared/security-event.pure.js';
 import { apiSecurityMiddleware } from './middleware/api-security.js';
 import { legacyHttpObserveMiddleware } from './middleware/legacy-http-observe.js';
 import { startLegacyHttpObservationRetentionScheduler } from './shared/legacy-http-observe.service.js';
+import { startDocumentUploadSessionSweeper } from './domains/documents/document-direct-upload.service.js';
+import { startDocumentProcessingWorker } from './domains/documents/document-processing.worker.js';
 import { UPLOAD_JSON_MAX_BYTES } from './shared/api-security.pure.js';
 import { isPrivateOrReservedIp } from './shared/request-source.pure.js';
 import { isCloudflareIp, isVercelIp } from './shared/trusted-proxy.pure.js';
@@ -127,6 +132,8 @@ configurePerformanceObservability({
     sampleRate: config.performanceTraceSampleRate,
 });
 setDiskIoFactsLoader(loadDiskIoFacts);
+setRuntimeFactsLoader(loadRuntimeFacts);
+setAvailabilityPingLoader(pingDatabase);
 const corsOptions = {
     credentials: corsAllowCredentials,
     exposedHeaders: ['Server-Timing', 'X-Correlation-Id'],
@@ -144,31 +151,21 @@ app.options('*', cors(corsOptions));
 app.use('/api/v1/payments/webhooks', express.raw({ type: '*/*', limit: '256kb' }), paymentWebhookRoutes);
 app.use(express.json({ limit: UPLOAD_JSON_MAX_BYTES }));
 app.get('/api/v1/health', async (_req, res) => {
-    // Safe deploy + minimal DB connectivity probe (no secrets, no aggregate work).
-    // pdf_engine uses cached path existence only — never launches Chrome here.
-    let db = 'ok';
+    // Public liveness only. SHA, DB labels, and PDF engine belong on owner system-health.
+    let dbOk = true;
     try {
         const { error } = await supabaseAdmin
             .from('organizations')
             .select('id', { head: true, count: 'exact' })
             .limit(1);
         if (error)
-            db = 'unavailable';
+            dbOk = false;
     }
     catch {
-        db = 'unavailable';
+        dbOk = false;
     }
-    // Path probe only (existsSync / puppeteer.executablePath) — never launches Chrome.
-    const pdfCapability = hasCachedPdfEngineCapability()
-        ? getCachedPdfEngineCapability()
-        : await refreshPdfEngineCapability();
-    const ok = db === 'ok';
-    res.status(ok ? 200 : 503).json({
-        ok,
-        deploy_marker: resolveApiDeployMarker(),
-        db,
-        pdf_engine: pdfCapability.pdf_engine,
-    });
+    const { status, body } = publicHealthResponse(dbOk);
+    res.status(status).json(body);
 });
 app.use('/api/v1/public', publicCatalogRoutes);
 app.use('/api/v1/auth', authRoutes);
@@ -183,12 +180,14 @@ app.use('/api/v1/organizations', billingRoutes);
 app.use('/api/v1/organizations', paymentOfficeRoutes);
 app.use('/api/v1/organizations', clientsRoutes);
 app.use('/api/v1/organizations', documentsRoutes);
+app.use('/api/v1/documents', documentProcessingInternalRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/modules', modulesRoutes);
 app.use('/api/v1/m/example', exampleModuleRouter);
 app.use('/api/v1/m/client-operations', clientOperationsModuleRouter);
 app.use('/api/v1/owner/password-recovery', ownerPasswordRecoveryRoutes);
 app.use('/api/v1/owner', ownerCountryPackRoutes);
+app.use('/api/v1/internal/backup-engine', backupEngineAgentRoutes);
 app.use('/api/v1/docflow', docflowRoutes);
 app.use('/api/v1/work-engine', workEngineRoutes);
 app.use('/api/v1/income', incomeRoutes);
@@ -287,4 +286,6 @@ app.listen(config.port, () => {
     }));
     startLegacyHttpObservationRetentionScheduler();
     startPerformanceObservabilityRuntime();
+    startDocumentUploadSessionSweeper();
+    startDocumentProcessingWorker('embedded');
 });

@@ -24,6 +24,10 @@ import { buildOwnerTaxesAggregate } from '../domains/country-pack/owner-taxes.se
 import { buildOwnerEmailProviderConfigAggregate } from '../shared/owner-email-provider-config.service.js';
 import { buildOwnerSystemHealthAggregate } from '../domains/owner-system-health/owner-system-health.service.js';
 import {
+  executeOwnerRefreshPerformanceDiagnostics,
+  isOwnerSystemHealthCommand,
+} from '../domains/owner-system-health/owner-system-health.commands.js';
+import {
   buildOwnerSecurityEventsAggregate,
   clearOwnerSecurityJournal,
   deliverOwnerSecurityTestAlert,
@@ -570,6 +574,11 @@ router.post('/command', async (req: Request, res: Response, next: NextFunction) 
 
     if (isOwnerBackupCommand(commandName)) {
       const out = await executeOwnerBackupCommand(ctx, commandName, payload as Record<string, unknown>);
+      return res.json(out);
+    }
+
+    if (isOwnerSystemHealthCommand(commandName)) {
+      const out = await executeOwnerRefreshPerformanceDiagnostics(ctx, payload as Record<string, unknown>);
       return res.json(out);
     }
 
