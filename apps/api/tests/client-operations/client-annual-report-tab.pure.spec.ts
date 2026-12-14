@@ -357,7 +357,7 @@ test('annual tab service keeps Core → Commands → Aggregate: named command, r
   assert.match(serviceSrc, /export async function getAnnualTabReadModel/);
   const commandFn = serviceSrc.slice(serviceSrc.indexOf('export async function executeAnnualTabCommand'));
   assert.doesNotMatch(commandFn, /getAnnualTabReadModel\(ctx, clientId, scope\)/);
-  assert.match(commandFn, /annualHasMissingDocuments/);
+  assert.match(commandFn, /applyAnnualDocumentCommandAtomic/);
   assert.doesNotMatch(commandFn, /invalidateClientOperationsRegistryMaterializationCache/);
   assert.match(commandFn, /logClientOperationsTiming/);
   assert.match(serviceSrc, /annual_report_tab\.view/);
@@ -588,6 +588,7 @@ test('annual document commands keep expected_version, unlink without storage del
     serviceSrc.indexOf("case 'begin_annual_document_direct_upload'"),
   );
   assert.match(removeCase, /file_asset_id: null/);
+  assert.match(removeCase, /require_existing_file: true/);
   assert.doesNotMatch(removeCase, /storage\.from\(BUCKET\)\.remove/);
   assert.match(serviceSrc, /assertExpectedVersion/);
   assert.match(serviceSrc, /cmd === 'begin_annual_document_direct_upload'/);

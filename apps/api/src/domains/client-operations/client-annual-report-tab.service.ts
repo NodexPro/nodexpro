@@ -13,11 +13,11 @@ import {
 } from '../../shared/supabase-errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
+import { scheduleAnnualWorkEventMapping } from './client-operations-work-engine-bridge.js';
 import {
-  scheduleAnnualWorkEventMapping,
-  syncAnnualScopeMaterialWorkEvent,
-} from './client-operations-work-engine-bridge.js';
-import { retractUnmappedPendingWorkEvent } from '../work-engine/work-engine.event-intake.service.js';
+  applyAnnualDocumentCommandAtomic,
+  type AnnualDocumentCommandMutation,
+} from './client-annual-document-command.rpc.js';
 import {
   DOCUMENT_DIRECT_UPLOAD_TTL_MS,
   canCompleteDocumentUploadSession,
@@ -30,7 +30,6 @@ import {
   generateAnnualClientDocumentListPdf,
   sendAnnualClientDocumentListViaDocflow,
   sendAnnualClientDocumentListViaEmail,
-  setAnnualDocumentClientListInclusion,
   supportsAnnualClientListColumns,
   type AnnualClientDocumentListSection,
 } from './client-annual-client-document-list.service.js';
@@ -2936,25 +2935,6 @@ export async function getAnnualReportDocumentFileOpenUrl(
   return { url: signed.signedUrl };
 }
 
-async function annualHasMissingDocuments(
-  orgId: string,
-  clientId: string,
-  scope: AnnualTabScope,
-): Promise<boolean> {
-  const scoped = await supportsAnnualScopeColumns();
-  let q = supabaseAdmin
-    .from('client_annual_document_rows')
-    .select('received, file_asset_id')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId);
-  if (scoped) q = q.eq('tab_scope', scope);
-  const { data, error } = await q;
-  if (error) return true;
-  const rows = (data ?? []) as Array<{ received?: boolean | null; file_asset_id?: string | null }>;
-  if (!rows.length) return true;
-  return rows.some((row) => !row.received || !row.file_asset_id);
-}
-
 export type AnnualTabCommandResult = {
   /** Mapping retry is scheduler-owned; persist already completed inside the command. */
   workEngineSync: Promise<void> | null;
@@ -3009,6 +2989,7 @@ export async function executeAnnualTabCommand(
   return runExclusiveByKey(`annual-tab-cmd:${orgId}:${clientId}:${scope}`, async () => {
   let skipVersionBump = cmd === 'begin_annual_document_direct_upload';
   let skipWorkEngine = skipVersionBump;
+  let mutation: AnnualDocumentCommandMutation | null = null;
   let directUploadBegin: AnnualDirectUploadBeginResponse | undefined;
   if (!skipVersionBump) {
     const versionMs = Date.now();
@@ -3026,24 +3007,22 @@ export async function executeAnnualTabCommand(
       if (payloadYear != null) {
         await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: payloadYear, yearColumnSupported });
       }
-      const { error } = await supabaseAdmin.from('client_annual_document_rows').insert({
-        organization_id: orgId,
-        client_id: clientId,
-        ...(scoped ? { tab_scope: scope } : {}),
-        ...(yearColumnSupported && scope === 'annual_report' ? { tax_year: rowTaxYear } : {}),
-        source_type: 'custom',
-        system_key: null,
-        document_name_he: name,
-        ...(scoped ? { description_he: null, required: false } : {}),
-        ...((await supportsAnnualClientListColumns())
-          ? { include_in_client_list: defaultIncludeInClientList({ sourceType: 'custom', tabScope: scope }) }
-          : {}),
-        sort_order: Number.isFinite(sortOrder) ? sortOrder : 9990,
-        received: false,
-        row_note: null,
-        file_asset_id: null,
-      });
-      if (error) throw annualDbError('insert failed', error);
+      mutation = {
+        kind: 'insert_document_row',
+        row: {
+          source_type: 'custom',
+          system_key: null,
+          document_name_he: name,
+          description_he: null,
+          required: false,
+          include_in_client_list: defaultIncludeInClientList({ sourceType: 'custom', tabScope: scope }),
+          sort_order: Number.isFinite(sortOrder) ? sortOrder : 9990,
+          received: false,
+          row_note: null,
+          file_asset_id: null,
+          ...(yearColumnSupported && scope === 'annual_report' ? { tax_year: rowTaxYear } : {}),
+        },
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, { document_name_he: name });
       break;
     }
@@ -3069,14 +3048,7 @@ export async function executeAnnualTabCommand(
         patch.include_in_client_list = Boolean(payload.include_in_client_list);
       }
       if (Object.keys(patch).length === 0) throw badRequest('אין שדות לעדכון');
-      const { error } = await supabaseAdmin
-        .from('client_annual_document_rows')
-        .update(patch)
-        .eq('id', rowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('update failed', error);
+      mutation = { kind: 'update_document_row', row_id: rowId, set: patch };
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, keys: Object.keys(patch) });
       break;
     }
@@ -3085,14 +3057,7 @@ export async function executeAnnualTabCommand(
       const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
       if (!row) throw badRequest('שורה לא נמצאה');
       if (String(row.source_type) !== 'custom') throw badRequest('לא ניתן למחוק שורת מערכת');
-      const { error } = await supabaseAdmin
-        .from('client_annual_document_rows')
-        .delete()
-        .eq('id', rowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('delete failed', error);
+      mutation = { kind: 'delete_document_row', row_id: rowId, require_custom: true };
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId });
       break;
     }
@@ -3106,14 +3071,7 @@ export async function executeAnnualTabCommand(
         skipWorkEngine = true;
         break;
       }
-      const { error } = await supabaseAdmin
-        .from('client_annual_document_rows')
-        .update({ received })
-        .eq('id', rowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('update failed', error);
+      mutation = { kind: 'update_document_row', row_id: rowId, set: { received } };
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, received });
       break;
     }
@@ -3129,36 +3087,25 @@ export async function executeAnnualTabCommand(
         skipWorkEngine = true;
         break;
       }
-      const { error } = await supabaseAdmin
-        .from('client_annual_document_rows')
-        .update({ file_asset_id: fileAssetId })
-        .eq('id', rowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('attach failed', error);
+      mutation = { kind: 'update_document_row', row_id: rowId, set: { file_asset_id: fileAssetId } };
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId, file_asset_id: fileAssetId });
       break;
     }
     case 'remove_annual_document_file': {
       const rowId = await resolveRowId(String(payload.row_id ?? ''));
-      let upd = supabaseAdmin
-        .from('client_annual_document_rows')
-        .update({ file_asset_id: null })
-        .eq('id', rowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .not('file_asset_id', 'is', null);
-      if (scoped) upd = upd.eq('tab_scope', scope);
-      const { data: unlinked, error } = await upd.select('id');
-      if (error) throw annualDbError('remove file failed', error);
-      if (!unlinked?.length) {
-        const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
-        if (!row) throw badRequest('שורה לא נמצאה');
+      const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+      if (!row) throw badRequest('שורה לא נמצאה');
+      if (!row.file_asset_id) {
         skipVersionBump = true;
         skipWorkEngine = true;
         break;
       }
+      mutation = {
+        kind: 'update_document_row',
+        row_id: rowId,
+        set: { file_asset_id: null },
+        require_existing_file: true,
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, { row_id: rowId });
       break;
     }
@@ -3219,16 +3166,11 @@ export async function executeAnnualTabCommand(
       if (asset.rowId) {
         const row = await fetchDocumentRow(orgId, clientId, asset.rowId, scope);
         if (!row) throw badRequest('שורה לא נמצאה');
-        if (String(row.file_asset_id ?? '') !== asset.file_asset_id) {
-          const { error } = await supabaseAdmin
-            .from('client_annual_document_rows')
-            .update({ file_asset_id: asset.file_asset_id })
-            .eq('id', asset.rowId)
-            .eq('organization_id', orgId)
-            .eq('client_id', clientId)
-            .match(scoped ? { tab_scope: scope } : {});
-          if (error) throw annualDbError('attach failed', error);
-        }
+        mutation = {
+          kind: 'update_document_row',
+          row_id: asset.rowId,
+          set: { file_asset_id: asset.file_asset_id },
+        };
         await auditAnnual(ctx, orgId, clientId, cmd, {
           row_id: asset.rowId,
           file_asset_id: asset.file_asset_id,
@@ -3236,14 +3178,11 @@ export async function executeAnnualTabCommand(
       } else if (asset.submissionId) {
         const row = await fetchSubmissionRow(orgId, clientId, asset.submissionId, scope);
         if (!row) throw badRequest('רשומת הגשה לא נמצאה');
-        const { error } = await supabaseAdmin
-          .from('client_annual_submission_rows')
-          .update({ file_asset_id: asset.file_asset_id })
-          .eq('id', asset.submissionId)
-          .eq('organization_id', orgId)
-          .eq('client_id', clientId)
-          .match(scoped ? { tab_scope: scope } : {});
-        if (error) throw annualDbError('attach submission file failed', error);
+        mutation = {
+          kind: 'update_submission_row',
+          row_id: asset.submissionId,
+          set: { file_asset_id: asset.file_asset_id },
+        };
         await auditAnnual(ctx, orgId, clientId, cmd, {
           submission_id: asset.submissionId,
           file_asset_id: asset.file_asset_id,
@@ -3261,17 +3200,16 @@ export async function executeAnnualTabCommand(
       const status = payload.status != null ? String(payload.status).trim() || 'submitted' : 'submitted';
       const cleanNote = payload.note == null || payload.note === '' ? null : String(payload.note);
       const note = attachLegacyScopeMarker(cleanNote, scope, scoped);
-      const { error } = await supabaseAdmin.from('client_annual_submission_rows').insert({
-        organization_id: orgId,
-        client_id: clientId,
-        ...(scoped ? { tab_scope: scope } : {}),
-        tax_year: taxYear,
-        submitted_on: submittedOn,
-        status,
-        note,
-        sort_order: 0,
-      });
-      if (error) throw annualDbError('insert submission failed', error);
+      mutation = {
+        kind: 'insert_submission_row',
+        row: {
+          tax_year: taxYear,
+          submitted_on: submittedOn,
+          status,
+          note,
+          sort_order: 0,
+        },
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, submitted_on: submittedOn });
       break;
     }
@@ -3295,28 +3233,14 @@ export async function executeAnnualTabCommand(
         patch.note = attachLegacyScopeMarker(cleanNote, scope, scoped);
       }
       if (Object.keys(patch).length === 0) throw badRequest('אין שדות לעדכון');
-      const { error } = await supabaseAdmin
-        .from('client_annual_submission_rows')
-        .update(patch)
-        .eq('id', submissionId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('update submission failed', error);
+      mutation = { kind: 'update_submission_row', row_id: submissionId, set: patch };
       await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId, keys: Object.keys(patch) });
       break;
     }
     case 'remove_annual_submission_date': {
       const submissionId = String(payload.submission_id ?? '');
       if (!submissionId) throw badRequest('submission_id נדרש');
-      const { error } = await supabaseAdmin
-        .from('client_annual_submission_rows')
-        .delete()
-        .eq('id', submissionId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('delete submission failed', error);
+      mutation = { kind: 'delete_submission_row', row_id: submissionId };
       await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId });
       break;
     }
@@ -3327,26 +3251,17 @@ export async function executeAnnualTabCommand(
       const row = await fetchSubmissionRow(orgId, clientId, submissionId, scope);
       if (!row) throw badRequest('רשומת הגשה לא נמצאה');
       await assertAnnualReportFileOpenAllowed(orgId, clientId, fileAssetId, scope);
-      const { error } = await supabaseAdmin
-        .from('client_annual_submission_rows')
-        .update({ file_asset_id: fileAssetId })
-        .eq('id', submissionId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('attach submission file failed', error);
+      mutation = {
+        kind: 'update_submission_row',
+        row_id: submissionId,
+        set: { file_asset_id: fileAssetId },
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, { submission_id: submissionId, file_asset_id: fileAssetId });
       break;
     }
     case 'update_annual_notes': {
       const notes = payload.notes == null ? null : String(payload.notes);
-      const { error } = await supabaseAdmin
-        .from('client_annual_report_profiles')
-        .update({ notes })
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('notes update failed', error);
+      mutation = { kind: 'update_profile', set: { notes } };
       await auditAnnual(ctx, orgId, clientId, cmd, { notes_len: notes?.length ?? 0 });
       break;
     }
@@ -3378,18 +3293,15 @@ export async function executeAnnualTabCommand(
       const targetRowId = String((targetRows?.[0] as { id?: string } | undefined)?.id ?? '');
       if (!targetRowId) throw badRequest('שורת יעד לא נמצאה');
 
-      const { error: updateErr } = await supabaseAdmin
-        .from('client_annual_document_rows')
-        .update({
+      mutation = {
+        kind: 'update_document_row',
+        row_id: targetRowId,
+        set: {
           file_asset_id: prev.file_asset_id,
           received: true,
           row_note: `הועתק מהצהרה קודמת (${prev.tax_year})`,
-        })
-        .eq('id', targetRowId)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (updateErr) throw new AppError(500, updateErr.message ?? 'copy previous declaration failed', 'SUPABASE_ERROR');
+        },
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, { from_submission_id: prev.id, target_row_id: targetRowId });
       break;
     }
@@ -3405,6 +3317,7 @@ export async function executeAnnualTabCommand(
         operationalPeriodKey: periodKey,
         operationalTargetDate: payload.operational_target_date,
       });
+      mutation = { kind: 'bump_only' };
       await auditAnnual(ctx, orgId, clientId, cmd, {
         operational_period_key: periodKey,
         operational_target_date: payload.operational_target_date ?? null,
@@ -3413,12 +3326,11 @@ export async function executeAnnualTabCommand(
     }
     case 'set_annual_document_client_list_inclusion': {
       const rowId = await resolveRowId(String(payload.row_id ?? ''));
-      await setAnnualDocumentClientListInclusion({
-        orgId,
-        clientId,
-        rowId,
-        include: Boolean(payload.include_in_client_list),
-      });
+      mutation = {
+        kind: 'update_document_row',
+        row_id: rowId,
+        set: { include_in_client_list: Boolean(payload.include_in_client_list) },
+      };
       await auditAnnual(ctx, orgId, clientId, cmd, {
         row_id: rowId,
         include_in_client_list: Boolean(payload.include_in_client_list),
@@ -3498,14 +3410,8 @@ export async function executeAnnualTabCommand(
         await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: false });
         break;
       }
-      const { error } = await supabaseAdmin
-        .from('client_annual_report_profiles')
-        .update({ working_tax_year: taxYear })
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .match(scoped ? { tab_scope: scope } : {});
-      if (error) throw annualDbError('working tax year update failed', error);
       await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: taxYear, yearColumnSupported });
+      mutation = { kind: 'update_profile', set: { working_tax_year: taxYear } };
       await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: true });
       break;
     }
@@ -3519,39 +3425,45 @@ export async function executeAnnualTabCommand(
     cmd === 'send_client_document_list_via_docflow' ||
     cmd === 'send_client_document_list_via_email';
 
-  const orgIdCtx = ctx.organizationId;
-  let wePersist: { work_event_id: string; already_existed: boolean } | null = null;
-  if (orgIdCtx && !skipRegistryInvalidate && !skipWorkEngine) {
-    const persistMs = Date.now();
-    const hasMissingDocs = await annualHasMissingDocuments(orgId, clientId, scope);
-    mark('missing_docs_flag', persistMs);
-    wePersist = await runExclusiveByKey(`annual-we:${orgId}:${clientId}:${scope}`, async () => {
-      return syncAnnualScopeMaterialWorkEvent(ctx, orgIdCtx, clientId, scope, hasMissingDocs);
-    });
-    mark('work_engine_persist', persistMs);
-  }
-
   if (!skipVersionBump) {
-    const bumpMs = Date.now();
-    try {
-      await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
-    } catch (err) {
-      if (orgIdCtx && wePersist && !wePersist.already_existed) {
-        try {
-          await retractUnmappedPendingWorkEvent({
-            orgId: orgIdCtx,
-            workEventId: wePersist.work_event_id,
+    const persistWorkEvent = Boolean(orgId) && !skipWorkEngine && !skipRegistryInvalidate;
+    const atomicMutation: AnnualDocumentCommandMutation | null =
+      mutation ?? (persistWorkEvent ? { kind: 'bump_only' } : null);
+    if (atomicMutation) {
+      const persistMs = Date.now();
+      const atomic = await applyAnnualDocumentCommandAtomic({
+        organizationId: orgId,
+        actorUserId: ctx.user.id,
+        clientId,
+        tabScope: scope,
+        expectedVersion: expected,
+        mutation: atomicMutation,
+        persistWorkEvent,
+      });
+      mark('atomic_document_command', persistMs);
+      if (atomic.work_event_id) {
+        if (atomic.work_event_inserted) {
+          await writeAudit({
+            organizationId: orgId,
+            actorUserId: ctx.user.id,
+            moduleCode: 'work_engine',
+            entityType: 'work_event',
+            entityId: atomic.work_event_id,
+            action: AUDIT_ACTIONS.WORK_EVENT_RECEIVED,
+            payload: {
+              persist_for_scheduler: true,
+              source_module: 'client_operations',
+              work_event_id: atomic.work_event_id,
+            },
           });
-        } catch {
-          // Keep the original OCC / bump error so the client can retry.
         }
+        scheduleAnnualWorkEventMapping(orgId);
       }
-      throw err;
+    } else {
+      const bumpMs = Date.now();
+      await bumpReadModelVersion(orgId, clientId, expected, ctx.user.id, scope);
+      mark('bump_version', bumpMs);
     }
-    mark('bump_version', bumpMs);
-  }
-  if (orgIdCtx && wePersist) {
-    scheduleAnnualWorkEventMapping(orgIdCtx);
   }
   logClientOperationsTiming({
     event: 'annual_tab_named_command',
@@ -3562,7 +3474,7 @@ export async function executeAnnualTabCommand(
   });
   return {
     workEngineSync: null,
-    /** Persist + OCC committed; mapping is scheduler-owned after bump. */
+    /** Document write, OCC bump and Work Engine persist committed in one RPC. */
     awaitWorkEngine: false,
     directUploadBegin,
   };
