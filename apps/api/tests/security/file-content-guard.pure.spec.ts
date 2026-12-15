@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   detectUploadKind,
   guardUploadContent,
   hasDangerousDoubleExtension,
+  inspectPdfThreat,
   OFFICE_DOCUMENT_UPLOAD_KINDS,
   IMAGE_UPLOAD_KINDS,
   BUSINESS_DOCUMENT_UPLOAD_KINDS,
@@ -144,4 +146,29 @@ test('rejects double extensions, macros, scripted PDFs, zip bombs and executable
     allowedKinds: BUSINESS_DOCUMENT_UPLOAD_KINDS,
   });
   assert.equal(xmlOk.ok, true);
+});
+
+test('BUG-014 remains open: fillable 1301 AF* JS is still blocked; no filename/MIME exception', () => {
+  const form1301 = Buffer.from(
+    '%PDF-1.4\n/AA << /C << /S /JavaScript /JS (AFSimple_Calculate("SUM", new Array("a","b"));) >> >>\n/JS (AFNumber_Format(2, 0, 0, 0, "", true);)',
+  );
+  assert.equal(inspectPdfThreat(form1301), 'PDF contains active or scripted content');
+  const asFormName = guardUploadContent({
+    buf: form1301,
+    fileName: 'form-1301.pdf',
+    claimedMime: 'application/pdf',
+    maxBytes: 20 * 1024 * 1024,
+    allowedKinds: BUSINESS_DOCUMENT_UPLOAD_KINDS,
+  });
+  assert.equal(asFormName.ok, false);
+
+  const arbitraryJs = Buffer.from('%PDF-1.4\n/JavaScript /S /JavaScript /JS (app.alert("x");)');
+  assert.equal(inspectPdfThreat(arbitraryJs), 'PDF contains active or scripted content');
+
+  const launch = Buffer.from('%PDF-1.4\n/Launch << /Type /Action >>');
+  assert.equal(inspectPdfThreat(launch), 'PDF contains active or scripted content');
+
+  const src = readFileSync(new URL('../../src/shared/file-content-guard.pure.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /isAdobeAcroFormCalculationJs/);
+  assert.doesNotMatch(src, /ADOBE_ACROFORM_CALC_API/);
 });

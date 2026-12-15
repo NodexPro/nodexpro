@@ -616,7 +616,7 @@ async function loadAnnualProfile(
   clientId: string,
   scope: AnnualTabScope,
   scoped: boolean,
-): Promise<{ id: string; read_model_version: number } | null> {
+): Promise<{ id: string; read_model_version: number; working_tax_year: number | null } | null> {
   let existingQuery = supabaseAdmin
     .from('client_annual_report_profiles')
     .select('id, read_model_version')
@@ -629,6 +629,7 @@ async function loadAnnualProfile(
   return {
     id: String((existing as { id: string }).id),
     read_model_version: Number((existing as { read_model_version: number }).read_model_version ?? 1),
+    working_tax_year: null,
   };
 }
 
@@ -1638,17 +1639,37 @@ async function ensureAnnualBucket(): Promise<void> {
   annualBucketEnsured = true;
 }
 
-async function ensureProfile(orgId: string, clientId: string, scope: AnnualTabScope): Promise<{ id: string; read_model_version: number }> {
+async function ensureProfile(
+  orgId: string,
+  clientId: string,
+  scope: AnnualTabScope,
+  yearColumnSupported = false,
+): Promise<{ id: string; read_model_version: number; working_tax_year: number | null }> {
   const scoped = await supportsAnnualScopeColumns();
-  let existingQuery = supabaseAdmin
-    .from('client_annual_report_profiles')
-    .select('id, read_model_version')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId);
+  let existingQuery = yearColumnSupported
+    ? supabaseAdmin
+        .from('client_annual_report_profiles')
+        .select('id, read_model_version, working_tax_year')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+    : supabaseAdmin
+        .from('client_annual_report_profiles')
+        .select('id, read_model_version')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId);
   if (scoped) existingQuery = existingQuery.eq('tab_scope', scope);
   const { data: existing } = await existingQuery.maybeSingle();
   if (existing) {
-    return { id: String((existing as { id: string }).id), read_model_version: Number((existing as { read_model_version: number }).read_model_version ?? 1) };
+    const row = existing as unknown as {
+      id: string;
+      read_model_version?: number;
+      working_tax_year?: number | null;
+    };
+    return {
+      id: String(row.id),
+      read_model_version: Number(row.read_model_version ?? 1),
+      working_tax_year: yearColumnSupported ? parseAnnualWorkingTaxYear(row.working_tax_year) : null,
+    };
   }
   const { data: ins, error } = await supabaseAdmin
     .from('client_annual_report_profiles')
@@ -1666,7 +1687,11 @@ async function ensureProfile(orgId: string, clientId: string, scope: AnnualTabSc
     if (raced) return raced;
   }
   if (error || !ins) throw annualDbError('annual profile insert failed', error);
-  return { id: String((ins as { id: string }).id), read_model_version: Number((ins as { read_model_version: number }).read_model_version ?? 1) };
+  return {
+    id: String((ins as { id: string }).id),
+    read_model_version: Number((ins as { read_model_version: number }).read_model_version ?? 1),
+    working_tax_year: null,
+  };
 }
 
 async function ensureSystemDocumentRows(
@@ -1817,17 +1842,13 @@ export async function getAnnualTabReadModel(
   }
   const canEditEarly = canEditAnnualTab(ctx);
   const currentTaxYear = resolveCurrentAnnualTaxYear();
-  let prof: { id: string; read_model_version: number } | null = null;
+  let prof: { id: string; read_model_version: number; working_tax_year: number | null } | null = null;
   if (!options?.readOnly) {
-    prof = await ensureProfile(orgId, clientId, scope);
-    const profileWorkingTaxYear = await loadProfileWorkingTaxYear(
-      orgId,
-      clientId,
-      scope,
-      scoped,
-      yearColumnSupported,
-    );
-    const seedWorkingTaxYear = resolveWorkingTaxYear({ profileWorkingTaxYear, currentTaxYear });
+    prof = await ensureProfile(orgId, clientId, scope, yearColumnSupported);
+    const seedWorkingTaxYear = resolveWorkingTaxYear({
+      profileWorkingTaxYear: prof.working_tax_year,
+      currentTaxYear,
+    });
     await ensureSystemDocumentRows(orgId, clientId, scope, {
       workingTaxYear: seedWorkingTaxYear,
       yearColumnSupported,
@@ -1910,6 +1931,7 @@ export async function getAnnualTabReadModel(
     prof = {
       id: String(p.id ?? ''),
       read_model_version: Number(p.read_model_version ?? 1),
+      working_tax_year: yearColumnSupported ? parseAnnualWorkingTaxYear(p.working_tax_year) : null,
     };
   }
   const workingTaxYear = resolveWorkingTaxYear({
@@ -2963,10 +2985,10 @@ export async function executeAnnualTabCommand(
   ]);
   if (!canEditAnnualTab(ctx)) throw forbidden('Insufficient permission');
   await ensureClientInOrg(orgId, clientId);
-  await ensureProfile(orgId, clientId, scope);
+  const profile = await ensureProfile(orgId, clientId, scope, yearColumnSupported);
   const currentTaxYear = resolveCurrentAnnualTaxYear();
   const workingTaxYear = resolveWorkingTaxYear({
-    profileWorkingTaxYear: await loadProfileWorkingTaxYear(orgId, clientId, scope, scoped, yearColumnSupported),
+    profileWorkingTaxYear: yearColumnSupported ? profile.working_tax_year : null,
     currentTaxYear,
   });
   mark('pre_command_db', bootMs);

@@ -395,12 +395,13 @@ export async function setClientOperationsNotesCellText(
     throw badRequest('operational_period_key required', 'OPERATIONAL_PERIOD_KEY_REQUIRED');
   }
 
-  const notesByClient = await loadNotesAggregatesByClient(orgId, [clientId]);
+  const [notesByClient, existing] = await Promise.all([
+    loadNotesAggregatesByClient(orgId, [clientId]),
+    loadPeriodNotesCellRow(orgId, clientId, periodKey),
+  ]);
   const notes = notesByClient.get(clientId) ?? [];
   const current = resolveNotesCellTextForPeriod({ selectedPeriodKey: periodKey, notes }) ?? '';
   if (notesCellTextEquals(current, nextBody)) return { wrote: false };
-
-  const existing = await loadPeriodNotesCellRow(orgId, clientId, periodKey);
   if (!existing) {
     const { data: created, error } = await supabaseAdmin
       .from('client_operational_notes')

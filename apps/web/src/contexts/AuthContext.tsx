@@ -19,6 +19,11 @@ import { classifySessionFetchFailure } from '../lib/onboarding-session-route.pur
 import { shouldApplyOfficeSwitchAggregate } from '../lib/org-switch-queue.pure';
 import { deviceSignOutOptions } from '../lib/device-session.pure';
 import {
+  beginLocalDeviceSignOut,
+  clearLocalDeviceSignOut,
+  isLocalDeviceSignOutStarted,
+} from '../lib/session-local-signout';
+import {
   endLocalPasswordSwitch,
   localPasswordSwitchInstalledUserId,
   noteLocalPasswordSwitchIdentity,
@@ -159,6 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setBackendActiveOrganizationId(claimed);
       return null;
     }
+    clearLocalDeviceSignOut();
     setBackendActiveOrganizationId(me.activeOrganizationId);
     writeTabWorkspace(tabStorage(), authUserId, me.activeOrganizationId);
     const prevWorkspace = lastWorkspaceRef.current;
@@ -293,6 +299,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const outcome = classifySessionFetchFailure(e);
         if (outcome === 'ignore') return null;
         if (outcome === 'clear_auth') {
+          if (isLocalDeviceSignOutStarted()) return null;
+          beginLocalDeviceSignOut();
           dropAuthenticatedWorkspace();
           setState({ status: 'unauthenticated' });
           try {
@@ -332,17 +340,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applyAuthenticated]);
 
   const signOut = useCallback(async () => {
+    beginLocalDeviceSignOut();
+    endLocalPasswordSwitch();
+    authUserIdRef.current = null;
+    dropAuthenticatedWorkspace();
+    setState({ status: 'unauthenticated' });
     try {
       await apiJson(AUTH.logout, { method: 'POST' });
     } catch {
       // 204 empty body is success; other Core failures still clear this device only.
-    } finally {
-      endLocalPasswordSwitch();
-      authUserIdRef.current = null;
-      dropAuthenticatedWorkspace();
-      await supabase.auth.signOut(deviceSignOutOptions()).catch(() => undefined);
-      setState({ status: 'unauthenticated' });
     }
+    await supabase.auth.signOut(deviceSignOutOptions()).catch(() => undefined);
   }, [dropAuthenticatedWorkspace]);
 
   useEffect(() => {

@@ -62,16 +62,17 @@ export function AccountSecurityPanel(props: {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    void apiJson<MfaAggregate>(AUTH.mfaAggregate, { credentials: 'include' })
+    const ac = new AbortController();
+    void apiJson<MfaAggregate>(AUTH.mfaAggregate, { credentials: 'include', signal: ac.signal })
       .then((next) => {
-        if (!cancelled) setAggregate(next);
+        setAggregate(next);
       })
-      .catch(() => {
-        if (!cancelled) setError(tx('settings.accountSecurity.mfaLoadFailed'));
+      .catch((err) => {
+        if (ac.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+        setError(tx('settings.accountSecurity.mfaLoadFailed'));
       });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
   }, []);
 

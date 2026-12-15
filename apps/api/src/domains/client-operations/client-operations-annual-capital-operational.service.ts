@@ -11,6 +11,7 @@ import {
   isSupabaseMissingColumnError,
   isSupabaseMissingRpcError,
   isSupabaseMissingTableError,
+  PUBLIC_DATABASE_ERROR_MESSAGE,
 } from '../../shared/supabase-errors.js';
 import { isOperationalPeriodKey } from './client-operations-operational-period.pure.js';
 import {
@@ -43,6 +44,7 @@ import {
 const ANNUAL_DATE_SET_AUDIT_ACTION = AUDIT_ACTIONS.CLIENT_OPERATIONS_ANNUAL_REPORT_OPERATIONAL_TARGET_DATE_SET;
 const ANNUAL_DATE_REVISIONS_TABLE = 'client_annual_report_year_instance_date_revisions';
 const ANNUAL_DATE_SET_RPC = 'set_client_annual_report_year_instance_date';
+const APPLY_ANNUAL_REPORT_FILED_ATOMIC_RPC = 'apply_annual_report_filed_atomic';
 
 export type AnnualYearInstanceRow = {
   id: string;
@@ -1288,7 +1290,7 @@ export async function fileClientOperationsAnnualReport(input: {
     throw badRequest('Confirm filing a tax year that is not this tab year', yearGuard.code);
   }
   const submittedOn = requiredIsoDate(input.submittedOn, 'submitted_on');
-  const [incoming, checklist, existing] = await Promise.all([
+  const [incoming, checklist] = await Promise.all([
     uploadIncomingFilingFiles({
       ctx: input.ctx,
       orgId,
@@ -1302,69 +1304,42 @@ export async function fileClientOperationsAnnualReport(input: {
       tabScope: 'annual_report',
       taxYear,
     }),
-    findAnnualSubmissionForTaxYear({ orgId, clientId: input.clientId, taxYear }),
   ]);
-  let submissionId: string;
-  let created = false;
-  if (existing) {
-    submissionId = existing.id;
-    const { error } = await supabaseAdmin
-      .from('client_annual_submission_rows')
-      .update({
-        submitted_on: submittedOn,
-        status: 'submitted',
-      })
-      .eq('organization_id', orgId)
-      .eq('client_id', input.clientId)
-      .eq('id', submissionId);
-    assertQueryError(error, 'Failed to update annual submission');
-  } else {
-    const { data, error } = await supabaseAdmin
-      .from('client_annual_submission_rows')
-      .insert({
-        organization_id: orgId,
-        client_id: input.clientId,
-        tab_scope: 'annual_report',
-        tax_year: taxYear,
-        submitted_on: submittedOn,
-        status: 'submitted',
-        sort_order: 0,
-      })
-      .select('id')
-      .single();
-    assertQueryError(error, 'Failed to create annual submission');
-    if (!data) throw new AppError(500, 'Annual submission missing after insert', 'SUPABASE_ERROR');
-    submissionId = String((data as { id: string }).id);
-    created = true;
+  const { data: filedRow, error: filedError } = await supabaseAdmin.rpc(APPLY_ANNUAL_REPORT_FILED_ATOMIC_RPC, {
+    p_organization_id: orgId,
+    p_actor_user_id: input.ctx.user.id,
+    p_client_id: input.clientId,
+    p_tax_year: taxYear,
+    p_submitted_on: submittedOn,
+    p_operational_period_key: input.operationalPeriodKey,
+    p_file_asset_id: incoming[0]?.file_asset_id ?? null,
+  });
+  if (isSupabaseMissingRpcError(filedError, APPLY_ANNUAL_REPORT_FILED_ATOMIC_RPC)) {
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'ANNUAL_FILING_RPC_UNAVAILABLE');
   }
+  if (filedError) {
+    const message = String(filedError.message ?? '');
+    if (filedError.code === '42501' || /not an active member|file_asset not in organization|file_asset not for client/i.test(message)) {
+      throw forbidden('Annual filing was rejected by tenant checks');
+    }
+    if (filedError.code === 'P0001' && /ANNUAL_FILING_TENANT_MISMATCH/i.test(message)) {
+      throw forbidden('Client not found');
+    }
+    if (filedError.code === '22023' || /invalid|required|YYYY-MM/i.test(message)) {
+      throw badRequest(PUBLIC_DATABASE_ERROR_MESSAGE, 'ANNUAL_FILING_INVALID');
+    }
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'ANNUAL_FILING_FAILED');
+  }
+  const filed = (filedRow ?? {}) as { submission_id?: string; created?: boolean };
+  const submissionId = String(filed.submission_id ?? '');
+  if (!submissionId) throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'ANNUAL_FILING_FAILED');
+  const created = filed.created === true;
   await upsertSubmissionFileLinks({
     orgId,
     clientId: input.clientId,
     submissionId,
     actorUserId: input.ctx.user.id,
     files: [...checklist, ...incoming],
-  });
-  if (incoming[0]?.file_asset_id) {
-    await supabaseAdmin
-      .from('client_annual_submission_rows')
-      .update({ file_asset_id: incoming[0].file_asset_id })
-      .eq('id', submissionId)
-      .eq('organization_id', orgId);
-  }
-  await supabaseAdmin
-    .from('client_annual_report_year_instances')
-    .update({
-      status: 'completed',
-      updated_at: new Date().toISOString(),
-      updated_by: input.ctx.user.id,
-    })
-    .eq('organization_id', orgId)
-    .eq('client_id', input.clientId)
-    .eq('tax_year', taxYear);
-  await stampFiledInOperationalPeriodKey({
-    orgId,
-    submissionId,
-    operationalPeriodKey: input.operationalPeriodKey,
   });
   await audit(input.ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_ANNUAL_REPORT_FILED, submissionId, {
     client_id: input.clientId,

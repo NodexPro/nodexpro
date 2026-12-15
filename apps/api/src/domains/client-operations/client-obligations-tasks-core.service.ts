@@ -9,6 +9,10 @@ import {
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, forbidden, serviceUnavailable } from '../../shared/errors.js';
 import {
+  isSupabaseMissingRpcError,
+  PUBLIC_DATABASE_ERROR_MESSAGE,
+} from '../../shared/supabase-errors.js';
+import {
   isMissingItaPeriodFileRpc,
   isMissingVatPeriodFileRpc,
   itaPeriodFileRpcBusinessError,
@@ -18,8 +22,10 @@ import {
 } from './client-operations-filing-command.pure.js';
 import { businessDayOfMonth, businessMonthKey, businessPreviousMonthKey, businessYmd } from '../../shared/business-time.js';
 import {
+  buildObligationFiledWorkEventEnvelope,
   emitObligationDocumentsMissingIfMapped,
   emitObligationOfficeResponsibilityEndedWorkEvent,
+  scheduleFiledWorkEventMapping,
 } from './client-obligations-work-engine-bridge.js';
 import {
   syncPayrollMaterialWorkEvent,
@@ -3735,7 +3741,7 @@ function throwItaPeriodFileRpcError(error: { code?: string; message?: string; de
   throw new AppError(500, error.message ?? 'income-tax advance period file failed', 'SUPABASE_ERROR');
 }
 
-const EXEMPT_DECLARATION_TYPES = ['exempt_declaration', 'osek_patur_declaration'] as const;
+const MARK_REPORTED_WITH_FILED_EVENT_RPC = 'mark_client_obligation_reported_with_filed_event';
 
 async function loadCanonicalVatForClient(
   orgId: string,
@@ -3804,271 +3810,58 @@ async function fileClientOperationsPeriodExemptDeclaration(
   const aliasKeys = vatObligationPeriodKeysForOperationalPeriod('not_relevant', input.operationalPeriodKey, 'patur');
 
   const requestedId = String(input.obligationId ?? '').trim() || null;
-  if (requestedId) {
-    const { data: requested, error: requestedError } = await supabaseAdmin
-      .from('client_obligations')
-      .select('id, status, obligation_type, period_key, is_active, last_reported_at')
-      .eq('organization_id', orgId)
-      .eq('client_id', input.clientId)
-      .eq('id', requestedId)
-      .maybeSingle();
-    if (requestedError) {
-      throw new AppError(500, requestedError.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
-    }
-    const row = requested as
-      | {
-          id: string;
-          status: string | null;
-          obligation_type: string;
-          period_key: string;
-          is_active?: boolean | null;
-          last_reported_at?: string | null;
-        }
-      | null;
-    if (!row) throw badRequest('obligation not found');
-    const allowedType =
-      row.obligation_type === 'exempt_declaration' ||
-      row.obligation_type === 'osek_patur_declaration' ||
-      (row.obligation_type === 'vat_report' && aliasKeys.includes(row.period_key));
-    if (!allowedType) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
-    if (isFilingSubmittedStatus(row.status)) {
-      return {
-        obligation_id: row.id,
-        period_key: row.period_key,
-        obligation_type: row.obligation_type,
-        created: false,
-        filed: false,
-        paid: false,
-        previous_status: row.status,
-        previous_is_active: row.is_active ?? null,
-        previous_last_reported_at: row.last_reported_at ?? null,
-      };
-    }
-    const { error: updateError } = await supabaseAdmin
-      .from('client_obligations')
-      .update({
-        status: 'reported',
-        last_reported_at: reportDate,
-        blocking_reason: null,
-        is_active: true,
-        closed_at: null,
-        updated_at: nowIso,
-      })
-      .eq('organization_id', orgId)
-      .eq('id', row.id);
-    if (updateError) {
-      throw new AppError(500, updateError.message ?? 'client_obligations update failed', 'SUPABASE_ERROR');
-    }
-    await writeAudit({
-      organizationId: orgId,
-      actorUserId: ctx.user.id,
-      moduleCode: 'client-operations',
-      entityType: 'client_obligations',
-      entityId: row.id,
-      action: AUDIT_ACTIONS.CLIENT_OPERATIONS_PERIOD_VAT_OBLIGATION_FILED,
-      payload: {
-        client_id: input.clientId,
-        operational_period_key: input.operationalPeriodKey,
-        period_key: row.period_key,
-        obligation_type: row.obligation_type,
-        created: false,
-      },
-    });
-    return {
-      obligation_id: row.id,
-      period_key: row.period_key,
-      obligation_type: row.obligation_type,
-      created: false,
-      filed: true,
-      paid: false,
-      previous_status: row.status,
-      previous_is_active: row.is_active ?? null,
-      previous_last_reported_at: row.last_reported_at ?? null,
-    };
-  }
-
-  const { data: existingRows, error: existingError } = await supabaseAdmin
-    .from('client_obligations')
-    .select('id, status, obligation_type, period_key, is_active, last_reported_at')
-    .eq('organization_id', orgId)
-    .eq('client_id', input.clientId)
-    .in('obligation_type', [...EXEMPT_DECLARATION_TYPES, 'vat_report'])
-    .in('period_key', aliasKeys.length ? aliasKeys : [periodKey]);
-  if (existingError) {
-    throw new AppError(500, existingError.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
-  }
-  const existing = ((existingRows ?? []) as Array<{
-    id: string;
-    status: string | null;
-    obligation_type: string;
-    period_key: string;
-    is_active?: boolean | null;
-    last_reported_at?: string | null;
-  }>).sort((a, b) => {
-    const submittedDelta = Number(isFilingSubmittedStatus(b.status)) - Number(isFilingSubmittedStatus(a.status));
-    if (submittedDelta !== 0) return submittedDelta;
-    const typeRank = (type: string) =>
-      type === 'exempt_declaration' ? 0 : type === 'osek_patur_declaration' ? 1 : 2;
-    return typeRank(a.obligation_type) - typeRank(b.obligation_type);
-  })[0];
-
-  if (existing && isFilingSubmittedStatus(existing.status)) {
-    return {
-      obligation_id: existing.id,
-      period_key: existing.period_key,
-      obligation_type: existing.obligation_type,
-      created: false,
-      filed: false,
-      paid: false,
-      previous_status: existing.status,
-      previous_is_active: existing.is_active ?? null,
-      previous_last_reported_at: existing.last_reported_at ?? null,
-    };
-  }
-
-  if (existing && (existing.obligation_type === 'exempt_declaration' || existing.obligation_type === 'osek_patur_declaration')) {
-    const { error: updateError } = await supabaseAdmin
-      .from('client_obligations')
-      .update({
-        status: 'reported',
-        last_reported_at: reportDate,
-        blocking_reason: null,
-        is_active: true,
-        closed_at: null,
-        updated_at: nowIso,
-      })
-      .eq('organization_id', orgId)
-      .eq('id', existing.id);
-    if (updateError) {
-      throw new AppError(500, updateError.message ?? 'client_obligations update failed', 'SUPABASE_ERROR');
-    }
-    await writeAudit({
-      organizationId: orgId,
-      actorUserId: ctx.user.id,
-      moduleCode: 'client-operations',
-      entityType: 'client_obligations',
-      entityId: existing.id,
-      action: AUDIT_ACTIONS.CLIENT_OPERATIONS_PERIOD_VAT_OBLIGATION_FILED,
-      payload: {
-        client_id: input.clientId,
-        operational_period_key: input.operationalPeriodKey,
-        period_key: existing.period_key,
-        obligation_type: existing.obligation_type,
-        created: false,
-      },
-    });
-    return {
-      obligation_id: existing.id,
-      period_key: existing.period_key,
-      obligation_type: existing.obligation_type,
-      created: false,
-      filed: true,
-      paid: false,
-      previous_status: existing.status,
-      previous_is_active: existing.is_active ?? null,
-      previous_last_reported_at: existing.last_reported_at ?? null,
-    };
-  }
-
-  const insertRow = {
-    organization_id: orgId,
-    client_id: input.clientId,
-    obligation_type: 'exempt_declaration',
-    period_key: periodKey,
-    due_date: null,
-    status: 'reported',
-    blocking_reason: null,
-    docflow_message_sent_at: null,
-    last_reported_at: reportDate,
-    related_module: 'vat',
-    is_active: true,
-    closed_at: null,
-    updated_at: nowIso,
-  };
-  const { data: inserted, error: insertError } = await supabaseAdmin
-    .from('client_obligations')
-    .insert(insertRow)
-    .select('id')
-    .single();
-  if (insertError?.code === '23505') {
-    const { data: raced, error: racedError } = await supabaseAdmin
-      .from('client_obligations')
-      .select('id, status, obligation_type, period_key, is_active, last_reported_at')
-      .eq('organization_id', orgId)
-      .eq('client_id', input.clientId)
-      .eq('obligation_type', 'exempt_declaration')
-      .eq('period_key', periodKey)
-      .maybeSingle();
-    if (racedError) {
-      throw new AppError(500, racedError.message ?? 'client_obligations read failed', 'SUPABASE_ERROR');
-    }
-    if (raced) {
-      const row = raced as {
-        id: string;
-        status: string | null;
-        obligation_type: string;
-        period_key: string;
-        is_active?: boolean | null;
-        last_reported_at?: string | null;
-      };
-      if (!isFilingSubmittedStatus(row.status)) {
-        await supabaseAdmin
-          .from('client_obligations')
-          .update({
-            status: 'reported',
-            last_reported_at: reportDate,
-            blocking_reason: null,
-            is_active: true,
-            closed_at: null,
-            updated_at: nowIso,
-          })
-          .eq('organization_id', orgId)
-          .eq('id', row.id);
-      }
-      return {
-        obligation_id: row.id,
-        period_key: row.period_key,
-        obligation_type: row.obligation_type,
-        created: false,
-        filed: !isFilingSubmittedStatus(row.status),
-        paid: false,
-        previous_status: row.status,
-        previous_is_active: row.is_active ?? null,
-        previous_last_reported_at: row.last_reported_at ?? null,
-      };
-    }
-  }
-  if (insertError) {
-    throw new AppError(500, insertError.message ?? 'client_obligations insert failed', 'SUPABASE_ERROR');
-  }
-  const obligationId = inserted ? String((inserted as { id: string }).id) : '';
-  if (!obligationId) throw badRequest('cannot create VAT obligation for this period', 'VAT_PERIOD_NOT_FILEABLE');
-  await writeAudit({
-    organizationId: orgId,
-    actorUserId: ctx.user.id,
-    moduleCode: 'client-operations',
-    entityType: 'client_obligations',
-    entityId: obligationId,
-    action: AUDIT_ACTIONS.CLIENT_OPERATIONS_PERIOD_VAT_OBLIGATION_FILED,
-    payload: {
-      client_id: input.clientId,
-      operational_period_key: input.operationalPeriodKey,
-      period_key: periodKey,
-      obligation_type: 'exempt_declaration',
-      created: true,
+  const { data, error } = await supabaseAdmin.rpc(
+    'file_client_operations_period_exempt_declaration_with_filed_event',
+    {
+      p_organization_id: orgId,
+      p_client_id: input.clientId,
+      p_actor_user_id: ctx.user.id,
+      p_period_key: periodKey,
+      p_operational_period_key: input.operationalPeriodKey,
+      p_obligation_id: requestedId,
+      p_alias_period_keys: aliasKeys.length ? aliasKeys : [periodKey],
+      p_report_date: reportDate,
+      p_now: nowIso,
+      p_work_event: buildObligationFiledWorkEventEnvelope({
+        clientId: input.clientId,
+        obligationId: requestedId,
+        obligationType: 'exempt_declaration',
+        periodKey,
+        canonicalId: `exempt_declaration::${periodKey}`,
+      }),
     },
-  });
-  return {
-    obligation_id: obligationId,
-    period_key: periodKey,
-    obligation_type: 'exempt_declaration',
-    created: true,
-    filed: true,
-    paid: false,
-    previous_status: null,
-    previous_is_active: null,
-    previous_last_reported_at: null,
-  };
+  );
+  if (isSupabaseMissingRpcError(error, 'file_client_operations_period_exempt_declaration_with_filed_event')) {
+    throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'OBLIGATION_FILED_EVENT_RPC_UNAVAILABLE');
+  }
+  if (error) throwVatPeriodFileRpcError(error);
+  const result = mapVatPeriodFileRpcResult(data, periodKey, 'exempt_declaration');
+  if (result.filed) {
+    await writeAudit({
+      organizationId: orgId,
+      actorUserId: ctx.user.id,
+      moduleCode: 'client-operations',
+      entityType: 'client_obligations',
+      entityId: result.obligation_id,
+      action: AUDIT_ACTIONS.CLIENT_OPERATIONS_PERIOD_VAT_OBLIGATION_FILED,
+      payload: {
+        client_id: input.clientId,
+        operational_period_key: input.operationalPeriodKey,
+        period_key: result.period_key,
+        obligation_type: result.obligation_type,
+        created: result.created,
+      },
+    });
+    const workEventId = String((data as Record<string, unknown> | null)?.work_event_id ?? '').trim();
+    if (workEventId) {
+      scheduleFiledWorkEventMapping({
+        orgId,
+        clientId: input.clientId,
+        workEventId,
+      });
+    }
+  }
+  return result;
 }
 
 /**
@@ -4132,7 +3925,7 @@ export async function fileClientOperationsPeriodVatObligation(
     : null;
 
   const requestedId = String(input.obligationId ?? '').trim() || null;
-  const { data, error } = await supabaseAdmin.rpc('file_client_operations_period_vat_obligation', {
+  const { data, error } = await supabaseAdmin.rpc('file_client_operations_period_vat_obligation_with_filed_event', {
     p_organization_id: orgId,
     p_client_id: input.clientId,
     p_actor_user_id: ctx.user.id,
@@ -4145,6 +3938,13 @@ export async function fileClientOperationsPeriodVatObligation(
     p_pay: pPay,
     p_canonical_id: pPay ? payCanonicalId : null,
     p_payment_classification: pPay ? payClassification : null,
+    p_work_event: buildObligationFiledWorkEventEnvelope({
+      clientId: input.clientId,
+      obligationId: requestedId,
+      obligationType: 'vat_report',
+      periodKey: identity.period_key,
+      canonicalId: `vat_report::${identity.period_key}`,
+    }),
   });
   if (error) throwVatPeriodFileRpcError(error);
   const result = mapVatPeriodFileRpcResult(data, identity.period_key);
@@ -4228,7 +4028,7 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
 
   const requestedId = String(input.obligationId ?? '').trim() || null;
   const { data, error } = await supabaseAdmin.rpc(
-    'file_client_operations_period_income_tax_advance_obligation',
+    'file_client_operations_period_income_tax_advance_obligation_with_filed_event',
     {
       p_organization_id: orgId,
       p_client_id: input.clientId,
@@ -4242,6 +4042,13 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
       p_pay: pPay,
       p_canonical_id: pPay ? payCanonicalId : null,
       p_payment_classification: pPay ? payClassification : null,
+      p_work_event: buildObligationFiledWorkEventEnvelope({
+        clientId: input.clientId,
+        obligationId: requestedId,
+        obligationType: 'income_tax_advance',
+        periodKey: identity.period_key,
+        canonicalId: `income_tax_advance::${identity.period_key}`,
+      }),
     },
   );
   if (error) throwItaPeriodFileRpcError(error);
@@ -4433,13 +4240,12 @@ export async function getClientObligationsTabReadModel(ctx: RequestContext, clie
     payrollOblForScope &&
     shouldPersistPayrollSalaryReceivedFromProfileFlag(profileSalaryFlagForPayroll, payrollRowForPeriod)
   ) {
-    payrollRowForPeriod = await persistPayrollSalaryReceivedWhenProfileSaysSo(
-      orgId,
-      clientId,
-      mm,
-      payrollRowForPeriod,
-      now
-    );
+    payrollRowForPeriod = {
+      ...payrollRowForPeriod,
+      not_relevant: false,
+      salary_data_received: true,
+      no_salaries_this_month: false,
+    };
   }
   const payrollProcessForPeriod = computePayrollProcessStatus(payrollRowForPeriod);
   let niDeductionsRow = await fetchNiDeductionsPeriodRow(orgId, clientId, mm);
@@ -4917,7 +4723,7 @@ export async function executeClientObligationsCommand(
       const [{ data: ob }, { data: profile }] = await Promise.all([
         supabaseAdmin
           .from('client_obligations')
-          .select('due_date,obligation_type,status,is_active')
+          .select('due_date,obligation_type,status,is_active,period_key')
           .eq('organization_id', orgId)
           .eq('client_id', clientId)
           .eq('id', id)
@@ -4936,6 +4742,8 @@ export async function executeClientObligationsCommand(
         throw badRequest('obligation is not ready to report');
       }
       const obligationType = String(obRow.obligation_type ?? '');
+      const periodKey = String(obRow.period_key ?? '');
+      if (!periodKey) throw badRequest('obligation period_key required');
       const p = (profile ?? {}) as Record<string, unknown>;
       if (obligationType === 'payroll_data' && !Boolean(p.salary_data_received_flag)) {
         throw badRequest('cannot report payroll without salary data');
@@ -4943,16 +4751,37 @@ export async function executeClientObligationsCommand(
       const dueDate = String(obRow.due_date ?? '');
       const reportDate = businessYmd(new Date(nowIso));
       const nextStatus: ObligationStatus = dueDate && reportDate > dueDate ? 'reported_late' : 'reported';
-      const updated = await supabaseAdmin
-        .from('client_obligations')
-        .update({ status: nextStatus, last_reported_at: nowIso, updated_at: nowIso })
-        .eq('id', id)
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .eq('status', currentState)
-        .select('id');
-      if (!obligationWritePersisted({ error: updated.error, rowCount: updated.data?.length ?? 0 })) {
-        throw badRequest('obligation filing was not recorded', 'OBLIGATION_FILING_NOT_RECORDED');
+      const marked = await supabaseAdmin.rpc(MARK_REPORTED_WITH_FILED_EVENT_RPC, {
+        p_organization_id: orgId,
+        p_actor_user_id: ctx.user.id,
+        p_client_id: clientId,
+        p_obligation_id: id,
+        p_expected_status: currentState,
+        p_next_status: nextStatus,
+        p_now: nowIso,
+        p_work_event: buildObligationFiledWorkEventEnvelope({
+          clientId,
+          obligationId: id,
+          obligationType,
+          periodKey,
+          canonicalId: `${obligationType}::${periodKey}`,
+        }),
+      });
+      if (isSupabaseMissingRpcError(marked.error, MARK_REPORTED_WITH_FILED_EVENT_RPC)) {
+        throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'OBLIGATION_FILED_EVENT_RPC_UNAVAILABLE');
+      }
+      if (marked.error) {
+        const message = String(marked.error.message ?? '');
+        if (marked.error.code === '42501' || /not an active member/i.test(message)) {
+          throw forbidden('Obligation filing was rejected by tenant checks');
+        }
+        if (marked.error.code === 'P0001' && /TENANT_MISMATCH/i.test(message)) {
+          throw forbidden('Client not found');
+        }
+        if (marked.error.code === 'P0001' && /NOT_RECORDED|not found|not ready/i.test(message)) {
+          throw badRequest('obligation filing was not recorded', 'OBLIGATION_FILING_NOT_RECORDED');
+        }
+        throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'OBLIGATION_FILING_FAILED');
       }
       break;
     }

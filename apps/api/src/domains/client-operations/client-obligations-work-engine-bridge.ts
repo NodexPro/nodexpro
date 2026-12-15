@@ -7,15 +7,12 @@
  *
  * STRICT RULES:
  *   - This module does NOT write to work_items, work_transitions, work_events
- *     or any Work Engine table directly. The ONLY entry point is
- *     `intakeWorkEvent(...)` from work-engine.event-intake.service.ts.
- *   - This module does NOT change any client_obligations / client_tasks /
- *     client_operational_profiles behavior. The existing recompute flow is
- *     preserved verbatim; this bridge is invoked only after a successful
- *     upsert and is fire-and-forget.
- *   - This module never throws back into the caller. Any Work Engine intake
- *     failure is logged but swallowed so the obligation recompute flow
- *     continues unchanged.
+ *     or any Work Engine table directly. Entry points are Work Engine
+ *     `intakeWorkEvent` / `persistPendingWorkEventForScheduler` only.
+ *   - Missing-data recompute remains additive: intake failures are logged
+ *     and swallowed so obligation recompute continues.
+ *   - Filing commands use durable persist-then-scheduler. Persist errors
+ *     propagate so HTTP 200 cannot mean the event was never registered.
  *   - NO financial truth. NO country-specific deadlines. NO SLA logic.
  *   - The obligation_type → event_type mapping is intentionally a thin
  *     lookup; allowed event_types are owned by Work Engine's Stage 3B
@@ -23,8 +20,15 @@
  *     entry will result in `pending_mapping` (audited, no work_item).
  */
 
+import { randomUUID } from 'node:crypto';
 import type { RequestContext } from '../../shared/context.js';
-import { intakeWorkEvent } from '../work-engine/work-engine.event-intake.service.js';
+import {
+  intakeWorkEvent,
+  persistPendingWorkEventForScheduler,
+  reprocessPendingWorkEventsForOrg,
+  workEngineIntakeDedupKey,
+  type PersistPendingWorkEventResult,
+} from '../work-engine/work-engine.event-intake.service.js';
 import {
   PLATFORM_EVENT_ANNUAL_REPORT_DOCUMENTS_MISSING,
   PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
@@ -165,7 +169,7 @@ async function emitClientOperationsWorkEvent(input: {
   }
 }
 
-export async function emitObligationFiledWorkEvent(input: {
+export type ObligationFiledWorkEventInput = {
   ctx: RequestContext;
   orgId: string;
   clientId: string;
@@ -173,20 +177,82 @@ export async function emitObligationFiledWorkEvent(input: {
   obligationType: string;
   periodKey: string;
   canonicalId: string;
-}): Promise<void> {
-  await emitClientOperationsWorkEvent({
-    ctx: input.ctx,
-    orgId: input.orgId,
-    clientId: input.clientId,
-    eventType: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
-    sourceEntityId: `${input.clientId}::${input.canonicalId}::filed`,
-    periodKey: input.periodKey,
+};
+
+export function buildObligationFiledWorkEventEnvelope(input: {
+  clientId: string;
+  obligationId: string | null;
+  obligationType: string;
+  periodKey: string;
+  canonicalId: string;
+}): Record<string, unknown> {
+  const sourceEntityId = `${input.clientId}::${input.canonicalId}::filed`;
+  return {
+    event_id: randomUUID(),
+    event_type: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
+    period_key: input.periodKey,
+    source_entity_id: sourceEntityId,
+    source_entity_type: SOURCE_ENTITY_TYPE,
+    source_module: SOURCE_MODULE,
+    schema_version: SCHEMA_VERSION,
+    emitted_by_type: 'system',
     payload: {
       obligation_id: input.obligationId,
       obligation_type: input.obligationType,
       canonical_id: input.canonicalId,
     },
+    idempotency_key: workEngineIntakeDedupKey(
+      sourceEntityId,
+      PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
+      input.periodKey,
+    ),
+  };
+}
+
+export function scheduleFiledWorkEventMapping(input: {
+  orgId: string;
+  clientId: string;
+  workEventId: string;
+}): void {
+  void reprocessPendingWorkEventsForOrg({ orgId: input.orgId, limit: 20 }).catch((err) => {
+    // Persist already committed. Mapping / work_item / SLA stay scheduler-owned.
+    console.warn('[client_operations → work_engine] scheduler reprocess after filed persist failed', {
+      org_id: input.orgId,
+      client_id: input.clientId,
+      work_event_id: input.workEventId,
+      error: (err as { message?: string })?.message ?? String(err),
+    });
   });
+}
+
+export async function emitObligationFiledWorkEvent(
+  input: ObligationFiledWorkEventInput,
+): Promise<PersistPendingWorkEventResult | null> {
+  if (!input.periodKey) return null;
+  const envelope = buildObligationFiledWorkEventEnvelope(input);
+  const persisted = await persistPendingWorkEventForScheduler(
+    { kind: 'office_request', ctx: input.ctx },
+    {
+      org_id: input.orgId,
+      client_id: input.clientId,
+      source_module: SOURCE_MODULE,
+      source_entity_type: SOURCE_ENTITY_TYPE,
+      source_entity_id: String(envelope.source_entity_id),
+      event_type: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
+      period_key: input.periodKey,
+      occurred_at: new Date().toISOString(),
+      schema_version: SCHEMA_VERSION,
+      emitted_by_type: 'system',
+      emitted_by_id: null,
+      payload: envelope.payload,
+    },
+  );
+  scheduleFiledWorkEventMapping({
+    orgId: input.orgId,
+    clientId: input.clientId,
+    workEventId: persisted.work_event_id,
+  });
+  return persisted;
 }
 
 export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {

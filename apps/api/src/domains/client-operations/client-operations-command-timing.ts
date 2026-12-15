@@ -27,6 +27,12 @@ export function logClientOperationsTiming(input: {
     db_sum_ms: db ? Math.round(db.sum_ms) : null,
     db_max_ms: db ? Math.round(db.max_ms) : null,
     db_elapsed_ms: db ? Math.round(db.elapsed_ms) : null,
+    db_rpc_calls: db?.rpc_calls ?? null,
+    db_postgrest_calls: db?.postgrest_calls ?? null,
+    db_auth_calls: db?.auth_calls ?? null,
+    db_storage_calls: db?.storage_calls ?? null,
+    db_sql_ms: db?.sql_ms == null ? null : Math.round(db.sql_ms),
+    db_waves: db?.waves ?? null,
   });
 }
 

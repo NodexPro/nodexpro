@@ -646,14 +646,30 @@ export async function getClientDocumentFileOpenUrl(
   if (!isCurrentAuthorizedClient(orgId, clientId)) {
     await assertCanAccessClientFromContext(ctx, clientId);
   }
-  await assertClientDocumentFileOpenAllowed(orgId, clientId, fileAssetId);
-  const { data: fileAsset, error } = await supabaseAdmin
-    .from('file_assets')
-    .select('storage_key, storage_bucket, organization_id, scan_status')
-    .eq('id', fileAssetId)
-    .single();
+  const [{ data: linked }, { data: fileAsset, error }] = await Promise.all([
+    supabaseAdmin
+      .from('client_documents')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .eq('file_asset_id', fileAssetId)
+      .is('deleted_at', null)
+      .limit(1)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('file_assets')
+      .select('storage_key, storage_bucket, organization_id, scan_status')
+      .eq('id', fileAssetId)
+      .single(),
+  ]);
   if (error || !fileAsset || (fileAsset as { organization_id?: string }).organization_id !== orgId) {
     throw forbidden('File not found');
+  }
+  if (!linked) {
+    const prefix = `${orgId}/client-documents/${clientId}/`;
+    if (!String((fileAsset as { storage_key?: string }).storage_key ?? '').startsWith(prefix)) {
+      throw forbidden('File not linked to this client documents workspace');
+    }
   }
   const assetRow = fileAsset as { storage_key: string; storage_bucket?: string | null; scan_status?: string | null };
   assertFileAssetDownloadable(assetRow.scan_status);
@@ -702,10 +718,11 @@ export async function uploadClientWorkspaceDocument(
   if (typeof b64 !== 'string' || !b64.length) throw badRequest('file_base64 is required');
   if (b64.length > MAX_B64) throw badRequest('File too large');
 
-  const { data: client } = await supabaseAdmin.from('clients').select('id').eq('id', clientId).eq('organization_id', orgId).single();
+  const [{ data: client }] = await Promise.all([
+    supabaseAdmin.from('clients').select('id').eq('id', clientId).eq('organization_id', orgId).single(),
+    ensureDocumentsBucket(),
+  ]);
   if (!client) throw forbidden('Client not found');
-
-  await ensureDocumentsBucket();
   const buf = Buffer.from(b64, 'base64');
   const guarded = await requireGuardedUpload({
     buf,
@@ -864,13 +881,15 @@ export async function executeClientDocumentsTabCommand(ctx: RequestContext, clie
         .eq('organization_id', orgId)
         .eq('client_id', clientId);
       if (error) throw new AppError(500, error.message ?? 'archive folder failed', 'SUPABASE_ERROR');
-      await supabaseAdmin
-        .from('client_document_profiles')
-        .update({ open_folder_id: null })
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .eq('open_folder_id', folderId);
-      await auditDocuments(ctx, orgId, clientId, cmd, { folder_id: folderId });
+      await Promise.all([
+        supabaseAdmin
+          .from('client_document_profiles')
+          .update({ open_folder_id: null })
+          .eq('organization_id', orgId)
+          .eq('client_id', clientId)
+          .eq('open_folder_id', folderId),
+        auditDocuments(ctx, orgId, clientId, cmd, { folder_id: folderId }),
+      ]);
       break;
     }
     case 'upload_client_document': {
@@ -947,20 +966,22 @@ export async function executeClientDocumentsTabCommand(ctx: RequestContext, clie
       if (!doc) throw badRequest('מסמך לא נמצא');
       const fileAssetId = String((doc as { file_asset_id?: string }).file_asset_id ?? '');
       if (!fileAssetId) throw badRequest('מסמך לא נמצא');
-      const { data: client } = await supabaseAdmin
-        .from('clients')
-        .select('email, display_name')
-        .eq('organization_id', orgId)
-        .eq('id', clientId)
-        .maybeSingle();
+      const [{ data: client }, { data: asset, error: assetError }] = await Promise.all([
+        supabaseAdmin
+          .from('clients')
+          .select('email, display_name')
+          .eq('organization_id', orgId)
+          .eq('id', clientId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('file_assets')
+          .select('id, organization_id, storage_bucket, storage_key, file_name, mime_type, scan_status')
+          .eq('id', fileAssetId)
+          .eq('organization_id', orgId)
+          .maybeSingle(),
+      ]);
       const email = String((client as { email?: string | null } | null)?.email ?? '').trim();
       if (!email) throw badRequest('client email is required', 'missing_client_email');
-      const { data: asset, error: assetError } = await supabaseAdmin
-        .from('file_assets')
-        .select('id, organization_id, storage_bucket, storage_key, file_name, mime_type, scan_status')
-        .eq('id', fileAssetId)
-        .eq('organization_id', orgId)
-        .maybeSingle();
       if (assetError || !asset) throw forbidden('File not found');
       const fileAsset = asset as {
         storage_bucket?: string | null;

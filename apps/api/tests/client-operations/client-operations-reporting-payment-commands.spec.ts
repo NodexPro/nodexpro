@@ -43,6 +43,7 @@ test('payment-only reopen does not refile', () => {
 test('Work Engine intake events are emitted for filing and payment without writing work_items', () => {
   assert.match(bridgeSource, /emitObligationFiledWorkEvent/);
   assert.match(bridgeSource, /emitObligationPaymentWorkEvent/);
+  assert.match(bridgeSource, /persistPendingWorkEventForScheduler/);
   assert.match(bridgeSource, /intakeWorkEvent/);
   assert.doesNotMatch(bridgeSource, /from\('work_items'\)/);
 });

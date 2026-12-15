@@ -155,14 +155,27 @@ export function getRequestTimingSnapshot(): {
   sum_ms: number;
   max_ms: number;
   elapsed_ms: number;
+  rpc_calls: number;
+  postgrest_calls: number;
+  auth_calls: number;
+  storage_calls: number;
+  sql_ms: number | null;
+  waves: number;
 } | null {
   const store = storage.getStore();
   if (!store) return null;
+  const waves = countSequentialWaves(store.intervals ?? []);
   return {
     calls: store.calls,
     sum_ms: store.sumMs,
     max_ms: store.maxMs,
     elapsed_ms: Math.max(0, now() - store.startedAt),
+    rpc_calls: store.callKinds?.rpc ?? 0,
+    postgrest_calls: store.callKinds?.postgrest ?? 0,
+    auth_calls: store.callKinds?.auth ?? 0,
+    storage_calls: store.callKinds?.storage ?? 0,
+    sql_ms: (store.sqlMsCount ?? 0) > 0 ? store.sqlMsSum ?? 0 : null,
+    waves: waves.waves || store.waves || 0,
   };
 }
 

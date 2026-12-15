@@ -10,6 +10,7 @@ import he from '../i18n/he.json';
 import { getBackendActiveOrganizationId, getWorkspaceGeneration } from './org-context';
 import { shouldAttachOrganizationHeader } from '../lib/login-mfa-challenge.pure';
 import { deviceSignOutOptions } from '../lib/device-session.pure';
+import { isLocalDeviceSignOutStarted } from '../lib/session-local-signout';
 import {
   classifyUnauthorizedRetry,
   classifyWorkspaceApplyDecision,
@@ -265,11 +266,13 @@ export async function apiJson<T>(path: string, options?: RequestInit): Promise<T
         stale.name = 'StaleWorkspaceError';
         throw stale;
       }
-      try {
-        const { supabase } = await import('../lib/supabase');
-        await supabase.auth.signOut(deviceSignOutOptions()).catch(() => undefined);
-      } catch {
-        // confirmed unauth; local drop is best-effort
+      if (!isLocalDeviceSignOutStarted()) {
+        try {
+          const { supabase } = await import('../lib/supabase');
+          await supabase.auth.signOut(deviceSignOutOptions()).catch(() => undefined);
+        } catch {
+          // confirmed unauth; local drop is best-effort
+        }
       }
     }
     throw apiErrorFromBody(res, body);
