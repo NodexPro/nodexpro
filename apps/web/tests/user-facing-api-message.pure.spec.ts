@@ -152,6 +152,20 @@ test('tax period 409 is not the client-card versionConflict copy', () => {
   assert.equal(taxPeriod, 'Legal value version effective dates overlap an existing active version');
 });
 
+test('BUG-014 active PDF reject uses a localized honest message, not generic saveFailed', () => {
+  assert.equal(
+    userFacingApiMessageKey(api(400, 'UPLOAD_ACTIVE_CONTENT_REJECTED', 'PDF contains active or scripted content')),
+    USER_FACING_API_MESSAGE_KEYS.uploadActiveContentRejected,
+  );
+  const heMsg = resolveUserFacingApiMessage(
+    api(400, 'UPLOAD_ACTIVE_CONTENT_REJECTED', 'PDF contains active or scripted content'),
+    'he',
+    lookup,
+  );
+  assert.match(heMsg, /תוכן פעיל/);
+  assert.doesNotMatch(heMsg, /שמירת הסימון נכשלה/);
+});
+
 test('client import API codes translate through i18n instead of English server text', () => {
   assert.equal(
     userFacingApiMessageKey(api(400, 'UNSUPPORTED_FILE_FORMAT', 'Unsupported file format')),

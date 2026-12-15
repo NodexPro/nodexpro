@@ -876,6 +876,7 @@ export const ACCOUNTING_FIELD_LABEL_KEY: Record<string, string> = {
   expense_uploaded_by: 'clientOperations.accounting.fields.expenseUploader',
   expense_documents_order_level: 'clientOperations.accounting.fields.expenseOrder',
   expense_management_notes: 'clientOperations.accounting.fields.expenseNotes',
+  income_management_notes: 'clientOperations.accounting.fields.incomeNotes',
   income_management_system: 'clientOperations.accounting.fields.software',
   income_user_code: 'clientOperations.accounting.fields.userCode',
   income_password: 'clientOperations.accounting.fields.password',

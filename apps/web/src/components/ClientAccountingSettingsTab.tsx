@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, userFacingApiMessage } from '../api/client';
+import { safeExternalHttpUrl } from '../lib/safe-http-url.pure';
 import { useI18n } from '../i18n/I18nProvider';
 import {
   fillI18n,
@@ -103,6 +104,7 @@ type FieldSchema = {
   group_label?: string;
   display_as?: 'radio';
   secret_saved?: boolean;
+  href?: string | null;
 };
 
 /** Modal API returns nested `value` for vehicle_file; draft + save expect flat asset id + file name keys. */
@@ -133,6 +135,7 @@ const INCOME_SOFTWARE_ACCESS_KEYS: readonly string[] = [
   'income_password',
   'income_software_open_link',
 ];
+const SOFTWARE_OPEN_LINK_KEYS = new Set(['income_software_open_link', 'expense_software_url']);
 const EXPENSE_MANAGEMENT_MODAL_RIGHT_KEYS: readonly string[] = [
   'expense_delivery_method',
   'expense_uploaded_by',
@@ -183,6 +186,7 @@ type AccountingExcelGridCell = {
   value: string;
   value_key?: string;
   display?: BlockSummaryDisplay;
+  href?: string;
   visible: boolean;
 };
 
@@ -207,6 +211,7 @@ type AccountingBlockCard = {
     value: string;
     value_key?: string;
     display?: BlockSummaryDisplay;
+    href?: string;
   }>;
   can_edit: boolean;
   edit_action: { type: 'open_modal'; modal_key: string };
@@ -230,8 +235,10 @@ function AccountingSummaryItemValue({ it }: { it: AccountingBlockCard['summary_i
   const { t } = useI18n();
   if (!it.value && it.display !== 'password_saved') return <span>—</span>;
   if (it.display === 'link') {
+    const href = it.href ?? safeExternalHttpUrl(String(it.value ?? ''));
+    if (!href) return <span>{String(it.value)}</span>;
     return (
-      <a href={String(it.value)} target="_blank" rel="noreferrer">
+      <a href={href} target="_blank" rel="noopener noreferrer">
         {t('clientOperations.accounting.openSoftware')}
       </a>
     );
@@ -247,7 +254,14 @@ function ExcelGridCellValue({ cell }: { cell: AccountingExcelGridCell | undefine
   if (!cell || !cell.visible) return <span>{t('clientOperations.accounting.notSet')}</span>;
   return (
     <AccountingSummaryItemValue
-      it={{ label: '', label_key: cell.label_key, value: cell.value, value_key: cell.value_key, display: cell.display }}
+      it={{
+        label: '',
+        label_key: cell.label_key,
+        value: cell.value,
+        value_key: cell.value_key,
+        display: cell.display,
+        href: cell.href,
+      }}
     />
   );
 }
@@ -332,6 +346,7 @@ type AccountingBlockModalResponse = {
     custom_field_option_value_label_he?: string;
     custom_field_option_value_label_key?: string;
   };
+  income_modal_meta?: AccountingBlockModalResponse['expense_management_modal_meta'];
 };
 
 /** Merge server field_visibility with per-field flags so keys never disappear (custom em_cf_* included). */
@@ -418,6 +433,9 @@ export function ClientAccountingSettingsTab({
   const [vehicleItemError, setVehicleItemError] = useState('');
 
   const [emAddFieldOpen, setEmAddFieldOpen] = useState(false);
+  const [customFieldOwner, setCustomFieldOwner] = useState<'expense_management' | 'income'>('expense_management');
+  const overlayCustomMeta =
+    customFieldOwner === 'income' ? modal?.income_modal_meta : modal?.expense_management_modal_meta;
   const [emAddLabel, setEmAddLabel] = useState('');
   const [emAddFieldType, setEmAddFieldType] = useState<string>('');
   /** How many list/checkbox items (1..max from server). */
@@ -836,7 +854,7 @@ export function ClientAccountingSettingsTab({
   };
 
   const deleteEmCustomField = async (fieldKey: string) => {
-    const id = fieldKey.replace(/^em_cf_/, '');
+    const id = fieldKey.replace(/^(?:em_cf_|inc_cf_)/, '');
     if (!id) return;
     setConfirmDlg({
       kind: 'field',
@@ -846,8 +864,10 @@ export function ClientAccountingSettingsTab({
   };
 
   const executeDeleteEmCustomField = async (fieldKey: string) => {
-    const id = fieldKey.replace(/^em_cf_/, '');
+    const isIncome = fieldKey.startsWith('inc_cf_');
+    const id = fieldKey.replace(/^(?:em_cf_|inc_cf_)/, '');
     if (!id) return;
+    const blockKey = isIncome ? 'income' : 'expense_management';
     setModalError('');
     try {
       const fullCase = await apiJson<ClientOperationsCaseResponse>(
@@ -855,20 +875,20 @@ export function ClientAccountingSettingsTab({
         {
           method: 'POST',
           body: JSON.stringify({
-            type: 'remove_expense_management_custom_field',
+            type: isIncome ? 'remove_income_custom_field' : 'remove_expense_management_custom_field',
             payload: { field_id: id },
           }),
         }
       );
       setTab(fullCase.accounting_settings_tab ?? null);
       onAccountingCaseUpdated(fullCase);
-      const refreshed = fullCase.accounting_settings_tab?.block_modals?.expense_management;
+      const refreshed = fullCase.accounting_settings_tab?.block_modals?.[blockKey];
       if (refreshed) {
-        modalCacheRef.current.expense_management = refreshed;
+        modalCacheRef.current[blockKey] = refreshed;
         applyBlockModal(refreshed);
       } else {
-        delete modalCacheRef.current.expense_management;
-        applyBlockModal(await loadBlockModal('expense_management'));
+        delete modalCacheRef.current[blockKey];
+        applyBlockModal(await loadBlockModal(blockKey));
       }
     } catch (e) {
       setModalError(userFacingApiMessage(e));
@@ -879,7 +899,10 @@ export function ClientAccountingSettingsTab({
     setEmAddSaving(true);
     setEmAddFieldError('');
     try {
-      const meta = modal?.expense_management_modal_meta;
+      const meta =
+        customFieldOwner === 'income'
+          ? modal?.income_modal_meta
+          : modal?.expense_management_modal_meta;
       const reqTypes = meta?.custom_field_types_requiring_options ?? [...EM_ADD_FIELD_TYPES_NEED_OPTIONS];
       const needsOptions =
         expenseMgmtAddFieldNeedsOptions(emAddFieldType) ||
@@ -901,7 +924,10 @@ export function ClientAccountingSettingsTab({
         {
           method: 'POST',
           body: JSON.stringify({
-            type: 'add_expense_management_custom_field',
+            type:
+              customFieldOwner === 'income'
+                ? 'add_income_custom_field'
+                : 'add_expense_management_custom_field',
             payload: {
               label_he: emAddLabel.trim(),
               field_type: emAddFieldType,
@@ -912,19 +938,23 @@ export function ClientAccountingSettingsTab({
       );
       setTab(fullCase.accounting_settings_tab ?? null);
       onAccountingCaseUpdated(fullCase);
-      const refreshed = fullCase.accounting_settings_tab?.block_modals?.expense_management;
+      const addBlockKey = customFieldOwner === 'income' ? 'income' : 'expense_management';
+      const refreshed = fullCase.accounting_settings_tab?.block_modals?.[addBlockKey];
       if (refreshed) {
-        modalCacheRef.current.expense_management = refreshed;
+        modalCacheRef.current[addBlockKey] = refreshed;
         applyBlockModal(refreshed);
       } else {
-        delete modalCacheRef.current.expense_management;
-        applyBlockModal(await loadBlockModal('expense_management'));
+        delete modalCacheRef.current[addBlockKey];
+        applyBlockModal(await loadBlockModal(addBlockKey));
       }
       setEmAddFieldOpen(false);
       setEmAddLabel('');
       setEmAddFieldType('');
       const capNext =
-        refreshed?.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
+        (addBlockKey === 'income'
+          ? refreshed?.income_modal_meta?.custom_field_options_max_count
+          : refreshed?.expense_management_modal_meta?.custom_field_options_max_count) ??
+        EM_ADD_OPTIONS_MAX_FALLBACK;
       setEmAddOptionRowCount(1);
       setEmAddOptionRows(emptyEmOptionRows(capNext));
     } catch (e) {
@@ -949,12 +979,13 @@ export function ClientAccountingSettingsTab({
     }
   };
 
-  const copySecretValue = async (value: string) => {
-    if (!value) return;
+  const copySecretValue = async (value: string): Promise<boolean> => {
+    if (!value) return false;
     try {
       await navigator.clipboard.writeText(value);
+      return true;
     } catch {
-      /* silent */
+      return false;
     }
   };
 
@@ -998,7 +1029,7 @@ export function ClientAccountingSettingsTab({
                 return next;
               })
             }
-            onCopy={(value) => void copySecretValue(value)}
+            onCopy={(value) => copySecretValue(value)}
             onClear={() =>
               setDraft((d) => ({
                 ...d,
@@ -1025,16 +1056,34 @@ export function ClientAccountingSettingsTab({
               onValue={(next) => setDraft((d) => ({ ...d, [f.key]: next }))}
             />
           ) : (
-            <input
-              type="text"
-              value={(draft[f.key] as string | null | undefined) ?? ''}
-              onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-              disabled={disabled}
-              placeholder={f.placeholder}
-              maxLength={f.max_length}
-              autoComplete="off"
-              style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
-            />
+            <>
+              <input
+                type="text"
+                value={(draft[f.key] as string | null | undefined) ?? ''}
+                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                disabled={disabled}
+                placeholder={f.placeholder}
+                maxLength={f.max_length}
+                autoComplete="off"
+                style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
+              />
+              {SOFTWARE_OPEN_LINK_KEYS.has(f.key)
+                ? (() => {
+                    const href = safeExternalHttpUrl(String(draft[f.key] ?? f.href ?? ''));
+                    if (!href) return null;
+                    return (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="nx-co-software-open-link"
+                      >
+                        {t('clientOperations.accounting.openSoftware')}
+                      </a>
+                    );
+                  })()
+                : null}
+            </>
           )}
         </div>
       </div>
@@ -1550,7 +1599,8 @@ export function ClientAccountingSettingsTab({
             className="nx-modal nx-accounting-editor-modal"
             dir={editorDir}
             style={{
-              maxWidth: modal?.block_key === 'expense_management' ? 880 : 760,
+              maxWidth:
+                modal?.block_key === 'expense_management' || modal?.block_key === 'income' ? 880 : 760,
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1612,6 +1662,7 @@ export function ClientAccountingSettingsTab({
                                     const cap =
                                       modal?.expense_management_modal_meta?.custom_field_options_max_count ??
                                       EM_ADD_OPTIONS_MAX_FALLBACK;
+                                    setCustomFieldOwner('expense_management');
                                     setEmAddLabel('');
                                     setEmAddFieldType('');
                                     setEmAddOptionRowCount(1);
@@ -1652,6 +1703,11 @@ export function ClientAccountingSettingsTab({
                 <div className="client-profile-grid">
                   {modal.fields
                     .filter((f) => (fieldVisibility ?? visibilityFromModal(modal))[f.key] ?? f.visible)
+                    .filter((f) =>
+                      modal.block_key === 'income'
+                        ? f.key !== 'income_management_notes' && !f.key.startsWith('inc_cf_')
+                        : true,
+                    )
                     .map((f, _idx, visibleFields) => {
                   const disabled = !f.editable || !modal.can_edit || modalSaving;
                   if (modal.block_key === 'income' && (INCOME_SOFTWARE_ACCESS_KEYS as readonly string[]).includes(f.key)) {
@@ -2108,6 +2164,67 @@ export function ClientAccountingSettingsTab({
                   }
                   return null;
                   })}
+                  {modal.block_key === 'income'
+                    ? (() => {
+                        const visMerged = { ...visibilityFromModal(modal), ...(fieldVisibility ?? {}) };
+                        const vf = modal.fields.filter((ff) => (visMerged[ff.key] ?? ff.visible) !== false);
+                        const notesField = vf.find((x) => x.key === 'income_management_notes');
+                        const customInc = vf.filter((x) => x.key.startsWith('inc_cf_'));
+                        const meta = modal.income_modal_meta;
+                        const canAddCustom = Boolean(
+                          modal.can_edit && meta && meta.custom_field_count < meta.custom_field_capacity
+                        );
+                        return (
+                          <div className="nx-income-extra-fields" style={{ gridColumn: '1 / -1' }}>
+                            {canAddCustom ? (
+                              <div style={{ marginTop: 4 }}>
+                                <button
+                                  type="button"
+                                  className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+                                  onClick={() => {
+                                    const cap =
+                                      modal.income_modal_meta?.custom_field_options_max_count ??
+                                      EM_ADD_OPTIONS_MAX_FALLBACK;
+                                    setCustomFieldOwner('income');
+                                    setEmAddLabel('');
+                                    setEmAddFieldType('');
+                                    setEmAddOptionRowCount(1);
+                                    setEmAddOptionRows(emptyEmOptionRows(cap));
+                                    setEmAddFieldError('');
+                                    setEmAddFieldOpen(true);
+                                  }}
+                                  disabled={modalSaving}
+                                >
+                                  + {t('clientOperations.accounting.addField')}
+                                </button>
+                              </div>
+                            ) : null}
+                            {notesField ? (
+                              <Fragment key={notesField.key}>
+                                {renderExpenseManagementModalField(notesField)}
+                              </Fragment>
+                            ) : null}
+                            {customInc.map((ff) => (
+                              <div key={ff.key}>
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
+                                  {modal.can_edit && !modalSaving ? (
+                                    <button
+                                      type="button"
+                                      className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+                                      style={{ fontSize: 12, padding: '4px 10px' }}
+                                      onClick={() => void deleteEmCustomField(ff.key)}
+                                    >
+                                      {t('clientOperations.delete')}
+                                    </button>
+                                  ) : null}
+                                </div>
+                                {renderExpenseManagementModalField(ff)}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()
+                    : null}
                 </div>
                 )
               ) : null}
@@ -2486,7 +2603,7 @@ export function ClientAccountingSettingsTab({
                     setEmAddFieldError('');
                     if (expenseMgmtAddFieldNeedsOptions(v)) {
                       const cap =
-                        modal?.expense_management_modal_meta?.custom_field_options_max_count ??
+                        overlayCustomMeta?.custom_field_options_max_count ??
                         EM_ADD_OPTIONS_MAX_FALLBACK;
                       setEmAddOptionRowCount(1);
                       setEmAddOptionRows(emptyEmOptionRows(cap));
@@ -2498,11 +2615,11 @@ export function ClientAccountingSettingsTab({
                   <option value="">
                     {localizeSystemLabel(
                       t,
-                      modal?.expense_management_modal_meta?.custom_field_type_placeholder_key ?? 'clientOperations.choose',
-                      modal?.expense_management_modal_meta?.custom_field_type_placeholder_he ?? '',
+                      overlayCustomMeta?.custom_field_type_placeholder_key ?? 'clientOperations.choose',
+                      overlayCustomMeta?.custom_field_type_placeholder_he ?? '',
                     )}
                   </option>
-                  {(modal?.expense_management_modal_meta?.custom_field_type_options ?? []).map((o) => (
+                  {(overlayCustomMeta?.custom_field_type_options ?? []).map((o) => (
                     <option key={String(o.value)} value={String(o.value)}>
                       {optLbl(o)}
                     </option>
@@ -2511,25 +2628,25 @@ export function ClientAccountingSettingsTab({
               </div>
               {(() => {
                 const req =
-                  modal?.expense_management_modal_meta?.custom_field_types_requiring_options ?? [
+                  overlayCustomMeta?.custom_field_types_requiring_options ?? [
                     ...EM_ADD_FIELD_TYPES_NEED_OPTIONS,
                   ];
                 const showOptions =
                   expenseMgmtAddFieldNeedsOptions(emAddFieldType) ||
                   (emAddFieldType ? req.includes(emAddFieldType) : false);
                 const optCap =
-                  modal?.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
+                  overlayCustomMeta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
                 const countLbl = localizeSystemLabel(
                   t,
-                  modal?.expense_management_modal_meta?.custom_field_options_count_label_key ??
+                  overlayCustomMeta?.custom_field_options_count_label_key ??
                     'clientOperations.accounting.optionsCount',
-                  modal?.expense_management_modal_meta?.custom_field_options_count_label_he ?? '',
+                  overlayCustomMeta?.custom_field_options_count_label_he ?? '',
                 );
                 const rowLbl = localizeSystemLabel(
                   t,
-                  modal?.expense_management_modal_meta?.custom_field_option_value_label_key ??
+                  overlayCustomMeta?.custom_field_option_value_label_key ??
                     'clientOperations.accounting.optionName',
-                  modal?.expense_management_modal_meta?.custom_field_option_value_label_he ?? '',
+                  overlayCustomMeta?.custom_field_option_value_label_he ?? '',
                 );
                 const n = Math.min(Math.max(1, emAddOptionRowCount), optCap);
                 return showOptions ? (
@@ -2609,7 +2726,7 @@ export function ClientAccountingSettingsTab({
               {(() => {
                 if (emAddSaving || !emAddFieldType || !expenseMgmtAddFieldNeedsOptions(emAddFieldType)) return null;
                 const optCap =
-                  modal?.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
+                  overlayCustomMeta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
                 const n = Math.min(Math.max(1, emAddOptionRowCount), optCap);
                 const parts = emAddOptionRows.slice(0, n).map((s) => String(s).trim());
                 const incomplete = parts.some((p) => !p);
@@ -2633,7 +2750,7 @@ export function ClientAccountingSettingsTab({
                 disabled={(() => {
                   if (emAddSaving || !emAddLabel.trim() || !emAddFieldType) return true;
                   const req =
-                    modal?.expense_management_modal_meta?.custom_field_types_requiring_options ?? [
+                    overlayCustomMeta?.custom_field_types_requiring_options ?? [
                       ...EM_ADD_FIELD_TYPES_NEED_OPTIONS,
                     ];
                   const needOpts =
@@ -2641,7 +2758,7 @@ export function ClientAccountingSettingsTab({
                     (emAddFieldType ? req.includes(emAddFieldType) : false);
                   if (!needOpts) return false;
                   const optCap =
-                    modal?.expense_management_modal_meta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
+                    overlayCustomMeta?.custom_field_options_max_count ?? EM_ADD_OPTIONS_MAX_FALLBACK;
                   const n = Math.min(Math.max(1, emAddOptionRowCount), optCap);
                   const parts = emAddOptionRows.slice(0, n).map((s) => String(s).trim());
                   return parts.length !== n || parts.some((p) => !p);

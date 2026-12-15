@@ -14,6 +14,9 @@ import {
   formatIncomeTaxDeductionsFrequencyLabelHe,
   buildQuickProfileIncomeTaxDeductionsProjection,
   buildQuickProfileNationalInsuranceDeductionsProjection,
+  resolveOperationalReportingPeriodKey,
+  resolveVatOperationalReportingPeriodKey,
+  resolveVatOperationalCalendarLookupPeriodKey,
   QUICK_PROFILE_EMPTY_DISPLAY,
 } from '../../src/domains/client-operations/client-operations-client-quick-profile.pure.js';
 import { computeVatRegistryColumnDisplayHe } from '../../src/domains/client-operations/vat-divuach.js';
@@ -163,6 +166,59 @@ test('one aggregate / one frontend GET; no frontend period or legal-date calcula
   assert.doesNotMatch(popover, /getMonth\(/);
   assert.match(resolver, /biMonthlyVatPairEndPeriodKey/);
   assert.match(resolver, /isFilingDueDateAfterReportingPeriodEnd/);
+});
+
+test('UX-01.4 concrete 15.12.2026 example: QP VAT due-date period is not the selected registry tab', () => {
+  const now = new Date('2026-12-15T10:00:00+02:00');
+  const currentCalendarPeriod = '2026-12';
+  const selectedRegistryTab = '2026-12';
+
+  assert.equal(resolveOperationalReportingPeriodKey(now), '2026-11');
+  assert.equal(computeVatRegistryColumnDisplayHe(null, 'yes', 'monthly'), 'חודשי');
+  assert.equal(computeVatRegistryColumnDisplayHe(null, 'yes', 'bi_monthly'), 'דו-חודשי');
+
+  const monthlyIdentity = resolveVatOperationalReportingPeriodKey({ vat_frequency: 'monthly', now });
+  assert.equal(monthlyIdentity, '2026-11');
+  assert.equal(
+    resolveVatOperationalCalendarLookupPeriodKey({
+      vat_frequency: 'monthly',
+      period_identity_key: monthlyIdentity!,
+    }),
+    '2026-11',
+  );
+  assert.notEqual(monthlyIdentity, selectedRegistryTab);
+  assert.notEqual(monthlyIdentity, currentCalendarPeriod);
+
+  const biIdentity = resolveVatOperationalReportingPeriodKey({ vat_frequency: 'bi_monthly', now });
+  assert.equal(biIdentity, '2026-09');
+  assert.equal(
+    resolveVatOperationalCalendarLookupPeriodKey({
+      vat_frequency: 'bi_monthly',
+      period_identity_key: biIdentity!,
+    }),
+    '2026-10',
+  );
+
+  assert.match(service, /key: 'vat_reporting_due_date'/);
+  assert.match(service, /key: 'vat_frequency'/);
+  assert.doesNotMatch(service, /key: 'vat_filed_status'/);
+  assert.doesNotMatch(popover, /resolveVatOperational|selectedPeriodKey/);
+});
+
+test('UX-01.4 quick-preview מע״מ is registry frequency truth, not tax-tab כן/לא and not a frontend stitch', () => {
+  const taxTab = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-tax-tab-read-model.service.ts'),
+    'utf8',
+  );
+  assert.match(service, /computeVatRegistryColumnDisplayHe\(/);
+  assert.match(service, /key: 'vat_frequency'/);
+  assert.match(service, /label_he: 'מע״מ'/);
+  assert.match(taxTab, /function heVatType/);
+  assert.match(taxTab, /label_he: 'מע״מ', value_he: heVatType\(s\.vat_type\)/);
+  assert.match(service, /key: 'vat_reporting_due_date'/);
+  assert.match(service, /vat_not_applicable|vat_period_not_applicable_for_frequency/);
+  assert.doesNotMatch(popover, /heVatType|vat_type\s*===\s*['"]yes['"]/);
+  assert.doesNotMatch(service, /status\s*===\s*['"]inactive['"]/);
 });
 
 test('service emits VAT/advances/payroll/deductions file rows from backend', () => {

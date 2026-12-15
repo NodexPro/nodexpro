@@ -1126,7 +1126,6 @@ export function taxSettingsObligationIdentityKey(row: Pick<
   | 'income_tax_deductions_handling'
   | 'income_tax_advance_handling'
   | 'national_insurance_type'
-  | 'national_insurance_monthly_amount'
   | 'national_insurance_deductions_file_number'
 >): string {
   return [
@@ -1142,7 +1141,6 @@ export function taxSettingsObligationIdentityKey(row: Pick<
     normalizeIncomeTaxDeductionsHandling(row.income_tax_deductions_handling),
     normalizeIncomeTaxAdvanceHandling(row.income_tax_advance_handling),
     row.national_insurance_type,
-    row.national_insurance_monthly_amount,
     row.national_insurance_deductions_file_number,
   ]
     .map((v) => (v == null ? '' : String(v)))
@@ -1534,6 +1532,10 @@ export async function updateClientTaxSettings(
   const obligation_identity_changed =
     taxSettingsObligationIdentityKey(base) !== taxSettingsObligationIdentityKey(savedRow);
 
+  const niAmountChanged =
+    String(base.national_insurance_monthly_amount ?? '') !==
+    String(savedRow.national_insurance_monthly_amount ?? '');
+
   if (obligation_identity_changed) {
     const advanceStatus = resolveIncomeTaxAdvanceStatusToProfile(
       savedRow,
@@ -1563,6 +1565,18 @@ export async function updateClientTaxSettings(
     await supabaseAdmin
       .from('client_operational_profiles')
       .update(profilePatch)
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId);
+  } else if (niAmountChanged) {
+    await supabaseAdmin
+      .from('client_operational_profiles')
+      .update({
+        national_insurance_status: formatNationalInsuranceRegistryDisplayHe(
+          savedRow.national_insurance_type,
+          savedRow.national_insurance_monthly_amount
+        ),
+        updated_at: new Date().toISOString(),
+      })
       .eq('organization_id', orgId)
       .eq('client_id', clientId);
   }

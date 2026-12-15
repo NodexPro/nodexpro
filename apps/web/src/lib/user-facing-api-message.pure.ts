@@ -32,6 +32,7 @@ export const USER_FACING_API_MESSAGE_KEYS = {
   importTooManyRows: 'clients.import.issues.TOO_MANY_ROWS',
   importColumnMappingRequired: 'clients.import.issues.COLUMN_MAPPING_REQUIRED',
   importSheetStructureInvalid: 'clients.import.issues.SHEET_STRUCTURE_INVALID',
+  uploadActiveContentRejected: 'clientOperations.registry.errors.activePdfRejected',
 } as const;
 
 const CLIENT_IMPORT_API_CODES: Record<string, string> = {
@@ -111,6 +112,9 @@ export function userFacingApiMessageKey(e: unknown): string {
     }
     if (c === 'LEGAL_IDENTITY_DIGITS_INVALID') {
       return USER_FACING_API_MESSAGE_KEYS.legalIdentityDigitsInvalid;
+    }
+    if (c === 'UPLOAD_ACTIVE_CONTENT_REJECTED') {
+      return USER_FACING_API_MESSAGE_KEYS.uploadActiveContentRejected;
     }
     if (c === 'MODULE_NOT_ACTIVE') return USER_FACING_API_MESSAGE_KEYS.moduleNotActive;
     if (c === 'MODULE_NOT_ENTITLED') return USER_FACING_API_MESSAGE_KEYS.moduleNotEntitled;

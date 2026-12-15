@@ -40,7 +40,8 @@ export async function requireGuardedUpload(params: {
         payload: { code: 'UPLOAD_REJECTED' },
       });
     }
-    throw badRequest(result.reason);
+    const activeContent = /scripted|javascript|active content|macro|launch|polyglot/i.test(result.reason);
+    throw badRequest(result.reason, activeContent ? 'UPLOAD_ACTIVE_CONTENT_REJECTED' : 'BAD_REQUEST');
   }
   const scan = await scanUploadBuffer(params.buf);
   return { fileName: result.fileName, mime: result.mime, scanStatus: scan.status };

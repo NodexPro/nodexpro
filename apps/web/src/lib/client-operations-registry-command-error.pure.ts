@@ -20,6 +20,7 @@ const REGISTRY_COMMAND_ERROR_KEYS: Record<string, string> = {
     'clientOperations.registry.reporting.annualCapital.migrationPending',
   CAPITAL_FILING_INSTANCE_MISMATCH: 'clientOperations.registry.reporting.annualCapital.instanceMismatch',
   CAPITAL_FILING_INSTANCE_REQUIRED: 'clientOperations.registry.reporting.annualCapital.instanceRequired',
+  UPLOAD_ACTIVE_CONTENT_REJECTED: 'clientOperations.registry.errors.activePdfRejected',
 };
 
 const LEGACY_MESSAGE_KEYS: Record<string, string> = {
@@ -45,6 +46,7 @@ const LEGACY_MESSAGE_KEYS: Record<string, string> = {
   'obligation is not ready to report': 'clientOperations.registry.reporting.filing.notReady',
   'obligation not found': 'clientOperations.registry.reporting.filing.obligationNotFound',
   'payment already confirmed': 'clientOperations.registry.reporting.filing.paymentAlreadyConfirmed',
+  'PDF contains active or scripted content': 'clientOperations.registry.errors.activePdfRejected',
 };
 
 export function resolveClientOperationsRegistryCommandErrorKey(input: {

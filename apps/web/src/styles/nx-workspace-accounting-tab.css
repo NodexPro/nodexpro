@@ -744,6 +744,7 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
   width: 100%;
   min-width: 0;
   max-width: 100%;
+  overflow: visible;
 }
 
 .nx-co-software-secret__value {
@@ -756,6 +757,7 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
   max-width: 100%;
   box-sizing: border-box;
   padding-inline-end: 4px;
+  overflow: visible;
 }
 
 .nx-co-software-secret__value .nx-co-software-credential-input,
@@ -771,6 +773,21 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
   align-items: center;
   gap: 2px;
   flex: 0 0 auto;
+}
+
+.nx-co-software-secret__copied-tip {
+  align-self: flex-start;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(125, 236, 247, 0.45);
+  background: linear-gradient(135deg, rgba(20, 119, 232, 0.18), rgba(0, 207, 239, 0.14));
+  color: var(--nx-text-primary, #e8fbff);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .nx-co-software-secret__icon-btn {
@@ -790,6 +807,19 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
 .nx-co-software-secret__icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.nx-co-software-secret__icon-btn--copied {
+  color: #8ef0b0;
+}
+
+.nx-co-software-open-link {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+  padding-inline-start: 8px;
 }
 
 .nx-co-software-secret__actions {

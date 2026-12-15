@@ -48,7 +48,7 @@ type SecretProps = {
   onDraft: (next: string) => void;
   onReveal: () => void;
   onHideReveal: () => void;
-  onCopy: (value: string) => void;
+  onCopy: (value: string) => Promise<boolean> | boolean;
   onClear: () => void;
 };
 
@@ -181,15 +181,31 @@ function PasswordCopyIcon() {
   );
 }
 
+function PasswordCopiedCheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+    </svg>
+  );
+}
+
 function SecretField(props: SecretProps) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { markExplicit, hadRecentExplicitGesture } = useExplicitCredentialGesture();
   const shown = Boolean(props.revealedValue);
   const display = shown ? props.revealedValue ?? '' : props.draftValue;
   const canCopy = Boolean(display || (shown && props.revealedValue));
   const mountInput = shouldMountSoftwareCredentialInput(replaceOpen);
+
+  useLayoutEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -271,20 +287,33 @@ function SecretField(props: SecretProps) {
           </button>
           <button
             type="button"
-            className="nx-co-software-secret__icon-btn"
+            className={`nx-co-software-secret__icon-btn${copied ? ' nx-co-software-secret__icon-btn--copied' : ''}`}
             disabled={props.disabled || !canCopy}
-            title={t('clientOperations.accounting.copyPassword')}
-            aria-label={t('clientOperations.accounting.copyPassword')}
+            title={copied ? t('clientOperations.accounting.passwordCopied') : t('clientOperations.accounting.copyPassword')}
+            aria-label={copied ? t('clientOperations.accounting.passwordCopied') : t('clientOperations.accounting.copyPassword')}
             onClick={() => {
               const value = display;
               if (!value) return;
-              props.onCopy(value);
+              void Promise.resolve(props.onCopy(value)).then((ok) => {
+                if (ok !== true) return;
+                setCopied(true);
+                if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+                copiedTimerRef.current = setTimeout(() => {
+                  setCopied(false);
+                  copiedTimerRef.current = null;
+                }, 2000);
+              });
             }}
           >
-            <PasswordCopyIcon />
+            {copied ? <PasswordCopiedCheckIcon /> : <PasswordCopyIcon />}
           </button>
         </div>
       </div>
+      {copied ? (
+        <span className="nx-co-software-secret__copied-tip" role="status" aria-live="polite">
+          {t('clientOperations.accounting.passwordCopied')}
+        </span>
+      ) : null}
       <div className="nx-co-software-secret__actions">
         {!replaceOpen ? (
           <button

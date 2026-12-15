@@ -25,4 +25,14 @@ test('distinct filing HTTP 400 codes are not collapsed into one key', () => {
     resolveClientOperationsRegistryCommandErrorKey({ code: 'VAT_PERIOD_NOT_FILEABLE' }),
     resolveClientOperationsRegistryCommandErrorKey({ code: 'OBLIGATION_FILING_NOT_RECORDED' }),
   );
+  assert.equal(
+    resolveClientOperationsRegistryCommandErrorKey({ code: 'UPLOAD_ACTIVE_CONTENT_REJECTED' }),
+    'clientOperations.registry.errors.activePdfRejected',
+  );
+  assert.equal(
+    resolveClientOperationsRegistryCommandErrorKey({
+      message: 'PDF contains active or scripted content',
+    }),
+    'clientOperations.registry.errors.activePdfRejected',
+  );
 });

@@ -40,6 +40,22 @@ test('notes-only identity key comparison gates recompute and period reconcile', 
   assert.match(taxTab, /if \(updated\.needs_period_reconcile && orgId\)/);
 });
 
+test('UX-01.5 NI monthly amount is not an obligation identity field', () => {
+  const taxSettings = read('client-tax-settings.service.ts');
+  const identity = taxSettings.slice(
+    taxSettings.indexOf('export function taxSettingsObligationIdentityKey'),
+    taxSettings.indexOf('export type UpdateClientTaxSettingsOptions'),
+  );
+  assert.doesNotMatch(identity, /national_insurance_monthly_amount/);
+  assert.match(identity, /national_insurance_type/);
+  assert.match(taxSettings, /else if \(niAmountChanged\)/);
+  assert.match(taxSettings, /national_insurance_status: formatNationalInsuranceRegistryDisplayHe/);
+  const taxTab = read('client-tax-commands.service.ts');
+  assert.match(taxTab, /update_tax_national_insurance/);
+  assert.match(taxTab, /if \(updated\.obligation_identity_changed\)/);
+  assert.match(taxTab, /getClientOperationsCase\(ctx, clientId, opts\)/);
+});
+
 test('tax command skips obligation recompute unless identity changed', () => {
   const taxTab = read('client-tax-commands.service.ts');
   assert.match(taxTab, /if \(updated\.obligation_identity_changed\)/);

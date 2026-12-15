@@ -9,6 +9,7 @@ import {
   encryptJson,
 } from '../../shared/field-encryption.js';
 import { sanitizeSoftwareAccessWrite } from './client-software-credential.pure.js';
+import { safeExternalHttpUrl } from '../../shared/safe-http-url.pure.js';
 import {
   loadVehicleFleet,
   mapVehicleFleetFacts,
@@ -33,6 +34,16 @@ import {
   type CreateExpenseMgmtCustomFieldInput,
   type ExpenseMgmtCustomFieldRow,
 } from './client-expense-mgmt-custom-fields.service.js';
+import {
+  INCOME_CUSTOM_FIELD_MAX_TOTAL,
+  INCOME_CUSTOM_FIELD_OPTIONS_MAX,
+  applyIncomeCustomFieldValuesFromBody,
+  createIncomeCustomField,
+  deleteIncomeCustomField,
+  loadIncomeCustomFields,
+  type CreateIncomeCustomFieldInput,
+  type IncomeCustomFieldRow,
+} from './client-income-custom-fields.service.js';
 import {
   ACCOUNTING_ADDITIONAL_BUSINESS_LABEL_KEY,
   ACCOUNTING_BLOCK_LABEL_KEY,
@@ -89,7 +100,30 @@ type FieldSchema = {
   fleet_minimum_row_count?: number;
   fleet_manufacture_year_min?: number;
   fleet_manufacture_year_max?: number;
+  /** Ready-to-render http(s) href for software link fields. Never javascript:/data:. */
+  href?: string | null;
 };
+
+function normalizeSafeSoftwareOpenLink(raw: string | null, field: string): string | null {
+  if (!raw) return null;
+  if (raw.length > 1000) throw badRequest(`${field} too long`);
+  const href = safeExternalHttpUrl(raw);
+  if (!href) {
+    throw badRequest('קישור חיצוני חייב להיות כתובת http או https בטוחה', 'UNSAFE_EXTERNAL_URL');
+  }
+  return href;
+}
+
+function softwareOpenLinkPresentation(raw: string | null): {
+  value: string;
+  display: BlockSummaryDisplay;
+  href?: string;
+} {
+  if (!raw) return { value: '', display: 'text' };
+  const href = safeExternalHttpUrl(raw);
+  if (!href) return { value: raw, display: 'text' };
+  return { value: raw, display: 'link', href };
+}
 
 type BlockSummaryDisplay = 'text' | 'link' | 'password_saved';
 
@@ -99,6 +133,7 @@ type BlockSummaryItem = {
   value: string;
   value_key?: string;
   display?: BlockSummaryDisplay;
+  href?: string;
 };
 
 /** Server-built 2-column excel-style grid for expense_management summary card */
@@ -109,6 +144,7 @@ export type AccountingExcelGridCell = {
   value: string;
   value_key?: string;
   display?: BlockSummaryDisplay;
+  href?: string;
   visible: boolean;
 };
 
@@ -279,6 +315,8 @@ export type AccountingBlockModalResponse = {
     custom_field_option_value_label_he?: string;
     custom_field_option_value_label_key?: string;
   };
+  /** עריכת הכנסות: אותה מטא-מודל כמו ניהול הוצאות, טבלה נפרדת */
+  income_modal_meta?: AccountingBlockModalResponse['expense_management_modal_meta'];
 };
 
 type ExpenseValueKind = 'percent' | 'amount';
@@ -565,7 +603,7 @@ export function computeAccountingModalFieldVisibility(
     };
   }
   if (blockKey === 'income') {
-    return {
+    const vis: Record<string, boolean> = {
       income_source_items: true,
       has_additional_income: false,
       number_of_workplaces: incomeSourceSelectedInDraft(draft, 'salary'),
@@ -574,7 +612,12 @@ export function computeAccountingModalFieldVisibility(
       income_user_code: true,
       income_password: true,
       income_software_open_link: true,
+      income_management_notes: true,
     };
+    for (const k of Object.keys(draft)) {
+      if (k.startsWith('inc_cf_')) vis[k] = true;
+    }
+    return vis;
   }
   if (blockKey === 'expense_management') {
     const base: Record<string, boolean> = {
@@ -960,11 +1003,22 @@ function buildIncomeCard(
     });
   }
   if (incomeLink) {
+    const linkPres = softwareOpenLinkPresentation(incomeLink);
     detailsItems.push({
       label: 'לינק',
       label_key: ACCOUNTING_FIELD_LABEL_KEY.income_software_open_link,
-      value: incomeLink,
-      display: 'link',
+      value: linkPres.value,
+      display: linkPres.display,
+      ...(linkPres.href ? { href: linkPres.href } : {}),
+    });
+  }
+  const incomeNotes = toStrOrNull(parent.income_management_notes);
+  if (incomeNotes) {
+    detailsItems.push({
+      label: 'הערות',
+      label_key: ACCOUNTING_FIELD_LABEL_KEY.income_management_notes,
+      value: incomeNotes,
+      display: 'text',
     });
   }
 
@@ -1026,7 +1080,8 @@ function buildExpenseManagementCard(
     val: string,
     display: BlockSummaryDisplay | undefined,
     visible: boolean,
-    value_key?: string
+    value_key?: string,
+    href?: string
   ): AccountingExcelGridCell => ({
     field_key,
     label: labelHe,
@@ -1034,6 +1089,7 @@ function buildExpenseManagementCard(
     value: val,
     value_key,
     display,
+    ...(href ? { href } : {}),
     visible,
   });
 
@@ -1067,9 +1123,10 @@ function buildExpenseManagementCard(
       'expense_software_url',
       'קישור למערכת הוצאות',
       urlVal ?? empty,
-      urlVal ? 'link' : 'text',
+      urlVal ? softwareOpenLinkPresentation(urlVal).display : 'text',
       true,
-      urlVal ? undefined : EMPTY_STATE_KEY
+      urlVal ? undefined : EMPTY_STATE_KEY,
+      urlVal ? softwareOpenLinkPresentation(urlVal).href : undefined
     ),
   ];
 
@@ -1264,6 +1321,7 @@ type AccountingWorkspaceFacts = {
   incomeSources: Awaited<ReturnType<typeof loadIncomeSources>>;
   vehicleFleet: VehicleFleetRow[];
   emCustomFields: ExpenseMgmtCustomFieldRow[];
+  incomeCustomFields: IncomeCustomFieldRow[];
   mainBusinessType: string | null;
 };
 
@@ -1273,7 +1331,10 @@ async function loadAccountingWorkspaceFacts(
   options?: { readOnly?: boolean },
 ): Promise<AccountingWorkspaceFacts> {
   const orgId = assertOrg(ctx);
-  const rpc = await loadAccountingWorkspaceFactsRpc(orgId, clientId);
+  const [rpc, incomeCustomFields] = await Promise.all([
+    loadAccountingWorkspaceFactsRpc(orgId, clientId),
+    loadIncomeCustomFields(orgId, clientId),
+  ]);
   if (rpc) {
     let parent = rpc.parent;
     if (!parent) {
@@ -1287,6 +1348,7 @@ async function loadAccountingWorkspaceFacts(
       incomeSources: rpc.incomeSources,
       vehicleFleet: mapVehicleFleetFacts(rpc.vehicles),
       emCustomFields: rpc.emCustomFields as ExpenseMgmtCustomFieldRow[],
+      incomeCustomFields,
       mainBusinessType: rpc.mainBusinessType,
     };
   }
@@ -1300,7 +1362,7 @@ async function loadAccountingWorkspaceFacts(
     loadExpenseMgmtCustomFields(orgId, clientId),
     loadMainBusinessType(orgId, clientId),
   ]);
-  return { parent, expenseRows, incomeSources, vehicleFleet, emCustomFields, mainBusinessType };
+  return { parent, expenseRows, incomeSources, vehicleFleet, emCustomFields, incomeCustomFields, mainBusinessType };
 }
 
 function buildAccountingTabResponse(
@@ -1441,6 +1503,9 @@ function buildAccountingBlockModalFromFacts(
           ? toStrOrNull(selectedMap.get(x.code)?.source_details)
           : null,
     }));
+    const incomeCustomFields = facts.incomeCustomFields;
+    const incomeLinkRaw = toStrOrNull(parent.income_software_open_link);
+    const incomeLinkPres = softwareOpenLinkPresentation(incomeLinkRaw);
     const incomeDraft: Record<string, unknown> = {
       income_source_items: sourceItems,
       has_additional_income: false,
@@ -1449,9 +1514,68 @@ function buildAccountingBlockModalFromFacts(
       income_management_system: toStrOrNull(parent.income_management_system),
       income_user_code: toStrOrNull(parent.income_user_code),
       income_password: null,
-      income_software_open_link: toStrOrNull(parent.income_software_open_link),
+      income_software_open_link: incomeLinkRaw,
+      income_management_notes: toStrOrNull(parent.income_management_notes),
     };
+    for (const cf of incomeCustomFields) {
+      const ft = normalizeExpenseMgmtFieldType(cf.field_type);
+      if (ft === 'text') incomeDraft[cf.field_key] = cf.value_text;
+      else if (ft === 'enum_single') incomeDraft[cf.field_key] = cf.value_enum;
+      else if (ft === 'enum_multi') incomeDraft[cf.field_key] = parseExpenseMgmtSelectedJson(cf.value_selected_json);
+      else incomeDraft[cf.field_key] = cf.value_bool;
+    }
     const incomeVis = computeAccountingModalFieldVisibility('income', incomeDraft);
+    const incomeCustomFieldSchemas: FieldSchema[] = incomeCustomFields.map((cf) => {
+      const ft = normalizeExpenseMgmtFieldType(cf.field_type);
+      if (ft === 'text') {
+        return {
+          key: cf.field_key,
+          label: cf.label_he,
+          type: 'text' as const,
+          value: cf.value_text,
+          required: false,
+          visible: true,
+          editable: canEdit,
+          max_length: 2000,
+        };
+      }
+      if (ft === 'enum_single') {
+        const opts = parseExpenseMgmtOptionsJson(cf.options_json);
+        return {
+          key: cf.field_key,
+          label: cf.label_he,
+          type: 'enum_single' as const,
+          value: cf.value_enum,
+          options: opts.map((o) => ({ value: o, label: o })),
+          required: false,
+          visible: true,
+          editable: canEdit,
+        };
+      }
+      if (ft === 'enum_multi') {
+        const opts = parseExpenseMgmtOptionsJson(cf.options_json);
+        return {
+          key: cf.field_key,
+          label: cf.label_he,
+          type: 'enum_multi' as const,
+          value: parseExpenseMgmtSelectedJson(cf.value_selected_json),
+          options: opts.map((o) => ({ value: o, label: o })),
+          required: false,
+          visible: true,
+          editable: canEdit,
+        };
+      }
+      return {
+        key: cf.field_key,
+        label: cf.label_he,
+        type: 'boolean' as const,
+        value: cf.value_bool,
+        options: YES_NO_OPTIONS,
+        required: false,
+        visible: true,
+        editable: canEdit,
+      };
+    });
     return {
       modal_key: 'accounting_settings_income',
       modal_label: 'עריכת הכנסות',
@@ -1538,15 +1662,46 @@ function buildAccountingBlockModalFromFacts(
             label: 'לינק לפתיחת תוכנה',
             label_key: ACCOUNTING_FIELD_LABEL_KEY.income_software_open_link,
             type: 'text',
-            value: toStrOrNull(parent.income_software_open_link),
+            value: incomeLinkRaw,
+            href: incomeLinkPres.href ?? null,
             required: false,
             visible: true,
             editable: canEdit,
             max_length: 1000,
           },
+          {
+            key: 'income_management_notes',
+            label: 'הערות על ניהול הכנסות',
+            label_key: ACCOUNTING_FIELD_LABEL_KEY.income_management_notes,
+            type: 'textarea',
+            value: toStrOrNull(parent.income_management_notes),
+            required: false,
+            visible: true,
+            editable: canEdit,
+            max_length: 2000,
+          },
+          ...incomeCustomFieldSchemas,
         ],
         incomeVis
       ),
+      income_modal_meta: {
+        custom_field_capacity: INCOME_CUSTOM_FIELD_MAX_TOTAL,
+        custom_field_count: incomeCustomFields.length,
+        custom_field_type_default: null,
+        custom_field_type_placeholder_he: 'בחר',
+        custom_field_type_placeholder_key: 'clientOperations.choose',
+        custom_field_type_options: [
+          { value: 'text', label: 'שדה טקסט', label_key: 'clientOperations.accounting.customFieldText' },
+          { value: 'enum_single', label: 'רשימה', label_key: 'clientOperations.accounting.customFieldList' },
+          { value: 'enum_multi', label: "צ'קבוקס", label_key: 'clientOperations.accounting.customFieldCheckbox' },
+        ],
+        custom_field_types_requiring_options: ['enum_single', 'enum_multi'],
+        custom_field_options_max_count: INCOME_CUSTOM_FIELD_OPTIONS_MAX,
+        custom_field_options_count_label_he: 'מספר שורות / אפשרויות',
+        custom_field_options_count_label_key: 'clientOperations.accounting.optionsCount',
+        custom_field_option_value_label_he: 'שם אפשרות',
+        custom_field_option_value_label_key: 'clientOperations.accounting.optionName',
+      },
     };
   }
 
@@ -1622,6 +1777,7 @@ function buildAccountingBlockModalFromFacts(
         label_key: ACCOUNTING_FIELD_LABEL_KEY.expense_software_url,
         type: 'text',
         value: toStrOrNull(parent.expense_software_url),
+        href: softwareOpenLinkPresentation(toStrOrNull(parent.expense_software_url)).href ?? null,
         required: false,
         visible: true,
         editable: canEdit,
@@ -1999,8 +2155,12 @@ export async function saveAccountingBlock(
     });
     const incomeUserCode = incomeAccess.username;
     if (incomeUserCode && incomeUserCode.length > 200) throw badRequest('income_user_code too long');
-    const incomeOpenLink = toStrOrNull(body.income_software_open_link);
-    if (incomeOpenLink && incomeOpenLink.length > 1000) throw badRequest('income_software_open_link too long');
+    const incomeOpenLink = normalizeSafeSoftwareOpenLink(
+      toStrOrNull(body.income_software_open_link),
+      'income_software_open_link'
+    );
+    const incomeNotes = toStrOrNull(body.income_management_notes);
+    if (incomeNotes && incomeNotes.length > 2000) throw badRequest('income_management_notes too long');
     const incomePassword = incomeAccess.password;
 
     const { error: delErr } = await supabaseAdmin
@@ -2037,6 +2197,9 @@ export async function saveAccountingBlock(
         income_management_system: toStrOrNull(body.income_management_system),
         income_user_code: incomeUserCode,
         income_software_open_link: incomeOpenLink,
+        ...(Object.prototype.hasOwnProperty.call(parent, 'income_management_notes')
+          ? { income_management_notes: incomeNotes }
+          : {}),
         ...(incomeAccess.clearPassword
           ? { income_password_encrypted: null }
           : incomePassword != null
@@ -2049,6 +2212,7 @@ export async function saveAccountingBlock(
       .eq('client_id', clientId)
       .eq('income_version', currentVersion);
     if (updErr) throw new AppError(500, updErr.message ?? 'Update income failed', 'SUPABASE_ERROR');
+    await applyIncomeCustomFieldValuesFromBody(ctx, orgId, clientId, body);
     await writeBlockAudit(ctx, clientId, 'income', [
       'income_sources',
       'has_additional_income',
@@ -2063,6 +2227,8 @@ export async function saveAccountingBlock(
           ? ['income_password_changed']
           : []),
       'income_software_open_link',
+      'income_management_notes',
+      ...(Object.keys(body).some((k) => k.startsWith('inc_cf_')) ? ['income_custom_field_values'] : []),
     ]);
   } else if (blockKey === 'documents') {
     const delivery = toStrOrNull(body.document_delivery_method);
@@ -2152,11 +2318,10 @@ export async function saveAccountingBlock(
       clearPassword: body.expense_software_password_clear === true,
     });
     const user = expenseSwAccess.username;
-    const url = toStrOrNull(body.expense_software_url);
+    const url = normalizeSafeSoftwareOpenLink(toStrOrNull(body.expense_software_url), 'expense_software_url');
     const notes = toStrOrNull(body.expense_management_notes);
     if (name && name.length > 200) throw badRequest('expense_software_name too long');
     if (user && user.length > 200) throw badRequest('expense_software_username too long');
-    if (url && url.length > 1000) throw badRequest('expense_software_url too long');
     if (notes && notes.length > 2000) throw badRequest('expense_management_notes too long');
 
     const pass = expenseSwAccess.password;
@@ -2257,5 +2422,40 @@ export async function removeExpenseManagementCustomFieldApi(
   const v = Number(parent.expense_management_version ?? 0);
   await deleteExpenseMgmtCustomField(ctx, orgId, clientId, fieldId, v);
   return getAccountingBlockModal(ctx, clientId, 'expense_management');
+}
+
+export async function addIncomeCustomFieldApi(
+  ctx: RequestContext,
+  clientId: string,
+  input: Record<string, unknown>
+): Promise<AccountingBlockModalResponse> {
+  const orgId = assertOrg(ctx);
+  await ensureClientInOrg(orgId, clientId);
+  if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
+  const parent = await getOrCreateParent(orgId, clientId, ctx.user.id);
+  const v = Number(parent.income_version ?? 0);
+  const body: CreateIncomeCustomFieldInput = {
+    label_he: String(input.label_he ?? ''),
+    field_type: String(input.field_type ?? ''),
+    options_lines: input.options_lines != null ? String(input.options_lines) : undefined,
+  };
+  await createIncomeCustomField(ctx, orgId, clientId, body, v);
+  await writeBlockAudit(ctx, clientId, 'income', ['income_custom_field_added']);
+  return getAccountingBlockModal(ctx, clientId, 'income');
+}
+
+export async function removeIncomeCustomFieldApi(
+  ctx: RequestContext,
+  clientId: string,
+  fieldId: string
+): Promise<AccountingBlockModalResponse> {
+  const orgId = assertOrg(ctx);
+  await ensureClientInOrg(orgId, clientId);
+  if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
+  const parent = await getOrCreateParent(orgId, clientId, ctx.user.id);
+  const v = Number(parent.income_version ?? 0);
+  await deleteIncomeCustomField(ctx, orgId, clientId, fieldId, v);
+  await writeBlockAudit(ctx, clientId, 'income', ['income_custom_field_removed']);
+  return getAccountingBlockModal(ctx, clientId, 'income');
 }
 

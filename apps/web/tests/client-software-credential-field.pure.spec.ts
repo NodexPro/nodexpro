@@ -20,6 +20,8 @@ const credentialSrc = readFileSync(
   join(dir, '../src/components/client-operations/ClientSoftwareCredentialField.tsx'),
   'utf8',
 );
+const accountingCss = readFileSync(join(dir, '../src/styles/nx-workspace-accounting-tab.css'), 'utf8');
+const heI18n = readFileSync(join(dir, '../src/i18n/he.json'), 'utf8');
 
 test('typed usernames are saved even when they match the office login email', () => {
   assert.equal(sanitizeClientSoftwareUsernameForSave('  Owner@Office.com  '), 'Owner@Office.com');
@@ -109,4 +111,19 @@ test('password reveal uses an SVG eye icon inside the password group, not an emo
   assert.match(credentialSrc, /nx-co-software-secret__infield/);
   assert.match(credentialSrc, /nx-co-software-secret__icon-btn/);
   assert.doesNotMatch(credentialSrc, /👁|🙈/);
+});
+
+test('UX-01.1 successful copy shows check + localized tooltip for 2s; failure stays silent', () => {
+  assert.match(credentialSrc, /function PasswordCopiedCheckIcon/);
+  assert.match(credentialSrc, /clientOperations\.accounting\.passwordCopied/);
+  assert.match(credentialSrc, /nx-co-software-secret__copied-tip/);
+  assert.match(accountingCss, /\.nx-co-software-secret__copied-tip/);
+  assert.match(heI18n, /"passwordCopied": "הסיסמה הועתקה"/);
+  assert.match(credentialSrc, /role="status"/);
+  assert.match(credentialSrc, /aria-live="polite"/);
+  assert.match(credentialSrc, /2000/);
+  assert.match(credentialSrc, /ok !== true/);
+  assert.match(accountingSrc, /Promise<boolean>/);
+  assert.doesNotMatch(credentialSrc, /console\.(log|debug|info|warn)/);
+  assert.doesNotMatch(accountingSrc, /writeText\(value\).*\n.*toast/s);
 });

@@ -7,8 +7,10 @@ import { getClientOperationsCase, type ClientOperationsCaseReadOptions } from '.
 import { parseFeesPriceChartView } from './client-fees-tab.service.js';
 import {
   addExpenseManagementCustomFieldApi,
+  addIncomeCustomFieldApi,
   canEditBlock,
   removeExpenseManagementCustomFieldApi,
+  removeIncomeCustomFieldApi,
   saveAccountingBlock,
 } from './client-accounting-tab.service.js';
 import {
@@ -30,6 +32,8 @@ export type AccountingCommandType =
   | 'save_accounting_business_profile'
   | 'add_expense_management_custom_field'
   | 'remove_expense_management_custom_field'
+  | 'add_income_custom_field'
+  | 'remove_income_custom_field'
   | 'create_vehicle_fleet_item'
   | 'update_vehicle_fleet_item'
   | 'delete_vehicle_fleet_item';
@@ -136,6 +140,14 @@ export async function executeAccountingCommand(
       const fieldId = String(payload.field_id ?? '').trim();
       if (!fieldId) throw badRequest('field_id required');
       await removeExpenseManagementCustomFieldApi(ctx, clientId, fieldId);
+    } else if (t === 'add_income_custom_field') {
+      if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
+      await addIncomeCustomFieldApi(ctx, clientId, payload);
+    } else if (t === 'remove_income_custom_field') {
+      if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
+      const fieldId = String(payload.field_id ?? '').trim();
+      if (!fieldId) throw badRequest('field_id required');
+      await removeIncomeCustomFieldApi(ctx, clientId, fieldId);
     } else if (t === 'create_vehicle_fleet_item') {
       if (!canEditBlock(ctx, 'vehicles')) throw forbidden('Insufficient permission');
       await createVehicleFleetItem(ctx, clientId, payload);

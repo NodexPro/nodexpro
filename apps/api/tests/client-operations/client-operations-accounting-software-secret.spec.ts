@@ -57,7 +57,7 @@ test('save encrypts a provided software password and does not inject the session
 test('named accounting commands skip a discarded tab rebuild and return the full case', () => {
   const commands = readFileSync(join(srcDir, 'client-accounting-commands.service.ts'), 'utf8');
   assert.match(commands, /rebuildTab:\s*false/);
-  assert.match(commands, /return getClientOperationsCase/);
+  assert.match(commands, /const out = await getClientOperationsCase/);
 });
 
 test('workspace facts load related accounting rows through one SQL RPC', () => {

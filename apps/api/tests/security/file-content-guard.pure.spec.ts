@@ -171,4 +171,7 @@ test('BUG-014 remains open: fillable 1301 AF* JS is still blocked; no filename/M
   const src = readFileSync(new URL('../../src/shared/file-content-guard.pure.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /isAdobeAcroFormCalculationJs/);
   assert.doesNotMatch(src, /ADOBE_ACROFORM_CALC_API/);
+  const guard = readFileSync(new URL('../../src/shared/file-content-guard.ts', import.meta.url), 'utf8');
+  assert.match(guard, /UPLOAD_ACTIVE_CONTENT_REJECTED/);
+  assert.doesNotMatch(guard, /form-1301|AFSimple_Calculate|filename.*1301/);
 });

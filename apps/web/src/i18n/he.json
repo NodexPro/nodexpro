@@ -1665,6 +1665,7 @@
       "showPassword": "הצג סיסמה",
       "hidePassword": "הסתר סיסמה",
       "copyPassword": "העתק סיסמה",
+      "passwordCopied": "הסיסמה הועתקה",
       "enterSoftwarePassword": "הזינו סיסמה",
       "setSoftwarePassword": "הגדרת סיסמה",
       "clearSoftwarePassword": "מחיקת סיסמה",
@@ -1777,6 +1778,7 @@
         "expenseUploader": "מי מעלה הוצאות",
         "expenseOrder": "רמת סדר מסמכי הוצאות",
         "expenseNotes": "הערות הוצאות",
+        "incomeNotes": "הערות הכנסות",
         "software": "תוכנה",
         "userCode": "קוד משתמש",
         "link": "לינק",
@@ -2456,7 +2458,8 @@
         "niDeductionsNotApplicable": "ניכויי ביטוח לאומי אינם רלוונטיים לתקופה זו",
         "incomeTaxDeductionsNotDue": "ניכויי מס הכנסה אינם רלוונטיים לתקופה זו",
         "aggregateNotApplied": "הרישום המעודכן לא תואם את התקופה שנבחרה.",
-        "saveFailed": "שמירת הסימון נכשלה"
+        "saveFailed": "שמירת הסימון נכשלה",
+        "activePdfRejected": "לא ניתן לשמור קובץ PDF עם תוכן פעיל. יש לשמור את הטופס הרשמי ללא JavaScript או להעלות עותק סרוק."
       },
       "columns": {
         "clientName": "שם לקוח",

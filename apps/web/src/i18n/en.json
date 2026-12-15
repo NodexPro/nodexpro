@@ -1665,6 +1665,7 @@
       "showPassword": "Show password",
       "hidePassword": "Hide password",
       "copyPassword": "Copy password",
+      "passwordCopied": "Password copied",
       "enterSoftwarePassword": "Enter password",
       "setSoftwarePassword": "Set password",
       "clearSoftwarePassword": "Clear password",
@@ -1777,6 +1778,7 @@
         "expenseUploader": "Who uploads expenses",
         "expenseOrder": "Expense document order",
         "expenseNotes": "Expense notes",
+        "incomeNotes": "Income notes",
         "software": "Software",
         "userCode": "User code",
         "link": "Link",
@@ -2456,7 +2458,8 @@
         "niDeductionsNotApplicable": "National-insurance deductions are not applicable for this period",
         "incomeTaxDeductionsNotDue": "Income-tax deductions are not due for this period",
         "aggregateNotApplied": "The updated registry does not match the selected period.",
-        "saveFailed": "Could not save the mark"
+        "saveFailed": "Could not save the mark",
+        "activePdfRejected": "This PDF contains active content and cannot be stored. Save the official form without JavaScript or upload a scanned copy."
       },
       "columns": {
         "clientName": "Client name",
