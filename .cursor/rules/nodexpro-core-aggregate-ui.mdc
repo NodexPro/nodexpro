@@ -51,6 +51,8 @@ alwaysApply: true
 4. **FRONTEND** — нет business logic / domain meaning / hidden local truth  
 5. **SECURITY** — org context; queries scoped; нет theoretical cross-tenant path  
 6. **AUDIT** — critical writes логируются  
+7. **PERF** — нет N+1 reads/writes; нет discarded/duplicate aggregates; минимальные API→DB round-trips  
+8. **SECURITY NOT TRADED** — запрещено ускорение за счёт RBAC / RLS / tenant isolation / audit / неполного aggregate  
 
 **Если хоть один пункт не выполнен — фича не завершена.**
 
@@ -72,6 +74,9 @@ alwaysApply: true
 8. Есть ли **tenant-safe scoping**?  
 9. Есть ли **audit** для critical writes?  
 10. Есть ли риск **ретроактивной подмены** прошлого месяца текущими настройками? Reporting Calendar / חודשי / דו־חודשי / сроки не менять. Для Client Operations: טיפול חיצוני в מקדמות не красится на месяцы до изменения; деактивация — с календарного месяца команды (Asia/Jerusalem). Regression: `apps/api/tests/client-operations/client-operations-period-lifecycle.pure.spec.ts`.
+11. Есть ли **N+1** reads/writes или лишние DB round-trips рядом с aggregate? Связанные строки — один SQL / одна batch-операция.
+12. Не будет ли **discarded / duplicate aggregate** (скрытый modal/tab rebuild, который отбрасывается перед full case)?
+13. Ускорение **не ослабляет** RBAC / RLS / tenant / audit и **не урезает** aggregate? Есть **before/after** замер запросов и **regression tests**?
 
 ---
 
@@ -152,3 +157,16 @@ Country-specific logic включает:
 **Активация / деактивация клиента:** с фактического календарного месяца команды (Asia/Jerusalem), не с открытой вкладки и не с live `clients.status` на GET. Интервалы migration 260.
 
 Любая новая работа в Client Operations: зелёный `client-operations-period-lifecycle.pure.spec.ts`. Не расширять это правило на VAT/ITD/NI cadence без отдельного согласования.
+
+## 11. Permanent rule — Performance without weakening security or aggregate truth
+
+Ускорение — часть контракта, не исключение из него. Запрещено ускорять за счёт безопасности или полноты агрегата.
+
+- **No N+1 reads/writes.** Запрещены циклы SELECT / UPDATE / INSERT по строкам одного экрана или одной command, если тот же результат достижим одним tenant-scoped SQL или одной batch-операцией на уровне БД.
+- **Atomic & batch.** Связанные writes одной команды — одна атомарная DB-операция, где это возможно без смены бизнес-логики. Неизменённые значения не персистить.
+- **Minimal DB round-trips.** Данные экрана входят в существующий aggregate RPC. Запрещён дополнительный PostgREST SELECT «рядом» с aggregate для того же truth. Запрещены hidden GET writes и follow-up GET после command.
+- **No discarded or duplicate aggregates.** После command — ровно один full refreshed case/aggregate. Запрещён скрытый rebuild modal/tab, результат которого отбрасывается.
+- **Business logic preservation.** Perf-работа не меняет VAT, NI, доходы, расходы, исторические периоды, Reporting Calendar и Country Pack.
+- **Security, RBAC, RLS, tenant isolation.** FORCE RLS, service_role-only RPC, org scoping, audit critical writes — не ослаблять ради скорости.
+- **Before/after measurements.** Для perf-изменений обязательна таблица количества API→DB запросов до и после.
+- **Mandatory regression tests.** Source-lock + isolated SQL IT на tenant / RBAC / locks / batch, если затронута БД. Без зелёных тестов perf-изменение не DONE.

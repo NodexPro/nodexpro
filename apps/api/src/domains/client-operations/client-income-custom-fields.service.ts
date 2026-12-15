@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AppError, badRequest } from '../../shared/errors.js';
+import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import {
   EXPENSE_MGMT_CUSTOM_FIELD_MAX_TOTAL,
   EXPENSE_MGMT_CUSTOM_FIELD_OPTIONS_MAX,
@@ -13,6 +14,7 @@ import {
 export const INCOME_CUSTOM_FIELD_MAX_TOTAL = EXPENSE_MGMT_CUSTOM_FIELD_MAX_TOTAL;
 export const INCOME_CUSTOM_FIELD_OPTIONS_MAX = EXPENSE_MGMT_CUSTOM_FIELD_OPTIONS_MAX;
 export const INCOME_CUSTOM_FIELD_KEY_PREFIX = 'inc_cf_';
+export const APPLY_INCOME_CUSTOM_FIELD_VALUES_RPC = 'apply_client_accounting_income_custom_field_values';
 
 export type IncomeCustomFieldRow = ExpenseMgmtCustomFieldRow;
 
@@ -146,28 +148,29 @@ export async function deleteIncomeCustomField(
   fieldId: string,
   currentIncomeVersion: number
 ): Promise<void> {
-  const { data: row, error: findErr } = await supabaseAdmin
-    .from('client_accounting_income_custom_fields')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('client_id', clientId)
-    .eq('id', fieldId)
-    .maybeSingle();
-  if (findErr) throw new AppError(500, findErr.message ?? 'income custom field lookup failed', 'SUPABASE_ERROR');
-  if (!row) throw badRequest('שדה לא נמצא');
-
-  const { error: delErr } = await supabaseAdmin
+  const { data: row, error: delErr } = await supabaseAdmin
     .from('client_accounting_income_custom_fields')
     .delete()
     .eq('organization_id', orgId)
     .eq('client_id', clientId)
-    .eq('id', fieldId);
+    .eq('id', fieldId)
+    .select('id')
+    .maybeSingle();
   if (delErr) throw new AppError(500, delErr.message ?? 'delete income custom field failed', 'SUPABASE_ERROR');
+  if (!row) throw badRequest('שדה לא נמצא');
 
   await bumpIncomeVersion(orgId, clientId, ctx.user.id, currentIncomeVersion);
 }
 
-export async function applyIncomeCustomFieldValuesFromBody(
+function incomeCustomFieldValuesPayload(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(body)) {
+    if (k.startsWith(INCOME_CUSTOM_FIELD_KEY_PREFIX)) out[k] = v;
+  }
+  return out;
+}
+
+async function applyIncomeCustomFieldValuesSequential(
   ctx: RequestContext,
   orgId: string,
   clientId: string,
@@ -237,6 +240,15 @@ export async function applyIncomeCustomFieldValuesFromBody(
       patch.value_selected_json = null;
     }
 
+    if (
+      (row.value_text ?? null) === (patch.value_text ?? null) &&
+      (row.value_enum ?? null) === (patch.value_enum ?? null) &&
+      (row.value_bool ?? null) === (patch.value_bool ?? null) &&
+      JSON.stringify(row.value_selected_json ?? null) === JSON.stringify(patch.value_selected_json ?? null)
+    ) {
+      continue;
+    }
+
     const { error: uErr } = await supabaseAdmin
       .from('client_accounting_income_custom_fields')
       .update(patch)
@@ -245,6 +257,31 @@ export async function applyIncomeCustomFieldValuesFromBody(
       .eq('id', row.id);
     if (uErr) throw new AppError(500, uErr.message ?? 'income custom field value update failed', 'SUPABASE_ERROR');
   }
+}
+
+export async function applyIncomeCustomFieldValuesFromBody(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  body: Record<string, unknown>
+): Promise<void> {
+  const payload = incomeCustomFieldValuesPayload(body);
+  if (Object.keys(payload).length === 0) return;
+
+  const { error } = await supabaseAdmin.rpc(APPLY_INCOME_CUSTOM_FIELD_VALUES_RPC, {
+    p_organization_id: orgId,
+    p_client_id: clientId,
+    p_updated_by: ctx.user.id,
+    p_values: payload,
+  });
+  if (!error) return;
+  if (isSupabaseMissingRpcError(error, APPLY_INCOME_CUSTOM_FIELD_VALUES_RPC)) {
+    await applyIncomeCustomFieldValuesSequential(ctx, orgId, clientId, body);
+    return;
+  }
+  const message = String(error.message ?? '');
+  if (/ערך/.test(message)) throw badRequest(message);
+  throw new AppError(500, message || 'income custom field value update failed', 'SUPABASE_ERROR');
 }
 
 export { parseExpenseMgmtSelectedJson as parseIncomeCustomFieldSelectedJson };

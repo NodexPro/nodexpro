@@ -1331,10 +1331,7 @@ async function loadAccountingWorkspaceFacts(
   options?: { readOnly?: boolean },
 ): Promise<AccountingWorkspaceFacts> {
   const orgId = assertOrg(ctx);
-  const [rpc, incomeCustomFields] = await Promise.all([
-    loadAccountingWorkspaceFactsRpc(orgId, clientId),
-    loadIncomeCustomFields(orgId, clientId),
-  ]);
+  const rpc = await loadAccountingWorkspaceFactsRpc(orgId, clientId);
   if (rpc) {
     let parent = rpc.parent;
     if (!parent) {
@@ -1342,6 +1339,10 @@ async function loadAccountingWorkspaceFacts(
         ? emptyAccountingParent(orgId, clientId, ctx.user.id)
         : await getOrCreateParent(orgId, clientId, ctx.user.id);
     }
+    const incomeCustomFields =
+      rpc.incomeCustomFields !== undefined
+        ? (rpc.incomeCustomFields as IncomeCustomFieldRow[])
+        : await loadIncomeCustomFields(orgId, clientId);
     return {
       parent,
       expenseRows: rpc.expenses,
@@ -1355,13 +1356,15 @@ async function loadAccountingWorkspaceFacts(
   const parent = options?.readOnly
     ? ((await loadAccountingParent(orgId, clientId)) ?? emptyAccountingParent(orgId, clientId, ctx.user.id))
     : await getOrCreateParent(orgId, clientId, ctx.user.id);
-  const [expenseRows, incomeSources, vehicleFleet, emCustomFields, mainBusinessType] = await Promise.all([
-    loadExpenses(orgId, clientId),
-    loadIncomeSources(orgId, clientId),
-    loadVehicleFleet(orgId, clientId),
-    loadExpenseMgmtCustomFields(orgId, clientId),
-    loadMainBusinessType(orgId, clientId),
-  ]);
+  const [expenseRows, incomeSources, vehicleFleet, emCustomFields, incomeCustomFields, mainBusinessType] =
+    await Promise.all([
+      loadExpenses(orgId, clientId),
+      loadIncomeSources(orgId, clientId),
+      loadVehicleFleet(orgId, clientId),
+      loadExpenseMgmtCustomFields(orgId, clientId),
+      loadIncomeCustomFields(orgId, clientId),
+      loadMainBusinessType(orgId, clientId),
+    ]);
   return { parent, expenseRows, incomeSources, vehicleFleet, emCustomFields, incomeCustomFields, mainBusinessType };
 }
 
@@ -2428,7 +2431,7 @@ export async function addIncomeCustomFieldApi(
   ctx: RequestContext,
   clientId: string,
   input: Record<string, unknown>
-): Promise<AccountingBlockModalResponse> {
+): Promise<void> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
@@ -2441,14 +2444,13 @@ export async function addIncomeCustomFieldApi(
   };
   await createIncomeCustomField(ctx, orgId, clientId, body, v);
   await writeBlockAudit(ctx, clientId, 'income', ['income_custom_field_added']);
-  return getAccountingBlockModal(ctx, clientId, 'income');
 }
 
 export async function removeIncomeCustomFieldApi(
   ctx: RequestContext,
   clientId: string,
   fieldId: string
-): Promise<AccountingBlockModalResponse> {
+): Promise<void> {
   const orgId = assertOrg(ctx);
   await ensureClientInOrg(orgId, clientId);
   if (!canEditBlock(ctx, 'income')) throw forbidden('Insufficient permission');
@@ -2456,6 +2458,5 @@ export async function removeIncomeCustomFieldApi(
   const v = Number(parent.income_version ?? 0);
   await deleteIncomeCustomField(ctx, orgId, clientId, fieldId, v);
   await writeBlockAudit(ctx, clientId, 'income', ['income_custom_field_removed']);
-  return getAccountingBlockModal(ctx, clientId, 'income');
 }
 

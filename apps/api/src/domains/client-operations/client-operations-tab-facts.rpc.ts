@@ -128,6 +128,8 @@ export type AccountingWorkspaceFactsRpc = {
   }>;
   vehicles: Record<string, unknown>[];
   emCustomFields: Record<string, unknown>[];
+  /** Present after migration 276. Undefined means the RPC predates income custom fields. */
+  incomeCustomFields?: Record<string, unknown>[];
   mainBusinessType: string | null;
 };
 
@@ -225,6 +227,9 @@ function mapAccountingWorkspaceFacts(root: Record<string, unknown> | null): Acco
     }),
     vehicles: asArray(root.vehicles).map((item) => asObject(item) ?? {}),
     emCustomFields: asArray(root.em_custom_fields).map((item) => asObject(item) ?? {}),
+    ...(Object.prototype.hasOwnProperty.call(root, 'income_custom_fields')
+      ? { incomeCustomFields: asArray(root.income_custom_fields).map((item) => asObject(item) ?? {}) }
+      : {}),
     mainBusinessType: root.main_business_type == null ? null : String(root.main_business_type),
   };
 }

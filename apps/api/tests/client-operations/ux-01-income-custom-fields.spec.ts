@@ -56,3 +56,84 @@ test('UX-01.3 income save still uses named commands and returns via full case', 
   assert.match(commands, /getClientOperationsCase/);
   assert.doesNotMatch(commands, /method:\s*'PATCH'/);
 });
+
+test('Release A perf: income custom fields ride the existing SQL aggregate; add/remove do not discard a modal rebuild', () => {
+  const migration276 = readFileSync(
+    join(dir, '../../../../supabase/migrations/276_income_custom_fields_aggregate_and_batch_apply.sql'),
+    'utf8',
+  );
+  const tabFacts = readFileSync(join(srcDir, 'client-operations-tab-facts.rpc.ts'), 'utf8');
+  assert.match(migration276, /'income_custom_fields'/);
+  assert.match(migration276, /apply_client_accounting_income_custom_field_values/);
+  assert.match(migration276, /grant execute on function public\.apply_client_accounting_income_custom_field_values/);
+  assert.match(migration276, /from anon, authenticated/);
+  assert.doesNotMatch(migration276, /grant execute[\s\S]{0,80}to authenticated/);
+  assert.match(tabFacts, /income_custom_fields/);
+  assert.match(incomeCf, /APPLY_INCOME_CUSTOM_FIELD_VALUES_RPC/);
+  assert.match(incomeCf, /isSupabaseMissingRpcError/);
+
+  const addStart = accounting.indexOf('export async function addIncomeCustomFieldApi');
+  const removeStart = accounting.indexOf('export async function removeIncomeCustomFieldApi');
+  assert.notEqual(addStart, -1);
+  assert.notEqual(removeStart, -1);
+  const addFn = accounting.slice(addStart, removeStart);
+  const removeFn = accounting.slice(removeStart);
+  assert.doesNotMatch(addFn, /getAccountingBlockModal/);
+  assert.doesNotMatch(removeFn, /getAccountingBlockModal/);
+  assert.match(commands, /await addIncomeCustomFieldApi/);
+  assert.match(commands, /const out = await getClientOperationsCase/);
+
+  const loadStart = accounting.indexOf('async function loadAccountingWorkspaceFacts');
+  const loadFn = accounting.slice(loadStart, accounting.indexOf('function buildAccountingTabResponse'));
+  assert.match(loadFn, /rpc\.incomeCustomFields !== undefined/);
+  assert.doesNotMatch(loadFn, /Promise\.all\(\[\s*loadAccountingWorkspaceFactsRpc/);
+});
+
+function sqlFunctionBody(sql: string, name: string): string {
+  const needle = `create or replace function public.${name}(`;
+  const i = sql.toLowerCase().indexOf(needle);
+  assert.notEqual(i, -1, `missing ${name}`);
+  const as = sql.indexOf('as $$', i);
+  const end = sql.indexOf('$$;', as);
+  return sql.slice(as + 6, end).replace(/\r\n/g, '\n').replace(/^\s+/, '').replace(/\s+$/, '');
+}
+
+function stripIncomeCustomFieldsBag(body: string): string {
+  return body
+    .replace(
+      /\n[ \t]*'income_custom_fields',\s*coalesce\(\([\s\S]*?client_accounting_income_custom_fields[\s\S]*?\), '\[\]'::jsonb\),/g,
+      '',
+    )
+    .replace(/^\s+/, '')
+    .replace(/\s+$/, '');
+}
+
+test('migration 276 inline facts only add income_custom_fields to 245; accounting facts only add the same key to 240', () => {
+  const migration240 = readFileSync(
+    join(dir, '../../../../supabase/migrations/240_client_operations_tab_facts_rpc.sql'),
+    'utf8',
+  );
+  const migration245 = readFileSync(
+    join(dir, '../../../../supabase/migrations/245_client_operations_case_workspace_inline_facts_rpc.sql'),
+    'utf8',
+  );
+  const migration276 = readFileSync(
+    join(dir, '../../../../supabase/migrations/276_income_custom_fields_aggregate_and_batch_apply.sql'),
+    'utf8',
+  );
+  const inline245 = sqlFunctionBody(migration245, 'client_operations_case_workspace_inline_facts');
+  const inline276 = sqlFunctionBody(migration276, 'client_operations_case_workspace_inline_facts');
+  assert.match(inline276, /income_custom_fields/);
+  assert.doesNotMatch(inline245, /income_custom_fields/);
+  assert.equal(stripIncomeCustomFieldsBag(inline276), inline245);
+  assert.match(inline245, /'em_custom_fields'/);
+  assert.match(inline245, /'obligations'/);
+  assert.match(inline245, /'vat_frequency'/);
+  assert.match(inline245, /'national_insurance_monthly_amount'/);
+
+  const acc240 = sqlFunctionBody(migration240, 'client_operations_accounting_workspace_facts');
+  const acc276 = sqlFunctionBody(migration276, 'client_operations_accounting_workspace_facts');
+  assert.match(acc276, /income_custom_fields/);
+  assert.doesNotMatch(acc240, /income_custom_fields/);
+  assert.equal(stripIncomeCustomFieldsBag(acc276), acc240);
+});
