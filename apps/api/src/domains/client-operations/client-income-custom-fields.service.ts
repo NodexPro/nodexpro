@@ -15,6 +15,7 @@ export const INCOME_CUSTOM_FIELD_MAX_TOTAL = EXPENSE_MGMT_CUSTOM_FIELD_MAX_TOTAL
 export const INCOME_CUSTOM_FIELD_OPTIONS_MAX = EXPENSE_MGMT_CUSTOM_FIELD_OPTIONS_MAX;
 export const INCOME_CUSTOM_FIELD_KEY_PREFIX = 'inc_cf_';
 export const APPLY_INCOME_CUSTOM_FIELD_VALUES_RPC = 'apply_client_accounting_income_custom_field_values';
+export const SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC = 'save_client_accounting_income_block';
 
 export type IncomeCustomFieldRow = ExpenseMgmtCustomFieldRow;
 
@@ -162,7 +163,7 @@ export async function deleteIncomeCustomField(
   await bumpIncomeVersion(orgId, clientId, ctx.user.id, currentIncomeVersion);
 }
 
-function incomeCustomFieldValuesPayload(body: Record<string, unknown>): Record<string, unknown> {
+export function incomeCustomFieldValuesPayload(body: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(body)) {
     if (k.startsWith(INCOME_CUSTOM_FIELD_KEY_PREFIX)) out[k] = v;

@@ -57,6 +57,28 @@ test('UX-01.3 income save still uses named commands and returns via full case', 
   assert.doesNotMatch(commands, /method:\s*'PATCH'/);
 });
 
+test('save_accounting_income_block persists the whole income block in one RPC with sequential fallback', () => {
+  const migration277 = readFileSync(
+    join(dir, '../../../../supabase/migrations/277_save_client_accounting_income_block_atomic.sql'),
+    'utf8',
+  );
+  assert.match(migration277, /create or replace function public\.save_client_accounting_income_block\(/);
+  assert.match(migration277, /apply_client_accounting_income_custom_field_values/);
+  assert.match(migration277, /INCOME_BLOCK_VERSION_CONFLICT/);
+  assert.match(migration277, /for update/);
+  assert.match(migration277, /income_management_notes/);
+  assert.match(migration277, /from anon, authenticated/);
+  assert.doesNotMatch(migration277, /grant execute[\s\S]{0,120}to authenticated/);
+  assert.match(accounting, /SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC/);
+  assert.match(accounting, /persistIncomeBlock/);
+  assert.match(accounting, /persistIncomeBlockSequential/);
+  assert.match(incomeCf, /SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC/);
+  const incomeStart = accounting.indexOf("} else if (blockKey === 'income')");
+  const incomeFn = accounting.slice(incomeStart, accounting.indexOf("} else if (blockKey === 'documents')"));
+  assert.match(incomeFn, /await persistIncomeBlock\(/);
+  assert.doesNotMatch(incomeFn, /\.from\('client_accounting_income_sources'\)/);
+});
+
 test('Release A perf: income custom fields ride the existing SQL aggregate; add/remove do not discard a modal rebuild', () => {
   const migration276 = readFileSync(
     join(dir, '../../../../supabase/migrations/276_income_custom_fields_aggregate_and_batch_apply.sql'),

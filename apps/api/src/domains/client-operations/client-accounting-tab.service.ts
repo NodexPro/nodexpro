@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { isCurrentAuthorizedClient } from './client-operations-authorized-client.js';
 import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.js';
+import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import {
   assertClientDataEncryptionConfigured,
@@ -37,9 +38,11 @@ import {
 import {
   INCOME_CUSTOM_FIELD_MAX_TOTAL,
   INCOME_CUSTOM_FIELD_OPTIONS_MAX,
+  SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC,
   applyIncomeCustomFieldValuesFromBody,
   createIncomeCustomField,
   deleteIncomeCustomField,
+  incomeCustomFieldValuesPayload,
   loadIncomeCustomFields,
   type CreateIncomeCustomFieldInput,
   type IncomeCustomFieldRow,
@@ -2001,6 +2004,133 @@ async function maybeRebuildAccountingTab(
   return getAccountingSettingsTab(ctx, clientId);
 }
 
+type IncomeBlockSourceRow = {
+  source_code: string;
+  monthly_amount: number | null;
+  workplace_name: string | null;
+  employment_scope: string | null;
+  source_details: string | null;
+  sort_order: number;
+};
+
+type IncomeBlockSettingsPersist = {
+  number_of_workplaces: number | null;
+  other_income_details: string | null;
+  additional_business_type: string | null;
+  additional_business_tax_id: string | null;
+  income_management_system: string | null;
+  income_user_code: string | null;
+  income_software_open_link: string | null;
+  income_management_notes: string | null;
+  writeNotes: boolean;
+  passwordMode: 'keep' | 'set' | 'clear';
+  income_password_encrypted: string | null;
+};
+
+async function persistIncomeBlockSequential(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  currentVersion: number,
+  sourceRows: IncomeBlockSourceRow[],
+  settings: IncomeBlockSettingsPersist,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const { error: delErr } = await supabaseAdmin
+    .from('client_accounting_income_sources')
+    .delete()
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId);
+  if (delErr) throw new AppError(500, delErr.message ?? 'Delete income sources failed', 'SUPABASE_ERROR');
+  if (sourceRows.length) {
+    const rows = sourceRows.map((s) => ({
+      organization_id: orgId,
+      client_id: clientId,
+      source_code: s.source_code,
+      monthly_amount: s.monthly_amount,
+      workplace_name: s.workplace_name,
+      employment_scope: s.employment_scope,
+      source_details: s.source_details,
+      sort_order: s.sort_order,
+    }));
+    const { error: insErr } = await supabaseAdmin.from('client_accounting_income_sources').insert(rows);
+    if (insErr) throw new AppError(500, insErr.message ?? 'Insert income sources failed', 'SUPABASE_ERROR');
+  }
+
+  const { error: updErr } = await supabaseAdmin
+    .from('client_accounting_settings')
+    .update({
+      has_additional_income: false,
+      number_of_workplaces: settings.number_of_workplaces,
+      estimated_monthly_income: null,
+      estimated_income_source_code: null,
+      other_income_details: settings.other_income_details,
+      additional_business_type: settings.additional_business_type,
+      additional_business_tax_id: settings.additional_business_tax_id,
+      income_management_system: settings.income_management_system,
+      income_user_code: settings.income_user_code,
+      income_software_open_link: settings.income_software_open_link,
+      ...(settings.writeNotes ? { income_management_notes: settings.income_management_notes } : {}),
+      ...(settings.passwordMode === 'clear'
+        ? { income_password_encrypted: null }
+        : settings.passwordMode === 'set'
+          ? { income_password_encrypted: settings.income_password_encrypted }
+          : {}),
+      income_version: currentVersion + 1,
+      updated_by: ctx.user.id,
+    })
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('income_version', currentVersion);
+  if (updErr) throw new AppError(500, updErr.message ?? 'Update income failed', 'SUPABASE_ERROR');
+  await applyIncomeCustomFieldValuesFromBody(ctx, orgId, clientId, body);
+}
+
+async function persistIncomeBlock(
+  ctx: RequestContext,
+  orgId: string,
+  clientId: string,
+  currentVersion: number,
+  sourceRows: IncomeBlockSourceRow[],
+  settings: IncomeBlockSettingsPersist,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await supabaseAdmin.rpc(SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC, {
+    p_organization_id: orgId,
+    p_client_id: clientId,
+    p_updated_by: ctx.user.id,
+    p_expected_income_version: currentVersion,
+    p_sources: sourceRows,
+    p_settings: {
+      number_of_workplaces: settings.number_of_workplaces,
+      other_income_details: settings.other_income_details,
+      additional_business_type: settings.additional_business_type,
+      additional_business_tax_id: settings.additional_business_tax_id,
+      income_management_system: settings.income_management_system,
+      income_user_code: settings.income_user_code,
+      income_software_open_link: settings.income_software_open_link,
+      income_management_notes: settings.income_management_notes,
+      notes_mode: settings.writeNotes ? 'set' : 'keep',
+      password_mode: settings.passwordMode,
+      ...(settings.passwordMode === 'set'
+        ? { income_password_encrypted: settings.income_password_encrypted }
+        : {}),
+    },
+    p_custom_field_values: incomeCustomFieldValuesPayload(body),
+  });
+  if (!error) return;
+  if (isSupabaseMissingRpcError(error, SAVE_CLIENT_ACCOUNTING_INCOME_BLOCK_RPC)) {
+    await persistIncomeBlockSequential(ctx, orgId, clientId, currentVersion, sourceRows, settings, body);
+    return;
+  }
+  const message = String(error.message ?? '');
+  if (/INCOME_BLOCK_VERSION_CONFLICT/i.test(message)) {
+    throw conflict('Version mismatch', 'VERSION_CONFLICT');
+  }
+  if (/ערך/.test(message)) throw badRequest(message);
+  throw new AppError(500, message || 'Update income failed', 'SUPABASE_ERROR');
+}
+
 export async function saveAccountingBlock(
   ctx: RequestContext,
   clientId: string,
@@ -2166,56 +2296,35 @@ export async function saveAccountingBlock(
     if (incomeNotes && incomeNotes.length > 2000) throw badRequest('income_management_notes too long');
     const incomePassword = incomeAccess.password;
 
-    const { error: delErr } = await supabaseAdmin
-      .from('client_accounting_income_sources')
-      .delete()
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId);
-    if (delErr) throw new AppError(500, delErr.message ?? 'Delete income sources failed', 'SUPABASE_ERROR');
-    if (unique.length) {
-      const rows = unique.map((s, idx) => ({
-        organization_id: orgId,
-        client_id: clientId,
+    await persistIncomeBlock(
+      ctx,
+      orgId,
+      clientId,
+      currentVersion,
+      unique.map((s, idx) => ({
         source_code: s,
         monthly_amount: amountsByCode.get(s) ?? null,
         workplace_name: s === 'salary' ? salaryByCode.get(s)?.workplace_name ?? null : null,
         employment_scope: s === 'salary' ? salaryByCode.get(s)?.employment_scope ?? null : null,
         source_details: s === 'allowance' || s === 'other' ? detailsByCode.get(s) ?? null : null,
         sort_order: idx,
-      }));
-      const { error: insErr } = await supabaseAdmin.from('client_accounting_income_sources').insert(rows);
-      if (insErr) throw new AppError(500, insErr.message ?? 'Insert income sources failed', 'SUPABASE_ERROR');
-    }
-
-    const { error: updErr } = await supabaseAdmin
-      .from('client_accounting_settings')
-      .update({
-        has_additional_income: false,
+      })),
+      {
         number_of_workplaces: unique.includes('salary') ? numberOfWorkplaces : null,
-        estimated_monthly_income: null,
-        estimated_income_source_code: null,
         other_income_details: unique.includes('other') ? otherDetails : null,
         additional_business_type: unique.includes('business') ? additionalBusinessType : null,
         additional_business_tax_id: unique.includes('business') ? additionalBusinessTaxId : null,
         income_management_system: toStrOrNull(body.income_management_system),
         income_user_code: incomeUserCode,
         income_software_open_link: incomeOpenLink,
-        ...(Object.prototype.hasOwnProperty.call(parent, 'income_management_notes')
-          ? { income_management_notes: incomeNotes }
-          : {}),
-        ...(incomeAccess.clearPassword
-          ? { income_password_encrypted: null }
-          : incomePassword != null
-            ? { income_password_encrypted: encryptJson({ password: incomePassword }) }
-            : {}),
-        income_version: currentVersion + 1,
-        updated_by: ctx.user.id,
-      })
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .eq('income_version', currentVersion);
-    if (updErr) throw new AppError(500, updErr.message ?? 'Update income failed', 'SUPABASE_ERROR');
-    await applyIncomeCustomFieldValuesFromBody(ctx, orgId, clientId, body);
+        income_management_notes: incomeNotes,
+        writeNotes: Object.prototype.hasOwnProperty.call(parent, 'income_management_notes'),
+        passwordMode: incomeAccess.clearPassword ? 'clear' : incomePassword != null ? 'set' : 'keep',
+        income_password_encrypted:
+          incomeAccess.clearPassword || incomePassword == null ? null : encryptJson({ password: incomePassword }),
+      },
+      body,
+    );
     await writeBlockAudit(ctx, clientId, 'income', [
       'income_sources',
       'has_additional_income',
