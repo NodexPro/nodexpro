@@ -153,7 +153,7 @@ export async function executeTaxTabCommand(
     const [caseOutClosed, registryClosed] = await Promise.all([
       getClientOperationsCase(ctx, clientId, optsClosed),
       registryQuery
-        ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery)
+        ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
         : Promise.resolve(undefined),
     ]);
     timer.mark('refreshed_aggregates');
@@ -202,7 +202,7 @@ export async function executeTaxTabCommand(
   const [caseOut, registry] = await Promise.all([
     getClientOperationsCase(ctx, clientId, opts),
     registryQuery
-      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery)
+      ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, { mutatedClientId: clientId })
       : Promise.resolve(undefined),
   ]);
   timer.mark('refreshed_aggregates');

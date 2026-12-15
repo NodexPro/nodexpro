@@ -87,6 +87,7 @@ import {
 import { setClientOperationsManualRowCellValue, initializeManualRowsForPeriod } from './client-operations-manual-rows.service.js';
 import { copyClientOperationsUserPeriodData } from './client-operations-user-period-data-copy.service.js';
 import { assertCanAccessClientFromContext } from './organization-client-access.js';
+import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
 import { setClientOperationsNotesCellText } from './client-operations-notes.service.js';
 import {
   deductionFileClosureForClient,
@@ -873,6 +874,7 @@ export async function executeClientOperationsRegistryCommand(
   ctx: RequestContext,
   body: ClientOperationsRegistryCommandBody
 ) {
+  const timer = clientOperationsStageTimer();
   const orgId = assertOrg(ctx);
   const command = typeof body.command === 'string' ? body.command : '';
   if (PERSONAL_SHEET_LAYOUT_COMMANDS.has(command)) {
@@ -2121,6 +2123,7 @@ export async function executeClientOperationsRegistryCommand(
     throw badRequest('Unknown registry command');
   }
 
+  timer.mark('named_command');
   const { refreshClientOperationsRegistryAfterMutation, listClientOperationsRegistry } =
     await import('./client-operations.service.js');
   const responseQuery = queryFrom(body.query);
@@ -2151,19 +2154,47 @@ export async function executeClientOperationsRegistryCommand(
   ) {
     const refreshed = await listClientOperationsRegistry(ctx, responseQuery);
     markClientOperationsRegistryCommandReusedMaterialization(refreshed);
+    timer.mark('refreshed_aggregate');
+    logClientOperationsTiming({
+      event: 'registry_named_command_stages',
+      command,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: orgId,
+      http_status: 200,
+    });
     return refreshed;
   }
   // No-op ensure: GET already populated the materialization — do not drop it and rebuild.
   if (reuseMaterializationCache) {
     const reused = await listClientOperationsRegistry(ctx, responseQuery);
     markClientOperationsRegistryCommandReusedMaterialization(reused);
+    timer.mark('refreshed_aggregate');
+    logClientOperationsTiming({
+      event: 'registry_named_command_stages',
+      command,
+      duration_ms: timer.elapsedMs(),
+      stage_timings: timer.timings(),
+      organization_id: orgId,
+      http_status: 200,
+    });
     return reused;
   }
-  // Single-client writes rematerialize that client and splice into the peeked full aggregate.
-  // Structural writes still invalidate the org and rebuild a full aggregate.
-  return refreshClientOperationsRegistryAfterMutation(ctx, responseQuery, {
+  // Live registry refresh. mutatedClientId only pins the saved client in rows
+  // when search/KPI filters would hide it. KPI is rebuilt by listClientOperationsRegistry.
+  const refreshed = await refreshClientOperationsRegistryAfterMutation(ctx, responseQuery, {
     mutatedClientId: incrementalRegistryClientId(command, body),
   });
+  timer.mark('refreshed_aggregate');
+  logClientOperationsTiming({
+    event: 'registry_named_command_stages',
+    command,
+    duration_ms: timer.elapsedMs(),
+    stage_timings: timer.timings(),
+    organization_id: orgId,
+    http_status: 200,
+  });
+  return refreshed;
 }
 
 export { buildCustomColumnsCapability };

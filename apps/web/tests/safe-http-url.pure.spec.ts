@@ -23,3 +23,14 @@ test('UX-01.2 income/expense editors open saved links with noopener noreferrer',
   assert.match(accountingSrc, /safeExternalHttpUrl/);
   assert.doesNotMatch(accountingSrc, /target="_blank" rel="noreferrer"/);
 });
+
+test('UX-02.3 URL field uses a compact external-link icon with i18n tooltip', () => {
+  assert.match(accountingSrc, /function SoftwareExternalLinkIcon/);
+  assert.match(accountingSrc, /title=\{openLabel\}/);
+  assert.match(accountingSrc, /aria-label=\{openLabel\}/);
+  const inField = accountingSrc.slice(accountingSrc.indexOf('SOFTWARE_OPEN_LINK_KEYS.has(f.key)'));
+  assert.doesNotMatch(
+    inField.slice(0, inField.indexOf('renderExpenseManagementModalField')),
+    />\{t\('clientOperations\.accounting\.openSoftware'\)\}</,
+  );
+});

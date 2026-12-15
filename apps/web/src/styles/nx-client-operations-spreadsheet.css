@@ -4191,6 +4191,7 @@ button.nx-co-sheet__date-open {
 .nx-co-ni-modal__month-action,
 .nx-co-ni-overlay .nx-co-ni-modal .nx-clients-form label.nx-co-ni-modal__option,
 .nx-co-ni-overlay .nx-co-ni-modal .nx-clients-form label.nx-co-ni-modal__month-action {
+  position: relative;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -4254,8 +4255,23 @@ button.nx-co-sheet__date-open {
   color: inherit;
 }
 
-.nx-co-ni-modal__option input,
-.nx-co-ni-modal__month-action input {
+.nx-co-ni-modal__option input[type='radio'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  pointer-events: none;
+}
+
+.nx-co-ni-modal__option input[type='checkbox'],
+.nx-co-ni-modal__month-action input[type='checkbox'] {
   flex: 0 0 auto;
   appearance: none;
   -webkit-appearance: none;

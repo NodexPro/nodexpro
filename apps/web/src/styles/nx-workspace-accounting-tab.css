@@ -775,21 +775,6 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
   flex: 0 0 auto;
 }
 
-.nx-co-software-secret__copied-tip {
-  align-self: flex-start;
-  margin: 0;
-  padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(125, 236, 247, 0.45);
-  background: linear-gradient(135deg, rgba(20, 119, 232, 0.18), rgba(0, 207, 239, 0.14));
-  color: var(--nx-text-primary, #e8fbff);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 .nx-co-software-secret__icon-btn {
   display: inline-flex;
   align-items: center;
@@ -814,12 +799,23 @@ html[dir='ltr'] .nx-modal.nx-workspace-modal .nx-ws-accounting .nx-em-two-col {
 }
 
 .nx-co-software-open-link {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: underline;
-  white-space: nowrap;
-  padding-inline-start: 8px;
+  display: inline-flex;
+  flex: 0 0 28px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  color: #d7ecff;
+  text-decoration: none;
+}
+
+.nx-co-software-open-link svg {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 
 .nx-co-software-secret__actions {

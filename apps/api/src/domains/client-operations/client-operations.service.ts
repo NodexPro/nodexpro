@@ -798,8 +798,10 @@ async function loadGrantedFileAssigneesByClient(
 export async function listClientOperationsRegistry(
   ctx: RequestContext,
   query: RegistryQueryInput = {},
+  options?: { mutatedClientId?: string | null },
 ): Promise<ClientOperationsRegistryResponse> {
   const aggregateStartMs = Date.now();
+  const mutatedClientId = String(options?.mutatedClientId ?? '').trim() || null;
 
   // Tenant + RBAC + Stage 3 ACL + Stage 4 workspace before live materialization.
   const orgId = assertOrg(ctx);
@@ -895,8 +897,10 @@ export async function listClientOperationsRegistry(
   const filterActive = normalizeClientOperationsRegistryBusinessFilterQuery(query);
   const anyBusinessFilter = isAnyClientOperationsBusinessFilterActive(filterActive);
 
-  // Live PRE-SEARCH materialization on every request. Business data is never cached.
-  // Auth / org / RBAC / Stage 3 ACL / Stage 4 workspace already resolved above.
+  // Live PRE-SEARCH materialization. Auth / org / RBAC / Stage 3 ACL / Stage 4
+  // workspace already resolved above. Process-local snapshots are not truth:
+  // concurrent staff, ACL changes, parallel commands, and multiple API instances
+  // would otherwise return stale rows.
   const materialization = await buildClientOperationsRegistryPreSearchMaterialization({
     orgId,
     accessScope: materializationAccess,
@@ -935,7 +939,7 @@ export async function listClientOperationsRegistry(
       operational_period_key: selectedPeriodKey,
     }),
     filteredCanonicalRows,
-    [],
+    mutatedClientId ? [mutatedClientId] : [],
   );
   const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
   recordRequestOperationMeta({ historical: isHistoricalSheet, write: false });
@@ -1052,13 +1056,17 @@ export async function listClientOperationsRegistry(
 
 /**
  * Command refresh: full live aggregate. Auth / RBAC / Stage 3 ACL run inside the list.
+ * `mutatedClientId` only pins the saved client in `rows` when search/KPI filters
+ * would hide it. KPI is built by the same `buildReportingDashboard` path as GET.
  */
 export async function refreshClientOperationsRegistryAfterMutation(
   ctx: RequestContext,
   query: RegistryQueryInput,
-  _options?: { mutatedClientId?: string | null },
+  options?: { mutatedClientId?: string | null },
 ): Promise<ClientOperationsRegistryResponse> {
-  return listClientOperationsRegistry(ctx, query);
+  return listClientOperationsRegistry(ctx, query, {
+    mutatedClientId: options?.mutatedClientId ?? null,
+  });
 }
 
 /**

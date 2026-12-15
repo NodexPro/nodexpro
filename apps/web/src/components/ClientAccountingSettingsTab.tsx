@@ -136,6 +136,17 @@ const INCOME_SOFTWARE_ACCESS_KEYS: readonly string[] = [
   'income_software_open_link',
 ];
 const SOFTWARE_OPEN_LINK_KEYS = new Set(['income_software_open_link', 'expense_software_url']);
+
+function SoftwareExternalLinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3zM5 5h6v2H7v10h10v-4h2v6H5V5z"
+      />
+    </svg>
+  );
+}
 const EXPENSE_MANAGEMENT_MODAL_RIGHT_KEYS: readonly string[] = [
   'expense_delivery_method',
   'expense_uploaded_by',
@@ -1071,14 +1082,17 @@ export function ClientAccountingSettingsTab({
                 ? (() => {
                     const href = safeExternalHttpUrl(String(draft[f.key] ?? f.href ?? ''));
                     if (!href) return null;
+                    const openLabel = t('clientOperations.accounting.openSoftware');
                     return (
                       <a
                         href={href}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="nx-co-software-open-link"
+                        title={openLabel}
+                        aria-label={openLabel}
                       >
-                        {t('clientOperations.accounting.openSoftware')}
+                        <SoftwareExternalLinkIcon />
                       </a>
                     );
                   })()

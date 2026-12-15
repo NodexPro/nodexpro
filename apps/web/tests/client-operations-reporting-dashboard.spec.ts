@@ -259,8 +259,7 @@ test('self-employed NI modal is a compact two-column command surface', () => {
     viewSource.indexOf('data-testid="client-operations-ni-modal"'),
     viewSource.indexOf('showCreateClient && canCreateCoreClient'),
   );
-  assert.match(niModalSrc, /nx-glass-btn nx-glass-btn--secondary/);
-  assert.match(niModalSrc, /nx-glass-btn nx-glass-btn--purple/);
+  assert.match(niModalSrc, /ClientOperationsModalSaveChrome/);
   assert.doesNotMatch(niModalSrc, /nx-btn-taxes-compact/);
   const niCss = cssSource.slice(
     cssSource.indexOf('.nx-co-ni-modal.nx-clients-modal'),
@@ -269,6 +268,7 @@ test('self-employed NI modal is a compact two-column command surface', () => {
   assert.match(niCss, /grid-template-columns:\s*none/);
   assert.match(niCss, /label\.nx-co-ni-modal__option[\s\S]*?flex-direction:\s*row/);
   assert.match(niCss, /\.nx-co-ni-modal__option\.is-selected/);
+  assert.match(niCss, /input\[type='radio'\][\s\S]*?clip:\s*rect\(0, 0, 0, 0\)/);
   assert.match(niCss, /accent-color:\s*#13bfd0/);
   assert.match(niCss, /linear-gradient\(180deg, rgba\(23, 84, 122, 0\.38\) 0%, rgba\(16, 45, 73, 0\.44\) 100%\)/);
   assert.match(niCss, /rgba\(54,\s*169,\s*198,\s*0\.62\)/);

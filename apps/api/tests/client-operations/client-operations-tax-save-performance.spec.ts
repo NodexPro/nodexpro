@@ -71,8 +71,11 @@ test('tax command always returns a live full registry when a query is present', 
   const taxTab = read('client-tax-commands.service.ts');
   const routes = read('client-operations.routes.ts');
   assert.doesNotMatch(routes, /taxTabCommandKeptRegistryMaterializationCache/);
-  assert.doesNotMatch(taxTab, /mutatedClientId: clientId/);
-  assert.match(taxTab, /refreshClientOperationsRegistryAfterMutation\(ctx, registryQuery\)/);
+  assert.match(taxTab, /mutatedClientId: clientId/);
+  assert.match(
+    taxTab,
+    /refreshClientOperationsRegistryAfterMutation\(ctx, registryQuery, \{ mutatedClientId: clientId \}\)/,
+  );
   assert.doesNotMatch(taxTab, /taxCommandKeepRegistryCache/);
 });
 

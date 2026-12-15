@@ -291,6 +291,7 @@ function SecretField(props: SecretProps) {
             disabled={props.disabled || !canCopy}
             title={copied ? t('clientOperations.accounting.passwordCopied') : t('clientOperations.accounting.copyPassword')}
             aria-label={copied ? t('clientOperations.accounting.passwordCopied') : t('clientOperations.accounting.copyPassword')}
+            aria-live="polite"
             onClick={() => {
               const value = display;
               if (!value) return;
@@ -309,11 +310,6 @@ function SecretField(props: SecretProps) {
           </button>
         </div>
       </div>
-      {copied ? (
-        <span className="nx-co-software-secret__copied-tip" role="status" aria-live="polite">
-          {t('clientOperations.accounting.passwordCopied')}
-        </span>
-      ) : null}
       <div className="nx-co-software-secret__actions">
         {!replaceOpen ? (
           <button

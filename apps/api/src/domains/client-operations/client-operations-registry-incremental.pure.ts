@@ -1,11 +1,10 @@
 /**
- * Incremental pre-search materialization splice.
+ * Row helpers for registry command refresh.
  *
- * After a single-client registry write the mutated client is rematerialized from the
- * database; unchanged rows are reused from the process-local pre-search materialization
- * that GET /registry already served. The command response stays a full aggregate.
- *
- * The mutated row is never taken from cache. Filter-out (row no longer matches) removes it.
+ * Process-local snapshots are not live truth (concurrent staff, ACL changes,
+ * parallel commands, multiple API instances). Command refresh rematerializes
+ * the authorized registry from the database. `ensureMutatedClientsInRegistryRows`
+ * only pins the saved client when search/KPI filters would hide it.
  */
 
 export type RegistryMaterializationSlice<TRow extends { client_id: string }> = {

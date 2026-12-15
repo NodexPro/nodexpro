@@ -113,17 +113,18 @@ test('password reveal uses an SVG eye icon inside the password group, not an emo
   assert.doesNotMatch(credentialSrc, /👁|🙈/);
 });
 
-test('UX-01.1 successful copy shows check + localized tooltip for 2s; failure stays silent', () => {
+test('UX-02.2 successful copy swaps the 28px icon for a green check for 2s; no plaque', () => {
   assert.match(credentialSrc, /function PasswordCopiedCheckIcon/);
   assert.match(credentialSrc, /clientOperations\.accounting\.passwordCopied/);
-  assert.match(credentialSrc, /nx-co-software-secret__copied-tip/);
-  assert.match(accountingCss, /\.nx-co-software-secret__copied-tip/);
-  assert.match(heI18n, /"passwordCopied": "הסיסמה הועתקה"/);
-  assert.match(credentialSrc, /role="status"/);
+  assert.match(credentialSrc, /nx-co-software-secret__icon-btn--copied/);
   assert.match(credentialSrc, /aria-live="polite"/);
+  assert.match(heI18n, /"passwordCopied": "הסיסמה הועתקה"/);
   assert.match(credentialSrc, /2000/);
   assert.match(credentialSrc, /ok !== true/);
-  assert.match(accountingSrc, /Promise<boolean>/);
+  assert.match(accountingCss, /width: 28px/);
+  assert.match(accountingCss, /height: 28px/);
+  assert.doesNotMatch(credentialSrc, /nx-co-software-secret__copied-tip/);
+  assert.doesNotMatch(accountingCss, /\.nx-co-software-secret__copied-tip/);
   assert.doesNotMatch(credentialSrc, /console\.(log|debug|info|warn)/);
   assert.doesNotMatch(accountingSrc, /writeText\(value\).*\n.*toast/s);
 });

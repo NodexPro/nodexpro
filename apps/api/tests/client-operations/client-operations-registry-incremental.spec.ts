@@ -88,14 +88,19 @@ test('500-row splice stays well under a millisecond locally', () => {
   assert.ok(elapsed < 20, `splice of 500 rows took ${elapsed}ms`);
 });
 
-test('command path rematerializes one client and still returns a full aggregate', () => {
+test('command path returns a full live aggregate without a process snapshot', () => {
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
   assert.match(custom, /refreshClientOperationsRegistryAfterMutation/);
   assert.match(custom, /mutatedClientId: incrementalRegistryClientId/);
   assert.match(custom, /SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS/);
   assert.match(service, /ensureMutatedClientsInRegistryRows/);
+  assert.match(service, /buildReportingDashboard\(/);
   assert.match(service, /phase1EarlyPromise/);
+  assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
+  assert.doesNotMatch(service, /rememberRegistryViewerSnapshot/);
+  assert.doesNotMatch(service, /reportingDashboardFromViewerSnapshot/);
+  assert.doesNotMatch(service, /spliceClientRowIntoRegistryMaterialization/);
   assert.doesNotMatch(service, /getOrBuild|materializationCache/);
   assert.doesNotMatch(custom, /invalidateClientOperationsRegistryMaterializationCache\(orgId\);\s*const responseQuery/);
   assert.ok(SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS.has('set_material_brought'));
@@ -137,7 +142,7 @@ test('no-op ensure slots still returns a live full registry aggregate', () => {
   assert.doesNotMatch(custom, /materializationCache: true/);
 });
 
-test('concurrent splices onto the same snapshot lose the first write; splicing onto latest keeps both', () => {
+test('splicing a process snapshot can drop a concurrent staff write — live refresh must not splice', () => {
   const t0 = mat([
     { client_id: 'a', mark: 0 },
     { client_id: 'b', mark: 0 },
@@ -148,10 +153,9 @@ test('concurrent splices onto the same snapshot lose the first write; splicing o
     0,
     'B splicing T0 would drop a concurrent A write if A had already updated a',
   );
-  const afterA = spliceClientRowIntoRegistryMaterialization(t0, mat([{ client_id: 'a', mark: 1 }]), 'a');
-  const afterBoth = spliceClientRowIntoRegistryMaterialization(afterA, mat([{ client_id: 'b', mark: 1 }]), 'b');
-  assert.equal(afterBoth.built_rows.find((r) => r.client_id === 'a')?.mark, 1);
-  assert.equal(afterBoth.built_rows.find((r) => r.client_id === 'b')?.mark, 1);
+  const service = read('../../src/domains/client-operations/client-operations.service.ts');
+  assert.doesNotMatch(service, /spliceClientRowIntoRegistryMaterialization/);
+  assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
 });
 
 test('runExclusiveByKey serializes writers on one key', async () => {
@@ -168,11 +172,15 @@ test('runExclusiveByKey serializes writers on one key', async () => {
   assert.deepEqual(order, [1, 2]);
 });
 
-test('command refresh rebuilds a live aggregate instead of splicing a cache entry', () => {
+test('command refresh is live listClientOperationsRegistry without a deleted materialization cache', () => {
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
   assert.match(service, /refreshClientOperationsRegistryAfterMutation/);
+  assert.match(service, /return listClientOperationsRegistry\(ctx, query/);
+  assert.doesNotMatch(service, /runExclusiveByKey\(snapshotKey/);
+  assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
   assert.doesNotMatch(service, /runExclusiveByKey\(cacheKey/);
   assert.doesNotMatch(service, /clientOperationsRegistryMaterializationCache\.peek/);
+  assert.doesNotMatch(service, /getOrBuild|materializationCache/);
 });
 
 test('VAT due display reuses dashboard calendar facts after phase 2', () => {
