@@ -43,7 +43,7 @@ test('reveal is a separate POST, audited without the secret value, Cache-Control
 });
 
 test('save encrypts a provided software password and does not inject the session email', () => {
-  assert.match(accounting, /income_password_encrypted: encryptJson\(\{ password: incomePassword \}\)/);
+  assert.match(accounting, /income_password_encrypted:\s*(?:incomeAccess[\s\S]{0,80})?encryptJson\(\{ password: incomePassword \}\)/);
   assert.match(accounting, /patch\.expense_software_password_encrypted = encryptJson\(\{ password: pass \}\)/);
   assert.match(accounting, /sanitizeSoftwareAccessWrite/);
   assert.match(accounting, /income_password_clear === true/);

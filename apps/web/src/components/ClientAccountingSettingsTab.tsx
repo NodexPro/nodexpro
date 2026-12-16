@@ -125,12 +125,14 @@ function draftFromVehicleModalFields(fields: FieldSchema[]): Record<string, unkn
 /** מודאל ניהול הוצאות: שמאל — גישה לתוכנה בלבד; ימין — שדות תפעול (כולל רמת סדר) + שדות מותאמים */
 const EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS: readonly string[] = [
   'expense_software_name',
+  'expense_software_business_identifier',
   'expense_software_username',
   'expense_software_password',
   'expense_software_url',
 ];
 const INCOME_SOFTWARE_ACCESS_KEYS: readonly string[] = [
   'income_management_system',
+  'income_software_business_identifier',
   'income_user_code',
   'income_password',
   'income_software_open_link',
@@ -1005,13 +1007,15 @@ export function ClientAccountingSettingsTab({
     disabled: boolean,
     withKey: boolean,
     inAccessRow = false,
+    wrapClass = '',
   ): ReactNode => {
     const isSecure = f.type === 'secure_text' || isClientSoftwareSecretKey(f.key);
     const isUsername = isClientSoftwareUsernameKey(f.key);
+    const extraClass = wrapClass ? ` ${wrapClass}` : '';
     if (isSecure) {
       return (
         <div
-          className={`client-field nx-co-software-secret-field${inAccessRow ? '' : ' client-field-full'}`}
+          className={`client-field nx-co-software-secret-field${inAccessRow ? '' : ' client-field-full'}${extraClass}`}
           key={withKey ? f.key : undefined}
         >
           <div className="client-field-label">{fieldLbl(f)}</div>
@@ -1053,7 +1057,7 @@ export function ClientAccountingSettingsTab({
       );
     }
     return (
-      <div className={`client-field${isUsername ? ' nx-co-software-username-field' : ''}`} key={withKey ? f.key : undefined}>
+      <div className={`client-field${isUsername ? ' nx-co-software-username-field' : ''}${extraClass}`} key={withKey ? f.key : undefined}>
         <div className="client-field-label">{fieldLbl(f)}</div>
         <div className="client-field-box">
           {isUsername ? (
@@ -1100,6 +1104,40 @@ export function ClientAccountingSettingsTab({
             </>
           )}
         </div>
+      </div>
+    );
+  };
+
+  const softwareLoginWrapClass = (key: string): string => {
+    if (key === 'income_management_system' || key === 'expense_software_name') return 'nx-co-login-software';
+    if (key === 'income_software_business_identifier' || key === 'expense_software_business_identifier') {
+      return 'nx-co-login-biz';
+    }
+    if (isClientSoftwareUsernameKey(key) || key === 'income_user_code' || key === 'expense_software_username') {
+      return 'nx-co-login-user';
+    }
+    if (isClientSoftwareSecretKey(key)) return 'nx-co-login-pass';
+    if (SOFTWARE_OPEN_LINK_KEYS.has(key)) return 'nx-co-login-link';
+    return '';
+  };
+
+  const renderSoftwareLoginBlock = (keys: readonly string[]): ReactNode => {
+    if (!modal) return null;
+    const visMerged = { ...visibilityFromModal(modal), ...(fieldVisibility ?? {}) };
+    const vf = modal.fields.filter((ff) => (visMerged[ff.key] ?? ff.visible) !== false);
+    return (
+      <div className="nx-co-login-block">
+        <div className="nx-co-login-heading">{t('clientOperations.accounting.softwareLoginDetails')}</div>
+        {keys.map((key) => {
+          const ff = vf.find((x) => x.key === key);
+          if (!ff) return null;
+          const disabled = !ff.editable || !modal.can_edit || modalSaving;
+          return (
+            <Fragment key={key}>
+              {renderAccountingTextOrSecretField(ff, disabled, false, true, softwareLoginWrapClass(key))}
+            </Fragment>
+          );
+        })}
       </div>
     );
   };
@@ -1642,9 +1680,6 @@ export function ClientAccountingSettingsTab({
                     {(() => {
                       const visMerged = { ...visibilityFromModal(modal), ...(fieldVisibility ?? {}) };
                       const vf = modal.fields.filter((ff) => (visMerged[ff.key] ?? ff.visible) !== false);
-                      const leftFs = EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS.map((k) => vf.find((x) => x.key === k)).filter(
-                        (x): x is FieldSchema => Boolean(x)
-                      );
                       const coreRight = EXPENSE_MANAGEMENT_MODAL_RIGHT_KEYS.map((k) => vf.find((x) => x.key === k)).filter(
                         (x): x is FieldSchema => Boolean(x)
                       );
@@ -1655,11 +1690,7 @@ export function ClientAccountingSettingsTab({
                       );
                       return (
                         <>
-                          <div className="nx-co-software-access-row">
-                            {leftFs.map((ff) => (
-                              <Fragment key={ff.key}>{renderExpenseManagementModalField(ff)}</Fragment>
-                            ))}
-                          </div>
+                          {renderSoftwareLoginBlock(EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS)}
                           <div className="nx-em-modal-2col">
                           <div className="nx-em-modal-col nx-em-modal-col-left">
                             {coreRight.map((ff) => (
@@ -1714,36 +1745,21 @@ export function ClientAccountingSettingsTab({
                     })()}
                   </div>
                 ) : (
-                <div className="client-profile-grid">
+                <div className={modal.block_key === 'income' ? 'nx-income-editor' : 'client-profile-grid'}>
+                  {modal.block_key === 'income' ? renderSoftwareLoginBlock(INCOME_SOFTWARE_ACCESS_KEYS) : null}
+                  <div className={modal.block_key === 'income' ? 'nx-em-modal-2col nx-income-editor-cols' : 'nx-accounting-fields-passthrough'}>
+                  <div className={modal.block_key === 'income' ? 'nx-em-modal-col nx-income-sources-col' : 'nx-accounting-fields-passthrough'}>
                   {modal.fields
                     .filter((f) => (fieldVisibility ?? visibilityFromModal(modal))[f.key] ?? f.visible)
                     .filter((f) =>
                       modal.block_key === 'income'
-                        ? f.key !== 'income_management_notes' && !f.key.startsWith('inc_cf_')
+                        ? f.key !== 'income_management_notes' &&
+                          !f.key.startsWith('inc_cf_') &&
+                          !(INCOME_SOFTWARE_ACCESS_KEYS as readonly string[]).includes(f.key)
                         : true,
                     )
-                    .map((f, _idx, visibleFields) => {
+                    .map((f) => {
                   const disabled = !f.editable || !modal.can_edit || modalSaving;
-                  if (modal.block_key === 'income' && (INCOME_SOFTWARE_ACCESS_KEYS as readonly string[]).includes(f.key)) {
-                    const firstVisible = INCOME_SOFTWARE_ACCESS_KEYS.find((key) =>
-                      visibleFields.some((item) => item.key === key),
-                    );
-                    if (f.key !== firstVisible) return null;
-                    return (
-                      <div className="nx-co-software-access-row" key="income-software-access">
-                        {INCOME_SOFTWARE_ACCESS_KEYS.map((key) => visibleFields.find((item) => item.key === key))
-                          .filter((item): item is FieldSchema => Boolean(item))
-                          .map((item) =>
-                            renderAccountingTextOrSecretField(
-                              item,
-                              !item.editable || !modal.can_edit || modalSaving,
-                              true,
-                              true,
-                            ),
-                          )}
-                      </div>
-                    );
-                  }
                   if (f.type === 'text' || f.type === 'secure_text') {
                     return renderAccountingTextOrSecretField(f, disabled, true);
                   }
@@ -2178,67 +2194,31 @@ export function ClientAccountingSettingsTab({
                   }
                   return null;
                   })}
+                  </div>
                   {modal.block_key === 'income'
                     ? (() => {
                         const visMerged = { ...visibilityFromModal(modal), ...(fieldVisibility ?? {}) };
                         const vf = modal.fields.filter((ff) => (visMerged[ff.key] ?? ff.visible) !== false);
                         const notesField = vf.find((x) => x.key === 'income_management_notes');
-                        const customInc = vf.filter((x) => x.key.startsWith('inc_cf_'));
-                        const meta = modal.income_modal_meta;
-                        const canAddCustom = Boolean(
-                          modal.can_edit && meta && meta.custom_field_count < meta.custom_field_capacity
-                        );
+                        if (!notesField) return null;
+                        const notesDisabled = !notesField.editable || !modal.can_edit || modalSaving;
                         return (
-                          <div className="nx-income-extra-fields" style={{ gridColumn: '1 / -1' }}>
-                            {canAddCustom ? (
-                              <div style={{ marginTop: 4 }}>
-                                <button
-                                  type="button"
-                                  className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                                  onClick={() => {
-                                    const cap =
-                                      modal.income_modal_meta?.custom_field_options_max_count ??
-                                      EM_ADD_OPTIONS_MAX_FALLBACK;
-                                    setCustomFieldOwner('income');
-                                    setEmAddLabel('');
-                                    setEmAddFieldType('');
-                                    setEmAddOptionRowCount(1);
-                                    setEmAddOptionRows(emptyEmOptionRows(cap));
-                                    setEmAddFieldError('');
-                                    setEmAddFieldOpen(true);
-                                  }}
-                                  disabled={modalSaving}
-                                >
-                                  + {t('clientOperations.accounting.addField')}
-                                </button>
-                              </div>
-                            ) : null}
-                            {notesField ? (
-                              <Fragment key={notesField.key}>
-                                {renderExpenseManagementModalField(notesField)}
-                              </Fragment>
-                            ) : null}
-                            {customInc.map((ff) => (
-                              <div key={ff.key}>
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
-                                  {modal.can_edit && !modalSaving ? (
-                                    <button
-                                      type="button"
-                                      className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-                                      style={{ fontSize: 12, padding: '4px 10px' }}
-                                      onClick={() => void deleteEmCustomField(ff.key)}
-                                    >
-                                      {t('clientOperations.delete')}
-                                    </button>
-                                  ) : null}
-                                </div>
-                                {renderExpenseManagementModalField(ff)}
-                              </div>
-                            ))}
+                          <div className="nx-em-modal-col nx-income-notes-col">
+                            <div className="client-field client-field-full nx-income-notes-field">
+                              <div className="client-field-label">{fieldLbl(notesField)}</div>
+                              <textarea
+                                value={(draft[notesField.key] as string | null | undefined) ?? ''}
+                                onChange={(e) => setDraft((d) => ({ ...d, [notesField.key]: e.target.value }))}
+                                disabled={notesDisabled}
+                                maxLength={notesField.max_length}
+                                rows={8}
+                              />
+                            </div>
                           </div>
                         );
                       })()
                     : null}
+                  </div>
                 </div>
                 )
               ) : null}

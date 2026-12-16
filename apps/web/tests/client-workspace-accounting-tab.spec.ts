@@ -173,8 +173,8 @@ test('Income and expense editors open from tab.block_modals and use compact Node
   assert.match(accountingSrc, /nx-income-source-list/);
   assert.match(accountingSrc, /nx-expense-source-list/);
   assert.match(accountingSrc, /nx-income-source-row/);
-  assert.match(accountingCss, /nx-co-software-access-row/);
-  assert.match(accountingCss, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(accountingCss, /nx-co-login-block/);
+  assert.match(accountingCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
   assert.match(
     accountingCss,
     /nx-income-source-row[\s\S]{0,220}nx-expense-source-row \{[\s\S]{0,120}display:\s*grid;[\s\S]{0,80}grid-template-columns:\s*minmax\(0,\s*1fr\)\s*112px;/,
@@ -188,7 +188,11 @@ test('Income and expense editors open from tab.block_modals and use compact Node
   assert.doesNotMatch(accountingCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*140px/);
   assert.match(accountingSrc, /INCOME_SOFTWARE_ACCESS_KEYS/);
   assert.match(accountingSrc, /EXPENSE_MANAGEMENT_MODAL_LEFT_KEYS/);
-  assert.match(accountingSrc, /nx-co-software-access-row/);
+  assert.match(accountingSrc, /nx-co-login-block/);
+  assert.match(accountingSrc, /income_software_business_identifier/);
+  assert.match(accountingSrc, /nx-income-notes-col/);
+  assert.doesNotMatch(accountingSrc, /setCustomFieldOwner\('income'\)/);
+  assert.doesNotMatch(accountingSrc, /enterSoftwareWithAssistant/);
   assert.match(accountingSrc, /save_accounting_income_block/);
   assert.match(accountingSrc, /save_accounting_expense_management_block/);
 });

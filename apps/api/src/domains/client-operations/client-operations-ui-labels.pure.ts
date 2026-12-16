@@ -869,6 +869,7 @@ export const ACCOUNTING_BLOCK_LABEL_KEY: Record<string, string> = {
 
 export const ACCOUNTING_FIELD_LABEL_KEY: Record<string, string> = {
   expense_software_name: 'clientOperations.accounting.fields.expenseSoftware',
+  expense_software_business_identifier: 'clientOperations.accounting.fields.softwareBusinessId',
   expense_software_username: 'clientOperations.accounting.fields.expenseUserCode',
   expense_software_password: 'clientOperations.accounting.fields.expensePassword',
   expense_software_url: 'clientOperations.accounting.fields.expenseLink',
@@ -878,6 +879,7 @@ export const ACCOUNTING_FIELD_LABEL_KEY: Record<string, string> = {
   expense_management_notes: 'clientOperations.accounting.fields.expenseNotes',
   income_management_notes: 'clientOperations.accounting.fields.incomeNotes',
   income_management_system: 'clientOperations.accounting.fields.software',
+  income_software_business_identifier: 'clientOperations.accounting.fields.softwareBusinessId',
   income_user_code: 'clientOperations.accounting.fields.userCode',
   income_password: 'clientOperations.accounting.fields.password',
   income_software_open_link: 'clientOperations.accounting.fields.link',

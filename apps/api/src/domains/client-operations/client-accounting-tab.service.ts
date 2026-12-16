@@ -10,6 +10,10 @@ import {
   encryptJson,
 } from '../../shared/field-encryption.js';
 import { sanitizeSoftwareAccessWrite } from './client-software-credential.pure.js';
+import {
+  SOFTWARE_BUSINESS_IDENTIFIER_MAX_LENGTH,
+  sanitizeSoftwareBusinessIdentifier,
+} from './software-business-identifier.pure.js';
 import { safeExternalHttpUrl } from '../../shared/safe-http-url.pure.js';
 import {
   loadVehicleFleet,
@@ -612,6 +616,7 @@ export function computeAccountingModalFieldVisibility(
       number_of_workplaces: incomeSourceSelectedInDraft(draft, 'salary'),
       other_income_details: incomeSourceSelectedInDraft(draft, 'other'),
       income_management_system: true,
+      income_software_business_identifier: true,
       income_user_code: true,
       income_password: true,
       income_software_open_link: true,
@@ -626,6 +631,7 @@ export function computeAccountingModalFieldVisibility(
     const base: Record<string, boolean> = {
       expense_delivery_method: true,
       expense_software_name: true,
+      expense_software_business_identifier: true,
       expense_software_username: true,
       expense_software_password: true,
       expense_software_url: true,
@@ -1518,6 +1524,7 @@ function buildAccountingBlockModalFromFacts(
       number_of_workplaces: toIntOrNull(parent.number_of_workplaces),
       other_income_details: toStrOrNull(parent.other_income_details),
       income_management_system: toStrOrNull(parent.income_management_system),
+      income_software_business_identifier: toStrOrNull(parent.income_software_business_identifier),
       income_user_code: toStrOrNull(parent.income_user_code),
       income_password: null,
       income_software_open_link: incomeLinkRaw,
@@ -1642,6 +1649,17 @@ function buildAccountingBlockModalFromFacts(
             max_length: 200,
           },
           {
+            key: 'income_software_business_identifier',
+            label: 'מזהה עסק',
+            label_key: ACCOUNTING_FIELD_LABEL_KEY.income_software_business_identifier,
+            type: 'text',
+            value: toStrOrNull(parent.income_software_business_identifier),
+            required: false,
+            visible: true,
+            editable: canEdit,
+            max_length: 200,
+          },
+          {
             key: 'income_user_code',
             label: 'קוד משתמש',
             label_key: ACCOUNTING_FIELD_LABEL_KEY.income_user_code,
@@ -1716,6 +1734,7 @@ function buildAccountingBlockModalFromFacts(
     const emDraft: Record<string, unknown> = {
       expense_delivery_method: toStrOrNull(parent.expense_delivery_method),
       expense_software_name: toStrOrNull(parent.expense_software_name),
+      expense_software_business_identifier: toStrOrNull(parent.expense_software_business_identifier),
       expense_software_username: toStrOrNull(parent.expense_software_username),
       expense_software_password: null,
       expense_software_url: toStrOrNull(parent.expense_software_url),
@@ -1750,6 +1769,17 @@ function buildAccountingBlockModalFromFacts(
         label_key: ACCOUNTING_FIELD_LABEL_KEY.expense_software_name,
         type: 'text',
         value: toStrOrNull(parent.expense_software_name),
+        required: false,
+        visible: true,
+        editable: canEdit,
+        max_length: 200,
+      },
+      {
+        key: 'expense_software_business_identifier',
+        label: 'מזהה עסק',
+        label_key: ACCOUNTING_FIELD_LABEL_KEY.expense_software_business_identifier,
+        type: 'text',
+        value: toStrOrNull(parent.expense_software_business_identifier),
         required: false,
         visible: true,
         editable: canEdit,
@@ -2019,6 +2049,7 @@ type IncomeBlockSettingsPersist = {
   additional_business_type: string | null;
   additional_business_tax_id: string | null;
   income_management_system: string | null;
+  income_software_business_identifier: string | null;
   income_user_code: string | null;
   income_software_open_link: string | null;
   income_management_notes: string | null;
@@ -2068,6 +2099,9 @@ async function persistIncomeBlockSequential(
       additional_business_type: settings.additional_business_type,
       additional_business_tax_id: settings.additional_business_tax_id,
       income_management_system: settings.income_management_system,
+      ...(Object.prototype.hasOwnProperty.call(body, 'income_software_business_identifier')
+        ? { income_software_business_identifier: settings.income_software_business_identifier }
+        : {}),
       income_user_code: settings.income_user_code,
       income_software_open_link: settings.income_software_open_link,
       ...(settings.writeNotes ? { income_management_notes: settings.income_management_notes } : {}),
@@ -2107,6 +2141,9 @@ async function persistIncomeBlock(
       additional_business_type: settings.additional_business_type,
       additional_business_tax_id: settings.additional_business_tax_id,
       income_management_system: settings.income_management_system,
+      ...(Object.prototype.hasOwnProperty.call(body, 'income_software_business_identifier')
+        ? { income_software_business_identifier: settings.income_software_business_identifier }
+        : {}),
       income_user_code: settings.income_user_code,
       income_software_open_link: settings.income_software_open_link,
       income_management_notes: settings.income_management_notes,
@@ -2292,6 +2329,12 @@ export async function saveAccountingBlock(
       toStrOrNull(body.income_software_open_link),
       'income_software_open_link'
     );
+    const incomeBizId = sanitizeSoftwareBusinessIdentifier(
+      toStrOrNull(body.income_software_business_identifier)
+    );
+    if (incomeBizId && incomeBizId.length > SOFTWARE_BUSINESS_IDENTIFIER_MAX_LENGTH) {
+      throw badRequest('income_software_business_identifier too long');
+    }
     const incomeNotes = toStrOrNull(body.income_management_notes);
     if (incomeNotes && incomeNotes.length > 2000) throw badRequest('income_management_notes too long');
     const incomePassword = incomeAccess.password;
@@ -2315,6 +2358,7 @@ export async function saveAccountingBlock(
         additional_business_type: unique.includes('business') ? additionalBusinessType : null,
         additional_business_tax_id: unique.includes('business') ? additionalBusinessTaxId : null,
         income_management_system: toStrOrNull(body.income_management_system),
+        income_software_business_identifier: incomeBizId,
         income_user_code: incomeUserCode,
         income_software_open_link: incomeOpenLink,
         income_management_notes: incomeNotes,
@@ -2332,6 +2376,9 @@ export async function saveAccountingBlock(
       'income_sources_monthly_amount',
       'other_income_details',
       'income_management_system',
+      ...(Object.prototype.hasOwnProperty.call(body, 'income_software_business_identifier')
+        ? ['income_software_business_identifier']
+        : []),
       'income_user_code',
       ...(incomeAccess.clearPassword
         ? ['income_password_cleared']
@@ -2424,6 +2471,16 @@ export async function saveAccountingBlock(
       throw badRequest('Invalid expense_documents_order_level');
     }
     const name = toStrOrNull(body.expense_software_name);
+    const writeExpenseBizId = Object.prototype.hasOwnProperty.call(
+      body,
+      'expense_software_business_identifier'
+    );
+    const expenseBizId = writeExpenseBizId
+      ? sanitizeSoftwareBusinessIdentifier(toStrOrNull(body.expense_software_business_identifier))
+      : null;
+    if (expenseBizId && expenseBizId.length > SOFTWARE_BUSINESS_IDENTIFIER_MAX_LENGTH) {
+      throw badRequest('expense_software_business_identifier too long');
+    }
     const expenseSwAccess = sanitizeSoftwareAccessWrite({
       incomingUsername: toStrOrNull(body.expense_software_username),
       incomingPassword: toStrOrNull(body.expense_software_password),
@@ -2440,6 +2497,7 @@ export async function saveAccountingBlock(
     const patch: Record<string, unknown> = {
       expense_delivery_method: deliveryMethod,
       expense_software_name: name,
+      ...(writeExpenseBizId ? { expense_software_business_identifier: expenseBizId } : {}),
       expense_software_username: user,
       expense_software_url: url,
       expense_uploaded_by: uploadedBy,
@@ -2465,6 +2523,7 @@ export async function saveAccountingBlock(
     await writeBlockAudit(ctx, clientId, 'expense_management', [
       'expense_delivery_method',
       'expense_software_name',
+      ...(writeExpenseBizId ? ['expense_software_business_identifier'] : []),
       'expense_software_username',
       ...(expenseSwAccess.clearPassword
         ? ['expense_software_password_cleared']
