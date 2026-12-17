@@ -137,8 +137,10 @@ export function aal1RequestRequiresMfaChallenge(input: {
 }): boolean {
   if (input.assurance === 'aal2' || input.identityBootstrap) return false;
   if (input.highRiskPending) return true;
+  // Unknown enrollment is fail-closed for protected operations. Identity bootstrap stays open.
+  if (input.enrollment == null) return true;
   if (input.enrollment === 'enabled') return true;
-  if (input.enrollment == null && input.mfaChallengePending) return true;
+  if (input.mfaChallengePending) return true;
   return false;
 }
 

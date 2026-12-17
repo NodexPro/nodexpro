@@ -182,6 +182,16 @@ test('stale tenant header on identity bootstrap does not 403; tenant APIs still 
     }),
     false,
   );
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: false,
+      assurance: 'aal1',
+      enrollment: null,
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    true,
+  );
   assert.match(routes, /classifyMfaEnrollmentFromListed/);
   assert.match(routes, /markMfaChallengePending/);
   assert.match(verify, /resolveLoginMfaFactor/);

@@ -51,7 +51,14 @@ import {
   ensureDefaultPuppeteerCacheDir,
   logPdfEngineStartupProbe,
 } from './domains/income/income-document-pdf-browser.service.js';
-import { publicHealthResponse } from './shared/public-health.pure.js';
+import { publicLivenessResponse, publicReadinessResponse } from './shared/public-health.pure.js';
+import {
+  isCircuitOpen,
+  recordDependencyFailure,
+  recordDependencySuccess,
+} from './shared/resilience-circuit.service.js';
+import { mapResilienceError, resilienceBulkheadMiddleware } from './middleware/resilience-http.js';
+import { startIndependentDiagnostics } from './shared/independent-diagnostics.service.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
 import { requestTimingMiddleware } from './shared/request-timing.js';
 import {
@@ -180,21 +187,42 @@ app.options('*', cors(corsOptions));
 app.use('/api/v1/payments/webhooks', express.raw({ type: '*/*', limit: '256kb' }), paymentWebhookRoutes);
 app.use(express.json({ limit: UPLOAD_JSON_MAX_BYTES }));
 
-app.get('/api/v1/health', async (_req, res) => {
-  // Public liveness only. SHA, DB labels, and PDF engine belong on owner system-health.
-  let dbOk = true;
+app.get('/api/v1/health', (_req, res) => {
+  // Liveness: process up. Must not touch PostgreSQL. Render uses this path.
+  const { status, body } = publicLivenessResponse();
+  res.status(status).json(body);
+});
+
+app.get('/api/v1/live', (_req, res) => {
+  const { status, body } = publicLivenessResponse();
+  res.status(status).json(body);
+});
+
+app.get('/api/v1/ready', async (_req, res) => {
+  // Readiness: bounded PostgreSQL probe. Scheduler must use this, not liveness.
+  if (isCircuitOpen()) {
+    const { status, body } = publicReadinessResponse(false);
+    res.status(status).json(body);
+    return;
+  }
+  let ready = false;
   try {
     const { error } = await supabaseAdmin
       .from('organizations')
       .select('id', { head: true, count: 'exact' })
       .limit(1);
-    if (error) dbOk = false;
+    ready = !error;
+    if (ready) recordDependencySuccess();
+    else recordDependencyFailure();
   } catch {
-    dbOk = false;
+    recordDependencyFailure();
+    ready = false;
   }
-  const { status, body } = publicHealthResponse(dbOk);
+  const { status, body } = publicReadinessResponse(ready);
   res.status(status).json(body);
 });
+
+app.use(resilienceBulkheadMiddleware);
 
 app.use('/api/v1/public', publicCatalogRoutes);
 app.use('/api/v1/auth', authRoutes);
@@ -224,6 +252,8 @@ app.use('/api/v1/accounting-base', accountingBaseRoutes);
 
 app.use(async (err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   const correlation_id = getRequestCorrelationId(req);
+  const resilienceError = mapResilienceError(err, req);
+  if (resilienceError) err = resilienceError;
   if (err instanceof AppError) {
     const securityAction = securityActionForStatus(err.statusCode, err.code);
     if (securityAction) {
@@ -327,6 +357,7 @@ app.listen(config.port, () => {
   );
   startLegacyHttpObservationRetentionScheduler();
   startPerformanceObservabilityRuntime();
+  startIndependentDiagnostics(pingDatabase);
   startDocumentUploadSessionSweeper();
   startDocumentProcessingWorker('embedded');
 });

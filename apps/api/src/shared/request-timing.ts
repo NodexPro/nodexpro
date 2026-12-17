@@ -40,6 +40,18 @@ import {
   type CallInterval,
   type DbCallKind,
 } from './performance-observability.pure.js';
+import {
+  deadlineClassForRequest,
+  deadlineMsForUrl,
+  type ResilienceDeadlineClass,
+} from './resilience-deadlines.pure.js';
+import { CircuitOpenError, fetchWithDeadline } from './fetch-deadline.js';
+import {
+  assertCircuitAllowsTraffic,
+  recordDependencyFailure,
+  recordDependencySuccess,
+} from './resilience-circuit.service.js';
+import { noteCommandDbCalls } from './independent-diagnostics-counters.js';
 
 type TimingStore = {
   startedAt: number;
@@ -60,6 +72,8 @@ type TimingStore = {
   operationKey?: string;
   historical?: boolean;
   write?: boolean;
+  deadlineClass?: ResilienceDeadlineClass;
+  writeStarted?: boolean;
 };
 
 export function mergeServerTiming(existing: string | undefined, measured: string): string {
@@ -111,40 +125,61 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
   return '';
 }
 
-/** `fetch` for the Supabase clients: identical behavior, plus per-request call accounting. */
+/**
+ * `fetch` for the Supabase clients: call accounting plus a measured deadline.
+ * AbortSignal / HTTP abort is not a PostgreSQL cancel. Isolated tests prove
+ * statement_timeout separately. This only bounds the Node wait.
+ */
 export const timedFetch: typeof fetch = async (input, init) => {
   const store = storage.getStore();
-  if (!store) return globalThis.fetch(input, init);
-  const t0 = now();
-  store.inFlight = (store.inFlight ?? 0) + 1;
-  store.waves = (store.waves ?? 0) + (store.inFlight === 1 ? 1 : 0);
-  store.maxParallel = Math.max(store.maxParallel ?? 0, store.inFlight);
   const url = requestUrl(input);
-  const kind = classifyDbCallKind(url);
-  store.callKinds = store.callKinds ?? { rpc: 0, postgrest: 0, auth: 0, storage: 0, other: 0 };
-  store.callKinds[kind] += 1;
-  store.templates = store.templates ?? new Map();
-  const template = toRouteTemplate(url.replace(/^https?:\/\/[^/]+/i, ''));
-  store.templates.set(template, (store.templates.get(template) ?? 0) + 1);
+  const deadlineClass = store?.deadlineClass ?? 'interactive_get';
+  const deadlineMs = deadlineMsForUrl(url, deadlineClass);
+  if (store?.write) store.writeStarted = true;
+  const t0 = now();
+  if (store) {
+    store.inFlight = (store.inFlight ?? 0) + 1;
+    store.waves = (store.waves ?? 0) + (store.inFlight === 1 ? 1 : 0);
+    store.maxParallel = Math.max(store.maxParallel ?? 0, store.inFlight);
+    const kind = classifyDbCallKind(url);
+    store.callKinds = store.callKinds ?? { rpc: 0, postgrest: 0, auth: 0, storage: 0, other: 0 };
+    store.callKinds[kind] += 1;
+    store.templates = store.templates ?? new Map();
+    const template = toRouteTemplate(url.replace(/^https?:\/\/[^/]+/i, ''));
+    store.templates.set(template, (store.templates.get(template) ?? 0) + 1);
+  }
   try {
-    const response = await globalThis.fetch(input, init);
+    assertCircuitAllowsTraffic();
+    const response = await fetchWithDeadline(input, init, deadlineMs);
+    if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
+      recordDependencySuccess();
+    } else if (response.status >= 500 || response.status === 429) {
+      recordDependencyFailure();
+    }
     const sqlMs = parseSqlDurationFromHeaders(response.headers);
-    if (sqlMs != null) {
+    if (store && sqlMs != null) {
       store.sqlMsSum = (store.sqlMsSum ?? 0) + sqlMs;
       store.sqlMsCount = (store.sqlMsCount ?? 0) + 1;
     }
     const length = Number(response.headers.get('content-length'));
-    if (Number.isFinite(length) && length > 0) store.responseBytes = (store.responseBytes ?? 0) + length;
+    if (store && Number.isFinite(length) && length > 0) store.responseBytes = (store.responseBytes ?? 0) + length;
     return response;
+  } catch (error) {
+    if (error instanceof CircuitOpenError || (error instanceof Error && error.name === 'TimeoutError')) {
+      recordDependencyFailure();
+    }
+    throw error;
   } finally {
-    const ms = now() - t0;
-    store.calls += 1;
-    store.sumMs += ms;
-    if (ms > store.maxMs) store.maxMs = ms;
-    store.inFlight = Math.max(0, (store.inFlight ?? 1) - 1);
-    store.intervals = store.intervals ?? [];
-    if (store.intervals.length < INTERVAL_CAP) {
-      store.intervals.push({ start: t0, end: t0 + ms });
+    if (store) {
+      const ms = now() - t0;
+      store.calls += 1;
+      store.sumMs += ms;
+      if (ms > store.maxMs) store.maxMs = ms;
+      store.inFlight = Math.max(0, (store.inFlight ?? 1) - 1);
+      store.intervals = store.intervals ?? [];
+      if (store.intervals.length < INTERVAL_CAP) {
+        store.intervals.push({ start: t0, end: t0 + ms });
+      }
     }
   }
 };
@@ -284,13 +319,32 @@ function publishSample(req: Request, res: Response, store: TimingStore): void {
       instrumentation_overhead_ms: 0,
       recorded_at: Date.now(),
     });
+    if (write) noteCommandDbCalls(store.calls);
   } catch {
     // measurement must never affect a response
   }
 }
 
+export function markWriteStarted(): void {
+  const store = storage.getStore();
+  if (store) store.writeStarted = true;
+}
+
+export function requestWriteStarted(): boolean {
+  return storage.getStore()?.writeStarted === true;
+}
+
+export function requestDeadlineClass(): ResilienceDeadlineClass {
+  return storage.getStore()?.deadlineClass ?? 'interactive_get';
+}
+
 export function requestTimingMiddleware(req: Request, res: Response, next: NextFunction): void {
   const store = emptyStore();
+  store.deadlineClass = deadlineClassForRequest({
+    method: String(req.method ?? 'GET'),
+    path: String(req.originalUrl ?? req.path ?? ''),
+  });
+  store.write = String(req.method ?? 'GET').toUpperCase() !== 'GET';
   noteActiveRequest(1);
   ingestFrontendTimings(
     sanitizeFePerfPayload(typeof req.header === 'function' ? req.header(FE_PERF_HEADER) : undefined),

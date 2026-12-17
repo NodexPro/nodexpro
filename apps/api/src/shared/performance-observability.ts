@@ -184,6 +184,31 @@ export function getCachedDatabaseAvailability(): { at: number; ok: boolean } | n
   return availabilityCache;
 }
 
+/** Reuse the existing 15-minute runtime_facts cache. Never issues a new SQL query. */
+export function peekCachedRuntimePgMetrics(): {
+  connections: number | null;
+  locks: number | null;
+  wait_events: string | null;
+  temp_files: number | null;
+  temp_bytes: number | null;
+} {
+  const facts = runtimeCache?.status === 'included' ? runtimeCache.facts : null;
+  const connectionsRaw =
+    facts?.connections && typeof facts.connections === 'object'
+      ? (facts.connections as Record<string, unknown>)
+      : null;
+  const database =
+    facts?.database && typeof facts.database === 'object' ? (facts.database as Record<string, unknown>) : null;
+  const wait = database?.wait_events ?? facts?.wait_events;
+  return {
+    connections: asNonNegativeNumber(connectionsRaw?.total),
+    locks: asNonNegativeNumber(database?.locks ?? database?.deadlocks),
+    wait_events: typeof wait === 'string' && wait.trim() ? wait : null,
+    temp_files: asNonNegativeNumber(database?.temp_files),
+    temp_bytes: asNonNegativeNumber(database?.temp_bytes),
+  };
+}
+
 export function noteActiveRequest(delta: 1 | -1): void {
   activeRequests = Math.max(0, activeRequests + delta);
 }
@@ -343,6 +368,10 @@ export function startPerformanceObservabilityRuntime(): void {
 }
 
 export async function refreshDatabaseAvailability(force: boolean): Promise<{ ok: boolean; at: number } | null> {
+  const { isCircuitOpen } = await import('./resilience-circuit.service.js');
+  if (!force && isCircuitOpen()) {
+    return availabilityCache;
+  }
   if (!force && (diskIoInFlightPromise || runtimeInFlightPromise)) {
     return availabilityCache;
   }

@@ -1,0 +1,21 @@
+-- RESILIENCE RELEASE A — OPTIONAL, DO NOT APPLY TO PRODUCTION
+-- Isolated proof that SET statement_timeout / lock_timeout cancel SQL lives in
+-- apps/api/tests/resilience/statement-timeout.sql-it.spec.ts
+--
+-- Managed Supabase role ALTER is NOT proven across authenticator / PostgREST
+-- pool inheritance. Do not ALTER ROLE anon / authenticated / service_role /
+-- authenticator without a support check, rollback, and an isolated replica test.
+--
+-- HTTP AbortSignal is not PostgreSQL cancel. See
+-- apps/api/tests/resilience/abort-signal-does-not-cancel-sql.sql-it.spec.ts
+--
+-- If a future isolated replica proves role-level timeouts, a candidate is:
+--
+--   ALTER ROLE authenticator SET statement_timeout = '8s';
+--   ALTER ROLE authenticator SET lock_timeout = '4s';
+--   -- rollback: ALTER ROLE authenticator RESET statement_timeout;
+--   --           ALTER ROLE authenticator RESET lock_timeout;
+--
+-- This file is documentation only. It is intentionally NOT in supabase/migrations.
+
+SELECT 'resilience-optional-280-not-applied';

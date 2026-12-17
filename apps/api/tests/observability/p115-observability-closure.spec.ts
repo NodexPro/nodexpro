@@ -166,7 +166,7 @@ test('P11.5 public health is ok-only; deploy marker stays on boot and owner diag
     indexSource.indexOf("app.get('/api/v1/health'"),
     indexSource.indexOf("app.use('/api/v1/public'"),
   );
-  assert.match(healthSlice, /publicHealthResponse/);
+  assert.match(healthSlice, /publicLivenessResponse/);
   assert.doesNotMatch(healthSlice, /deploy_marker/);
   assert.match(indexSource, /event: 'api.boot'/);
   assert.match(indexSource, /deploy_marker: resolveApiDeployMarker\(\)/);

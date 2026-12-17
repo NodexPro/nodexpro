@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url';
 const dir = dirname(fileURLToPath(import.meta.url));
 const workflow = readFileSync(join(dir, '../../../../.github/workflows/work-engine-scheduler.yml'), 'utf8');
 
-test('scheduler workflow probes health with limited retries before a single POST', () => {
+test('scheduler workflow probes readiness with health 404 fallback before a single POST', () => {
+  assert.match(workflow, /READY_URL: https:\/\/nodexpro\.onrender\.com\/api\/v1\/ready/);
   assert.match(workflow, /HEALTH_URL: https:\/\/nodexpro\.onrender\.com\/api\/v1\/health/);
-  assert.match(workflow, /Probing GET \/api\/v1\/health before scheduler POST/);
+  assert.match(workflow, /Probing GET \/api\/v1\/ready \(fallback GET \/api\/v1\/health if ready is 404\)/);
+  assert.match(workflow, /falling back to GET \/api\/v1\/health for old API/);
   assert.match(workflow, /for attempt in 1 2 3/);
-  assert.match(workflow, /curl_timed GET "\$HEALTH_URL" 20/);
+  assert.match(workflow, /curl_timed GET "\$READY_URL" 8/);
   assert.match(workflow, /Scheduler POST was not sent/);
 });
 

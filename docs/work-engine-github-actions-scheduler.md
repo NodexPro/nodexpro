@@ -44,7 +44,7 @@ X-Internal-Cron-Secret: <from WORK_ENGINE_CRON_SECRET>
 
 The workflow:
 
-- First sends **GET** `/api/v1/health` with up to **3 attempts** (20s each). The scheduler POST is not sent if health never returns 200.
+- First sends **GET** `/api/v1/ready` with up to **3 attempts** (8s each). If `/ready` returns 404 (old API), falls back to **GET** `/api/v1/health`. The scheduler POST is not sent if readiness never returns 200.
 - Then sends **one** **POST** to `/internal/scheduler/run` with a **360s** curl timeout and **`--retry 0`**.
 - **Does not retry POST** on curl exit 28 (timeout), other curl failures, missing HTTP status, or 5xx. Those are treated as uncertain results; a second POST would risk duplicate Work Engine side effects.
 - Logs HTTP status, connect time, time to first byte, total duration, and curl exit for both health and POST.

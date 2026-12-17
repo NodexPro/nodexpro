@@ -223,6 +223,8 @@ export function isContainmentExemptPath(path: string | null | undefined): boolea
   const value = String(path ?? '');
   return (
     value === '/api/v1/health' ||
+    value === '/api/v1/ready' ||
+    value === '/api/v1/live' ||
     value.startsWith('/api/v1/owner') ||
     value.includes('/internal/')
   );

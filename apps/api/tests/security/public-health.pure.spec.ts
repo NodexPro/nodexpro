@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { publicHealthResponse } from '../../src/shared/public-health.pure.js';
+import { publicHealthResponse, publicLivenessResponse } from '../../src/shared/public-health.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const indexSource = readFileSync(join(dir, '../../src/index.ts'), 'utf8');
@@ -26,13 +26,14 @@ const healthSlice = indexSource.slice(
 );
 
 test('public health body is only ok and maps DB probe to 200/503', () => {
+  assert.deepEqual(publicLivenessResponse(), { status: 200, body: { ok: true } });
   assert.deepEqual(publicHealthResponse(true), { status: 200, body: { ok: true } });
   assert.deepEqual(publicHealthResponse(false), { status: 503, body: { ok: false } });
   assert.deepEqual(Object.keys(publicHealthResponse(true).body), ['ok']);
 });
 
 test('public health handler does not expose SHA, db labels, pdf engine, or hosts', () => {
-  assert.match(healthSlice, /publicHealthResponse/);
+  assert.match(healthSlice, /publicLivenessResponse/);
   assert.doesNotMatch(healthSlice, /deploy_marker/);
   assert.doesNotMatch(healthSlice, /pdf_engine/);
   assert.doesNotMatch(healthSlice, /pdfCapability/);
@@ -48,7 +49,9 @@ test('deploy SHA and pdf engine stay on owner system-health, not public health',
   assert.match(ownerServiceSource, /never launches Chrome/);
 });
 
-test('work-engine scheduler still probes public health HTTP 200 only', () => {
-  assert.match(schedulerSource, /GET \/api\/v1\/health/);
+test('work-engine scheduler probes readiness with health fallback', () => {
+  assert.match(schedulerSource, /READY_URL/);
+  assert.match(schedulerSource, /\/api\/v1\/ready/);
+  assert.match(schedulerSource, /falling back to GET \/api\/v1\/health/);
   assert.match(schedulerSource, /CURL_HTTP_CODE" = "200"/);
 });

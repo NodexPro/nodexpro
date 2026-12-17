@@ -24,7 +24,14 @@ export const ENUMERATION_SAFE_REGISTER_MESSAGE = 'Registration could not be comp
 
 export function classifyApiRequest(method: string, path: string): ApiSecurityClass {
   const value = String(path ?? '');
-  if (value === '/api/v1/health' || value.endsWith('/health')) return 'health';
+  if (
+    value === '/api/v1/health' ||
+    value === '/api/v1/ready' ||
+    value === '/api/v1/live' ||
+    value.endsWith('/health')
+  ) {
+    return 'health';
+  }
   if (value.includes('/internal/')) return 'owner_internal';
   if (/\/auth\/(login|register|forgot|reset|recover)/i.test(value) || value.includes('/password-recovery')) {
     return 'auth';

@@ -25,6 +25,8 @@ import { wakeExpiredSnoozedReminderCandidates } from './work-engine.reminder-rev
 import { recomputeWorkItemSlaStatus } from './work-engine.sla.service.js';
 import { resolveApiDeployMarker } from '../income/income-issue-diagnostic.js';
 import { resolveCorrelationId } from '../../shared/observability.js';
+import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
+import { noteSchedulerActivity } from '../../shared/independent-diagnostics-counters.js';
 
 const DEFAULT_BATCH_SIZE = 100;
 const DEFAULT_MAX_WORK_ITEMS_PER_RUN = 500;
@@ -175,6 +177,17 @@ export async function runWorkEngineScheduler(
 ): Promise<WorkEngineSchedulerRunSummary> {
   if (!config.internalCronSecret) {
     throw new AppError(503, 'INTERNAL_CRON_SECRET is not configured', 'CRON_MISCONFIGURED');
+  }
+
+  if (!isBackgroundLoadAllowed()) {
+    noteSchedulerActivity(false);
+    return emptySummary({
+      skipped: true,
+      skipped_reason: 'dependency_circuit_open',
+      run_context_key: params?.run_context_key ?? 'scheduler:work_engine',
+      dry_run: params?.dry_run === true,
+      correlation_id: params?.correlation_id,
+    });
   }
 
   if (activeSchedulerRun) {
@@ -369,6 +382,7 @@ export async function runWorkEngineScheduler(
       deploy_marker: resolveApiDeployMarker(),
     });
 
+    noteSchedulerActivity(summary.ok && summary.errors.length === 0);
     return summary;
   } finally {
     activeSchedulerRun = null;

@@ -14,8 +14,11 @@ import { isLocalDeviceSignOutStarted } from '../lib/session-local-signout';
 import {
   classifyUnauthorizedRetry,
   classifyWorkspaceApplyDecision,
+  isFinancialCommandRequest,
   sessionAccessTokenNeedsRefresh,
+  shouldRetryFailedRequest,
 } from '../lib/session-auth-failure.pure';
+import { refreshAccessTokenSingleFlight } from '../lib/auth-refresh-coordinator';
 import { abortError, parseHttpJsonText } from '../lib/parse-http-json.pure';
 import {
   beginFrontendApiRequest,
@@ -62,8 +65,14 @@ async function getToken(): Promise<string | null> {
     const session = data.session;
     if (!session?.access_token) return null;
     if (sessionAccessTokenNeedsRefresh(session.expires_at ?? null, Date.now())) {
-      const refreshed = await supabase.auth.refreshSession();
-      if (refreshed.data.session?.access_token) return refreshed.data.session.access_token;
+      const outcome = await refreshAccessTokenSingleFlight(async () => {
+        const refreshed = await supabase.auth.refreshSession();
+        return refreshed.data.session?.access_token ? 'session' : 'none';
+      });
+      if (outcome === 'session') {
+        const again = await supabase.auth.getSession();
+        if (again.data.session?.access_token) return again.data.session.access_token;
+      }
     }
     return session.access_token;
   } catch {
@@ -72,13 +81,15 @@ async function getToken(): Promise<string | null> {
 }
 
 async function refreshAccessToken(): Promise<'session' | 'none' | 'transient'> {
-  try {
-    const { supabase } = await import('../lib/supabase');
-    const { data } = await supabase.auth.refreshSession();
-    return data.session?.access_token ? 'session' : 'none';
-  } catch {
-    return 'transient';
-  }
+  return refreshAccessTokenSingleFlight(async () => {
+    try {
+      const { supabase } = await import('../lib/supabase');
+      const { data } = await supabase.auth.refreshSession();
+      return data.session?.access_token ? 'session' : 'none';
+    } catch {
+      return 'transient';
+    }
+  });
 }
 
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
@@ -221,6 +232,8 @@ function apiErrorFromBody(res: Response, body: Record<string, unknown>): ApiErro
 export async function apiJson<T>(path: string, options?: RequestInit): Promise<T> {
   const startedGeneration = getWorkspaceGeneration();
   let alreadyRetried = false;
+  const method = String(options?.method ?? 'GET').toUpperCase();
+  const financial = isFinancialCommandRequest(method, path);
   while (true) {
     let res: Response;
     try {
@@ -238,6 +251,21 @@ export async function apiJson<T>(path: string, options?: RequestInit): Promise<T
     const body = ((await readResponseJson<Record<string, unknown>>(res, options?.signal).catch(() => ({}))) ??
       {}) as Record<string, unknown>;
     const code = typeof body.code === 'string' ? body.code : undefined;
+    if (financial) {
+      throw apiErrorFromBody(res, body);
+    }
+    if (
+      !shouldRetryFailedRequest({
+        method,
+        path,
+        status: res.status,
+        code,
+        alreadyRetried,
+      }) &&
+      res.status !== 401
+    ) {
+      throw apiErrorFromBody(res, body);
+    }
     const refreshOutcome = !alreadyRetried && res.status === 401
       ? await refreshAccessToken()
       : 'none';

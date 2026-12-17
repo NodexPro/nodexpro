@@ -1,0 +1,345 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  AUTH_HTTP_DEADLINE_MS,
+  HEALTH_PROBE_DEADLINE_MS,
+  INTERACTIVE_GET_DEADLINE_MS,
+  RESILIENCE_DEADLINE_SOURCE,
+  deadlineClassForRequest,
+  isFinancialCommandPath,
+  resilienceAdmissionLimits,
+} from '../../src/shared/resilience-deadlines.pure.js';
+import { parseDiagnosticsR2Config } from '../../src/shared/diagnostics-r2.js';
+import {
+  circuitAllowsProbe,
+  decideSlot,
+  emptyCircuitSnapshot,
+  transitionCircuit,
+} from '../../src/shared/resilience-circuit.pure.js';
+import { classifyAuthGetUserFailure, classifyUserLookupError } from '../../src/shared/auth-error-class.pure.js';
+import {
+  classifyCommandTimeout,
+  isUnsafeFinancialRetry,
+  publicCommandTimeoutPayload,
+} from '../../src/shared/command-outcome.pure.js';
+import { publicLivenessResponse, publicReadinessResponse, schedulerShouldPost } from '../../src/shared/public-health.pure.js';
+import { componentProbe, ownerInternalDownReasons, resolveDiagnosticsWebUrl, shouldAlertOwner } from '../../src/shared/independent-diagnostics.pure.js';
+import {
+  decideOwnerAlertTransition,
+  ownerAlertEmailPayload,
+  resolveOwnerAlertFrom,
+  resolveOwnerAlertTo,
+} from '../../src/shared/owner-resilience-alert.pure.js';
+import { aal1RequestRequiresMfaChallenge } from '../../src/shared/mfa-session-state.pure.js';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(dir, '../../../..');
+
+test('deadlines cite RESILIENCE-00 measurements and stay above measured origin health p95', () => {
+  assert.match(RESILIENCE_DEADLINE_SOURCE, /360–982ms/);
+  assert.equal(AUTH_HTTP_DEADLINE_MS >= 982 * 4, true);
+  assert.equal(HEALTH_PROBE_DEADLINE_MS >= 982 * 2, true);
+  assert.equal(INTERACTIVE_GET_DEADLINE_MS >= 3510, true);
+  assert.equal(deadlineClassForRequest({ method: 'GET', path: '/api/v1/health' }), 'health_probe');
+  assert.equal(deadlineClassForRequest({ method: 'GET', path: '/api/v1/ready' }), 'health_probe');
+  assert.equal(deadlineClassForRequest({ method: 'POST', path: '/api/v1/income/commands/save' }), 'command');
+  assert.equal(isFinancialCommandPath('POST', '/api/v1/m/client-operations/fees/commands/x'), true);
+  assert.equal(isFinancialCommandPath('GET', '/api/v1/income/documents'), false);
+});
+
+test('circuit opens after consecutive failures, half-opens, and bulkhead rejects overflow', () => {
+  const config = { failureThreshold: 3, openMs: 1000, halfOpenMax: 1 };
+  let snap = emptyCircuitSnapshot();
+  snap = transitionCircuit(snap, 'failure', 1, config);
+  snap = transitionCircuit(snap, 'failure', 2, config);
+  snap = transitionCircuit(snap, 'failure', 3, config);
+  assert.equal(snap.state, 'open');
+  assert.equal(circuitAllowsProbe(snap, config), false);
+  snap = transitionCircuit(snap, 'tick', 2000, config);
+  assert.equal(snap.state, 'half_open');
+  assert.equal(circuitAllowsProbe(snap, config), true);
+  snap = transitionCircuit(snap, 'success', 2001, config);
+  assert.equal(snap.state, 'closed');
+  assert.equal(decideSlot({ inFlight: 12, limit: 12, queued: 8, queueLimit: 8 }), 'reject');
+  assert.equal(decideSlot({ inFlight: 11, limit: 12, queued: 0, queueLimit: 8 }), 'run');
+  assert.equal(decideSlot({ inFlight: 12, limit: 12, queued: 0, queueLimit: 8 }), 'queue');
+});
+
+test('admission is floor(PostgREST budget 12 / instance count), not 40/12', () => {
+  assert.deepEqual(resilienceAdmissionLimits(1), { global: 12, tenant: 6, background: 2 });
+  assert.deepEqual(resilienceAdmissionLimits(2), { global: 6, tenant: 3, background: 1 });
+  assert.deepEqual(resilienceAdmissionLimits(4), { global: 3, tenant: 1, background: 1 });
+  assert.deepEqual(resilienceAdmissionLimits(12), { global: 2, tenant: 1, background: 1 });
+});
+
+test('diagnostics R2 refuses backup bucket and backup keys; missing env is unavailable', () => {
+  const missing = parseDiagnosticsR2Config({});
+  assert.equal('unavailable' in missing, true);
+  const backupBucket = parseDiagnosticsR2Config({
+    DIAGNOSTICS_R2_ACCESS_KEY_ID: 'diag',
+    DIAGNOSTICS_R2_SECRET_ACCESS_KEY: 'secret',
+    DIAGNOSTICS_R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+    DIAGNOSTICS_R2_BUCKET: 'nodexpro-backups',
+  });
+  assert.equal('unavailable' in backupBucket, true);
+  const reused = parseDiagnosticsR2Config({
+    DIAGNOSTICS_R2_ACCESS_KEY_ID: 'same',
+    DIAGNOSTICS_R2_SECRET_ACCESS_KEY: 'secret',
+    DIAGNOSTICS_R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+    DIAGNOSTICS_R2_BUCKET: 'nodexpro-diagnostics',
+    R2_ACCESS_KEY_ID: 'same',
+  });
+  assert.equal('unavailable' in reused, true);
+  const ok = parseDiagnosticsR2Config({
+    DIAGNOSTICS_R2_ACCESS_KEY_ID: 'diag',
+    DIAGNOSTICS_R2_SECRET_ACCESS_KEY: 'secret',
+    DIAGNOSTICS_R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+    DIAGNOSTICS_R2_BUCKET: 'nodexpro-diagnostics',
+    R2_ACCESS_KEY_ID: 'backup',
+  });
+  assert.equal('unavailable' in ok, false);
+});
+
+test('Auth infrastructure failures are unavailable, not invalid tokens', () => {
+  assert.equal(classifyAuthGetUserFailure({ status: 401, message: 'invalid JWT' }, null), 'invalid');
+  assert.equal(classifyAuthGetUserFailure({ status: 503, message: 'timeout' }, null), 'unavailable');
+  assert.equal(classifyAuthGetUserFailure({ message: 'fetch failed' }, null), 'unavailable');
+  assert.equal(classifyAuthGetUserFailure({ name: 'TimeoutError' }, null), 'unavailable');
+  assert.equal(classifyAuthGetUserFailure(null, null), 'invalid');
+  assert.equal(classifyUserLookupError({ code: 'PGRST116' }), 'invalid');
+  assert.equal(classifyUserLookupError({ code: '57014', message: 'canceling statement' }), 'unavailable');
+});
+
+test('timed-out financial writes are unknown outcomes and must not auto-retry', () => {
+  assert.equal(
+    classifyCommandTimeout({ method: 'POST', writeStarted: true, financial: true }),
+    'outcome_unknown',
+  );
+  const payload = publicCommandTimeoutPayload('outcome_unknown');
+  assert.equal(payload.code, 'COMMAND_OUTCOME_UNKNOWN');
+  assert.equal(payload.retry_safe, false);
+  assert.equal(
+    isUnsafeFinancialRetry({ method: 'POST', financial: true, outcomeUnknown: true }),
+    true,
+  );
+  assert.equal(
+    classifyCommandTimeout({ method: 'POST', writeStarted: false, financial: true }),
+    'timeout_before_write',
+  );
+});
+
+test('liveness is always ok; readiness and scheduler gate on data plane', () => {
+  assert.deepEqual(publicLivenessResponse(), { status: 200, body: { ok: true } });
+  assert.equal(publicReadinessResponse(false).status, 503);
+  assert.equal(schedulerShouldPost({ livenessOk: true, readinessOk: false }), false);
+  assert.equal(schedulerShouldPost({ livenessOk: true, readinessOk: true }), true);
+});
+
+test('unavailable metrics stay unavailable and owner alerts are rate limited', () => {
+  const skipped = componentProbe('web', { skipped: true });
+  assert.equal(skipped.status, 'unavailable');
+  assert.equal(skipped.latency_ms, 'unavailable');
+  assert.equal(
+    shouldAlertOwner({
+      postgres: 'down',
+      auth: 'ok',
+      api: 'ok',
+      previousAlertAt: 1000,
+      now: 1000 + 60_000,
+      cooldownMs: 15 * 60_000,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAlertOwner({
+      postgres: 'down',
+      auth: 'ok',
+      api: 'ok',
+      previousAlertAt: null,
+      now: 1,
+      cooldownMs: 15 * 60_000,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAlertOwner({
+      postgres: 'ok',
+      auth: 'ok',
+      api: 'ok',
+      web: 'down',
+      previousAlertAt: null,
+      now: 1,
+      cooldownMs: 15 * 60_000,
+    }),
+    true,
+  );
+  assert.equal(resolveDiagnosticsWebUrl({ DIAGNOSTICS_WEB_URL: 'https://app.nodexpro.com/' }), 'https://app.nodexpro.com');
+  assert.equal(
+    resolveDiagnosticsWebUrl({ CORS_ALLOWED_ORIGINS: 'https://app.nodexpro.com,https://nodexpro.com' }),
+    'https://app.nodexpro.com',
+  );
+  assert.equal(resolveDiagnosticsWebUrl({}), null);
+  assert.deepEqual(ownerInternalDownReasons({ postgres: 'down', auth: 'ok' }), ['postgres']);
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: true,
+      previousDown: null,
+      lastKind: null,
+      lastAt: null,
+      now: 1,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'accident',
+  );
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: false,
+      previousDown: null,
+      lastKind: null,
+      lastAt: null,
+      now: 1,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'none',
+  );
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: true,
+      previousDown: false,
+      lastKind: 'recovery',
+      lastAt: 1,
+      now: 2,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'accident',
+  );
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: true,
+      previousDown: false,
+      lastKind: 'accident',
+      lastAt: 1,
+      now: 2,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'none',
+  );
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: false,
+      previousDown: true,
+      lastKind: 'accident',
+      lastAt: 1,
+      now: 2,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'recovery',
+  );
+  assert.equal(
+    decideOwnerAlertTransition({
+      down: true,
+      previousDown: true,
+      lastKind: 'accident',
+      lastAt: 1,
+      now: 1 + 60 * 60_000,
+      minIntervalMs: 15 * 60_000,
+    }),
+    'none',
+  );
+  assert.equal(resolveOwnerAlertTo({ PLATFORM_OWNER_EMAIL: '  Owner@Example.com ' }), 'owner@example.com');
+  assert.equal(resolveOwnerAlertFrom({ EMAIL_FROM: 'alerts@nodexpro.com', APP_NAME: 'NodexPro' }), 'NodexPro <alerts@nodexpro.com>');
+  const mail = ownerAlertEmailPayload({
+    kind: 'accident',
+    to: 'owner@example.com',
+    from: 'NodexPro <alerts@nodexpro.com>',
+    reasons: ['api_health'],
+    recordedAt: '2026-12-17T00:00:00Z',
+  });
+  assert.equal(mail.to[0], 'owner@example.com');
+  assert.match(mail.subject, /Accident/);
+  assert.doesNotMatch(mail.subject, /invit/i);
+  assert.match(mail.text, /platform owner/);
+});
+
+test('unknown MFA enrollment fails closed for protected operations', () => {
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: false,
+      assurance: 'aal1',
+      enrollment: null,
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    true,
+  );
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: true,
+      assurance: 'aal1',
+      enrollment: null,
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    false,
+  );
+});
+
+test('health handler is liveness; ready is bounded; timedFetch uses deadlines; getUser maps infra to 503', () => {
+  const index = readFileSync(join(repoRoot, 'apps/api/src/index.ts'), 'utf8');
+  const timing = readFileSync(join(repoRoot, 'apps/api/src/shared/request-timing.ts'), 'utf8');
+  const auth = readFileSync(join(repoRoot, 'apps/api/src/middleware/auth.ts'), 'utf8');
+  const scheduler = readFileSync(join(repoRoot, '.github/workflows/work-engine-scheduler.yml'), 'utf8');
+  assert.match(index, /publicLivenessResponse/);
+  assert.match(index, /app\.get\('\/api\/v1\/ready'/);
+  assert.doesNotMatch(
+    index.slice(index.indexOf("app.get('/api/v1/health'"), index.indexOf("app.get('/api/v1/live'")),
+    /from\('organizations'\)/,
+  );
+  assert.match(timing, /fetchWithDeadline/);
+  assert.match(timing, /AbortSignal \/ HTTP abort is not a PostgreSQL cancel/);
+  assert.match(auth, /AUTH_UNAVAILABLE/);
+  assert.match(auth, /USER_LOOKUP_UNAVAILABLE/);
+  assert.match(auth, /MFA_FACTS_UNAVAILABLE/);
+  assert.match(auth, /identityBootstrap/);
+  assert.match(scheduler, /READY_URL/);
+  assert.match(scheduler, /falling back to GET \/api\/v1\/health/);
+  const diagnostics = readFileSync(join(repoRoot, 'apps/api/src/shared/independent-diagnostics.service.ts'), 'utf8');
+  assert.doesNotMatch(diagnostics, /tmpdir|history\.jsonl|appendFile|NODEXPRO_DIAGNOSTICS_DIR/);
+  assert.match(diagnostics, /parseDiagnosticsR2Config/);
+  assert.match(diagnostics, /resolveDiagnosticsWebUrl/);
+  assert.match(diagnostics, /sendOwnerResilienceAlertEmail/);
+  assert.doesNotMatch(diagnostics, /from '\.\/email\.service\.js'/);
+  const ownerAlert = readFileSync(join(repoRoot, 'apps/api/src/shared/owner-resilience-alert.service.ts'), 'utf8');
+  const ownerAlertPure = readFileSync(join(repoRoot, 'apps/api/src/shared/owner-resilience-alert.pure.ts'), 'utf8');
+  assert.match(ownerAlert, /RESEND_EMAILS_URL/);
+  assert.match(ownerAlertPure, /api\.resend\.com\/emails/);
+  assert.doesNotMatch(ownerAlert, /from '\.\/email\.service\.js'/);
+  assert.doesNotMatch(ownerAlert, /supabaseAdmin/);
+  assert.equal(existsSync(join(repoRoot, 'supabase/migrations/280_financial_command_receipts.sql')), false);
+  const feesRoute = readFileSync(join(repoRoot, 'apps/api/src/domains/client-operations/client-operations.routes.ts'), 'utf8');
+  const feesBlock = feesRoute.slice(feesRoute.indexOf("router.post('/clients/:clientId/fees/commands'"));
+  assert.match(feesBlock.slice(0, 800), /withFeesEdit/);
+  assert.doesNotMatch(feesRoute, /withFinancialCommandReceipt/);
+  const abRoute = readFileSync(join(repoRoot, 'apps/api/src/domains/accounting-base/accounting-base.routes.ts'), 'utf8');
+  assert.doesNotMatch(abRoute, /withFinancialCommandReceipt/);
+  const authSrc = auth;
+  assert.match(authSrc, /Live GoTrue check every request/);
+  assert.match(authSrc, /MFA_FACTS_UNAVAILABLE/);
+  const owner = readFileSync(join(repoRoot, 'apps/api/src/shared/platform-owner.ts'), 'utf8');
+  assert.match(owner, /PLATFORM_OWNER_TENANT_CONTEXT_FORBIDDEN/);
+  const availability = readFileSync(join(repoRoot, '.github/workflows/resilience-availability.yml'), 'utf8');
+  assert.match(availability, /app\.nodexpro\.com/);
+  assert.match(availability, /\/api\/v1\/health/);
+  assert.match(availability, /\/api\/v1\/ready/);
+  assert.match(availability, /api\.resend\.com\/emails/);
+  assert.match(availability, /secrets\.RESEND_API_KEY/);
+  assert.match(availability, /secrets\.PLATFORM_OWNER_EMAIL/);
+  assert.match(availability, /secrets\.EMAIL_FROM/);
+  assert.match(availability, /actions\/cache\/save/);
+  assert.match(availability, /kind="recovery"/);
+  assert.doesNotMatch(availability, /--retry [1-9]/);
+  assert.doesNotMatch(availability, /SECURITY_ALERT_WEBHOOK_URL/);
+});

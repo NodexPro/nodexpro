@@ -30,6 +30,7 @@ jobs:
       - name: Probe health then call scheduler once
         env:
           WORK_ENGINE_CRON_SECRET: ${{ secrets.WORK_ENGINE_CRON_SECRET }}
+          READY_URL: https://nodexpro.onrender.com/api/v1/ready
           HEALTH_URL: https://nodexpro.onrender.com/api/v1/health
           SCHEDULER_URL: https://nodexpro.onrender.com/api/v1/work-engine/internal/scheduler/run
           REQUEST_BODY: '{"batch_size":25,"max_work_items_per_run":50}'
@@ -105,24 +106,29 @@ jobs:
             fi
           }
 
-          echo "Probing GET /api/v1/health before scheduler POST"
+          echo "Probing GET /api/v1/ready (fallback GET /api/v1/health if ready is 404)"
           health_file="$(mktemp)"
           trap 'rm -f "$health_file"' EXIT
           health_ok=0
           for attempt in 1 2 3; do
-            curl_timed GET "$HEALTH_URL" 20 "$health_file"
-            log_curl_timings "Health attempt ${attempt}/3" "$CURL_HTTP_CODE" "$CURL_TIME_CONNECT" "$CURL_TIME_STARTRANSFER" "$CURL_TIME_TOTAL" "$CURL_EXIT"
+            curl_timed GET "$READY_URL" 8 "$health_file"
+            log_curl_timings "Ready attempt ${attempt}/3" "$CURL_HTTP_CODE" "$CURL_TIME_CONNECT" "$CURL_TIME_STARTRANSFER" "$CURL_TIME_TOTAL" "$CURL_EXIT"
+            if [ "$CURL_HTTP_CODE" = "404" ]; then
+              echo "Ready endpoint missing — falling back to GET /api/v1/health for old API"
+              curl_timed GET "$HEALTH_URL" 8 "$health_file"
+              log_curl_timings "Health fallback attempt ${attempt}/3" "$CURL_HTTP_CODE" "$CURL_TIME_CONNECT" "$CURL_TIME_STARTRANSFER" "$CURL_TIME_TOTAL" "$CURL_EXIT"
+            fi
             if [ "$CURL_EXIT" -eq 0 ] && [ "$CURL_HTTP_CODE" = "200" ]; then
               health_ok=1
               break
             fi
             if [ "$attempt" -lt 3 ]; then
-              echo "Health probe not ready — retrying in 10 seconds..."
+              echo "Readiness probe not ready — retrying in 10 seconds..."
               sleep 10
             fi
           done
           if [ "$health_ok" -ne 1 ]; then
-            echo "::error::API health probe failed after 3 attempts. Scheduler POST was not sent."
+            echo "::error::API readiness probe failed after 3 attempts. Scheduler POST was not sent."
             exit 1
           fi
 

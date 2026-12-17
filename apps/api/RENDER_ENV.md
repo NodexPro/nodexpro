@@ -77,7 +77,25 @@ Re-enable only after explicit Owner approval:
 2. Save and wait for restart.
 3. Confirm Owner Security shows containment enforcement enabled.
 
+Independent diagnostics (Cloudflare R2, not PostgreSQL, not Render disk):
+
+- `DIAGNOSTICS_R2_ACCESS_KEY_ID`
+- `DIAGNOSTICS_R2_SECRET_ACCESS_KEY`
+- `DIAGNOSTICS_R2_ENDPOINT` (existing Cloudflare R2 S3 API)
+- `DIAGNOSTICS_R2_BUCKET` — must **not** be `nodexpro-backups` and must not contain `backup`
+- `DIAGNOSTICS_R2_PREFIX` — default `diagnostics`
+- `DIAGNOSTICS_WEB_URL` — public Web origin to probe (default: first `CORS_ALLOWED_ORIGINS` entry)
+- Owner accident/recovery email reuses existing Resend: `RESEND_API_KEY`, `PLATFORM_OWNER_EMAIL`, `EMAIL_FROM` (or `INVITE_FROM_EMAIL`). Direct HTTPS to `api.resend.com`. Not PostgreSQL. Not the client invite path.
+- Credentials must **not** reuse `R2_ACCESS_KEY_ID` (backup engine). Create a separate R2 API token limited to the diagnostics bucket.
+- Step-by-step: `docs/resilience/00b-r2-setup.md`
+- If R2 is unset, history is `unavailable`. JSONL / `%TEMP%` / API local disk are not used.
+
+Admission (multi-instance):
+
+- `RESILIENCE_API_INSTANCE_COUNT` — Render replica count. Global in-flight is `floor(12 / instances)` from the PostgREST ~15 pool budget. Default `1` → global 12 / tenant 6.
+
 Health check endpoint for Render:
 
-- `GET /api/v1/health` (expects `200` and `{ "ok": true, "db": "ok", "pdf_engine": "ok"|"unavailable" }`)
-- `pdf_engine` is path-existence only (no Chrome launch on health)
+- `GET /api/v1/health` liveness (expects `200` and `{ "ok": true }`, no database)
+- `GET /api/v1/ready` readiness (expects `200`/`503` and `{ "ok": true|false }`, bounded PostgreSQL probe)
+- PDF engine stays on owner system-health (no Chrome launch on health)

@@ -172,6 +172,8 @@ test('kill switch defaults to disabled and only exact true enables enforcement',
 
 test('recorded containment is not enforced when the kill switch is off, path is exempt, or actor is Owner', () => {
   assert.equal(isContainmentExemptPath('/api/v1/health'), true);
+  assert.equal(isContainmentExemptPath('/api/v1/ready'), true);
+  assert.equal(isContainmentExemptPath('/api/v1/live'), true);
   assert.equal(isContainmentExemptPath('/api/v1/owner/commands/release_security_containment'), true);
   assert.equal(isContainmentExemptPath('/api/v1/owner/internal/security-alert-deliveries/process'), true);
   assert.equal(isContainmentExemptPath('/api/v1/income/commands'), false);

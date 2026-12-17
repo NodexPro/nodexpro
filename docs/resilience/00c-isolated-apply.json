@@ -1,0 +1,14 @@
+{
+  "generated_at": "2026-12-17T09:36:41.802Z",
+  "ran": true,
+  "url_host": "localhost",
+  "repo_dir": "C:\\Users\\hatoo\\AppData\\Local\\Temp\\nx-resilience-release-a\\supabase\\migrations",
+  "file_count": 250,
+  "applied_count": 0,
+  "first_failure": {
+    "name": "001_core_schema.sql",
+    "message": "extension \"uuid-ossp\" is not available"
+  },
+  "reproducible": false,
+  "note": "Git chain only. Zentax-only 140-160 are not applied. Do not apply this chain to production."
+}

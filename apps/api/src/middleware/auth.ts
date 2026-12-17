@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import { config } from '../config.js';
 import { supabaseAdmin } from '../db/client.js';
-import { forbidden, unauthorized } from '../shared/errors.js';
+import { forbidden, serviceUnavailable, unauthorized } from '../shared/errors.js';
+import { classifyAuthGetUserFailure, classifyUserLookupError } from '../shared/auth-error-class.pure.js';
+import { noteAuthFailure } from '../shared/independent-diagnostics-counters.js';
 import { explicitOrgHeaderDecision } from '../domains/auth/explicit-org-header.pure.js';
 import { recordRequestStageTimings, timedFetch } from '../shared/request-timing.js';
 import type { AppUser, OrgMembership, RequestContext } from '../shared/context.js';
@@ -41,9 +43,26 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
   // Live GoTrue check every request. A process-local getUser TTL would keep a revoked
   // access token authorized until expiry of that window — logout/revocation must fail closed.
   const authStarted = performance.now();
-  const { data: { user: authUser }, error } = await supabaseAuth.auth.getUser(token);
+  let authUser: Awaited<ReturnType<typeof supabaseAuth.auth.getUser>>['data']['user'] = null;
+  let authError: Awaited<ReturnType<typeof supabaseAuth.auth.getUser>>['error'] = null;
+  try {
+    const result = await supabaseAuth.auth.getUser(token);
+    authUser = result.data.user;
+    authError = result.error;
+  } catch (error) {
+    recordRequestStageTimings({ auth: performance.now() - authStarted });
+    noteAuthFailure();
+    next(serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE'));
+    return;
+  }
   recordRequestStageTimings({ auth: performance.now() - authStarted });
-  if (error || !authUser) {
+  if (authError || !authUser) {
+    const kind = classifyAuthGetUserFailure(authError, authUser);
+    if (kind === 'unavailable') {
+      noteAuthFailure();
+      next(serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE'));
+      return;
+    }
     next(unauthorized('Invalid or expired token'));
     return;
   }
@@ -69,24 +88,33 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
       ? Promise.all([
           isHighRiskLoginPending(authUser.id),
           isMfaChallengePending(authUser.id),
-          supabaseAdmin.auth.admin.mfa.listFactors({ userId: authUser.id }).catch(() => null),
-        ]).then(([highRisk, mfaPending, listed]) => ({
+          supabaseAdmin.auth.admin.mfa.listFactors({ userId: authUser.id })
+          .then((listed) => ({ listed, failed: false as const }))
+          .catch(() => ({ listed: null, failed: true as const })),
+        ]).then(([highRisk, mfaPending, listedResult]) => ({
           block: aal1RequestRequiresMfaChallenge({
             identityBootstrap: false,
             assurance: authenticatorAssurance,
-            enrollment: listed ? classifyMfaEnrollmentFromListed(listed) : null,
+            enrollment: listedResult.failed ? null : listedResult.listed ? classifyMfaEnrollmentFromListed(listedResult.listed) : null,
             highRiskPending: highRisk,
             mfaChallengePending: mfaPending,
           }),
-          listed,
+          listed: listedResult.listed,
+          listedFailed: listedResult.failed,
           highRiskPending: highRisk,
         }))
       : Promise.resolve({
           block: false,
           listed: undefined as unknown,
+          listedFailed: false,
           highRiskPending: undefined as boolean | undefined,
         });
-  highRiskPromise.catch(() => ({ block: false, listed: undefined, highRiskPending: undefined }));
+  highRiskPromise.catch(() => ({
+    block: true,
+    listed: undefined,
+    listedFailed: true,
+    highRiskPending: undefined,
+  }));
 
   const sessionMfaFactsPromise = identityBootstrap
     ? Promise.all([
@@ -99,7 +127,12 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
   try {
     securityFacts = await securityFactsPromise;
   } catch (error) {
-    next(error);
+    const text = error instanceof Error ? error.message : '';
+    if (/permission|denied|42501/i.test(text)) {
+      next(error);
+      return;
+    }
+    next(serviceUnavailable('Security facts temporarily unavailable', 'SECURITY_FACTS_UNAVAILABLE'));
     return;
   }
 
@@ -112,25 +145,32 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     }
     user = projectAppUserFromSecurityFacts(securityFacts, jwtEmail, Boolean(authUser.email_confirmed_at));
   } else {
-    let appUserRow = (
-      await supabaseAdmin
-        .from('users')
-        .select('id, auth_user_id, email, full_name, status, ui_language')
-        .eq('auth_user_id', authUser.id)
-        .single()
-    ).data;
-    if (!appUserRow) {
+    const lookup = await supabaseAdmin
+      .from('users')
+      .select('id, auth_user_id, email, full_name, status, ui_language')
+      .eq('auth_user_id', authUser.id)
+      .single();
+    if (lookup.error && classifyUserLookupError(lookup.error) === 'unavailable') {
+      next(serviceUnavailable('User directory temporarily unavailable', 'USER_LOOKUP_UNAVAILABLE'));
+      return;
+    }
+    let appUserRow = lookup.data;
+    if (!appUserRow && identityBootstrap) {
       try {
         await ensureAppUser(authUser.id, authUser.email ?? '', authUser.user_metadata?.full_name);
-        appUserRow = (
-          await supabaseAdmin
-            .from('users')
-            .select('id, auth_user_id, email, full_name, status, ui_language')
-            .eq('auth_user_id', authUser.id)
-            .single()
-        ).data ?? null;
+        const created = await supabaseAdmin
+          .from('users')
+          .select('id, auth_user_id, email, full_name, status, ui_language')
+          .eq('auth_user_id', authUser.id)
+          .single();
+        if (created.error && classifyUserLookupError(created.error) === 'unavailable') {
+          next(serviceUnavailable('User directory temporarily unavailable', 'USER_LOOKUP_UNAVAILABLE'));
+          return;
+        }
+        appUserRow = created.data ?? null;
       } catch {
-        // ignore
+        next(serviceUnavailable('User directory temporarily unavailable', 'USER_LOOKUP_UNAVAILABLE'));
+        return;
       }
     }
     if (!appUserRow) {
@@ -213,7 +253,12 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     orgPromise,
     trustedDevicePromise,
     sessionMfaFactsPromise,
-    highRiskPromise.catch(() => ({ block: false, listed: undefined, highRiskPending: undefined })),
+    highRiskPromise.catch(() => ({
+      block: true,
+      listed: undefined,
+      listedFailed: true,
+      highRiskPending: undefined,
+    })),
   ]);
   recordRequestStageTimings({ membership: performance.now() - membershipStarted });
   if (!orgResult.ok) {
@@ -256,6 +301,17 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
     });
   } catch (error) {
     next(error);
+    return;
+  }
+  const mfaFactsFailed = 'listedFailed' in highRiskGate && highRiskGate.listedFailed === true;
+  const ownerEmailMatch =
+    Boolean(ownerEmail) && user.email.trim().toLowerCase() === ownerEmail;
+  if ((mfaFactsFailed || (highRiskGate.block && highRiskGate.listed == null)) && !identityBootstrap) {
+    next(serviceUnavailable('MFA facts temporarily unavailable', 'MFA_FACTS_UNAVAILABLE'));
+    return;
+  }
+  if (ownerEmailMatch && mfaFactsFailed && !identityBootstrap) {
+    next(serviceUnavailable('MFA facts temporarily unavailable', 'MFA_FACTS_UNAVAILABLE'));
     return;
   }
   if (highRiskGate.block) {

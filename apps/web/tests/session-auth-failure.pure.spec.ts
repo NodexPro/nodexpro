@@ -21,6 +21,8 @@ test('401 USER_NOT_ACTIVE and generic 401 clear leftover JWT; other errors do no
   assert.equal(shouldClearLocalAuthSession({ status: 401 }), true);
   assert.equal(shouldClearLocalAuthSession({ status: 403, code: 'FORBIDDEN' }), false);
   assert.equal(shouldClearLocalAuthSession({ status: 500 }), false);
+  assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'AUTH_UNAVAILABLE' }), false);
+  assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'MFA_FACTS_UNAVAILABLE' }), false);
   assert.equal(shouldClearLocalAuthSession(new Error('network')), false);
   assert.equal(shouldClearLocalAuthSession(null), false);
 });
@@ -28,7 +30,7 @@ test('401 USER_NOT_ACTIVE and generic 401 clear leftover JWT; other errors do no
 test('AuthContext signs out local Supabase session only on session-auth failure', () => {
   const src = readFileSync(join(dir, '../src/contexts/AuthContext.tsx'), 'utf8');
   assert.match(src, /classifySessionFetchFailure/);
-  assert.match(src, /supabase\.auth\.signOut\(\)/);
+  assert.match(src, /supabase\.auth\.signOut\(deviceSignOutOptions\(\)\)/);
   assert.match(src, /setBackendActiveOrganizationId\(null\)/);
   assert.match(src, /TOKEN_REFRESHED/);
   assert.match(src, /session_error/);
@@ -91,7 +93,7 @@ test('401 during token refresh retries; confirmed expiry clears; MFA challenge i
   assert.match(client, /sessionAccessTokenNeedsRefresh/);
   assert.match(client, /TokenRefreshError/);
   assert.match(client, /decision === 'clear_auth'/);
-  assert.match(client, /supabase\.auth\.signOut\(\)/);
+  assert.match(client, /supabase\.auth\.signOut\(deviceSignOutOptions\(\)\)/);
 });
 
 test('stale GET or command results are not applied after user/org change', () => {

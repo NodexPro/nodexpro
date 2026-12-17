@@ -17,6 +17,8 @@ import {
   DOCUMENT_PROCESSING_POLL_MIN_MS,
   nextDocumentProcessingIdleDelay,
 } from './document-processing-idle.pure.js';
+import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
+import { noteWorkerActivity } from '../../shared/independent-diagnostics-counters.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -356,6 +358,10 @@ let pollDelayMs = DOCUMENT_PROCESSING_POLL_MIN_MS;
 
 async function runDocumentProcessingTick(): Promise<void> {
   if (processingInFlight) return;
+  if (!isBackgroundLoadAllowed()) {
+    scheduleDocumentProcessingTick(DOCUMENT_PROCESSING_POLL_MIN_MS);
+    return;
+  }
   processingInFlight = true;
   try {
     const upload = await processDocumentUploadJobs();
@@ -365,9 +371,11 @@ async function runDocumentProcessingTick(): Promise<void> {
     const next = nextDocumentProcessingIdleDelay({ empty, idleEmptyStreak });
     idleEmptyStreak = next.idleEmptyStreak;
     pollDelayMs = next.delayMs;
+    noteWorkerActivity(true);
   } catch {
     idleEmptyStreak = 0;
     pollDelayMs = DOCUMENT_PROCESSING_POLL_MIN_MS;
+    noteWorkerActivity(false);
   } finally {
     processingInFlight = false;
     scheduleDocumentProcessingTick(pollDelayMs);

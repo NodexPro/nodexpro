@@ -107,7 +107,12 @@ export function originPullSecretMatches(provided: string | null | undefined, exp
 
 export function isOriginProtectionExemptPath(path: string | null | undefined): boolean {
   const value = String(path ?? '');
-  return value === '/api/v1/health' || value.endsWith('/health');
+  return (
+    value === '/api/v1/health' ||
+    value === '/api/v1/ready' ||
+    value === '/api/v1/live' ||
+    value.endsWith('/health')
+  );
 }
 
 export function parseForwardedFor(raw: string | null | undefined): string[] {
