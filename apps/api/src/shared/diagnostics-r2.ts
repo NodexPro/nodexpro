@@ -25,13 +25,77 @@ function encodeKey(key: string): string {
     .join('/');
 }
 
+const R2_HOST = /(?:\.(eu|fedramp))?\.r2\.cloudflarestorage\.com$/i;
+
+export function normalizeDiagnosticsR2Endpoint(endpoint: string, bucket: string): string {
+  const raw = endpoint.trim();
+  if (!raw) return raw;
+  const url = new URL(raw);
+  const pathParts = url.pathname.split('/').filter(Boolean);
+  if (pathParts[0] && pathParts[0] === bucket) {
+    url.pathname = '/';
+  }
+  const bucketHost = `${bucket}.`;
+  if (
+    bucket &&
+    url.hostname.toLowerCase().startsWith(bucketHost.toLowerCase()) &&
+    R2_HOST.test(url.hostname.slice(bucket.length + 1))
+  ) {
+    url.hostname = url.hostname.slice(bucket.length + 1);
+  }
+  url.hash = '';
+  url.search = '';
+  return url.origin;
+}
+
+export function rewriteDiagnosticsR2EndpointToEu(endpoint: string): string {
+  const url = new URL(endpoint.trim());
+  if (/\.eu\.r2\.cloudflarestorage\.com$/i.test(url.hostname)) return url.origin;
+  if (/\.r2\.cloudflarestorage\.com$/i.test(url.hostname)) {
+    url.hostname = url.hostname.replace(/\.r2\.cloudflarestorage\.com$/i, '.eu.r2.cloudflarestorage.com');
+  }
+  return url.origin;
+}
+
+export function isR2JurisdictionMismatch(status: number, body: string): boolean {
+  if (status < 400 || status >= 500) return false;
+  return /eu\.r2\.cloudflarestorage|jurisdiction/i.test(body);
+}
+
+export function publicDiagnosticsR2Failure(input: {
+  status?: number;
+  body?: string;
+  message?: string;
+  euRetry?: boolean;
+}): { status: number | null; reason: string; euRetry: boolean } {
+  const body = String(input.body ?? '');
+  const message = String(input.message ?? '');
+  let reason = 'put_failed';
+  if (input.status === 403) reason = 'forbidden';
+  else if (input.status === 404) reason = 'not_found';
+  else if (input.status === 401) reason = 'unauthorized';
+  else if (isR2JurisdictionMismatch(input.status ?? 0, body)) reason = 'eu_jurisdiction_endpoint';
+  else if (/deadline|timeout/i.test(message)) reason = 'timeout';
+  const redacted = `${body} ${message}`.replace(/AKIA[A-Z0-9]{8,}|[A-Za-z0-9+/]{20,}={0,2}|Bearer\s+\S+/g, '[redacted]');
+  if (reason === 'put_failed' && /signature|credential/i.test(redacted)) reason = 'signature';
+  return { status: input.status ?? null, reason, euRetry: Boolean(input.euRetry) };
+}
+
+export function diagnosticsR2PutUrl(cfg: DiagnosticsR2Config, key: string): { url: string; host: string; canonicalUri: string } {
+  const endpoint = normalizeDiagnosticsR2Endpoint(cfg.endpoint, cfg.bucket);
+  const parsed = new URL(endpoint);
+  const objectKey = `${cfg.prefix}/${key}`.replace(/\/+/g, '/');
+  const canonicalUri = `/${cfg.bucket}/${encodeKey(objectKey)}`;
+  return { url: `${parsed.origin}${canonicalUri}`, host: parsed.host, canonicalUri };
+}
+
 export function parseDiagnosticsR2Config(env: NodeJS.ProcessEnv): DiagnosticsR2Config | { unavailable: string } {
   const accessKeyId = String(env.DIAGNOSTICS_R2_ACCESS_KEY_ID ?? '').trim();
   const secretAccessKey = String(env.DIAGNOSTICS_R2_SECRET_ACCESS_KEY ?? '').trim();
-  const endpoint = String(env.DIAGNOSTICS_R2_ENDPOINT ?? '').trim().replace(/\/$/, '');
+  const endpointRaw = String(env.DIAGNOSTICS_R2_ENDPOINT ?? '').trim().replace(/\/$/, '');
   const bucket = String(env.DIAGNOSTICS_R2_BUCKET ?? '').trim();
   const prefix = String(env.DIAGNOSTICS_R2_PREFIX ?? 'diagnostics').trim().replace(/^\/+|\/+$/g, '') || 'diagnostics';
-  if (!accessKeyId || !secretAccessKey || !endpoint || !bucket) {
+  if (!accessKeyId || !secretAccessKey || !endpointRaw || !bucket) {
     return { unavailable: 'DIAGNOSTICS_R2_* is not configured' };
   }
   if (bucket === 'nodexpro-backups' || bucket.toLowerCase().includes('backup')) {
@@ -41,29 +105,30 @@ export function parseDiagnosticsR2Config(env: NodeJS.ProcessEnv): DiagnosticsR2C
   if (backupKey && accessKeyId === backupKey) {
     return { unavailable: 'diagnostics R2 credentials must not reuse backup keys' };
   }
+  let endpoint: string;
+  try {
+    endpoint = normalizeDiagnosticsR2Endpoint(endpointRaw, bucket);
+    const host = new URL(endpoint).hostname;
+    if (!/\.r2\.cloudflarestorage\.com$/i.test(host) && !/127\.0\.0\.1|localhost/i.test(host)) {
+      return { unavailable: 'diagnostics R2 endpoint is not Cloudflare R2 S3 API' };
+    }
+  } catch {
+    return { unavailable: 'diagnostics R2 endpoint is invalid' };
+  }
   return { accessKeyId, secretAccessKey, endpoint, bucket, prefix };
 }
 
-export async function putDiagnosticsObject(
-  cfg: DiagnosticsR2Config,
-  key: string,
-  body: string,
-): Promise<void> {
-  const url = new URL(cfg.endpoint);
-  const host = url.host;
+function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Buffer) {
   const region = 'auto';
   const service = 's3';
   const now = new Date();
   const iso = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const amz = iso;
   const date = iso.slice(0, 8);
-  const payload = Buffer.from(body);
   const payloadHash = sha256Hex(payload);
-  const objectKey = `${cfg.prefix}/${key}`.replace(/\/+/g, '/');
-  const canonicalUri = `/${cfg.bucket}/${encodeKey(objectKey)}`;
-  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amz}\n`;
+  const canonicalHeaders = `host:${target.host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amz}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-  const canonical = `PUT\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+  const canonical = `PUT\n${target.canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
   const credentialScope = `${date}/${region}/${service}/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amz}\n${credentialScope}\n${sha256Hex(canonical)}`;
   const kDate = hmac(`AWS4${cfg.secretAccessKey}`, date);
@@ -72,22 +137,55 @@ export async function putDiagnosticsObject(
   const kSigning = hmac(kService, 'aws4_request');
   const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex');
   const authorization = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+  return {
+    authorization,
+    amz,
+    payloadHash,
+  };
+}
+
+async function putOnce(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Buffer): Promise<{ ok: boolean; status: number; body: string }> {
+  const signed = signPut(cfg, target, payload);
   const res = await fetchWithDeadline(
-    `${cfg.endpoint}${canonicalUri}`,
+    target.url,
     {
       method: 'PUT',
       headers: {
-        host,
-        'x-amz-content-sha256': payloadHash,
-        'x-amz-date': amz,
-        Authorization: authorization,
+        'x-amz-content-sha256': signed.payloadHash,
+        'x-amz-date': signed.amz,
+        Authorization: signed.authorization,
       },
       body: payload,
     },
     DIAGNOSTIC_PROBE_DEADLINE_MS,
   );
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`diagnostics R2 PUT failed: ${res.status} ${text.slice(0, 180)}`);
+  const body = await res.text().catch(() => '');
+  return { ok: res.ok, status: res.status, body };
+}
+
+export async function putDiagnosticsObject(
+  cfg: DiagnosticsR2Config,
+  key: string,
+  body: string,
+): Promise<void> {
+  const payload = Buffer.from(body);
+  const first = diagnosticsR2PutUrl(cfg, key);
+  const attempt = await putOnce(cfg, first, payload);
+  if (attempt.ok) return;
+  if (isR2JurisdictionMismatch(attempt.status, attempt.body)) {
+    const euCfg = { ...cfg, endpoint: rewriteDiagnosticsR2EndpointToEu(cfg.endpoint) };
+    if (euCfg.endpoint !== cfg.endpoint) {
+      const second = diagnosticsR2PutUrl(euCfg, key);
+      const retry = await putOnce(euCfg, second, payload);
+      if (retry.ok) return;
+      const publicFail = publicDiagnosticsR2Failure({
+        status: retry.status,
+        body: retry.body,
+        euRetry: true,
+      });
+      throw new Error(`diagnostics R2 PUT failed: ${publicFail.status} ${publicFail.reason}`);
+    }
   }
+  const publicFail = publicDiagnosticsR2Failure({ status: attempt.status, body: attempt.body });
+  throw new Error(`diagnostics R2 PUT failed: ${publicFail.status} ${publicFail.reason}`);
 }

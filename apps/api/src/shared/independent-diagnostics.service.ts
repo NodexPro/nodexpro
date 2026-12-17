@@ -215,7 +215,10 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
   inFlight = true;
   try {
     const sample = await collectIndependentDiagnosticSample({ pingDatabase });
-    await persistSample(sample).catch(() => undefined);
+    await persistSample(sample).catch((error) => {
+      const message = error instanceof Error ? error.message : 'put_failed';
+      console.error('[resilience] diagnostic history persist failed', message.replace(/AKIA[A-Z0-9]+|Bearer\s+\S+/g, '[redacted]'));
+    });
     const now = Date.now();
     const internalReasons = ownerInternalDownReasons({
       postgres: sample.postgres.status,

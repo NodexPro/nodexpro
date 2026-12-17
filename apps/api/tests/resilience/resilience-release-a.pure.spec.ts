@@ -12,7 +12,15 @@ import {
   isFinancialCommandPath,
   resilienceAdmissionLimits,
 } from '../../src/shared/resilience-deadlines.pure.js';
-import { parseDiagnosticsR2Config } from '../../src/shared/diagnostics-r2.js';
+import {
+  diagnosticsR2PutUrl,
+  isR2JurisdictionMismatch,
+  normalizeDiagnosticsR2Endpoint,
+  parseDiagnosticsR2Config,
+  publicDiagnosticsR2Failure,
+  putDiagnosticsObject,
+  rewriteDiagnosticsR2EndpointToEu,
+} from '../../src/shared/diagnostics-r2.js';
 import {
   circuitAllowsProbe,
   decideSlot,
@@ -101,6 +109,76 @@ test('diagnostics R2 refuses backup bucket and backup keys; missing env is unava
     R2_ACCESS_KEY_ID: 'backup',
   });
   assert.equal('unavailable' in ok, false);
+  assert.equal(
+    normalizeDiagnosticsR2Endpoint(
+      'https://abc.r2.cloudflarestorage.com/nodexpro-diagnostics',
+      'nodexpro-diagnostics',
+    ),
+    'https://abc.r2.cloudflarestorage.com',
+  );
+  assert.equal(
+    normalizeDiagnosticsR2Endpoint(
+      'https://nodexpro-diagnostics.abc.eu.r2.cloudflarestorage.com',
+      'nodexpro-diagnostics',
+    ),
+    'https://abc.eu.r2.cloudflarestorage.com',
+  );
+  assert.equal(
+    rewriteDiagnosticsR2EndpointToEu('https://abc.r2.cloudflarestorage.com'),
+    'https://abc.eu.r2.cloudflarestorage.com',
+  );
+  assert.equal(
+    rewriteDiagnosticsR2EndpointToEu('https://abc.eu.r2.cloudflarestorage.com'),
+    'https://abc.eu.r2.cloudflarestorage.com',
+  );
+  assert.equal(
+    diagnosticsR2PutUrl(
+      {
+        accessKeyId: 'k',
+        secretAccessKey: 's',
+        endpoint: 'https://abc.eu.r2.cloudflarestorage.com',
+        bucket: 'nodexpro-diagnostics',
+        prefix: 'diagnostics',
+      },
+      'stamp.json',
+    ).canonicalUri,
+    '/nodexpro-diagnostics/diagnostics/stamp.json',
+  );
+  assert.equal(isR2JurisdictionMismatch(400, 'must be accessed using the eu.r2.cloudflarestorage.com endpoint'), true);
+  assert.equal(publicDiagnosticsR2Failure({ status: 403, body: 'Access Denied' }).reason, 'forbidden');
+  assert.doesNotMatch(JSON.stringify(publicDiagnosticsR2Failure({ status: 403, body: 'AKIASECRET' })), /AKIASECRET/);
+});
+
+test('diagnostics R2 PUT retries the EU jurisdiction endpoint and never writes backups', async () => {
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    assert.equal(url.includes('nodexpro-backups'), false);
+    if (!url.includes('.eu.')) {
+      return new Response('The bucket must be accessed using the eu.r2.cloudflarestorage.com endpoint', { status: 400 });
+    }
+    return new Response('', { status: 200 });
+  }) as typeof fetch;
+  try {
+    await putDiagnosticsObject(
+      {
+        accessKeyId: 'diag',
+        secretAccessKey: 'secret',
+        endpoint: 'https://abc123.r2.cloudflarestorage.com',
+        bucket: 'nodexpro-diagnostics',
+        prefix: 'diagnostics',
+      },
+      't.json',
+      '{"ok":true}',
+    );
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /abc123\.r2\.cloudflarestorage\.com\/nodexpro-diagnostics\/diagnostics\/t\.json/);
+    assert.match(urls[1], /abc123\.eu\.r2\.cloudflarestorage\.com\/nodexpro-diagnostics\/diagnostics\/t\.json/);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test('Auth infrastructure failures are unavailable, not invalid tokens', () => {
@@ -309,6 +387,8 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   const diagnostics = readFileSync(join(repoRoot, 'apps/api/src/shared/independent-diagnostics.service.ts'), 'utf8');
   assert.doesNotMatch(diagnostics, /tmpdir|history\.jsonl|appendFile|NODEXPRO_DIAGNOSTICS_DIR/);
   assert.match(diagnostics, /parseDiagnosticsR2Config/);
+  assert.match(diagnostics, /diagnostic history persist failed/);
+  assert.doesNotMatch(diagnostics, /persistSample\(sample\)\.catch\(\(\) => undefined\)/);
   assert.match(diagnostics, /resolveDiagnosticsWebUrl/);
   assert.match(diagnostics, /sendOwnerResilienceAlertEmail/);
   assert.doesNotMatch(diagnostics, /from '\.\/email\.service\.js'/);

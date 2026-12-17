@@ -81,7 +81,7 @@ Independent diagnostics (Cloudflare R2, not PostgreSQL, not Render disk):
 
 - `DIAGNOSTICS_R2_ACCESS_KEY_ID`
 - `DIAGNOSTICS_R2_SECRET_ACCESS_KEY`
-- `DIAGNOSTICS_R2_ENDPOINT` (existing Cloudflare R2 S3 API)
+- `DIAGNOSTICS_R2_ENDPOINT` — Cloudflare R2 S3 API. EU bucket: `https://<accountid>.eu.r2.cloudflarestorage.com` (not the global host, not `nodexpro-backups`, not a virtual-hosted bucket URL)
 - `DIAGNOSTICS_R2_BUCKET` — must **not** be `nodexpro-backups` and must not contain `backup`
 - `DIAGNOSTICS_R2_PREFIX` — default `diagnostics`
 - `DIAGNOSTICS_WEB_URL` — public Web origin to probe (default: first `CORS_ALLOWED_ORIGINS` entry)

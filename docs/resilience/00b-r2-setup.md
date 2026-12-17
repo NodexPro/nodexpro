@@ -19,7 +19,10 @@ Existing backup keys (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`) are **rejecte
 2. Name: `nodexpro-diagnostics-only`.
 3. Permissions: **Object Read & Write** on bucket `nodexpro-diagnostics` only. Do not grant the backups bucket.
 4. Copy **Access Key ID** and **Secret Access Key** once. These are `DIAGNOSTICS_R2_ACCESS_KEY_ID` / `DIAGNOSTICS_R2_SECRET_ACCESS_KEY`.
-5. Copy the S3 API endpoint shown for the account, of the form `https://<accountid>.r2.cloudflarestorage.com`. This is `DIAGNOSTICS_R2_ENDPOINT`.
+5. Copy the S3 API endpoint shown for the account.
+   - Global: `https://<accountid>.r2.cloudflarestorage.com`
+   - **EU jurisdiction bucket (NodexPro):** `https://<accountid>.eu.r2.cloudflarestorage.com`
+   Do not paste a virtual-hosted URL (`https://nodexpro-diagnostics.<accountid>…`) and do not append the bucket name to the path. This is `DIAGNOSTICS_R2_ENDPOINT`.
 
 ## 3. Set Render env (API service)
 
@@ -28,7 +31,7 @@ Render → service `nodexpro` → Environment. Add:
 ```
 DIAGNOSTICS_R2_ACCESS_KEY_ID=<token access key>
 DIAGNOSTICS_R2_SECRET_ACCESS_KEY=<token secret>
-DIAGNOSTICS_R2_ENDPOINT=https://<accountid>.r2.cloudflarestorage.com
+DIAGNOSTICS_R2_ENDPOINT=https://<accountid>.eu.r2.cloudflarestorage.com
 DIAGNOSTICS_R2_BUCKET=nodexpro-diagnostics
 DIAGNOSTICS_R2_PREFIX=diagnostics
 DIAGNOSTICS_WEB_URL=https://app.nodexpro.com
