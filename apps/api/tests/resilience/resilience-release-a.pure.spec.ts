@@ -331,7 +331,7 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   const owner = readFileSync(join(repoRoot, 'apps/api/src/shared/platform-owner.ts'), 'utf8');
   assert.match(owner, /PLATFORM_OWNER_TENANT_CONTEXT_FORBIDDEN/);
   const availability = readFileSync(join(repoRoot, '.github/workflows/resilience-availability.yml'), 'utf8');
-  assert.match(availability, /app\.nodexpro\.com/);
+  assert.match(availability, /www\.nodexpro\.com/);
   assert.match(availability, /\/api\/v1\/health/);
   assert.match(availability, /\/api\/v1\/ready/);
   assert.match(availability, /api\.resend\.com\/emails/);

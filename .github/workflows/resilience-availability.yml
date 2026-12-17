@@ -30,7 +30,7 @@ jobs:
       - name: GET public Web, API liveness, API readiness
         id: probe
         env:
-          WEB_URL: https://app.nodexpro.com
+          WEB_URL: https://www.nodexpro.com
           HEALTH_URL: https://nodexpro.onrender.com/api/v1/health
           READY_URL: https://nodexpro.onrender.com/api/v1/ready
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -125,24 +125,10 @@ jobs:
             else
               if [ "$kind" = "accident" ]; then
                 subject="[NodexPro] Accident: ${reason_text}"
-                body="NodexPro availability accident.
-
-Time: ${recorded_at}
-Components: ${reason_text}
-
-${details}
-
-This message is sent only to the platform owner. It is not a client email."
+                body="$(printf 'NodexPro availability accident.\n\nTime: %s\nComponents: %s\n\n%s\n\nThis message is sent only to the platform owner. It is not a client email.' "$recorded_at" "$reason_text" "$details")"
               else
                 subject="[NodexPro] Recovered: ${reason_text}"
-                body="NodexPro availability recovered.
-
-Time: ${recorded_at}
-Components: ${reason_text}
-
-${details}
-
-This message is sent only to the platform owner. It is not a client email."
+                body="$(printf 'NodexPro availability recovered.\n\nTime: %s\nComponents: %s\n\n%s\n\nThis message is sent only to the platform owner. It is not a client email.' "$recorded_at" "$reason_text" "$details")"
               fi
               payload="$(python3 -c 'import json,os,sys; print(json.dumps({"from":os.environ["EMAIL_FROM"],"to":[os.environ["PLATFORM_OWNER_EMAIL"].strip().lower()],"subject":sys.argv[1],"text":sys.argv[2]}))' "$subject" "$body")"
               set +e
