@@ -621,9 +621,11 @@ test('32. Users & Roles loads member policies and grants in org-scoped batches, 
   const memberMap = build.slice(mapStart, build.indexOf('rows.sort'));
   assert.match(build, /loadOrganizationMemberClientAccessBundle\(orgId\)/);
   assert.match(build, /loadOrganizationMemberModuleGrantSets\(orgId\)/);
+  assert.match(build, /loadCloseAccessBlockersForUsers\(orgId, closeAccessUserIds\)/);
   assert.match(memberMap, /resolveOrganizationClientAccessScopeFromBundle/);
   assert.doesNotMatch(memberMap, /resolveOrganizationClientAccessScope\s*\(/);
   assert.doesNotMatch(memberMap, /loadEnabledMemberModuleIdSet/);
+  assert.doesNotMatch(memberMap, /loadCloseAccessBlockers\(/);
   const access = api('domains/client-operations/organization-client-access.ts');
   assert.match(access, /organization_member_client_access/);
   assert.match(access, /organization_member_client_grants/);

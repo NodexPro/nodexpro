@@ -32,7 +32,7 @@ import {
 } from '../modules/member-module-access.service.js';
 import { deriveEffectiveMemberModuleIds } from '../modules/member-module-assignability.pure.js';
 import { changeUserRoleRbac, listInvitesRbac, revokeUserAccessRbac } from './memberships-rbac.service.js';
-import { loadCloseAccessBlockers } from './member-close-access-blockers.service.js';
+import { loadCloseAccessBlockersForUsers } from './member-close-access-blockers.service.js';
 import { resolveStaffSeatEntitlement } from '../modules/staff-seat-entitlement.service.js';
 import { buildStaffSeatWorkspaceBlock, type StaffSeatWorkspaceBlock } from '../modules/staff-seat-entitlement.pure.js';
 import { buildStaffSeatPurchaseQuote, formatSeatMoneyAmount } from '../payments/staff-seat-purchase-quote.pure.js';
@@ -223,6 +223,20 @@ export async function buildUsersRolesAggregate(
   );
 
   const memberships = (membershipsRes.data ?? []) as unknown as MembershipRecord[];
+  const closeAccessUserIds = memberships
+    .filter((m) =>
+      computeMemberActions({
+        actorRoleCode: actorRole,
+        actorCanWriteMembers: canWrite,
+        actorCanRevokeAccess: canRevoke,
+        actorUserId: ctx.user.id,
+        targetRoleCode: m.role_code,
+        targetStatus: m.status,
+        targetUserId: m.user_id,
+      }).close_access,
+    )
+    .map((m) => m.user_id);
+  const closeAccessBlockersByUser = await loadCloseAccessBlockersForUsers(orgId, closeAccessUserIds);
 
   const rows = await Promise.all(
     memberships.map(async (m): Promise<UsersRolesMemberRow> => {
@@ -276,7 +290,10 @@ export async function buildUsersRolesAggregate(
 
       let closeAccess: UsersRolesMemberRow['close_access'] = null;
       if (actions.close_access) {
-        const blockers = await loadCloseAccessBlockers(orgId, m.user_id);
+        const blockers = closeAccessBlockersByUser.get(m.user_id) ?? {
+          handler_client_count: 0,
+          open_todo_count: 0,
+        };
         closeAccess = {
           blockers,
           blocked: hasCloseAccessBlockers(blockers),

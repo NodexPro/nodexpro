@@ -1198,25 +1198,22 @@ async function upsertSubmissionFileLinks(input: {
   actorUserId: string;
   files: Array<{ file_asset_id: string; source_kind: AnnualCapitalSubmissionFileKind }>;
 }): Promise<void> {
-  await Promise.all(
-    input.files.map(async (file) => {
-      const { error } = await supabaseAdmin.from('client_annual_submission_files').upsert(
-        {
-          organization_id: input.orgId,
-          client_id: input.clientId,
-          submission_id: input.submissionId,
-          file_asset_id: file.file_asset_id,
-          source_kind: file.source_kind,
-          created_by: input.actorUserId,
-        },
-        { onConflict: 'submission_id,file_asset_id', ignoreDuplicates: true },
-      );
-      if (error && /client_annual_submission_files|does not exist|schema cache/i.test(error.message ?? '')) {
-        throw badRequest('Annual/capital filing file links require migration 216', 'ANNUAL_CAPITAL_FILING_MIGRATION_PENDING');
-      }
-      assertQueryError(error, 'Failed to link submission file');
-    }),
+  if (input.files.length === 0) return;
+  const { error } = await supabaseAdmin.from('client_annual_submission_files').upsert(
+    input.files.map((file) => ({
+      organization_id: input.orgId,
+      client_id: input.clientId,
+      submission_id: input.submissionId,
+      file_asset_id: file.file_asset_id,
+      source_kind: file.source_kind,
+      created_by: input.actorUserId,
+    })),
+    { onConflict: 'submission_id,file_asset_id', ignoreDuplicates: true },
   );
+  if (error && /client_annual_submission_files|does not exist|schema cache/i.test(error.message ?? '')) {
+    throw badRequest('Annual/capital filing file links require migration 216', 'ANNUAL_CAPITAL_FILING_MIGRATION_PENDING');
+  }
+  assertQueryError(error, 'Failed to link submission file');
 }
 
 async function findAnnualSubmissionForTaxYear(input: {

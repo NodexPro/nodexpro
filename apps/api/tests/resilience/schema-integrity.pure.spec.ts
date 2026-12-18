@@ -43,6 +43,11 @@ test('optional statement_timeout SQL is documented and not in supabase/migration
   assert.equal(existsSync(join(migrationsDir, '282_accounting_invoice_payment_financial_version.sql')), true);
   assert.equal(existsSync(join(migrationsDir, '283_delivery_attempts_pending_unique.sql')), true);
   assert.equal(existsSync(join(migrationsDir, '284_drop_legacy_income_payment_rpc.sql')), true);
+  assert.equal(existsSync(join(migrationsDir, '285_apply_client_fee_service_line_atomic.sql')), true);
+  assert.equal(
+    existsSync(join(migrationsDir, '286_accounting_base_post_income_document_atomic.sql')),
+    true,
+  );
 });
 
 test('281 statement_timeout=60s is rejected and not in supabase/migrations', () => {

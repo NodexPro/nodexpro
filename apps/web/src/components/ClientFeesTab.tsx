@@ -832,7 +832,7 @@ export function ClientFeesTab({
   };
 
   const addIncluded = async () => {
-    if (!canAddInc || !incEd.add_button) return;
+    if (saveBusy || !canAddInc || !incEd.add_button) return;
     if (includedLines.length >= incEd.max_lines) return;
     setSaveBusy(true);
     setSaveError('');
@@ -847,7 +847,7 @@ export function ClientFeesTab({
   };
 
   const addCustom = async () => {
-    if (!canAddCust || !custEd.add_button) return;
+    if (saveBusy || !canAddCust || !custEd.add_button) return;
     if (customLines.length >= custEd.max_lines) return;
     setSaveBusy(true);
     setSaveError('');
@@ -1074,7 +1074,7 @@ export function ClientFeesTab({
                     {localizeSystemLabel(t, incEd.section_title_key, incEd.section_title_he)}
                   </h3>
                   {canAddInc && incEd.add_button ? (
-                    <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={addIncluded}>
+                    <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={addIncluded} disabled={saveBusy}>
                       {localizeSystemLabel(t, incEd.add_button.label_key, incEd.add_button.label_he)}
                     </button>
                   ) : null}
@@ -1338,7 +1338,7 @@ export function ClientFeesTab({
                     {localizeSystemLabel(t, custEd.section_title_key, custEd.section_title_he)}
                   </h3>
                   {canAddCust && custEd.add_button ? (
-                    <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={addCustom}>
+                    <button type="button" className="nx-btn nx-btn-secondary nx-btn-taxes-compact" onClick={addCustom} disabled={saveBusy}>
                       {localizeSystemLabel(t, custEd.add_button.label_key, custEd.add_button.label_he)}
                     </button>
                   ) : null}

@@ -72,6 +72,99 @@ export async function loadCloseAccessBlockers(orgId: string, userId: string): Pr
   return { handler_client_count, open_todo_count };
 }
 
+/** One org-scoped pair of queries for every member that can close access — no per-row N+1. */
+export async function loadCloseAccessBlockersForUsers(
+  orgId: string,
+  userIds: readonly string[],
+): Promise<Map<string, CloseAccessBlockers>> {
+  const unique = [...new Set(userIds.filter(Boolean))];
+  const out = new Map<string, CloseAccessBlockers>();
+  for (const userId of unique) out.set(userId, { handler_client_count: 0, open_todo_count: 0 });
+  if (unique.length === 0) return out;
+
+  const [todoCounts, handlerCounts] = await Promise.all([
+    countOpenTodosByUsers(orgId, unique),
+    countHandlerClientsByUsers(orgId, unique),
+  ]);
+  for (const userId of unique) {
+    out.set(userId, {
+      handler_client_count: handlerCounts.get(userId) ?? 0,
+      open_todo_count: todoCounts.get(userId) ?? 0,
+    });
+  }
+  return out;
+}
+
+const TODO_PAGE = 1000;
+const TODO_MAX = 100000;
+
+async function countOpenTodosByUsers(orgId: string, userIds: string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>(userIds.map((id) => [id, 0]));
+  for (const chunk of chunkIds(userIds, 200)) {
+    for (let from = 0; from < TODO_MAX; from += TODO_PAGE) {
+      const { data, error } = await supabaseAdmin
+        .from('client_operations_todos')
+        .select('assigned_to_user_id')
+        .eq('organization_id', orgId)
+        .in('assigned_to_user_id', chunk)
+        .is('completed_at', null)
+        .order('id', { ascending: true })
+        .range(from, from + TODO_PAGE - 1);
+      if (error) throw new Error(error.message ?? 'Failed to count open ToDos');
+      const page = data ?? [];
+      for (const row of page) {
+        const userId = String((row as { assigned_to_user_id: string }).assigned_to_user_id);
+        counts.set(userId, (counts.get(userId) ?? 0) + 1);
+      }
+      if (page.length < TODO_PAGE) break;
+    }
+  }
+  return counts;
+}
+
+async function countHandlerClientsByUsers(orgId: string, userIds: string[]): Promise<Map<string, number>> {
+  const clientIdsByUser = new Map<string, string[]>();
+  for (const userId of userIds) clientIdsByUser.set(userId, []);
+  for (const chunk of chunkIds(userIds, 200)) {
+    for (let from = 0; from < HANDLER_ID_MAX * chunk.length; from += HANDLER_ID_PAGE) {
+      const { data, error } = await supabaseAdmin
+        .from('client_operational_profiles')
+        .select('client_id, assigned_handler_user_id')
+        .eq('organization_id', orgId)
+        .in('assigned_handler_user_id', chunk)
+        .order('assigned_handler_user_id', { ascending: true })
+        .order('client_id', { ascending: true })
+        .range(from, from + HANDLER_ID_PAGE - 1);
+      if (error) throw new Error(error.message ?? 'Failed to load handler responsibilities');
+      const page = data ?? [];
+      for (const row of page) {
+        const userId = String((row as { assigned_handler_user_id: string }).assigned_handler_user_id);
+        const list = clientIdsByUser.get(userId);
+        if (!list || list.length >= HANDLER_ID_MAX) continue;
+        list.push(String((row as { client_id: string }).client_id));
+      }
+      if (page.length < HANDLER_ID_PAGE) break;
+    }
+  }
+  const allClientIds = [...new Set([...clientIdsByUser.values()].flat())];
+  const live = new Set<string>();
+  for (const chunk of chunkIds(allClientIds, 200)) {
+    const { data, error } = await supabaseAdmin
+      .from('clients')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('is_archived', false)
+      .in('id', chunk);
+    if (error) throw new Error(error.message ?? 'Failed to count handler clients');
+    for (const row of data ?? []) live.add(String((row as { id: string }).id));
+  }
+  const counts = new Map<string, number>();
+  for (const [userId, clientIds] of clientIdsByUser) {
+    counts.set(userId, clientIds.filter((id) => live.has(id)).length);
+  }
+  return counts;
+}
+
 /** Backend-owned conflict. Details carry only counts — no client names or task text. */
 export async function assertNoCloseAccessBlockers(orgId: string, userId: string): Promise<void> {
   const blockers = await loadCloseAccessBlockers(orgId, userId);

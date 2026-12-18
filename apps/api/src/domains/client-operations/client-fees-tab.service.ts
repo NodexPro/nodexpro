@@ -1931,29 +1931,20 @@ async function updateFeeAgreementCommand(
   const agreementAfterSave: AgreementRow = { ...a, ...nextAgreement } as AgreementRow;
   const totalAfterNet = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(agreementAfterSave, linesForTotals);
 
-  const { data: updatedRows, error: upErr } = await supabaseAdmin
-    .from('client_fee_agreements')
-    .update(nextAgreement)
-    .eq('id', agreementId)
-    .eq('organization_id', orgId)
-    .eq('read_model_version', curV)
-    .select('id');
-  if (upErr) throw new AppError(500, upErr.message ?? 'agreement update failed', 'SUPABASE_ERROR');
-  if (!updatedRows?.length) throw conflict('גרסה לא עדכנית', 'VERSION_CONFLICT');
-
+  const histInserts: Array<Record<string, unknown>> = [];
   if (Math.abs(totalAfterNet - totalBeforeNet) > 0.01) {
     const { data: priorTotals } = await supabaseAdmin
       .from('client_fee_price_history')
       .select('id')
       .eq('agreement_id', agreementId)
+      .eq('organization_id', orgId)
       .eq('change_reason', 'totals_change')
       .limit(1);
     const hasPriorTotalsChange = (priorTotals?.length ?? 0) > 0;
     const roundedBefore = Math.round(totalBeforeNet * 100) / 100;
     const roundedAfter = Math.round(totalAfterNet * 100) / 100;
-    const rows: Array<Record<string, unknown>> = [];
     if (!hasPriorTotalsChange && roundedBefore > 0.01) {
-      rows.push({
+      histInserts.push({
         organization_id: orgId,
         client_id: clientId,
         agreement_id: agreementId,
@@ -1968,7 +1959,7 @@ async function updateFeeAgreementCommand(
         notes: null,
       });
     }
-    rows.push({
+    histInserts.push({
       organization_id: orgId,
       client_id: clientId,
       agreement_id: agreementId,
@@ -1982,8 +1973,15 @@ async function updateFeeAgreementCommand(
       changed_by: ctx.user.id,
       notes: null,
     });
-    await insertClientFeePriceHistoryRows(rows);
   }
+  await applyFeeAgreementWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    agreement: nextAgreement,
+    history: histInserts,
+  });
 
   const auditPayload = buildFeeAgreementAuditPayload(clientId, agreementId, a, nextAgreement);
   if (auditPayload) {
@@ -2082,27 +2080,78 @@ async function loadServiceLinesForAgreement(agreementId: string): Promise<Record
   return (data ?? []) as Record<string, unknown>[];
 }
 
-async function bumpClientFeeAgreementVersion(
-  orgId: string,
-  agreementId: string,
-  curV: number,
-  userId: string
-): Promise<void> {
-  const { data: updatedRows, error: upErr } = await supabaseAdmin
-    .from('client_fee_agreements')
-    .update({ read_model_version: curV + 1, updated_by: userId })
-    .eq('id', agreementId)
-    .eq('organization_id', orgId)
-    .eq('read_model_version', curV)
-    .select('id');
-  if (upErr) throw new AppError(500, upErr.message ?? 'agreement version bump failed', 'SUPABASE_ERROR');
-  if (!updatedRows?.length) throw conflict('גרסה לא עדכנית', 'VERSION_CONFLICT');
+const APPLY_CLIENT_FEE_SERVICE_LINE_WRITE_RPC = 'apply_client_fee_service_line_write' as const;
+const APPLY_CLIENT_FEE_AGREEMENT_WRITE_RPC = 'apply_client_fee_agreement_write' as const;
+
+function mapFeeServiceLineWriteError(err: { message?: string }): never {
+  const message = String(err.message ?? 'Fee service line write failed');
+  if (/VERSION_CONFLICT/i.test(message)) throw conflict('גרסה לא עדכנית', 'VERSION_CONFLICT');
+  if (/Fee agreement not found|Fee service line not found/i.test(message)) {
+    throw badRequest('שורה לא נמצאה');
+  }
+  throw new AppError(502, message, 'FEE_SERVICE_LINE_RPC_FAILED');
 }
 
-async function insertClientFeePriceHistoryRows(rows: Array<Record<string, unknown>>): Promise<void> {
-  if (rows.length === 0) return;
-  const { error: hErr } = await supabaseAdmin.from('client_fee_price_history').insert(rows);
-  if (hErr) throw new AppError(500, hErr.message ?? 'history insert failed', 'SUPABASE_ERROR');
+async function applyFeeServiceLineWrite(input: {
+  orgId: string;
+  clientId: string;
+  expectedVersion: number;
+  updatedBy: string;
+  op: 'insert' | 'update' | 'delete';
+  line?: Record<string, unknown> | null;
+  lineId?: string | null;
+  history: Array<Record<string, unknown>>;
+}): Promise<{ line_id: string; agreement_id: string; read_model_version: number }> {
+  const { data, error } = await supabaseAdmin.rpc(APPLY_CLIENT_FEE_SERVICE_LINE_WRITE_RPC, {
+    p_organization_id: input.orgId,
+    p_client_id: input.clientId,
+    p_expected_version: input.expectedVersion,
+    p_updated_by: input.updatedBy,
+    p_op: input.op,
+    p_line: input.line ?? {},
+    p_line_id: input.lineId ?? null,
+    p_history: input.history,
+  });
+  if (error) mapFeeServiceLineWriteError(error);
+  const row = (data ?? {}) as Record<string, unknown>;
+  const lineId = String(row.line_id ?? '');
+  const agreementId = String(row.agreement_id ?? '');
+  if (!lineId || !agreementId) {
+    throw new AppError(502, 'Fee service line RPC missing ids', 'FEE_SERVICE_LINE_RPC_INVALID');
+  }
+  return {
+    line_id: lineId,
+    agreement_id: agreementId,
+    read_model_version: Number(row.read_model_version ?? input.expectedVersion + 1),
+  };
+}
+
+async function applyFeeAgreementWrite(input: {
+  orgId: string;
+  clientId: string;
+  expectedVersion: number;
+  updatedBy: string;
+  agreement: Record<string, unknown>;
+  history: Array<Record<string, unknown>>;
+}): Promise<{ agreement_id: string; read_model_version: number }> {
+  const { data, error } = await supabaseAdmin.rpc(APPLY_CLIENT_FEE_AGREEMENT_WRITE_RPC, {
+    p_organization_id: input.orgId,
+    p_client_id: input.clientId,
+    p_expected_version: input.expectedVersion,
+    p_updated_by: input.updatedBy,
+    p_agreement: input.agreement,
+    p_history: input.history,
+  });
+  if (error) mapFeeServiceLineWriteError(error);
+  const row = (data ?? {}) as Record<string, unknown>;
+  const agreementId = String(row.agreement_id ?? '');
+  if (!agreementId) {
+    throw new AppError(502, 'Fee agreement RPC missing id', 'FEE_AGREEMENT_RPC_INVALID');
+  }
+  return {
+    agreement_id: agreementId,
+    read_model_version: Number(row.read_model_version ?? input.expectedVersion + 1),
+  };
 }
 
 function effectiveFromToday(): string {
@@ -2210,12 +2259,7 @@ async function addFeeServiceLineCommand(
   const norm = normalizeFeeServiceLineRow(orgId, clientId, agreementId, raw, 'built_in', maxSort + 1);
 
   const totalBefore = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, lines);
-
-  const { error: insErr } = await supabaseAdmin.from('client_fee_service_lines').insert(norm);
-  if (insErr) throw new AppError(500, insErr.message ?? 'insert line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
-  const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
+  const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, [...lines, norm]);
 
   const histInserts: Array<Record<string, unknown>> = [];
   const gNew = lineGrossForFeesHistory(norm);
@@ -2234,8 +2278,15 @@ async function addFeeServiceLineCommand(
     notes: null,
   });
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'insert',
+    line: norm,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'add_fee_service_line', {
     line_kind: 'built_in',
     catalog_code: norm.catalog_code ?? null,
@@ -2272,16 +2323,7 @@ async function updateFeeServiceLineCommand(
   const norm = normalizeFeeServiceLineRow(orgId, clientId, agreementId, merged, 'built_in', sortOrder);
 
   const totalBefore = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, lines);
-
-  const { error: upErr } = await supabaseAdmin
-    .from('client_fee_service_lines')
-    .update(norm)
-    .eq('id', lineId)
-    .eq('agreement_id', agreementId)
-    .eq('organization_id', orgId);
-  if (upErr) throw new AppError(500, upErr.message ?? 'update line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
+  const linesAfter = lines.map((row) => (String(row.id) === lineId ? { ...row, ...norm } : row));
   const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
 
   const histInserts: Array<Record<string, unknown>> = [];
@@ -2324,8 +2366,16 @@ async function updateFeeServiceLineCommand(
     }
   }
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'update',
+    line: norm,
+    lineId,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'update_fee_service_line', {
     line_kind: 'built_in',
     line_id: lineId,
@@ -2376,19 +2426,18 @@ async function removeFeeServiceLineCommand(
     },
   ];
 
-  const { error: delErr } = await supabaseAdmin
-    .from('client_fee_service_lines')
-    .delete()
-    .eq('id', lineId)
-    .eq('agreement_id', agreementId)
-    .eq('organization_id', orgId);
-  if (delErr) throw new AppError(500, delErr.message ?? 'delete line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
+  const linesAfter = lines.filter((row) => String(row.id) !== lineId);
   const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'delete',
+    lineId,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'remove_fee_service_line', {
     line_kind: 'built_in',
     line_id: lineId,
@@ -2425,12 +2474,7 @@ async function addCustomFeeServiceLineCommand(
   const norm = normalizeFeeServiceLineRow(orgId, clientId, agreementId, raw, 'custom', maxSort + 1);
 
   const totalBefore = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, lines);
-
-  const { error: insErr } = await supabaseAdmin.from('client_fee_service_lines').insert(norm);
-  if (insErr) throw new AppError(500, insErr.message ?? 'insert custom line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
-  const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
+  const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, [...lines, norm]);
 
   const histInserts: Array<Record<string, unknown>> = [];
   const gNew = lineGrossForFeesHistory(norm);
@@ -2449,8 +2493,15 @@ async function addCustomFeeServiceLineCommand(
     notes: null,
   });
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'insert',
+    line: norm,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'add_custom_fee_service_line', {
     line_kind: 'custom',
     display_name_he: norm.display_name_he ?? null,
@@ -2486,16 +2537,7 @@ async function updateCustomFeeServiceLineCommand(
   const norm = normalizeFeeServiceLineRow(orgId, clientId, agreementId, merged, 'custom', sortOrder);
 
   const totalBefore = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, lines);
-
-  const { error: upErr } = await supabaseAdmin
-    .from('client_fee_service_lines')
-    .update(norm)
-    .eq('id', lineId)
-    .eq('agreement_id', agreementId)
-    .eq('organization_id', orgId);
-  if (upErr) throw new AppError(500, upErr.message ?? 'update custom line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
+  const linesAfter = lines.map((row) => (String(row.id) === lineId ? { ...row, ...norm } : row));
   const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
 
   const histInserts: Array<Record<string, unknown>> = [];
@@ -2538,8 +2580,16 @@ async function updateCustomFeeServiceLineCommand(
     }
   }
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'update',
+    line: norm,
+    lineId,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'update_custom_fee_service_line', {
     line_kind: 'custom',
     line_id: lineId,
@@ -2590,19 +2640,18 @@ async function removeCustomFeeServiceLineCommand(
     },
   ];
 
-  const { error: delErr } = await supabaseAdmin
-    .from('client_fee_service_lines')
-    .delete()
-    .eq('id', lineId)
-    .eq('agreement_id', agreementId)
-    .eq('organization_id', orgId);
-  if (delErr) throw new AppError(500, delErr.message ?? 'delete custom line failed', 'SUPABASE_ERROR');
-
-  const linesAfter = await loadServiceLinesForAgreement(agreementId);
+  const linesAfter = lines.filter((row) => String(row.id) !== lineId);
   const totalAfter = totalNetAfterDiscountBeforeVatFromDbLinesAndAgreement(a, linesAfter);
   appendTotalsChangeRowIfNeeded(histInserts, orgId, clientId, agreementId, ctx.user.id, totalBefore, totalAfter);
-  await insertClientFeePriceHistoryRows(histInserts);
-  await bumpClientFeeAgreementVersion(orgId, agreementId, curV, ctx.user.id);
+  await applyFeeServiceLineWrite({
+    orgId,
+    clientId,
+    expectedVersion: curV,
+    updatedBy: ctx.user.id,
+    op: 'delete',
+    lineId,
+    history: histInserts,
+  });
   await auditFeesTabLineCommand(ctx, orgId, clientId, agreementId, 'remove_custom_fee_service_line', {
     line_kind: 'custom',
     line_id: lineId,

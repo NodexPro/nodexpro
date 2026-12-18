@@ -5,7 +5,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { throwIfSupabaseError } from '../../shared/supabase-errors.js';
 import { postIncomeDocumentToAccountingBase } from '../accounting-base/income-document-posting.service.js';
 import {
   accountingDisplayStatusLabel,
@@ -96,23 +95,10 @@ export async function applyAccountingPostingForIssuedDocument(
       description_note: doc.notes ?? null,
     });
 
-    const postedAt = new Date().toISOString();
     // Do NOT mutate totals_snapshot_json here: income_documents_immutable_after_issue
     // forbids changing business snapshot fields (incl. totals). Accounting truth links
     // live on accounting_* columns + Accounting Base entries/links only.
-    const { error: updateErr } = await supabaseAdmin
-      .from('income_documents')
-      .update({
-        accounting_posting_status: 'posted',
-        accounting_entry_id: result.accounting_entry_id,
-        accounting_entry_link_id: result.accounting_entry_link_id,
-        accounting_posted_at: postedAt,
-        accounting_posting_error: null,
-        accounting_posting_signature: result.accounting_posting_signature,
-      })
-      .eq('id', doc.id)
-      .eq('organization_id', doc.organization_id);
-    throwIfSupabaseError(updateErr, 'applyAccountingPostingForIssuedDocument.updatePosted');
+    // RPC 286 already writes accounting_* columns in the same transaction as the entry.
 
     await writeAudit({
       organizationId: doc.organization_id,
@@ -143,7 +129,8 @@ export async function applyAccountingPostingForIssuedDocument(
         accounting_posting_error: message.slice(0, 2000),
       })
       .eq('id', doc.id)
-      .eq('organization_id', doc.organization_id);
+      .eq('organization_id', doc.organization_id)
+      .in('accounting_posting_status', ['pending', 'failed']);
 
     await writeAudit({
       organizationId: doc.organization_id,

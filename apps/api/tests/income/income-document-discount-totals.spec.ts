@@ -16,7 +16,7 @@ import {
   validateDocumentDiscount,
 } from '../../src/domains/income/income-document-discount.pure.js';
 import { incomeDraftVatFallbackResolution } from '../../src/domains/income/income-draft-vat-fallback.pure.js';
-import { resolveCreditNoteDraftDocumentSettings } from '../../src/domains/income/income-document-tax-invoice-credit.pure.js';
+import { resolveCanonicalCreditNoteAmount, resolveCreditNoteDraftDocumentSettings } from '../../src/domains/income/income-document-tax-invoice-credit.pure.js';
 import { extractIncomeDocumentPostingAmount } from '../../src/domains/income/income-accounting-posting.mapping.js';
 
 const vat = incomeDraftVatFallbackResolution();
@@ -184,7 +184,7 @@ test('preview snapshot matches disabled-discount canonical totals', async () => 
   assert.equal(totals.discount_amount_display, null);
 });
 
-test('Issue / AB posting uses corrected Credit Note grand_total after discount disable', async () => {
+test('Issue / remaining-creditable uses Credit Note grand_total after discount disable', async () => {
   const lines = await lineTotals2000Ils();
   const totals = await computeDraftTotalsPreview(
     lines,
@@ -196,12 +196,11 @@ test('Issue / AB posting uses corrected Credit Note grand_total after discount d
     vat,
     date,
   );
+  assert.equal(totals.grand_total_reference, 2360);
+  assert.equal(totals.subtotal_reference, 2000);
+  assert.equal(resolveCanonicalCreditNoteAmount(totals), 2360);
   assert.equal(
-    extractIncomeDocumentPostingAmount(
-      'credit_tax_invoice',
-      { grand_total_reference: totals.grand_total_reference ?? 0 },
-      [],
-    ),
-    2360,
+    extractIncomeDocumentPostingAmount('credit_tax_invoice', totals, []),
+    2000,
   );
 });

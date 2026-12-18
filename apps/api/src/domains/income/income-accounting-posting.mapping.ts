@@ -3,7 +3,6 @@
  */
 
 import type { IncomeDocumentType } from './income.types.js';
-import { resolveCanonicalCreditNoteAmount } from './income-document-tax-invoice-credit.pure.js';
 
 export type IncomeAccountingPostingStatus =
   | 'pending'
@@ -178,14 +177,17 @@ export function extractPostingAmountFromTotals(
   return sum;
 }
 
-/** Credit Note AB posting uses the canonical Income totals/VAT grand total only. */
+/**
+ * Accounting Base posting amount is net (subtotal / positive line amounts).
+ * Same extractor for tax_invoice, receipt, tax_invoice_receipt, and credit_tax_invoice
+ * so a full credit reverses the same income that the invoice posted.
+ * AR / remaining creditable / client ledger stay on grand_total_reference
+ * in the Credit Note collectible helpers — do not reuse those here.
+ */
 export function extractIncomeDocumentPostingAmount(
-  documentType: IncomeDocumentType,
+  _documentType: IncomeDocumentType,
   totalsSnapshot: Record<string, unknown> | null,
   linesSnapshot: unknown[],
 ): number {
-  if (documentType === 'credit_tax_invoice') {
-    return resolveCanonicalCreditNoteAmount(totalsSnapshot);
-  }
   return extractPostingAmountFromTotals(totalsSnapshot, linesSnapshot);
 }
