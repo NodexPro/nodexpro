@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   IncomeDocumentEmailDeliveryAction,
   IncomeDocumentEmailDeliveryBlock,
@@ -42,7 +43,8 @@ export type IncomeDocumentEmailSendDisabledReasonKey =
   | 'document_not_issued'
   | 'pdf_pending'
   | 'pdf_failed'
-  | 'pdf_unavailable';
+  | 'pdf_unavailable'
+  | 'delivery_pending_unknown';
 
 export type IncomeDocumentEmailSendEligibility = {
   enabled: boolean;
@@ -266,11 +268,13 @@ export function buildIncomeDocumentEmailSendForm(params: {
     'enabled' | 'disabled_reason' | 'disabled_reason_key'
   >;
   recipientEmailDefault: string | null;
+  idempotencyKey?: string;
 }): IncomeDocumentEmailSendForm {
   return {
     visible: true,
     command: INCOME_COMMAND_SEND_DOCUMENT_BY_EMAIL,
     income_document_id: params.incomeDocumentId,
+    idempotency_key: params.idempotencyKey ?? randomUUID(),
     fields: [
       {
         key: 'recipient_email',

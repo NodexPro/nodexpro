@@ -16,6 +16,20 @@ export type IncomeDocumentRecordPaymentFormField = {
   default_value?: string | null;
 };
 
+export type IncomeDocumentAdditionalPaymentConfirmation = {
+  visible: true;
+  title: string;
+  message: string;
+  confirm_label: string;
+  cancel_label: string;
+  command_field: 'additional_payment_confirmed';
+};
+
+export type IncomeDocumentAdditionalPayment = {
+  required: boolean;
+  confirmation: IncomeDocumentAdditionalPaymentConfirmation | null;
+};
+
 export type IncomeDocumentRecordPaymentForm = {
   visible: boolean;
   enabled: boolean;
@@ -24,6 +38,7 @@ export type IncomeDocumentRecordPaymentForm = {
   income_document_id: string;
   title: 'רישום תשלום';
   fields: IncomeDocumentRecordPaymentFormField[];
+  additional_payment: IncomeDocumentAdditionalPayment;
 };
 
 const PAYMENT_METHOD_OPTIONS: Array<{ value: string; label: string }> = [
@@ -58,6 +73,26 @@ export function optionalTrimmedString(value: unknown, maxLen: number): string | 
   return s.slice(0, maxLen);
 }
 
+export function buildAdditionalPaymentConfirmation(params: {
+  hasActivePostedPayments: boolean;
+  remainingBalance: number;
+}): IncomeDocumentAdditionalPayment {
+  if (!params.hasActivePostedPayments || params.remainingBalance <= 0) {
+    return { required: false, confirmation: null };
+  }
+  return {
+    required: true,
+    confirmation: {
+      visible: true,
+      title: 'תשלום נוסף',
+      message: 'כבר קיים תשלום פעיל לחשבונית זו. האם לרשום תשלום נוסף?',
+      confirm_label: 'כן, תשלום נוסף',
+      cancel_label: 'ביטול',
+      command_field: 'additional_payment_confirmed',
+    },
+  };
+}
+
 /** Ready-to-render payment form for INV-5C modal (required flags owned by backend). */
 export function buildIncomeDocumentRecordPaymentForm(params: {
   incomeDocumentId: string;
@@ -66,6 +101,9 @@ export function buildIncomeDocumentRecordPaymentForm(params: {
   enabled: boolean;
   disabledReason: string | null;
   paymentDateDefault?: string | null;
+  idempotencyKey: string;
+  expectedFinancialVersion: number;
+  hasActivePostedPayments: boolean;
 }): IncomeDocumentRecordPaymentForm {
   const remaining =
     Number.isFinite(params.remainingBalance) && params.remainingBalance > 0
@@ -149,6 +187,24 @@ export function buildIncomeDocumentRecordPaymentForm(params: {
         required: true,
         default_value: currency,
       },
+      {
+        key: 'expected_financial_version',
+        label: 'גרסה פיננסית',
+        type: 'hidden',
+        required: true,
+        default_value: String(params.expectedFinancialVersion),
+      },
+      {
+        key: 'idempotency_key',
+        label: 'מפתח פעולה',
+        type: 'hidden',
+        required: true,
+        default_value: params.idempotencyKey,
+      },
     ],
+    additional_payment: buildAdditionalPaymentConfirmation({
+      hasActivePostedPayments: params.hasActivePostedPayments,
+      remainingBalance: params.remainingBalance,
+    }),
   };
 }

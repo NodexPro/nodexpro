@@ -70,6 +70,7 @@ type AtomicPaymentRpcResult = {
   allocation_id: string;
   allocated_total: number;
   remaining_balance: number;
+  financial_version: number;
 };
 
 function requirePaymentWrite(ctx: RequestContext): void {
@@ -144,18 +145,33 @@ function mapAtomicPaymentRpcError(err: { message?: string; code?: string }): nev
   if (/Concurrent payment exceeded remaining balance/i.test(message)) {
     throw conflict('Concurrent payment exceeded remaining balance');
   }
+  if (/PAYMENT_ALLOCATION_REVERSED/i.test(message)) {
+    throw conflict('Payment allocation was reversed', 'PAYMENT_ALLOCATION_REVERSED');
+  }
   if (/Idempotency key already used/i.test(message)) {
     throw conflict('Idempotency key already used for a different payment allocation');
+  }
+  if (/PAYMENT_FINANCIAL_VERSION_CONFLICT/i.test(message)) {
+    throw conflict('גרסה לא עדכנית', 'VERSION_CONFLICT');
+  }
+  if (/ADDITIONAL_PAYMENT_CONFIRMATION_REQUIRED/i.test(message)) {
+    throw conflict('נדרש אישור לתשלום נוסף', 'ADDITIONAL_PAYMENT_CONFIRMATION_REQUIRED');
   }
   if (/Income document not found/i.test(message)) {
     throw notFound('Income document not found');
   }
-  if (/amount must be a positive number|original_amount|idempotency_key required/i.test(message)) {
+  if (/amount must be a positive number|original_amount|idempotency_key required|expected_financial_version required/i.test(message)) {
     throw badRequest(message);
   }
   throw new AppError(502, message, 'ACCOUNTING_BASE_PAYMENT_RPC_FAILED', {
     pg_code: err.code,
   });
+}
+
+function reqExpectedFinancialVersion(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw badRequest('expected_financial_version required');
+  return n;
 }
 
 /**
@@ -175,6 +191,8 @@ export async function callRecordAndAllocateIncomePaymentRpc(input: {
   idempotencyKey: string;
   createdBy: string;
   originalAmount: number;
+  expectedFinancialVersion: number;
+  additionalPaymentConfirmed: boolean;
 }): Promise<AtomicPaymentRpcResult> {
   const { data, error } = await supabaseAdmin.rpc(
     ACCOUNTING_BASE_RECORD_AND_ALLOCATE_INCOME_PAYMENT_RPC,
@@ -192,6 +210,8 @@ export async function callRecordAndAllocateIncomePaymentRpc(input: {
       p_idempotency_key: input.idempotencyKey,
       p_created_by: input.createdBy,
       p_original_amount: input.originalAmount,
+      p_expected_financial_version: input.expectedFinancialVersion,
+      p_additional_payment_confirmed: input.additionalPaymentConfirmed,
     },
   );
 
@@ -215,6 +235,7 @@ export async function callRecordAndAllocateIncomePaymentRpc(input: {
     allocation_id: allocationId,
     allocated_total: roundMoney2(Number(row.allocated_total ?? 0)),
     remaining_balance: roundMoney2(Number(row.remaining_balance ?? 0)),
+    financial_version: Number(row.financial_version ?? 0),
   };
 }
 
@@ -230,6 +251,8 @@ export async function executeRecordAndAllocateIncomePayment(
   if (!incomeDocumentId) throw badRequest('income_document_id required');
   const idempotencyKey = String(payload.idempotency_key ?? '').trim();
   if (!idempotencyKey) throw badRequest('idempotency_key required');
+  const expectedFinancialVersion = reqExpectedFinancialVersion(payload.expected_financial_version);
+  const additionalPaymentConfirmed = payload.additional_payment_confirmed === true;
 
   const paymentDate = reqIsoDate(payload.payment_date, 'payment_date');
   const amount = reqPositiveAmount(payload.amount);
@@ -258,7 +281,8 @@ export async function executeRecordAndAllocateIncomePayment(
     if (!isSupportedIncomePaymentDocumentType(doc.document_type)) {
       throw badRequest('Only tax_invoice documents are supported for payment allocation');
     }
-    if ((doc.currency || 'ILS').toUpperCase() !== currency) {
+    const documentCurrency = (doc.currency || 'ILS').toUpperCase();
+    if (documentCurrency !== currency) {
       throw badRequest('currency must match the income document currency');
     }
 
@@ -284,21 +308,36 @@ export async function executeRecordAndAllocateIncomePayment(
       throw badRequest('Income document has no remaining allocatable amount after credit');
     }
 
-    const rpcResult = await callRecordAndAllocateIncomePaymentRpc({
-      organizationId,
-      incomeDocumentId: doc.id,
-      issuerBusinessId: doc.issuer_business_id,
-      representedClientId: doc.represented_client_id,
-      paymentDate,
-      paymentMethodKey: methodKey,
-      amount,
-      currency,
-      referenceNumber,
-      note,
-      idempotencyKey,
-      createdBy: ctx.user.id,
-      originalAmount: collectible.net_invoice_amount,
-    });
+    let rpcResult: AtomicPaymentRpcResult;
+    try {
+      rpcResult = await callRecordAndAllocateIncomePaymentRpc({
+        organizationId,
+        incomeDocumentId: doc.id,
+        issuerBusinessId: doc.issuer_business_id,
+        representedClientId: doc.represented_client_id,
+        paymentDate,
+        paymentMethodKey: methodKey,
+        amount,
+        currency: documentCurrency,
+        referenceNumber,
+        note,
+        idempotencyKey,
+        createdBy: ctx.user.id,
+        originalAmount: collectible.net_invoice_amount,
+        expectedFinancialVersion,
+        additionalPaymentConfirmed,
+      });
+    } catch (err) {
+      if (
+        err instanceof AppError &&
+        (err.code === 'VERSION_CONFLICT' || err.code === 'ADDITIONAL_PAYMENT_CONFIRMATION_REQUIRED') &&
+        !err.details?.case
+      ) {
+        const aggregate = await buildIncomeInvoicePaymentCaseAggregate(ctx, organizationId, doc.id);
+        throw conflict(err.message, err.code, { case: aggregate });
+      }
+      throw err;
+    }
 
     const paymentId = rpcResult.payment_id;
     const allocationId = rpcResult.allocation_id;

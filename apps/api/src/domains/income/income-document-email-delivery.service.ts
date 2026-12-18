@@ -10,11 +10,15 @@ import { badRequest, notFound } from '../../shared/errors.js';
 import { loadClientOperationsCoreClient } from '../client-operations/client-operations-client-core.read.js';
 import {
   beginAttempt,
+  decidePendingEmailDeliveryAction,
   finalizeAttempt,
+  listAttempts,
   sendEmail,
   type DeliveryAttemptRecord,
   type DeliveryEmailSendResult,
 } from '../delivery/index.js';
+import { resolveEmailProvider } from '../../shared/owner-email-provider-config.service.js';
+import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
 import { assertRowMatchesIssuerScope, reqUuid } from './income.guards.js';
 import { assertIncomeIssuePermission } from './income-issuer-scope.service.js';
 import { resolveIssuerScopeForIssuedDocument } from './income-issued-document-issuer-scope.service.js';
@@ -29,6 +33,7 @@ import {
   customerDisplayNameFromSnapshot,
   normalizeIncomeDocumentRecipientEmail,
   parseIncomeDocumentEmailIdempotencyKey,
+  resolveIncomeDocumentEmailSendAction,
   type IncomeIssuedDocumentEmailReadiness,
 } from './income-document-email-delivery.pure.js';
 import {
@@ -125,6 +130,44 @@ export async function executeSendIncomeDocumentByEmail(
 
   const pdf = await loadIssuedDocumentPdfBytesForEmail(scope.org_id, doc.pdf_asset_id!);
   const senderSnapshot = buildIncomeEmailSenderSnapshot(client);
+  const priorAttempts = await listAttempts({
+    organizationId: scope.org_id,
+    sourceModule: SOURCE_MODULE,
+    sourceEntityType: SOURCE_ENTITY_TYPE,
+    sourceEntityId: incomeDocumentId,
+    channel: 'email',
+  });
+  const sendSlot = resolveIncomeDocumentEmailSendAction({
+    incomeDocumentId,
+    commandIdempotencyKey,
+    attempts: priorAttempts.map((row) => ({
+      result: row.result,
+      idempotencyKey: row.idempotencyKey,
+    })),
+  });
+  if (sendSlot.action === 'replay_sent') {
+    const sent = priorAttempts.find((row) => row.result === 'sent');
+    if (sent) {
+      return {
+        deliveryAttemptId: sent.id,
+        deliveryResult: 'sent',
+        idempotentReplay: true,
+        providerMessageId: sent.providerMessageId,
+        failureReason: null,
+      };
+    }
+  }
+  if (sendSlot.action === 'in_flight') {
+    const pending = priorAttempts.find((row) => row.result === 'pending');
+    return {
+      deliveryAttemptId: pending?.id ?? '',
+      deliveryResult: 'failed',
+      idempotentReplay: true,
+      providerMessageId: pending?.providerMessageId ?? null,
+      failureReason: 'delivery_in_flight',
+    };
+  }
+
   const deliveryIdempotencyKey = buildIncomeDocumentEmailDeliveryIdempotencyKey(
     incomeDocumentId,
     commandIdempotencyKey,
@@ -152,12 +195,24 @@ export async function executeSendIncomeDocumentByEmail(
     sentByUserId: scope.actor_user_id,
   });
 
-  const idempotentReplay = attempt.result !== 'pending';
+  const sameDeliveryKey = attempt.idempotencyKey === deliveryIdempotencyKey;
+  const alreadyTerminal = attempt.result === 'sent' || attempt.result === 'failed';
+  const idempotentReplay = alreadyTerminal && sameDeliveryKey;
   let finalized: DeliveryAttemptRecord = attempt;
   let sendResult: DeliveryEmailSendResult | null = null;
 
-  if (!idempotentReplay) {
-    sendResult = await deps.sendEmail({
+  if (!alreadyTerminal && !sameDeliveryKey) {
+    return {
+      deliveryAttemptId: attempt.id,
+      deliveryResult: 'failed',
+      idempotentReplay: true,
+      providerMessageId: attempt.providerMessageId,
+      failureReason: 'delivery_in_flight',
+    };
+  }
+
+  if (!alreadyTerminal) {
+    const envelope = {
       organizationId: scope.org_id,
       to: recipientEmail,
       reply_to: emailMessage.reply_to,
@@ -171,22 +226,90 @@ export async function executeSendIncomeDocumentByEmail(
           content_base64: pdf.buffer.toString('base64'),
         },
       ],
-    });
-
-    finalized = await deps.finalizeAttempt({
-      attemptId: attempt.id,
-      organizationId: scope.org_id,
-      result: sendResult.status,
-      failureReason: sendResult.failure_reason,
-      providerMessageId: sendResult.provider_message_id,
-    });
+      idempotencyKey: attempt.idempotencyKey,
+    };
+    const shouldSendFresh = attempt.reusedExisting !== true;
+    if (shouldSendFresh) {
+      sendResult = await deps.sendEmail(envelope);
+      if (
+        sendResult.status === 'sent' ||
+        (sendResult.status === 'failed' &&
+          !/email_send_idempotency:|invalid_idempotent_request|concurrent_idempotent_requests/i.test(
+            sendResult.failure_reason ?? '',
+          ))
+      ) {
+        finalized = await deps.finalizeAttempt({
+          attemptId: attempt.id,
+          organizationId: scope.org_id,
+          result: sendResult.status,
+          failureReason: sendResult.failure_reason,
+          providerMessageId: sendResult.provider_message_id,
+        });
+      }
+    } else {
+      const provider = await resolveEmailProvider(scope.org_id);
+      let pendingAction = decidePendingEmailDeliveryAction({
+        providerType: provider?.providerType ?? null,
+        createdAtIso: attempt.createdAt,
+        nowMs: Date.now(),
+        providerMessageId: attempt.providerMessageId,
+      });
+      if (pendingAction === 'lookup_provider' && provider && attempt.providerMessageId) {
+        const adapter = createEmailDeliveryAdapter(provider);
+        const found = adapter.lookupEmail
+          ? await adapter.lookupEmail(attempt.providerMessageId)
+          : null;
+        if (found) {
+          finalized = await deps.finalizeAttempt({
+            attemptId: attempt.id,
+            organizationId: scope.org_id,
+            result: 'sent',
+            failureReason: null,
+            providerMessageId: found.id,
+          });
+        } else {
+          pendingAction = decidePendingEmailDeliveryAction({
+            providerType: provider.providerType ?? null,
+            createdAtIso: attempt.createdAt,
+            nowMs: Date.now(),
+            providerMessageId: null,
+          });
+        }
+      }
+      if (finalized.result === 'pending' && pendingAction === 'retry_same_key') {
+        sendResult = await deps.sendEmail(envelope);
+        if (
+          sendResult.status === 'sent' ||
+          (sendResult.status === 'failed' &&
+            !/email_send_idempotency:|invalid_idempotent_request|concurrent_idempotent_requests/i.test(
+              sendResult.failure_reason ?? '',
+            ))
+        ) {
+          finalized = await deps.finalizeAttempt({
+            attemptId: attempt.id,
+            organizationId: scope.org_id,
+            result: sendResult.status,
+            failureReason: sendResult.failure_reason,
+            providerMessageId: sendResult.provider_message_id,
+          });
+        }
+      } else if (finalized.result === 'pending' && pendingAction === 'leave_pending') {
+        return {
+          deliveryAttemptId: attempt.id,
+          deliveryResult: 'failed',
+          idempotentReplay: false,
+          providerMessageId: attempt.providerMessageId,
+          failureReason: 'delivery_provider_idempotency_unavailable',
+        };
+      }
+    }
   }
 
   const deliveryResult = finalized.result === 'sent' ? 'sent' : 'failed';
   const failureReason = finalized.failureReason;
   const providerMessageId = finalized.providerMessageId;
 
-  if (!idempotentReplay) {
+  if (!idempotentReplay && finalized.result !== 'pending') {
     await writeAudit({
       organizationId: scope.org_id,
       actorUserId: scope.actor_user_id,

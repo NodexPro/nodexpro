@@ -16,6 +16,13 @@ export type DeliveryAttemptRepository = {
     organizationId: string,
     idempotencyKey: string,
   ): Promise<DeliveryAttemptRecord | null>;
+  findPendingBySource(input: {
+    organizationId: string;
+    sourceModule: string;
+    sourceEntityType: string;
+    sourceEntityId: string;
+    channel: BeginDeliveryAttemptInput['channel'];
+  }): Promise<DeliveryAttemptRecord | null>;
   findById(organizationId: string, attemptId: string): Promise<DeliveryAttemptRecord | null>;
   finalizeAttempt(input: FinalizeDeliveryAttemptInput): Promise<DeliveryAttemptRecord>;
   listAttempts(filter: ListDeliveryAttemptsFilter): Promise<DeliveryAttemptRecord[]>;
@@ -48,13 +55,44 @@ export class SupabaseDeliveryAttemptRepository implements DeliveryAttemptReposit
       .single();
     if (error?.code === '23505') {
       const existing = await this.findByIdempotencyKey(input.organizationId, input.idempotencyKey);
-      if (existing) return existing;
+      if (existing) return { ...existing, reusedExisting: true };
+      const pending = await this.findPendingBySource({
+        organizationId: input.organizationId,
+        sourceModule: input.sourceModule,
+        sourceEntityType: input.sourceEntityType,
+        sourceEntityId: input.sourceEntityId,
+        channel: input.channel,
+      });
+      if (pending) return { ...pending, reusedExisting: true };
     }
     throwIfSupabaseError(error, 'insertDeliveryAttempt', {
       migrationHint: 'Apply migration 145_delivery_attempts_foundation.sql',
     });
     if (!data) throw badRequest('Failed to create delivery attempt');
-    return mapDeliveryAttemptRow(data);
+    return { ...mapDeliveryAttemptRow(data), reusedExisting: false };
+  }
+
+  async findPendingBySource(input: {
+    organizationId: string;
+    sourceModule: string;
+    sourceEntityType: string;
+    sourceEntityId: string;
+    channel: BeginDeliveryAttemptInput['channel'];
+  }): Promise<DeliveryAttemptRecord | null> {
+    const { data, error } = await supabaseAdmin
+      .from('delivery_attempts')
+      .select('*')
+      .eq('organization_id', input.organizationId)
+      .eq('source_module', input.sourceModule.trim())
+      .eq('source_entity_type', input.sourceEntityType.trim())
+      .eq('source_entity_id', input.sourceEntityId)
+      .eq('channel', input.channel)
+      .eq('result', 'pending')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    throwIfSupabaseError(error, 'findPendingDeliveryAttemptBySource');
+    return data ? mapDeliveryAttemptRow(data) : null;
   }
 
   async findByIdempotencyKey(

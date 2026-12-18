@@ -16,6 +16,7 @@ export type DeliveryEmailEnvelope = {
   body_text: string;
   body_html: string;
   attachments?: DeliveryEmailAttachment[];
+  idempotencyKey?: string | null;
 };
 
 export type DeliveryEmailSendStatus = 'sent' | 'failed';

@@ -213,6 +213,7 @@ export interface IncomeDocumentDocflowSendForm {
   visible: boolean;
   command: typeof INCOME_COMMAND_SEND_DOCUMENT_BY_DOCFLOW;
   income_document_id: string;
+  idempotency_key: string;
   confirm_label: string;
   fields: [];
   enabled: boolean;
@@ -276,6 +277,7 @@ export interface IncomeDocumentEmailSendForm {
   visible: boolean;
   command: typeof INCOME_COMMAND_SEND_DOCUMENT_BY_EMAIL;
   income_document_id: string;
+  idempotency_key: string;
   fields: IncomeDocumentEmailSendFormField[];
   enabled: boolean;
   disabled_reason: string | null;
@@ -372,6 +374,17 @@ export interface IncomeDocumentRecordPaymentForm {
   income_document_id: string;
   title: 'רישום תשלום';
   fields: IncomeDocumentRecordPaymentFormField[];
+  additional_payment: {
+    required: boolean;
+    confirmation: {
+      visible: true;
+      title: string;
+      message: string;
+      confirm_label: string;
+      cancel_label: string;
+      command_field: 'additional_payment_confirmed';
+    } | null;
+  };
 }
 
 export const INCOME_ISSUED_DOCUMENT_VIEW_AGGREGATE_KEY =

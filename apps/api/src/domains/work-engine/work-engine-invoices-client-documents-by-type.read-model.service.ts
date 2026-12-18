@@ -3,6 +3,7 @@
  * Single explicit read model for the documents-by-type modal.
  */
 
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
@@ -47,7 +48,11 @@ import {
 } from '../income/income-customer-payment-terms.pure.js';
 import { loadIncomeCustomerPaymentTermsByIds } from '../income/income-recipient.service.js';
 import { resolveIncomeInvoiceOriginalAmount } from '../accounting-base/accounting-base-income-payment.pure.js';
-import { sumPostedAllocationsForIncomeDocuments } from '../accounting-base/accounting-base-income-payment-case.read.js';
+import {
+  loadInvoicePaymentFinancialVersions,
+  loadOpenIncomePaymentOperationKeys,
+  sumPostedAllocationsForIncomeDocuments,
+} from '../accounting-base/accounting-base-income-payment-case.read.js';
 import {
   buildIncomeDocumentRecordPaymentForm,
   resolvePaymentStateIcon,
@@ -471,6 +476,8 @@ async function loadIssuedDocumentCandidates(params: {
     sourceDraftDueById,
     paymentTermsByCustomer,
     linkedDocsById,
+    financialVersionByDoc,
+    openPaymentKeysByDoc,
   ] = await Promise.all([
     loadEmailAttemptCountsByDocumentIds(params.orgId, documentIds),
     loadDocflowAttemptCountsByDocumentIds(params.orgId, documentIds),
@@ -495,6 +502,12 @@ async function loadIssuedDocumentCandidates(params: {
       : Promise.resolve(
           new Map<string, { id: string; document_number: string | null; document_type: string }>(),
         ),
+    includePayment
+      ? loadInvoicePaymentFinancialVersions(params.orgId, documentIds)
+      : Promise.resolve(new Map<string, number>()),
+    includePayment
+      ? loadOpenIncomePaymentOperationKeys(params.orgId, documentIds)
+      : Promise.resolve(new Map<string, string>()),
   ]);
 
   return filtered.map((raw) => {
@@ -598,6 +611,9 @@ async function loadIssuedDocumentCandidates(params: {
         remainingBalance: collectible.remaining_receivable,
         enabled: canRecord,
         disabledReason,
+        idempotencyKey: openPaymentKeysByDoc.get(doc.id) ?? randomUUID(),
+        expectedFinancialVersion: financialVersionByDoc.get(doc.id) ?? 1,
+        hasActivePostedPayments: allocated > 0,
       });
     }
 

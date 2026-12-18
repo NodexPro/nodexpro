@@ -127,6 +127,12 @@ function mapReverseRpcError(err: { message?: string; code?: string }): never {
     throw badRequest('Only income allocations can be reversed');
   }
   if (/reason required/i.test(message)) throw badRequest('reason required');
+  if (/expected_financial_version required/i.test(message)) {
+    throw badRequest('expected_financial_version required');
+  }
+  if (/PAYMENT_FINANCIAL_VERSION_CONFLICT/i.test(message)) {
+    throw conflict('גרסה לא עדכנית', 'VERSION_CONFLICT');
+  }
   if (/Concurrent reversal|unique|duplicate/i.test(message)) {
     throw conflict('Allocation was already reversed or concurrent reversal conflict');
   }
@@ -143,6 +149,7 @@ export async function callReverseIncomePaymentAllocationRpc(input: {
   allocationId: string;
   createdBy: string;
   reason: string;
+  expectedFinancialVersion: number;
 }): Promise<AtomicReverseRpcResult> {
   const { data, error } = await supabaseAdmin.rpc(
     ACCOUNTING_BASE_REVERSE_INCOME_PAYMENT_ALLOCATION_RPC,
@@ -151,6 +158,7 @@ export async function callReverseIncomePaymentAllocationRpc(input: {
       p_allocation_id: input.allocationId,
       p_created_by: input.createdBy,
       p_reason: input.reason,
+      p_expected_financial_version: input.expectedFinancialVersion,
     },
   );
   if (error) mapReverseRpcError(error);
@@ -257,6 +265,10 @@ export async function executeReverseIncomePaymentAllocation(
   const allocationId = String(payload.allocation_id ?? '').trim();
   if (!allocationId) throw badRequest('allocation_id required');
   const reason = reqReason(payload.reason);
+  const expectedFinancialVersion = Number(payload.expected_financial_version);
+  if (!Number.isInteger(expectedFinancialVersion) || expectedFinancialVersion < 1) {
+    throw badRequest('expected_financial_version required');
+  }
 
   // Preload allocation for scope validation before RPC (RPC also org-scopes).
   const { data: allocRaw, error: allocErr } = await supabaseAdmin
@@ -327,12 +339,26 @@ export async function executeReverseIncomePaymentAllocation(
   });
 
   try {
-    const rpc = await callReverseIncomePaymentAllocationRpc({
-      organizationId,
-      allocationId: alloc.id,
-      createdBy: ctx.user.id,
-      reason,
-    });
+    let rpc: AtomicReverseRpcResult;
+    try {
+      rpc = await callReverseIncomePaymentAllocationRpc({
+        organizationId,
+        allocationId: alloc.id,
+        createdBy: ctx.user.id,
+        reason,
+        expectedFinancialVersion,
+      });
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'VERSION_CONFLICT' && !err.details?.case) {
+        const aggregate = await buildIncomeInvoicePaymentCaseAggregate(
+          ctx,
+          organizationId,
+          alloc.source_entity_id,
+        );
+        throw conflict(err.message, err.code, { case: aggregate });
+      }
+      throw err;
+    }
 
     if (!rpc.replay) {
       await writeAudit({

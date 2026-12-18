@@ -15,10 +15,12 @@ export type EmailSendInput = {
   html: string;
   text: string;
   attachments?: EmailAttachmentInput[];
+  idempotencyKey?: string | null;
 };
 
 export interface EmailDeliveryAdapter {
   sendEmail(input: EmailSendInput): Promise<{ providerMessageId: string | null }>;
+  lookupEmail?(providerMessageId: string): Promise<{ id: string } | null>;
 }
 
 function attachmentContentBuffer(attachment: EmailAttachmentInput): Buffer {
@@ -63,7 +65,7 @@ class ResendAdapter implements EmailDeliveryAdapter {
     if (!this.cfg.apiKey) throw new Error('email_provider_not_configured');
     const resend = new Resend(this.cfg.apiKey);
     const from = `${this.cfg.fromName} <${this.cfg.fromEmail}>`;
-    const response = await resend.emails.send({
+    const payload = {
       from,
       to: [input.to],
       replyTo: input.reply_to?.trim() || undefined,
@@ -71,12 +73,33 @@ class ResendAdapter implements EmailDeliveryAdapter {
       html: input.html,
       text: input.text,
       attachments: resendAttachments(input),
-    });
+    };
+    const idempotencyKey = String(input.idempotencyKey ?? '').trim();
+    const response = idempotencyKey
+      ? await resend.emails.send(payload, { idempotencyKey })
+      : await resend.emails.send(payload);
     const { data, error } = response;
     if (error) {
+      const details = `${error.name ?? ''}:${error.message ?? ''}`.toLowerCase();
+      if (
+        details.includes('invalid_idempotent_request') ||
+        details.includes('concurrent_idempotent_requests')
+      ) {
+        throw new Error(`email_send_idempotency:${error.name ?? error.message}`);
+      }
       throw new Error(`email_send_failed:${error.message}`);
     }
     return { providerMessageId: data?.id ?? null };
+  }
+
+  async lookupEmail(providerMessageId: string): Promise<{ id: string } | null> {
+    if (!this.cfg.apiKey) return null;
+    const id = String(providerMessageId ?? '').trim();
+    if (!id) return null;
+    const resend = new Resend(this.cfg.apiKey);
+    const { data, error } = await resend.emails.get(id);
+    if (error || !data?.id) return null;
+    return { id: String(data.id) };
   }
 }
 

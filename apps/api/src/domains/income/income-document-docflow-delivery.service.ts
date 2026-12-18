@@ -8,7 +8,7 @@ import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 import { assertDocflowEntitled } from '../docflow/docflow.guards.js';
-import { beginAttempt, finalizeAttempt, type DeliveryAttemptRecord } from '../delivery/index.js';
+import { beginAttempt, finalizeAttempt, listAttempts, type DeliveryAttemptRecord } from '../delivery/index.js';
 import { loadClientOperationsCoreClient } from '../client-operations/client-operations-client-core.read.js';
 import { assertRowMatchesIssuerScope, reqUuid } from './income.guards.js';
 import { assertIncomeIssuePermission } from './income-issuer-scope.service.js';
@@ -20,6 +20,7 @@ import {
   buildIncomeDocumentDocflowMessageSnapshot,
   buildIncomeDocflowSenderSnapshot,
   parseIncomeDocumentDocflowIdempotencyKey,
+  resolveIncomeDocumentDocflowSendAction,
 } from './income-document-docflow-delivery.pure.js';
 import {
   customerDisplayNameFromSnapshot,
@@ -123,6 +124,46 @@ export async function executeSendIncomeDocumentByDocflow(
 
   const pdf = await loadIssuedDocumentPdfBytesForEmail(scope.org_id, doc.pdf_asset_id!);
   const senderSnapshot = buildIncomeDocflowSenderSnapshot(client);
+  const priorAttempts = await listAttempts({
+    organizationId: scope.org_id,
+    sourceModule: SOURCE_MODULE,
+    sourceEntityType: SOURCE_ENTITY_TYPE,
+    sourceEntityId: incomeDocumentId,
+    channel: 'docflow',
+  });
+  const sendSlot = resolveIncomeDocumentDocflowSendAction({
+    incomeDocumentId,
+    commandIdempotencyKey,
+    attempts: priorAttempts.map((row) => ({
+      result: row.result,
+      idempotencyKey: row.idempotencyKey,
+    })),
+  });
+  if (sendSlot.action === 'replay_sent') {
+    const sent = priorAttempts.find((row) => row.result === 'sent');
+    if (sent) {
+      return {
+        deliveryAttemptId: sent.id,
+        deliveryResult: 'sent',
+        idempotentReplay: true,
+        docflowThreadId: sent.docflowThreadId,
+        docflowMessageId: sent.docflowMessageId,
+        failureReason: null,
+      };
+    }
+  }
+  if (sendSlot.action === 'in_flight') {
+    const pending = priorAttempts.find((row) => row.result === 'pending');
+    return {
+      deliveryAttemptId: pending?.id ?? '',
+      deliveryResult: 'failed',
+      idempotentReplay: true,
+      docflowThreadId: pending?.docflowThreadId ?? null,
+      docflowMessageId: pending?.docflowMessageId ?? null,
+      failureReason: 'delivery_in_flight',
+    };
+  }
+
   const deliveryIdempotencyKey = buildIncomeDocumentDocflowDeliveryIdempotencyKey(
     incomeDocumentId,
     commandIdempotencyKey,
@@ -150,12 +191,47 @@ export async function executeSendIncomeDocumentByDocflow(
     sentByUserId: scope.actor_user_id,
   });
 
-  const idempotentReplay = attempt.result !== 'pending';
+  const sameDeliveryKey = attempt.idempotencyKey === deliveryIdempotencyKey;
+  const alreadyTerminal = attempt.result === 'sent' || attempt.result === 'failed';
+  const idempotentReplay = alreadyTerminal && sameDeliveryKey;
   let finalized: DeliveryAttemptRecord = attempt;
   let docflowThreadId: string | null = attempt.docflowThreadId;
   let docflowMessageId: string | null = attempt.docflowMessageId;
 
-  if (!idempotentReplay) {
+  if (!alreadyTerminal && !sameDeliveryKey) {
+    return {
+      deliveryAttemptId: attempt.id,
+      deliveryResult: 'failed',
+      idempotentReplay: true,
+      docflowThreadId: attempt.docflowThreadId,
+      docflowMessageId: attempt.docflowMessageId,
+      failureReason: 'delivery_in_flight',
+    };
+  }
+
+  if (!alreadyTerminal && attempt.reusedExisting) {
+    if (attempt.docflowThreadId && attempt.docflowMessageId) {
+      finalized = await deps.finalizeAttempt({
+        attemptId: attempt.id,
+        organizationId: scope.org_id,
+        result: 'sent',
+        failureReason: null,
+        docflowThreadId: attempt.docflowThreadId,
+        docflowMessageId: attempt.docflowMessageId,
+      });
+    } else {
+      return {
+        deliveryAttemptId: attempt.id,
+        deliveryResult: 'failed',
+        idempotentReplay: false,
+        docflowThreadId: attempt.docflowThreadId,
+        docflowMessageId: attempt.docflowMessageId,
+        failureReason: 'delivery_provider_idempotency_unavailable',
+      };
+    }
+  }
+
+  if (!alreadyTerminal && !attempt.reusedExisting) {
     await writeAudit({
       organizationId: scope.org_id,
       actorUserId: scope.actor_user_id,

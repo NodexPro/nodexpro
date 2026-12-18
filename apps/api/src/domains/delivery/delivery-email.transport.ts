@@ -43,6 +43,7 @@ function envelopeToSendInput(envelope: DeliveryEmailEnvelope): EmailSendInput {
       content_type: attachment.content_type ?? null,
       content_base64: attachment.content_base64 ?? null,
     })),
+    idempotencyKey: envelope.idempotencyKey?.trim() || null,
   };
 }
 

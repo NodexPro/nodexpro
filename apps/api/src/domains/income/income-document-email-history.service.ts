@@ -32,7 +32,12 @@ import {
   listRepresentedClientEmailAttempts,
   loadIncomeDocumentsMetaByIds,
 } from './income-document-email-delivery.read-model.service.js';
-import { customerDisplayNameFromSnapshot } from './income-document-email-delivery.pure.js';
+import {
+  customerDisplayNameFromSnapshot,
+  nextIncomeEmailSendCommandKey,
+} from './income-document-email-delivery.pure.js';
+import { decidePendingEmailDeliveryAction } from '../delivery/delivery-email.pure.js';
+import { resolveEmailProvider } from '../../shared/owner-email-provider-config.service.js';
 import { ensureIssuedDocumentCanonicalPdfAsset } from './income-document-pdf.service.js';
 import { hasCanonicalIncomeDocumentPdfAsset } from './income-document-pdf-send-readiness.pure.js';
 import { resolveIssuedDocumentEmailRecipientPrefill } from './income-document-email-recipient-prefill.pure.js';
@@ -241,13 +246,39 @@ export async function buildIncomeDocumentEmailHistoryAggregate(params: {
     pdfRenderStatus = ensured.pdf_render_status;
   }
 
-  const sendEligibility = resolveIncomeDocumentEmailSendEligibility({
+  let sendEligibility = resolveIncomeDocumentEmailSendEligibility({
     permissions: scope.permissions,
     representedClientId: scope.represented_client_id,
     documentStatus: doc.document_status,
     pdfRenderStatus,
     pdfAssetId,
   });
+
+  const pendingAttempt = attempts.find((attempt) => attempt.result === 'pending') ?? null;
+  const sendIdempotencyKey = nextIncomeEmailSendCommandKey(
+    incomeDocumentId,
+    attempts.map((attempt) => ({
+      result: attempt.result,
+      idempotencyKey: attempt.idempotencyKey,
+    })),
+  );
+  if (pendingAttempt) {
+    const provider = await resolveEmailProvider(scope.org_id);
+    const pendingAction = decidePendingEmailDeliveryAction({
+      providerType: provider?.providerType ?? null,
+      createdAtIso: pendingAttempt.createdAt,
+      nowMs: Date.now(),
+      providerMessageId: pendingAttempt.providerMessageId,
+    });
+    if (pendingAction === 'leave_pending' && sendEligibility.enabled) {
+      sendEligibility = {
+        ...sendEligibility,
+        enabled: false,
+        disabled_reason: 'שליחה קודמת עדיין לא אושרה אצל ספק הדוא״ל',
+        disabled_reason_key: 'delivery_pending_unknown',
+      };
+    }
+  }
 
   const recipientEmailDefault = await resolveDocumentRecipientEmailDefault({ scope, doc });
 
@@ -265,6 +296,7 @@ export async function buildIncomeDocumentEmailHistoryAggregate(params: {
     incomeDocumentId,
     sendEligibility,
     recipientEmailDefault,
+    idempotencyKey: sendIdempotencyKey,
   });
   const senderDisplayName =
     scope.represented_client_label?.trim() || scope.issuer_label.trim();

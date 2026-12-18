@@ -61,6 +61,7 @@ import {
 import {
   abortIncomeIssueIdempotency,
   beginIncomeIssueIdempotency,
+  canonicalIssueIncomeDocumentKey,
   completeIncomeIssueIdempotency,
   parseIssueIdempotencyKey,
   type IncomeIssueIdempotencyLease,
@@ -939,25 +940,24 @@ export async function executeIssueIncomeDocument(
     rethrowIncomeIssueError(diag, 'permission_check', error);
   }
 
-  const idempotencyKey = parseIssueIdempotencyKey(body);
+  parseIssueIdempotencyKey(body);
+  const idempotencyKey = canonicalIssueIncomeDocumentKey(draft_id);
 
   let lease: IncomeIssueIdempotencyLease | null = null;
-  if (idempotencyKey) {
-    lease = await beginIncomeIssueIdempotency({
-      organizationId: scope.org_id,
-      idempotencyKey,
-      sourceDraftId: draft_id,
-    });
-    if (lease.kind === 'replay') {
-      return finishIdempotentIssue(
-        scope,
-        draft_id,
-        lease.incomeDocumentId,
-        null,
-        diag,
-        recurringCycleId,
-      );
-    }
+  lease = await beginIncomeIssueIdempotency({
+    organizationId: scope.org_id,
+    idempotencyKey,
+    sourceDraftId: draft_id,
+  });
+  if (lease.kind === 'replay') {
+    return finishIdempotentIssue(
+      scope,
+      draft_id,
+      lease.incomeDocumentId,
+      null,
+      diag,
+      recurringCycleId,
+    );
   }
 
   try {

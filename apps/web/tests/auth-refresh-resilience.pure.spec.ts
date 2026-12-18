@@ -84,6 +84,8 @@ test('web client uses single-flight refresh and supabase lock', () => {
   assert.match(client, /refreshAccessTokenSingleFlight/);
   assert.match(client, /shouldRetryFailedRequest/);
   assert.doesNotMatch(client, /allocateFinancialCommandId/);
+  assert.doesNotMatch(client, /allocatePersistedIdempotencyKey/);
+  assert.doesNotMatch(client, /localStorageIdempotencyStore/);
   assert.match(client, /if \(financial\) \{\s*throw apiErrorFromBody/);
   assert.match(supabase, /nodexpro-supabase-auth/);
   assert.match(supabase, /autoRefreshToken: true/);

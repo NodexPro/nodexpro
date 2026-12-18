@@ -115,7 +115,7 @@ export function IncomeDocumentEmailHistoryModal({
     try {
       const body: Record<string, unknown> = {
         income_document_id: aggregate.send_form.income_document_id,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: aggregate.send_form.idempotency_key,
       };
       for (const field of aggregate.send_form.fields) {
         body[field.key] = formValues[field.key] ?? '';

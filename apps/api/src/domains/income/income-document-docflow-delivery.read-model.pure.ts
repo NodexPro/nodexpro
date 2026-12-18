@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   IncomeDocumentDocflowDeliveryAction,
   IncomeDocumentDocflowDeliveryBlock,
@@ -79,11 +80,13 @@ export function buildIncomeDocumentDocflowSendForm(params: {
     disabled_reason: string | null;
     disabled_reason_key: string | null;
   };
+  idempotencyKey?: string;
 }): IncomeDocumentDocflowSendForm {
   return {
     visible: true,
     command: INCOME_COMMAND_SEND_DOCUMENT_BY_DOCFLOW,
     income_document_id: params.incomeDocumentId,
+    idempotency_key: params.idempotencyKey ?? randomUUID(),
     confirm_label: 'שליחה ללקוח בדוקפלו',
     fields: [],
     enabled: params.sendEligibility.enabled,

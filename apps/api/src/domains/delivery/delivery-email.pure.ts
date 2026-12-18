@@ -27,6 +27,45 @@ export function validateDeliveryEmailEnvelope(envelope: DeliveryEmailEnvelope): 
   }
 }
 
+/** Resend Idempotency-Key TTL is 24 hours; after expiry the same key sends again. */
+export const RESEND_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+/** Retry the same key only inside this window so we never cross provider expiry. */
+export const RESEND_IDEMPOTENCY_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
+
+export type PendingEmailDeliveryAction = 'lookup_provider' | 'retry_same_key' | 'leave_pending';
+
+export function resendProviderSupportsEmailLookup(providerType: string | null): boolean {
+  return String(providerType ?? '').trim().toLowerCase() === 'resend';
+}
+
+export function decidePendingEmailDeliveryAction(input: {
+  providerType: string | null;
+  createdAtIso: string;
+  nowMs: number;
+  providerMessageId: string | null;
+}): PendingEmailDeliveryAction {
+  const provider = String(input.providerType ?? '').trim().toLowerCase();
+  const hasProviderMessageId = Boolean(String(input.providerMessageId ?? '').trim());
+  // emails.get is not bound to Idempotency-Key TTL.
+  if (hasProviderMessageId && resendProviderSupportsEmailLookup(provider)) {
+    return 'lookup_provider';
+  }
+  const createdAtMs = Date.parse(input.createdAtIso);
+  if (!Number.isFinite(createdAtMs)) return 'leave_pending';
+  const ageMs = input.nowMs - createdAtMs;
+  if (provider === 'resend' && ageMs >= 0 && ageMs < RESEND_IDEMPOTENCY_RETRY_WINDOW_MS) {
+    return 'retry_same_key';
+  }
+  return 'leave_pending';
+}
+
+export function isResendIdempotencyConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /email_send_idempotency:|invalid_idempotent_request|concurrent_idempotent_requests/i.test(
+    message,
+  );
+}
+
 export function normalizeDeliveryEmailFailureReason(error: unknown): string {
   if (error instanceof Error) {
     const message = error.message.trim();

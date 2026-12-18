@@ -25,7 +25,8 @@ export type IncomeDocumentDocflowSendDisabledReasonKey =
   | 'document_not_issued'
   | 'pdf_pending'
   | 'pdf_failed'
-  | 'pdf_unavailable';
+  | 'pdf_unavailable'
+  | 'delivery_pending_unknown';
 
 export type IncomeDocumentDocflowSendEligibility = {
   enabled: boolean;
@@ -47,6 +48,63 @@ export function buildIncomeDocumentDocflowDeliveryIdempotencyKey(
   idempotencyKey: string,
 ): string {
   return `income:docflow:${incomeDocumentId}:${idempotencyKey}`;
+}
+
+export function commandKeyFromIncomeDocflowDeliveryKey(
+  incomeDocumentId: string,
+  deliveryKey: string,
+): string | null {
+  const prefix = `income:docflow:${incomeDocumentId}:`;
+  if (!deliveryKey.startsWith(prefix)) return null;
+  const rest = deliveryKey.slice(prefix.length).trim();
+  return rest || null;
+}
+
+export function nextIncomeDocflowSendCommandKey(
+  incomeDocumentId: string,
+  attempts: Array<{ result: string; idempotencyKey: string }>,
+): string {
+  const pending = attempts.find((attempt) => attempt.result === 'pending');
+  if (pending) {
+    return (
+      commandKeyFromIncomeDocflowDeliveryKey(incomeDocumentId, pending.idempotencyKey) ?? 'send'
+    );
+  }
+  const terminal = attempts.filter(
+    (attempt) => attempt.result === 'sent' || attempt.result === 'failed',
+  ).length;
+  if (terminal === 0) return 'send';
+  return `send:retry${terminal}`;
+}
+
+export function resolveIncomeDocumentDocflowSendAction(input: {
+  incomeDocumentId: string;
+  commandIdempotencyKey: string;
+  attempts: Array<{ result: string; idempotencyKey: string }>;
+}): { action: 'send' | 'replay_sent' | 'in_flight'; commandIdempotencyKey: string } {
+  const incoming = input.commandIdempotencyKey.trim();
+  const pending = input.attempts.find((attempt) => attempt.result === 'pending');
+  if (pending) {
+    const pendingCmd =
+      commandKeyFromIncomeDocflowDeliveryKey(input.incomeDocumentId, pending.idempotencyKey) ?? '';
+    if (
+      incoming === pendingCmd ||
+      incoming === pending.idempotencyKey ||
+      pending.idempotencyKey ===
+        buildIncomeDocumentDocflowDeliveryIdempotencyKey(input.incomeDocumentId, incoming)
+    ) {
+      return { action: 'send', commandIdempotencyKey: incoming };
+    }
+    return { action: 'in_flight', commandIdempotencyKey: pendingCmd || incoming };
+  }
+  const next = nextIncomeDocflowSendCommandKey(input.incomeDocumentId, input.attempts);
+  if (incoming === next) {
+    return { action: 'send', commandIdempotencyKey: incoming };
+  }
+  if (input.attempts.some((attempt) => attempt.result === 'sent')) {
+    return { action: 'replay_sent', commandIdempotencyKey: incoming };
+  }
+  return { action: 'send', commandIdempotencyKey: incoming };
 }
 
 export function assertIncomeDocumentReadyForDocflowSend(doc: IncomeIssuedDocumentEmailReadiness): void {

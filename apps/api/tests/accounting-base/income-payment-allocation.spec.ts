@@ -158,6 +158,8 @@ test('INV-5A income payment allocation foundation', async (t) => {
         reference_number: 'REF-1',
         note: 'INV-5A test',
         idempotency_key: idempotencyKey,
+        expected_financial_version: 1,
+        additional_payment_confirmed: true,
         ...extra,
       },
     });
@@ -224,7 +226,10 @@ test('INV-5A income payment allocation foundation', async (t) => {
         documentNumber: `P3-${env.marker.slice(-6)}`,
       });
       await recordPayment(env, documentId, 1000, `idem-p3a-${documentId}`);
-      const res = await recordPayment(env, documentId, 2000, `idem-p3b-${documentId}`);
+      const res = await recordPayment(env, documentId, 2000, `idem-p3b-${documentId}`, {
+        expected_financial_version: 2,
+        additional_payment_confirmed: true,
+      });
       const agg = res.refreshed.aggregate as {
         allocated_amount: number;
         remaining_balance: number;
@@ -269,6 +274,7 @@ test('INV-5A income payment allocation foundation', async (t) => {
               amount: 100,
               currency: 'ILS',
               idempotency_key: `idem-xorg-${documentId}`,
+              expected_financial_version: 1,
             },
           }),
         /not found|Not found/i,
@@ -360,7 +366,11 @@ test('INV-5A income payment allocation foundation', async (t) => {
       });
       await recordPayment(env, documentId, 800, `idem-paid-${documentId}`);
       await assert.rejects(
-        () => recordPayment(env, documentId, 10, `idem-extra-${documentId}`),
+        () =>
+          recordPayment(env, documentId, 10, `idem-extra-${documentId}`, {
+            expected_financial_version: 2,
+            additional_payment_confirmed: true,
+          }),
         /fully paid/i,
       );
       assert.equal(await countPayments(env.orgA, documentId), 1);
@@ -390,6 +400,8 @@ test('INV-5A income payment allocation foundation', async (t) => {
           p_idempotency_key: brokenKey,
           p_created_by: null,
           p_original_amount: 1000,
+          p_expected_financial_version: 1,
+          p_additional_payment_confirmed: false,
         },
       );
       assert.ok(rpcErr, 'expected RPC failure');

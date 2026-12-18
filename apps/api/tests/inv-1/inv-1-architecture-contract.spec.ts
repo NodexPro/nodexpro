@@ -412,8 +412,8 @@ test('gate 8 idempotency: email and docflow orchestrators skip transport when at
   const email = readDomainFile('income', 'income-document-email-delivery.service.ts');
   const docflow = readDomainFile('income', 'income-document-docflow-delivery.service.ts');
   for (const source of [email, docflow]) {
-    assert.match(source, /const idempotentReplay = attempt\.result !== 'pending'/);
-    assert.match(source, /if \(!idempotentReplay\)/);
+    assert.match(source, /const idempotentReplay = alreadyTerminal && sameDeliveryKey/);
+    assert.match(source, /alreadyTerminal/);
   }
 });
 

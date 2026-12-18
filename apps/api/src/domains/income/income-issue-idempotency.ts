@@ -10,6 +10,21 @@ export type IncomeIssueIdempotencyLease =
   | { kind: 'fresh'; leaseRowId: string }
   | { kind: 'replay'; incomeDocumentId: string };
 
+export async function findIssuedIncomeDocumentIdBySourceDraft(
+  organizationId: string,
+  sourceDraftId: string,
+): Promise<string | null> {
+  const { data, error } = await supabaseAdmin
+    .from('income_documents')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('source_draft_id', sourceDraftId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return String((data as { id: string }).id);
+}
+
 function normalizeIdempotencyKey(raw: unknown): string | null {
   if (raw == null) return null;
   const k = String(raw).trim();
@@ -20,6 +35,10 @@ function normalizeIdempotencyKey(raw: unknown): string | null {
 
 export function parseIssueIdempotencyKey(body: Record<string, unknown>): string | null {
   return normalizeIdempotencyKey(body.idempotency_key);
+}
+
+export function canonicalIssueIncomeDocumentKey(draftId: string): string {
+  return `issue_income_document:${draftId}`;
 }
 
 export async function beginIncomeIssueIdempotency(args: {
@@ -51,16 +70,18 @@ export async function beginIncomeIssueIdempotency(args: {
 
   const { data: existing, error: selErr } = await supabaseAdmin
     .from('income_command_idempotency')
-    .select('command_type, completed_at, income_document_id')
+    .select('id, command_type, completed_at, income_document_id, source_draft_id')
     .eq('organization_id', organizationId)
     .eq('idempotency_key', idempotencyKey)
     .maybeSingle();
   if (selErr) throw selErr;
 
   const row = existing as {
+    id: string;
     command_type: string;
     completed_at: string | null;
     income_document_id: string | null;
+    source_draft_id: string | null;
   } | null;
   if (!row) throw insertResp.error ?? badRequest('Idempotency conflict', 'idempotency_conflict');
 
@@ -70,9 +91,26 @@ export async function beginIncomeIssueIdempotency(args: {
       'idempotency_key_mismatch',
     );
   }
+  if (row.source_draft_id && String(row.source_draft_id) !== sourceDraftId) {
+    throw badRequest(
+      'idempotency_key was already used for a different command',
+      'idempotency_key_mismatch',
+    );
+  }
 
-  if (row.completed_at && row.income_document_id) {
-    return { kind: 'replay', incomeDocumentId: String(row.income_document_id) };
+  const issuedDocumentId = row.income_document_id
+    ? String(row.income_document_id)
+    : await findIssuedIncomeDocumentIdBySourceDraft(organizationId, sourceDraftId);
+
+  if (issuedDocumentId) {
+    if (!row.completed_at) {
+      await completeIncomeIssueIdempotency({
+        leaseRowId: String(row.id),
+        incomeDocumentId: issuedDocumentId,
+        sourceDraftId,
+      });
+    }
+    return { kind: 'replay', incomeDocumentId: issuedDocumentId };
   }
 
   throw conflict('Duplicate idempotency request in flight', 'idempotency_in_flight');

@@ -13,7 +13,10 @@ import {
   buildIncomeDocumentDocflowSendForm,
   mapDeliveryAttemptToDocflowHistoryRow,
 } from './income-document-docflow-delivery.read-model.pure.js';
-import { resolveIncomeDocumentDocflowSendEligibility } from './income-document-docflow-delivery.pure.js';
+import {
+  nextIncomeDocflowSendCommandKey,
+  resolveIncomeDocumentDocflowSendEligibility,
+} from './income-document-docflow-delivery.pure.js';
 import { toIncomeDocumentPdfSendReadinessView } from './income-document-email-delivery.read-model.pure.js';
 import {
   isDocflowEntitledForOrg,
@@ -118,7 +121,7 @@ export async function buildIncomeDocumentDocflowSendAggregate(params: {
       : Promise.resolve(false),
   ]);
 
-  const sendEligibility = resolveIncomeDocumentDocflowSendEligibility({
+  let sendEligibility = resolveIncomeDocumentDocflowSendEligibility({
     permissions: scope.permissions,
     representedClientId: scope.represented_client_id,
     documentStatus: doc.document_status,
@@ -127,6 +130,25 @@ export async function buildIncomeDocumentDocflowSendAggregate(params: {
     docflowEntitled,
     portalActive,
   });
+
+  const pendingAttempt = attempts.find((attempt) => attempt.result === 'pending') ?? null;
+  const sendIdempotencyKey = nextIncomeDocflowSendCommandKey(
+    incomeDocumentId,
+    attempts.map((attempt) => ({
+      result: attempt.result,
+      idempotencyKey: attempt.idempotencyKey,
+    })),
+  );
+  if (pendingAttempt) {
+    if (sendEligibility.enabled && !(pendingAttempt.docflowThreadId && pendingAttempt.docflowMessageId)) {
+      sendEligibility = {
+        ...sendEligibility,
+        enabled: false,
+        disabled_reason: 'שליחה קודמת לדוקפלו עדיין לא אושרה',
+        disabled_reason_key: 'delivery_pending_unknown',
+      };
+    }
+  }
 
   const rows = attempts.map((attempt) => mapDeliveryAttemptToDocflowHistoryRow(attempt));
   const allowedActions = ['view_income_document_docflow_send'];
@@ -155,6 +177,7 @@ export async function buildIncomeDocumentDocflowSendAggregate(params: {
     send_form: buildIncomeDocumentDocflowSendForm({
       incomeDocumentId,
       sendEligibility,
+      idempotencyKey: sendIdempotencyKey,
     }),
     allowed_actions: allowedActions,
     empty_state: {

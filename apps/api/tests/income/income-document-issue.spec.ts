@@ -171,3 +171,9 @@ test('concurrent duplicate issue returns idempotent replay or existing document 
   assert.match(issueServiceSource, /INCOME_DRAFT_ALREADY_ISSUED/);
   assert.match(issueServiceSource, /finishIdempotentIssue/);
 });
+
+test('issue lease heals in_flight from issued document for the same idempotency_key', () => {
+  assert.match(idempotencySource, /findIssuedIncomeDocumentIdBySourceDraft/);
+  assert.match(idempotencySource, /completeIncomeIssueIdempotency/);
+  assert.match(idempotencySource, /idempotency_in_flight/);
+});

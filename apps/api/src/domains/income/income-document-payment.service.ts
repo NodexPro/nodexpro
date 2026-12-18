@@ -478,6 +478,8 @@ export async function executeRecordIncomeDocumentPayment(
         reference_number: referenceNumber,
         note,
         idempotency_key: idempotencyKey,
+        expected_financial_version: body.expected_financial_version,
+        additional_payment_confirmed: body.additional_payment_confirmed,
       });
       paymentId = ab.payment_id;
       allocationId = ab.allocation_id;

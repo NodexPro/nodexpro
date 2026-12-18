@@ -45,6 +45,64 @@ export function buildIncomeDocumentEmailDeliveryIdempotencyKey(
   return `income:email:${incomeDocumentId}:${idempotencyKey}`;
 }
 
+export function commandKeyFromIncomeEmailDeliveryKey(
+  incomeDocumentId: string,
+  deliveryKey: string,
+): string | null {
+  const prefix = `income:email:${incomeDocumentId}:`;
+  if (!deliveryKey.startsWith(prefix)) return null;
+  const rest = deliveryKey.slice(prefix.length).trim();
+  return rest || null;
+}
+
+export type IncomeEmailSendSlotAction = 'send' | 'replay_sent' | 'in_flight';
+
+export function nextIncomeEmailSendCommandKey(
+  incomeDocumentId: string,
+  attempts: Array<{ result: string; idempotencyKey: string }>,
+): string {
+  const pending = attempts.find((attempt) => attempt.result === 'pending');
+  if (pending) {
+    return (
+      commandKeyFromIncomeEmailDeliveryKey(incomeDocumentId, pending.idempotencyKey) ?? 'send'
+    );
+  }
+  const terminal = attempts.filter(
+    (attempt) => attempt.result === 'sent' || attempt.result === 'failed',
+  ).length;
+  if (terminal === 0) return 'send';
+  return `send:retry${terminal}`;
+}
+
+export function resolveIncomeDocumentEmailSendAction(input: {
+  incomeDocumentId: string;
+  commandIdempotencyKey: string;
+  attempts: Array<{ result: string; idempotencyKey: string }>;
+}): { action: IncomeEmailSendSlotAction; commandIdempotencyKey: string } {
+  const incoming = input.commandIdempotencyKey.trim();
+  const pending = input.attempts.find((attempt) => attempt.result === 'pending');
+  if (pending) {
+    const pendingCmd =
+      commandKeyFromIncomeEmailDeliveryKey(input.incomeDocumentId, pending.idempotencyKey) ?? '';
+    if (
+      incoming === pendingCmd ||
+      incoming === pending.idempotencyKey ||
+      pending.idempotencyKey === buildIncomeDocumentEmailDeliveryIdempotencyKey(input.incomeDocumentId, incoming)
+    ) {
+      return { action: 'send', commandIdempotencyKey: incoming };
+    }
+    return { action: 'in_flight', commandIdempotencyKey: pendingCmd || incoming };
+  }
+  const next = nextIncomeEmailSendCommandKey(input.incomeDocumentId, input.attempts);
+  if (incoming === next) {
+    return { action: 'send', commandIdempotencyKey: incoming };
+  }
+  if (input.attempts.some((attempt) => attempt.result === 'sent')) {
+    return { action: 'replay_sent', commandIdempotencyKey: incoming };
+  }
+  return { action: 'send', commandIdempotencyKey: incoming };
+}
+
 export function assertIncomeDocumentReadyForEmailSend(doc: IncomeIssuedDocumentEmailReadiness): void {
   if (doc.document_status !== 'issued') {
     throw badRequest('Document must be issued before email delivery');

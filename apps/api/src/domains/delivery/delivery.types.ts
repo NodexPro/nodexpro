@@ -73,4 +73,6 @@ export type DeliveryAttemptRecord = {
   sentAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** In-memory: true when insert hit unique and returned an existing row. */
+  reusedExisting?: boolean;
 };

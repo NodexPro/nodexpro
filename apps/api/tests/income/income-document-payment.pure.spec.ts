@@ -82,6 +82,9 @@ test('INV-5C payment form fields and required flags come from backend helper', (
     enabled: true,
     disabledReason: null,
     paymentDateDefault: '2026-08-01',
+    idempotencyKey: 'pay-key-1',
+    expectedFinancialVersion: 1,
+    hasActivePostedPayments: false,
   });
   assert.equal(form.command, INCOME_COMMAND_RECORD_DOCUMENT_PAYMENT);
   assert.equal(form.title, 'רישום תשלום');
@@ -98,6 +101,9 @@ test('INV-5C payment form fields and required flags come from backend helper', (
   assert.equal(byKey.get('note')?.required, false);
   assert.equal(byKey.get('currency')?.type, 'hidden');
   assert.equal(byKey.get('currency')?.default_value, 'ILS');
+  assert.equal(byKey.get('expected_financial_version')?.default_value, '1');
+  assert.equal(byKey.get('idempotency_key')?.default_value, 'pay-key-1');
+  assert.equal(form.additional_payment.required, false);
 });
 
 test('by-type aggregate embeds payment columns and record_payment for tax invoices', () => {

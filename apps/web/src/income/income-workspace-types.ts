@@ -1246,6 +1246,7 @@ export interface IncomeDocumentDocflowSendForm {
   visible: boolean;
   command: 'send_income_document_by_docflow';
   income_document_id: string;
+  idempotency_key: string;
   confirm_label: string;
   fields: [];
   enabled: boolean;
@@ -1320,6 +1321,7 @@ export interface IncomeDocumentEmailSendForm {
   visible: boolean;
   command: 'send_income_document_by_email';
   income_document_id: string;
+  idempotency_key: string;
   fields: IncomeDocumentEmailSendFormField[];
   enabled: boolean;
   disabled_reason: string | null;

@@ -6,6 +6,8 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
+import { AppError, conflict } from '../../shared/errors.js';
+import { listAttempts } from '../delivery/index.js';
 import { parseRecurringCycleReviewCommandContext } from '../work-engine/work-engine-invoice-retainer-cycle-draft-review-context.pure.js';
 import { parseIssueMonthFromCommandBody } from '../work-engine/work-engine-invoice-retainer-issue-month-selector.pure.js';
 import { reqUuid } from './income.guards.js';
@@ -19,12 +21,18 @@ import {
   type SendIncomeDocumentByEmailResult,
 } from './income-document-email-delivery.service.js';
 import { renderIncomeDocumentPdf } from './income-document-pdf.service.js';
-import { resolveIssueAndSendRecipientEmail } from './income-document-issue-and-send.pure.js';
+import {
+  resolveIssueAndSendEmailDeliveryAction,
+  resolveIssueAndSendRecipientEmail,
+  shouldCompleteIssueAndSendLease,
+} from './income-document-issue-and-send.pure.js';
 import { resolveAndApplyRecurringCycleIssueIssuerScope } from './income-recurring-cycle-issue-issuer-scope.service.js';
+import { findIssuedIncomeDocumentIdBySourceDraft } from './income-issue-idempotency.js';
 import {
   abortIncomeIssueAndSendIdempotency,
   beginIncomeIssueAndSendIdempotency,
   completeIncomeIssueAndSendIdempotency,
+  canonicalIssueAndSendIncomeDocumentKey,
   parseIssueAndSendIdempotencyKey,
   type IncomeIssueAndSendIdempotencyLease,
 } from './income-issue-and-send-idempotency.js';
@@ -149,6 +157,30 @@ async function writeIssueAndSendAudit(params: {
   });
 }
 
+async function loadDocumentEmailAttempts(organizationId: string, incomeDocumentId: string) {
+  return listAttempts({
+    organizationId,
+    sourceModule: 'income',
+    sourceEntityType: 'income_document',
+    sourceEntityId: incomeDocumentId,
+    channel: 'email',
+  });
+}
+
+async function completeLeaseIfOpen(
+  lease: IncomeIssueAndSendIdempotencyLease | null,
+  issuedDocumentId: string,
+  draftId: string,
+): Promise<void> {
+  if (lease?.kind === 'fresh' || lease?.kind === 'send_only') {
+    await completeIncomeIssueAndSendIdempotency({
+      leaseRowId: lease.leaseRowId,
+      incomeDocumentId: issuedDocumentId,
+      sourceDraftId: draftId,
+    });
+  }
+}
+
 async function finishIssueAndSend(
   ctx: RequestContext,
   params: {
@@ -159,26 +191,65 @@ async function finishIssueAndSend(
     lease: IncomeIssueAndSendIdempotencyLease | null;
     reviewContext: ReturnType<typeof parseRecurringCycleReviewCommandContext>;
     idempotentReplay: boolean;
+    inspectExistingDelivery: boolean;
   },
 ): Promise<IssueAndSendIncomeDocumentResult> {
   const scope = await loadActiveIncomeIssuerScope(ctx);
 
   await ensureIssuedDocumentPdfReady(ctx, scope.org_id, params.issuedDocumentId);
 
+  const existingAttempts = params.inspectExistingDelivery
+    ? await loadDocumentEmailAttempts(scope.org_id, params.issuedDocumentId)
+    : [];
+  const deliveryAction = resolveIssueAndSendEmailDeliveryAction({
+    commandIdempotencyKey: params.idempotencyKey,
+    attempts: existingAttempts,
+  });
+
+  if (deliveryAction.action === 'skip_sent') {
+    const sent = existingAttempts.find((attempt) => attempt.result === 'sent');
+    await completeLeaseIfOpen(params.lease, params.issuedDocumentId, params.draftId);
+    await writeIssueAndSendAudit({
+      ctx,
+      orgId: scope.org_id,
+      draftId: params.draftId,
+      issuedDocumentId: params.issuedDocumentId,
+      deliveryAttemptId: sent?.id ?? null,
+      deliveryResult: 'sent',
+      recipientEmail: params.recipientEmail,
+      reviewContext: params.reviewContext,
+      idempotentReplay: params.lease?.kind !== 'send_only',
+    });
+    return {
+      issuedDocumentId: params.issuedDocumentId,
+      deliveryAttemptId: sent?.id ?? null,
+      deliveryResult: 'sent',
+      idempotentReplay: true,
+      providerMessageId: sent?.providerMessageId ?? null,
+      failureReason: null,
+    };
+  }
+
+  if (deliveryAction.action === 'skip_pending') {
+    throw conflict('Duplicate idempotency request in flight', 'idempotency_in_flight');
+  }
+
   const sendStep = await runEmailSendStep(ctx, {
     issuedDocumentId: params.issuedDocumentId,
     recipientEmail: params.recipientEmail,
-    idempotencyKey: params.idempotencyKey,
+    idempotencyKey: deliveryAction.commandIdempotencyKey,
   });
   const delivery = toDeliveryOutcome(sendStep.result, sendStep.errorMessage);
 
-  if (params.lease?.kind === 'fresh') {
-    await completeIncomeIssueAndSendIdempotency({
-      leaseRowId: params.lease.leaseRowId,
-      incomeDocumentId: params.issuedDocumentId,
-      sourceDraftId: params.draftId,
+  if (!shouldCompleteIssueAndSendLease(delivery.deliveryResult)) {
+    throw conflict(delivery.failureReason ?? 'שליחת המסמך נכשלה', 'INCOME_ISSUE_AND_SEND_DELIVERY_FAILED', {
+      income_document_id: params.issuedDocumentId,
+      delivery_attempt_id: delivery.deliveryAttemptId,
+      delivery_result: delivery.deliveryResult,
     });
   }
+
+  await completeLeaseIfOpen(params.lease, params.issuedDocumentId, params.draftId);
 
   await writeIssueAndSendAudit({
     ctx,
@@ -204,7 +275,8 @@ export async function executeIssueAndSendIncomeDocument(
   body: Record<string, unknown>,
 ): Promise<IssueAndSendIncomeDocumentResult> {
   const draftId = reqUuid(body.draft_id, 'draft_id');
-  const idempotencyKey = parseIssueAndSendIdempotencyKey(body);
+  parseIssueAndSendIdempotencyKey(body);
+  const idempotencyKey = canonicalIssueAndSendIncomeDocumentKey(draftId);
   const reviewContext = parseRecurringCycleReviewCommandContext(body);
 
   if (reviewContext) {
@@ -229,15 +301,16 @@ export async function executeIssueAndSendIncomeDocument(
     sourceDraftId: draftId,
   });
 
-  if (lease.kind === 'replay') {
+  if (lease.kind === 'replay' || lease.kind === 'send_only') {
     return finishIssueAndSend(ctx, {
       draftId,
       issuedDocumentId: lease.incomeDocumentId,
       recipientEmail,
       idempotencyKey,
-      lease: null,
+      lease: lease.kind === 'send_only' ? lease : null,
       reviewContext,
-      idempotentReplay: true,
+      idempotentReplay: lease.kind === 'replay',
+      inspectExistingDelivery: true,
     });
   }
 
@@ -258,8 +331,14 @@ export async function executeIssueAndSendIncomeDocument(
       lease,
       reviewContext,
       idempotentReplay: issueResult.idempotentReplay,
+      inspectExistingDelivery: false,
     });
   } catch (error) {
+    if (error instanceof AppError && error.code === 'INCOME_ISSUE_AND_SEND_DELIVERY_FAILED') {
+      throw error;
+    }
+    const issuedId = await findIssuedIncomeDocumentIdBySourceDraft(scope.org_id, draftId);
+    if (issuedId) throw error;
     await abortIncomeIssueAndSendIdempotency(lease.leaseRowId);
     throw error;
   }

@@ -139,9 +139,15 @@ test('income email delivery service imports delivery but delivery domain has no 
   }
 });
 
+test('income email delivery service lists attempts before insert so a stale key after sent does not send again', () => {
+  assert.match(serviceSource, /resolveIncomeDocumentEmailSendAction/);
+  assert.match(serviceSource, /listAttempts/);
+  assert.match(serviceSource, /replay_sent/);
+});
+
 test('income email delivery idempotent replay skips send and finalize when attempt is terminal', () => {
-  assert.match(serviceSource, /const idempotentReplay = attempt\.result !== 'pending'/);
-  assert.match(serviceSource, /if \(!idempotentReplay\)/);
+  assert.match(serviceSource, /const idempotentReplay = alreadyTerminal && sameDeliveryKey/);
+  assert.match(serviceSource, /if \(!alreadyTerminal\)/);
   assert.match(serviceSource, /deps\.sendEmail/);
   assert.match(serviceSource, /deps\.finalizeAttempt/);
 });

@@ -155,8 +155,8 @@ test('docflow delivery service uses delivery ledger without delivery importing i
 });
 
 test('docflow delivery idempotent replay skips post and finalize when attempt is terminal', () => {
-  assert.match(serviceSource, /const idempotentReplay = attempt\.result !== 'pending'/);
-  assert.match(serviceSource, /if \(!idempotentReplay\)/);
+  assert.match(serviceSource, /const idempotentReplay = alreadyTerminal && sameDeliveryKey/);
+  assert.match(serviceSource, /if \(!alreadyTerminal && !attempt\.reusedExisting\)/);
   assert.match(serviceSource, /deps\.postToDocflow/);
   assert.match(serviceSource, /deps\.finalizeAttempt/);
 });

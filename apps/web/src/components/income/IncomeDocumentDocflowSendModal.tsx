@@ -94,7 +94,7 @@ export function IncomeDocumentDocflowSendModal({
     try {
       const body: Record<string, unknown> = {
         income_document_id: aggregate.send_form.income_document_id,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: aggregate.send_form.idempotency_key,
       };
       const res = await executeIncomeCommand(aggregate.send_form.command, body);
       if (
