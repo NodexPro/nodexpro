@@ -9,20 +9,20 @@ const dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(dir, '../../../..');
 const migrationsDir = join(repoRoot, 'supabase', 'migrations');
 
-test('git migration 140-160 gaps are recorded, not treated as proof of loss', () => {
+test('git migration 140-160 are in the canonical 271 replay chain', () => {
   const files = readdirSync(migrationsDir).filter((name) => name.endsWith('.sql'));
   const missing = [];
   for (let n = 140; n <= 160; n += 1) {
     if (!files.some((name) => name.startsWith(`${n}_`))) missing.push(n);
   }
-  assert.equal(missing.length > 0, true);
-  assert.equal(missing.includes(140), true);
+  assert.deepEqual(missing, []);
   assert.equal(files.some((name) => name.startsWith('161_')), true);
-  const report = join(repoRoot, 'docs/resilience/00c-schema-integrity.json');
-  if (existsSync(report)) {
-    const json = JSON.parse(readFileSync(report, 'utf8')) as { note?: string };
-    assert.match(String(json.note ?? ''), /not proof of lost/i);
-  }
+  const chainPath = join(repoRoot, 'docs/resilience/00c-canonical-271-chain.json');
+  const chain = JSON.parse(readFileSync(chainPath, 'utf8')) as { isolated_replay?: { file_count?: number; files?: string[] } };
+  assert.equal(chain.isolated_replay?.file_count, 271);
+  assert.equal(chain.isolated_replay?.files?.some((name) => name.startsWith('140_')), true);
+  assert.equal(chain.isolated_replay?.files?.some((name) => name.startsWith('160_')), true);
+  assert.equal(chain.isolated_replay?.files?.includes('281_resilience_postgrest_statement_timeout_60s.sql'), false);
 });
 
 test('allowlisted RPC names have a SQL definition in repo migrations', () => {
@@ -40,6 +40,47 @@ test('optional statement_timeout SQL is documented and not in supabase/migration
     false,
   );
   assert.equal(existsSync(join(migrationsDir, '280_financial_command_receipts.sql')), false);
+});
+
+test('281 statement_timeout=60s is rejected and not in supabase/migrations', () => {
+  assert.equal(
+    existsSync(join(migrationsDir, '281_resilience_postgrest_statement_timeout_60s.sql')),
+    false,
+  );
+  const sql = readFileSync(
+    join(repoRoot, 'docs/resilience/281-rejected-statement-timeout-60s.sql'),
+    'utf8',
+  );
+  assert.match(sql, /REJECTED/);
+  assert.match(sql, /DO NOT APPLY/);
+  assert.match(sql, /authenticator/);
+  assert.match(sql, /service_role/);
+  assert.match(sql, /inherits authenticator 8s/);
+  assert.match(sql, /statement_timeout_281_backup/);
+  const sqlBody = sql.replace(/--[^\n]*/g, '');
+  assert.doesNotMatch(sqlBody, /pg_terminate_backend/);
+  const rollback = readFileSync(
+    join(repoRoot, 'docs/resilience/281-statement-timeout-60s.rollback.sql'),
+    'utf8',
+  );
+  assert.match(rollback, /never applied/);
+  assert.match(rollback, /statement_timeout_281_backup/);
+  assert.match(rollback, /Refusing blind RESET/);
+  const rollbackBody = rollback.replace(/--[^\n]*/g, '');
+  assert.doesNotMatch(rollbackBody, /pg_terminate_backend/);
+  const chain = JSON.parse(
+    readFileSync(join(repoRoot, 'docs/resilience/00c-canonical-271-chain.json'), 'utf8'),
+  ) as { pending_approval?: unknown[]; rejected?: { name?: string }[] };
+  assert.deepEqual(chain.pending_approval, []);
+  assert.equal(
+    chain.rejected?.some((row) => row.name === '281_resilience_postgrest_statement_timeout_60s.sql'),
+    true,
+  );
+  const applyScript = readFileSync(
+    join(repoRoot, 'scripts/resilience-00c-full-isolated-apply.mjs'),
+    'utf8',
+  );
+  assert.match(applyScript, /281_resilience_postgrest_statement_timeout_60s\.sql/);
 });
 
 test('duplicate Zentax 141 files are different SQL, not copies', () => {

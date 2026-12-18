@@ -23,11 +23,13 @@ test('PERF-08 document/fees/payroll/obligations commands render the returned cas
   assert.doesNotMatch(panel, /moduleClientOperationsCase\(/);
 });
 
-test('PERF-08 annual success path does not GET the case; conflict GET is 409-only', () => {
+test('PERF-08 annual success path does not GET the case; 409 uses returned case + can_retry', () => {
   const annual = read('../src/components/ClientAnnualReportTab.tsx');
   const send = annual.slice(annual.indexOf('const sendAnnualCommand'), annual.indexOf('const postAnnualCommand'));
   assert.match(send, /isAnnualVersionConflict/);
-  assert.match(send, /moduleClientOperationsCase\(clientId\)/);
+  assert.match(send, /annualConflictPayloadFromError/);
+  assert.match(send, /conflictPayload\.can_retry/);
+  assert.doesNotMatch(annual, /moduleClientOperationsCase\(/);
   assert.doesNotMatch(send.slice(0, send.indexOf('catch')), /moduleClientOperationsCase\(/);
 });
 

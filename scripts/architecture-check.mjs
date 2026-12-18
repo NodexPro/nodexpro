@@ -93,6 +93,21 @@ function regexAnyMatch(text, patterns) {
   return patterns.some((r) => r.test(text));
 }
 
+function isDirectApiCallee(n, calleeText) {
+  if (n.callee?.type === 'Identifier') return n.callee.name === 'apiJson' || n.callee.name === 'fetch';
+  if (n.callee?.type === 'MemberExpression') return /(^|\.)(apiJson|fetch)$/.test(calleeText);
+  return false;
+}
+
+function endpointLookupKey(endpointExpr) {
+  if (!endpointExpr) return null;
+  if (endpointExpr.type === 'Identifier') return endpointExpr.name;
+  if (endpointExpr.type === 'CallExpression' && endpointExpr.callee?.type === 'Identifier') {
+    return endpointExpr.callee.name;
+  }
+  return null;
+}
+
 function addViolation(arr, payload) {
   const normalized = `${payload.ruleId}|${payload.file}|${String(payload.summary).toLowerCase().replace(/\s+/g, ' ').trim()}`;
   const signature = crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 16);
@@ -257,7 +272,7 @@ async function run() {
       // API/fetch calls
       if (n.type === 'CallExpression') {
         const calleeText = getNodeText(code, n.callee);
-        const isApi = /apiJson|fetch/.test(calleeText);
+        const isApi = isDirectApiCallee(n, calleeText);
         const calleeName = n.callee?.type === 'Identifier' ? n.callee.name : null;
         if (!isApi && calleeName && importedMap.has(calleeName)) {
           const src = importedMap.get(calleeName);
@@ -279,7 +294,7 @@ async function run() {
           const endpointText = getNodeText(code, endpointExpr);
           const opts = n.arguments?.[1];
           const method = methodFromObjectExpression(opts) || (calleeText.includes('fetch') ? 'GET' : 'GET');
-          const endpointKey = endpointExpr?.type === 'Identifier' ? endpointExpr.name : null;
+          const endpointKey = endpointLookupKey(endpointExpr);
           const endpointResolved = endpointKey && endpointMap.has(endpointKey) ? `${endpointKey} => ${endpointMap.get(endpointKey)}` : endpointText;
 
           const operationalRead = regexAnyMatch(endpointResolved, config.allowedOperationalReadEndpoints);
@@ -362,16 +377,15 @@ async function run() {
         const testText = getNodeText(code, testNode);
         const hasSemanticField = config.semanticFields.some((k) => new RegExp(`\\b${k}\\b`, 'i').test(testText));
         const presentational = config.presentationalConditionAllowPatterns.some((r) => r.test(testText));
-        const confidence = hasSemanticField && !presentational ? 'high' : hasSemanticField ? 'low' : 'none';
-        if (confidence === 'high' || confidence === 'low') {
+        if (hasSemanticField && !presentational) {
           const info = reasonAndFix('RULE_E_NO_FRONTEND_BUSINESS_LOGIC');
           addViolation(violations, {
             ruleId: 'RULE_E_NO_FRONTEND_BUSINESS_LOGIC',
-            severity: confidence === 'high' ? 'error' : 'warn',
+            severity: 'error',
             file: rel,
             line: n.loc?.start?.line ?? 1,
-            summary: `[confidence:${confidence}] ${testText.slice(0, 140)}`,
-            reason: info.reason + (confidence === 'low' ? ' (uncertain heuristic match)' : ''),
+            summary: `[confidence:high] ${testText.slice(0, 140)}`,
+            reason: info.reason,
             fix: info.fix,
           });
         }

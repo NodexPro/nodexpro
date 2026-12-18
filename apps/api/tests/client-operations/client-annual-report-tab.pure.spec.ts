@@ -14,6 +14,8 @@ import {
   buildCapitalWorkingControlState,
   CAPITAL_OFFICE_COLLECTION_WARNING_DAYS,
   checklistFileIdsForFilingYear,
+  annualCommandMayRetryAfterVersionConflict,
+  annualDocumentRowBadgeClass,
   computeCapitalDocumentRowPresentation,
   fileTypeLabelFromMeta,
   mergeRequiredCatalogRows,
@@ -503,6 +505,50 @@ test('capital document rows keep received confirmation separate from attach', ()
   const checkedOnly = computeCapitalDocumentRowPresentation(true, null);
   assert.equal(checkedOnly.status, 'checked_only');
   assert.equal(checkedOnly.receipt_mark, 'cyan_check');
+  assert.equal(
+    annualDocumentRowBadgeClass({ tab_scope: 'annual_report', status: 'completed' }),
+    'nx-annual-status-badge nx-annual-status-done',
+  );
+  assert.equal(
+    annualDocumentRowBadgeClass({ tab_scope: 'annual_report', status: 'missing' }),
+    'nx-annual-status-badge nx-annual-status-missing',
+  );
+  assert.equal(
+    annualDocumentRowBadgeClass({
+      tab_scope: 'capital_declaration',
+      status: 'completed',
+      receipt_mark: 'cyan_check',
+    }),
+    'nx-annual-status-badge nx-annual-status-received',
+  );
+  assert.equal(
+    annualDocumentRowBadgeClass({
+      tab_scope: 'capital_declaration',
+      status: 'missing',
+      show_missing_badge: true,
+    }),
+    'nx-annual-status-badge nx-annual-status-missing-alert',
+  );
+});
+
+test('annual version-conflict retry eligibility lives on the backend', () => {
+  assert.equal(annualCommandMayRetryAfterVersionConflict('attach_annual_document_file'), true);
+  assert.equal(annualCommandMayRetryAfterVersionConflict('select_annual_working_tax_year'), true);
+  assert.equal(annualCommandMayRetryAfterVersionConflict('add_annual_submission_date'), false);
+  assert.equal(annualCommandMayRetryAfterVersionConflict('add_annual_document_row'), false);
+  assert.equal(annualCommandMayRetryAfterVersionConflict('copy_previous_capital_declaration'), false);
+  assert.equal(annualCommandMayRetryAfterVersionConflict('remove_annual_submission_date'), false);
+  const routesSrc = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations.routes.ts'),
+    'utf8',
+  );
+  const annualRoute = routesSrc.slice(
+    routesSrc.indexOf("router.post('/clients/:clientId/annual/commands'"),
+    routesSrc.indexOf("router.post('/clients/:clientId/annual/upload'"),
+  );
+  assert.match(annualRoute, /can_retry: annualCommandMayRetryAfterVersionConflict\(command\)/);
+  assert.match(annualRoute, /case: refreshed/);
+  assert.match(annualRoute, /statusCode === 409/);
 });
 
 test('capital tab does not use May 31 as due date; attach keeps version control', () => {

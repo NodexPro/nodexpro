@@ -425,6 +425,7 @@ export function applyCapitalDocumentControlPresentation<
     status_label_key?: string;
     row_style: 'neutral' | 'warning' | 'success' | 'missing';
     receipt_mark?: CapitalDocumentReceiptMark;
+    badge_class?: string;
   },
 >(rows: readonly T[], controlActive: boolean): T[] {
   return rows.map((row) => {
@@ -438,6 +439,12 @@ export function applyCapitalDocumentControlPresentation<
       receipt_mark: pres.receipt_mark,
       receipt_hint_key: pres.receipt_hint_key,
       show_missing_badge: pres.show_missing_badge,
+      badge_class: annualDocumentRowBadgeClass({
+        tab_scope: 'capital_declaration',
+        status: pres.status,
+        receipt_mark: pres.receipt_mark,
+        show_missing_badge: pres.show_missing_badge,
+      }),
     };
   });
 }
@@ -661,4 +668,37 @@ export function buildAnnualYearPresentationFlags(input: {
     filed_confirmation_label_key: 'clientOperations.annual.filedConfirmation',
     open_archive_label_key: 'clientOperations.annual.openYearArchive',
   };
+}
+
+/** Ready-to-render CSS class for the annual document status badge. Same visual tokens as before. */
+export function annualDocumentRowBadgeClass(input: {
+  tab_scope: 'annual_report' | 'capital_declaration';
+  status: string;
+  receipt_mark?: string | null;
+  show_missing_badge?: boolean;
+}): string {
+  const capital = input.tab_scope === 'capital_declaration';
+  if (capital && input.receipt_mark === 'cyan_check') return 'nx-annual-status-badge nx-annual-status-received';
+  if (capital && input.show_missing_badge) return 'nx-annual-status-badge nx-annual-status-missing-alert';
+  if (capital) return '';
+  if (input.status === 'completed') return 'nx-annual-status-badge nx-annual-status-done';
+  if (input.status === 'missing') return 'nx-annual-status-badge nx-annual-status-missing';
+  return 'nx-annual-status-badge nx-annual-status-warn';
+}
+
+const ANNUAL_VERSION_CONFLICT_RETRY_SAFE_COMMANDS = new Set<string>([
+  'attach_annual_document_file',
+  'attach_annual_submission_file',
+  'complete_annual_document_direct_upload',
+  'remove_annual_document_file',
+  'toggle_annual_document_received',
+  'update_annual_document_row',
+  'update_annual_notes',
+  'update_annual_submission_date',
+  'select_annual_working_tax_year',
+  'set_capital_declaration_operational_target_date',
+]);
+
+export function annualCommandMayRetryAfterVersionConflict(type: string): boolean {
+  return ANNUAL_VERSION_CONFLICT_RETRY_SAFE_COMMANDS.has(String(type ?? '').trim());
 }

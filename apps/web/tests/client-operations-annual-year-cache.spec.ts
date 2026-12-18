@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  annualConflictPayloadFromError,
   annualTabVersionFromCase,
   isAnnualVersionConflict,
-  mayRetryAnnualCommandAfterVersionConflict,
   buildAnnualYearSnapshotKey,
   getAnnualYearSnapshot,
   invalidateAnnualYearSnapshotsForClient,
@@ -114,12 +114,26 @@ test('superseded persist keeps expected version from the command without paintin
   assert.equal(isAnnualVersionConflict({ status: 400, code: 'CONFLICT' }), false);
   assert.equal(isAnnualVersionConflict({ status: 409, code: '' }), false);
   assert.equal(isAnnualVersionConflict({ status: 409, code: 'REMINDER_CONFLICT' }), false);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('attach_annual_document_file'), true);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('select_annual_working_tax_year'), true);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('add_annual_submission_date'), false);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('add_annual_document_row'), false);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('copy_previous_capital_declaration'), false);
-  assert.equal(mayRetryAnnualCommandAfterVersionConflict('remove_annual_submission_date'), false);
+  assert.deepEqual(
+    annualConflictPayloadFromError({
+      status: 409,
+      code: 'CONFLICT',
+      details: { can_retry: true, case: { annual_tab: { read_model_version: 4 } } },
+    }),
+    { can_retry: true, caseBody: { annual_tab: { read_model_version: 4 } } },
+  );
+  assert.deepEqual(
+    annualConflictPayloadFromError({
+      status: 409,
+      code: 'CONFLICT',
+      details: { can_retry: false, case: { annual_tab: { read_model_version: 5 } } },
+    }),
+    { can_retry: false, caseBody: { annual_tab: { read_model_version: 5 } } },
+  );
+  assert.deepEqual(annualConflictPayloadFromError({ status: 400, code: 'CONFLICT' }), {
+    can_retry: false,
+    caseBody: null,
+  });
 });
 
 test('command refresh invalidates previous version snapshots for the same client', () => {

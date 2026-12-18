@@ -12,7 +12,6 @@ import {
   moduleClientOperationsAnnualCommands,
   moduleClientOperationsAnnualFileOpen,
   moduleClientOperationsAnnualUpload,
-  moduleClientOperationsCase,
 } from '../api/endpoints';
 import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nProvider';
@@ -28,8 +27,8 @@ import {
   annualTabVersionFromCase,
   getAnnualYearSnapshot,
   invalidateAnnualYearSnapshotsForClient,
+  annualConflictPayloadFromError,
   isAnnualVersionConflict,
-  mayRetryAnnualCommandAfterVersionConflict,
   putAnnualYearSnapshot,
   resolveDisplayedAnnualTaxYear,
   shouldApplyAnnualYearPersistResponse,
@@ -95,15 +94,6 @@ function IconTrash() {
       <path d="M6 7h12l-1 14H7L6 7zm3-3h6l1 2h4v2H4V6h4l1-2z" />
     </svg>
   );
-}
-
-function statusBadgeClass(row: AnnualDocumentRowDto, capital: boolean): string {
-  if (capital && row.receipt_mark === 'cyan_check') return 'nx-annual-status-badge nx-annual-status-received';
-  if (capital && row.show_missing_badge) return 'nx-annual-status-badge nx-annual-status-missing-alert';
-  if (capital) return '';
-  if (row.status === 'completed') return 'nx-annual-status-badge nx-annual-status-done';
-  if (row.status === 'missing') return 'nx-annual-status-badge nx-annual-status-missing';
-  return 'nx-annual-status-badge nx-annual-status-warn';
 }
 
 function IconCalendarSmall() {
@@ -177,8 +167,6 @@ export function ClientAnnualReportTab({
   const [confirmDlg, setConfirmDlg] = useState<
     { kind: 'delete-row'; rowId: string } | { kind: 'delete-submission'; submissionId: string } | null
   >(null);
-  const [optimisticReceived, setOptimisticReceived] = useState<Record<string, boolean>>({});
-  const receivedGenRef = useRef<Record<string, number>>({});
   const [rowFileOps, setRowFileOps] = useState<Record<string, RowFileOp>>({});
   const enqueueAnnualWrite = useRef(createSerialAsyncQueue()).current;
   const capitalDateGenRef = useRef(0);
@@ -209,8 +197,6 @@ export function ClientAnnualReportTab({
     setPendingDueDate(null);
     setHistoryOpenKey(null);
     setPdfListOpen(false);
-    setOptimisticReceived({});
-    receivedGenRef.current = {};
     setSelectedYear(
       resolveDisplayedAnnualTaxYear({
         selectedYear: null,
@@ -320,14 +306,11 @@ export function ClientAnnualReportTab({
       });
     } catch (attachErr) {
       if (!isAnnualVersionConflict(attachErr)) throw attachErr;
-      const refreshed = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), {
-        method: 'GET',
-      });
+      const conflictPayload = annualConflictPayloadFromError(attachErr);
+      const refreshed = conflictPayload.caseBody as ClientOperationsCaseResponse | null;
+      if (!refreshed) throw attachErr;
       applyReturnedCase(refreshed);
-      if (
-        !mayRetryAnnualCommandAfterVersionConflict(type) ||
-        annualTabVersionFromCase(refreshed, annualTab.tab_key) == null
-      ) {
+      if (!conflictPayload.can_retry || annualTabVersionFromCase(refreshed, annualTab.tab_key) == null) {
         throw attachErr;
       }
       return await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsAnnualCommands(clientId), {
@@ -359,30 +342,18 @@ export function ClientAnnualReportTab({
 
   const toggleReceived = async (rowId: string, currentReceived: boolean, nextReceived: boolean) => {
     if (shouldSkipUnchangedReceivedToggle(currentReceived, nextReceived)) return;
-    const gen = (receivedGenRef.current[rowId] ?? 0) + 1;
-    receivedGenRef.current[rowId] = gen;
-    setOptimisticReceived((current) => ({ ...current, [rowId]: nextReceived }));
+    setBusy(true);
     setErr('');
     try {
       const out = await postAnnualCommand('toggle_annual_document_received', {
         row_id: rowId,
         received: nextReceived,
       });
-      if (receivedGenRef.current[rowId] !== gen) return;
       applyReturnedCase(out);
-      setOptimisticReceived((current) => {
-        const next = { ...current };
-        delete next[rowId];
-        return next;
-      });
     } catch (e) {
-      if (receivedGenRef.current[rowId] !== gen) return;
-      setOptimisticReceived((current) => {
-        const next = { ...current };
-        delete next[rowId];
-        return next;
-      });
       setErr(userFacingApiMessage(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1138,22 +1109,19 @@ export function ClientAnnualReportTab({
                   activeDocuments.rows.map((row) => (
                     <DocumentRow
                       key={row.row_id}
-                      row={{
-                        ...row,
-                        received: optimisticReceived[row.row_id] ?? row.received,
-                      }}
+                      row={row}
                       capital={!isAnnualBoard}
                       busy={isAnnualDocumentRowBusy({
                         uploadPending: rowFileOps[row.row_id]?.kind === 'upload',
                         removePending: rowFileOps[row.row_id]?.kind === 'remove',
                       })}
                       fileOp={rowFileOps[row.row_id] ?? null}
-                      togglePending={optimisticReceived[row.row_id] != null}
+                      togglePending={false}
                       onToggle={() =>
                         void toggleReceived(
                           row.row_id,
-                          optimisticReceived[row.row_id] ?? row.received,
-                          !(optimisticReceived[row.row_id] ?? row.received),
+                          row.received,
+                          !row.received,
                         )
                       }
                       onPickFile={() => pickFileForRow(row.row_id)}
@@ -1617,8 +1585,8 @@ function DocumentRow({
         )}
       </td>
       <td className="nx-annual-td">
-        {statusBadgeClass(row, capital) ? (
-          <span className={statusBadgeClass(row, capital)}>
+        {row.badge_class ? (
+          <span className={row.badge_class}>
             {localizeSystemLabel(t, row.status_label_key, row.status_label_he)}
           </span>
         ) : (

@@ -519,6 +519,12 @@ test('inactive status save returns registry and archived clients stay excluded',
   assert.match(endpoints, /update_client_office_status/);
   assert.match(workspace, /moduleClientOperationsUpdateClientOfficeStatus/);
   assert.match(workspace, /commitOfficeStatusFields/);
+  const officeCommit = workspace.slice(
+    workspace.indexOf('const commitOfficeStatusFields'),
+    workspace.indexOf('const requestWorkspaceClose'),
+  );
+  assert.match(officeCommit, /setLocalWorkspace\(updated\)/);
+  assert.doesNotMatch(officeCommit, /\.\.\.prev\.client/);
   assert.doesNotMatch(
     workspace,
     /onChange=\{\(e\) => applyDraftPatch\(\(s\) => \(\{ \.\.\.s, status: e\.target\.value \}\)\)\}/,

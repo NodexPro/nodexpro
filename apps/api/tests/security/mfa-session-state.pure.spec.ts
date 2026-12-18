@@ -197,3 +197,41 @@ test('stale tenant header on identity bootstrap does not 403; tenant APIs still 
   assert.match(verify, /resolveLoginMfaFactor/);
   assert.match(verify, /login_step_up/);
 });
+
+test('isolated: owner MFA not activated does not force enrollment; unknown facts stay fail-closed', () => {
+  assert.equal(mfaPolicyRequirement({ platformOwner: true, activationState: 'not_activated' }), 'optional');
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: false,
+      assurance: 'aal1',
+      enrollment: 'not_enrolled',
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    false,
+  );
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: false,
+      assurance: 'aal1',
+      enrollment: null,
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    true,
+  );
+  assert.equal(
+    aal1RequestRequiresMfaChallenge({
+      identityBootstrap: false,
+      assurance: 'aal1',
+      enrollment: 'enabled',
+      highRiskPending: false,
+      mfaChallengePending: false,
+    }),
+    true,
+  );
+  const auth = read('../../src/middleware/auth.ts');
+  assert.match(auth, /MFA_FACTS_UNAVAILABLE/);
+  assert.match(auth, /listedResult\.failed \? null/);
+  assert.doesNotMatch(auth, /MFA_DISABLED|bypassMfa|skipMfaChallenge/);
+});

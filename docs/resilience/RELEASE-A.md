@@ -9,7 +9,7 @@ No production migrate. No paid service. Office Vault not resumed. RESILIENCE-03 
 | --- | --- | --- |
 | API | **YES** | Liveness `/health`, readiness `/ready`, deadlines, circuit, bulkhead, backpressure, background yield, Auth 503 vs 401, financial timeout = unknown / no auto-retry, R2 diagnostics client, Web probe |
 | Web | **YES** | No financial auto-retry including 401; single-flight refresh; BroadcastChannel; 503 does not logout. No `command_id` injection |
-| Migration | **NO** | Phase I does not need a production SQL change. Forbidden: 140–160, optional `ALTER ROLE`, 280 |
+| Migration | **NO** | No production SQL. **281 rejected** (would raise service_role 8s→60s). Forbidden: 281, 280, 229–231, 257, 278. 140–163 restored in git only |
 | Infrastructure | **YES** (Owner) | R2 + Render env + GitHub Resend secrets set. Docker/PostgREST SQL cancel still unproven |
 
 ## Stage status
@@ -18,7 +18,7 @@ No production migrate. No paid service. Office Vault not resumed. RESILIENCE-03 
 | --- | --- | --- | --- |
 | **00B Independent monitoring** | YES | After API + workflow deploy | R2, Render env, and GitHub Resend secrets are set |
 | **00C Migrations** | YES | n/a | Inventory complete. Do not apply historical files. Empty cluster is not a reproducer (`uuid-ossp` + missing 140–160) |
-| **01 API / PostgreSQL stability** | YES with one unproven path | After API deploy | PostgREST/RPC `statement_timeout` not proven without Docker. Optional ALTER ROLE **must not** be applied |
+| **01 API / PostgreSQL stability** | YES | After API deploy | Isolated 60s cancel proven in lab. Production already 8s on authenticator; **281 rejected**. Do not ALTER ROLE |
 | **02 Auth / MFA** | YES | After API+Web deploy | Keep fail-closed, revocation, tenant isolation, RBAC. No further Owner action |
 
 ## Closed in this package
@@ -30,13 +30,14 @@ No production migrate. No paid service. Office Vault not resumed. RESILIENCE-03 
 
 ## Remaining blockers (Owner)
 
-1. **PostgREST SQL cancel unproven.** Isolated libpq cancels on `statement_timeout` / `lock_timeout`; client disconnect does **not** cancel `pg_sleep`. Docker is not installed. Do **not** apply `docs/resilience/optional-280-do-not-apply.sql`.
-2. **Git chain is not a full schema reproducer.** Reconcile live `schema_migrations` on an isolated replica later. Not a Phase I deploy blocker.
+1. **281 rejected.** Production catalog (calculated, not REST): anon 3s, authenticated 8s, authenticator 8s, lock_timeout 8s, service_role inherits authenticator 8s. Do **not** apply 281. See `docs/resilience/PHASE-I-CLOSE.md`.
+2. **Git 271-file chain** is documented and isolated-replayed. Do not replay onto production. Do not apply 280 / 229–231 / 257 / 278.
 3. **Multi-instance.** Set `RESILIENCE_API_INSTANCE_COUNT` to the Render replica count if replicas > 1.
+4. **Accounting Settings AE (6 NEW errors)** — next architecture stage, baseline unchanged.
 
 ## Phase I SQL
 
-**None.** Do not apply 280, 140–160, 163, 229–231, 257, 278, or `optional-280-do-not-apply.sql`.
+**None.** Do not apply 281, 280, 229–231, 257, 278, or `optional-280-do-not-apply.sql`. Production GUCs unchanged.
 
 ## Deployment / rollback
 

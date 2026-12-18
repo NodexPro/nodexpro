@@ -178,8 +178,12 @@ test('capital attach uses this tab version, retries 409 once, and does not treat
   assert.match(annualSrc, /expected_version: expectedVersionRef.current/);
   assert.match(annualSrc, /tab_scope: annualTab.tab_key/);
   assert.match(annualSrc, /isAnnualVersionConflict/);
-  assert.match(annualSrc, /mayRetryAnnualCommandAfterVersionConflict\(type\)/);
-  assert.match(annualSrc, /moduleClientOperationsCase\(clientId\)/);
+  assert.match(annualSrc, /annualConflictPayloadFromError/);
+  assert.match(annualSrc, /conflictPayload\.can_retry/);
+  assert.doesNotMatch(annualSrc, /moduleClientOperationsCase\(/);
+  assert.doesNotMatch(annualSrc, /mayRetryAnnualCommandAfterVersionConflict/);
+  assert.match(annualSrc, /row\.badge_class/);
+  assert.doesNotMatch(annualSrc, /optimisticReceived/);
   assert.match(annualSrc, /annualTabVersionFromCase\(out, annualTab.tab_key\)/);
   assert.match(annualSrc, /isAnnualDocumentRowBusy/);
   const attachSlice = annualSrc.slice(annualSrc.indexOf('const attachUploadedFile'));

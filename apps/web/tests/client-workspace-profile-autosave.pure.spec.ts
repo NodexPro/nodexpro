@@ -69,6 +69,12 @@ test('existing-client status uses a named office-status command without profile 
   const endpoints = readFileSync(join(dir, '../src/api/endpoints.ts'), 'utf8');
   assert.match(panelSrc, /moduleClientOperationsUpdateClientOfficeStatus/);
   assert.match(panelSrc, /commitOfficeStatusFields/);
+  const officeCommit = panelSrc.slice(
+    panelSrc.indexOf('const commitOfficeStatusFields'),
+    panelSrc.indexOf('const requestWorkspaceClose'),
+  );
+  assert.match(officeCommit, /setLocalWorkspace\(updated\)/);
+  assert.doesNotMatch(officeCommit, /\.\.\.prev\.client/);
   assert.match(endpoints, /profile\/commands\/update_client_office_status/);
   assert.doesNotMatch(
     panelSrc,

@@ -631,11 +631,7 @@ export function ClientWorkspacePanel({
         if (shouldIgnoreStaleProfileResponse(requestClientId, clientIdRef.current)) return;
         const nextStatus = String(updated.client?.status ?? patch.status);
         const nextEnded = isoToDateInputValue(updated.client?.ended_at);
-        setLocalWorkspace((prev) =>
-          prev.client.id === updated.client.id
-            ? { ...prev, client: { ...prev.client, ...updated.client } }
-            : prev,
-        );
+        setLocalWorkspace(updated);
         setDraft((s) => ({ ...s, status: nextStatus, ended_at: nextEnded }));
         autosaverRef.current?.alignConfirmed({ status: nextStatus, ended_at: nextEnded });
         setProfileSaveState({ status: 'saved', error: null });

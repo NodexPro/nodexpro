@@ -1,0 +1,242 @@
+{
+  "count": 32,
+  "unique_signatures": 26,
+  "byRule": {
+    "RULE_E_NO_FRONTEND_BUSINESS_LOGIC": 12,
+    "RULE_C_COMMAND_ONLY_WRITE": 3,
+    "RULE_B_AGGREGATE_ONLY_READ": 6,
+    "RULE_D_FULL_REFRESH_AFTER_COMMAND": 11
+  },
+  "byFile": {
+    "apps/web/src/components/ClientWorkspacePanel.tsx": 6,
+    "apps/web/src/components/ClientAccountingSettingsTab.tsx": 7,
+    "apps/web/src/components/ClientDocumentsTab.tsx": 2,
+    "apps/web/src/components/ClientAnnualReportTab.tsx": 17
+  },
+  "items": [
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 87,
+      "signature": "72303cea1c82e009",
+      "match": "[confidence:high] kind === 'status'"
+    },
+    {
+      "rule": "RULE_C_COMMAND_ONLY_WRITE",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 517,
+      "signature": "f3d8b8ef262dc6e9",
+      "match": "POST moduleClientOperationsUpdateClientProfile(requestClientId)"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 618,
+      "signature": "2326c840e1951c43",
+      "match": "GET async () => {"
+    },
+    {
+      "rule": "RULE_C_COMMAND_ONLY_WRITE",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 620,
+      "signature": "c850b87703e2bca8",
+      "match": "POST moduleClientOperationsUpdateClientOfficeStatus(requestClientId)"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 695,
+      "signature": "a2b8de9b4cc73734",
+      "match": "[confidence:high] profileSaveState.status === 'pending' || profileSaveState.status === 'saving'"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientWorkspacePanel.tsx",
+      "line": 697,
+      "signature": "44ca7eef725c34c7",
+      "match": "[confidence:high] profileSaveState.status === 'saved'"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 981,
+      "signature": "40b596a2b7841bc9",
+      "match": "setRevealSecretBusy(prev => ...)"
+    },
+    {
+      "rule": "RULE_C_COMMAND_ONLY_WRITE",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 983,
+      "signature": "4bdd3a3ea6c820c3",
+      "match": "POST moduleClientOperationsAccountingRevealSoftwareSecret(clientId)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 987,
+      "signature": "28e4273033ecc8b3",
+      "match": "setRevealedSecretValues(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 991,
+      "signature": "40b596a2b7841bc9",
+      "match": "setRevealSecretBusy(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 1041,
+      "signature": "28e4273033ecc8b3",
+      "match": "setRevealedSecretValues(prev => ...)"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 1988,
+      "signature": "3123f63a1e6de6d0",
+      "match": "GET async () => {"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientAccountingSettingsTab.tsx",
+      "line": 2271,
+      "signature": "592de0c94e821aa6",
+      "match": "GET () => {"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientDocumentsTab.tsx",
+      "line": 70,
+      "signature": "fa3412b87d9dac8f",
+      "match": "[confidence:high] e.code === 'document_file_unavailable' ||"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientDocumentsTab.tsx",
+      "line": 558,
+      "signature": "a1bf8515aa2c4507",
+      "match": "[confidence:high] d.actions.can_send"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 104,
+      "signature": "c49809e9a3f103d1",
+      "match": "[confidence:high] row.status === 'completed'"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 105,
+      "signature": "9ec0e4f89aa11930",
+      "match": "[confidence:high] row.status === 'missing'"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 148,
+      "signature": "f3e088f47a01d3e1",
+      "match": "[confidence:high] auth.status === 'authenticated'"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 323,
+      "signature": "a5a6fc3243e703c9",
+      "match": "GET moduleClientOperationsCase(clientId)"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 327,
+      "signature": "c15fee90e8ba778f",
+      "match": "[confidence:high] !mayRetryAnnualCommandAfterVersionConflict(type) ||"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 364,
+      "signature": "808fe80eb967a351",
+      "match": "setOptimisticReceived(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 373,
+      "signature": "808fe80eb967a351",
+      "match": "setOptimisticReceived(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 380,
+      "signature": "808fe80eb967a351",
+      "match": "setOptimisticReceived(prev => ...)"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 486,
+      "signature": "abaf871237eec982",
+      "match": "GET async () => {"
+    },
+    {
+      "rule": "RULE_B_AGGREGATE_ONLY_READ",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 497,
+      "signature": "0d9e38b00d5a0fb8",
+      "match": "GET url"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 533,
+      "signature": "2fc102cddb07e2c0",
+      "match": "setRowFileOps(prev => ...)"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 638,
+      "signature": "6bac9373be24baa6",
+      "match": "[confidence:high] unknownCommand || status === 404 || code === 'DIRECT_UPLOAD_UNAVAILABLE'"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 826,
+      "signature": "bade077373844961",
+      "match": "[confidence:high] annualTab.visibility.show_working_status && annualTab.status.label_key"
+    },
+    {
+      "rule": "RULE_E_NO_FRONTEND_BUSINESS_LOGIC",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 926,
+      "signature": "5b18075274ad0a5c",
+      "match": "[confidence:high] !isAnnualBoard && annualTab.status.label_he"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 1656,
+      "signature": "d8297ef96dae3b83",
+      "match": "setOpenKeys(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 1663,
+      "signature": "d8297ef96dae3b83",
+      "match": "setOpenKeys(prev => ...)"
+    },
+    {
+      "rule": "RULE_D_FULL_REFRESH_AFTER_COMMAND",
+      "file": "apps/web/src/components/ClientAnnualReportTab.tsx",
+      "line": 1678,
+      "signature": "d8297ef96dae3b83",
+      "match": "setOpenKeys(prev => ...)"
+    }
+  ]
+}

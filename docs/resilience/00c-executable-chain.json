@@ -1,0 +1,76 @@
+{
+  "generated_at": "2026-12-17T20:25:00.000Z",
+  "canonical_source": "Zentax supabase/migrations",
+  "note": "Do not apply this chain to production. RESILIENCE-03/280 excluded. Shim uuid-ossp is not compatibility proof.",
+  "include_in_isolated_replay": {
+    "reason": "Product SQL already in the Zentax lineage; git gap only",
+    "files": [
+      "140_income_recurring_profiles_frequency_options.sql",
+      "141_income_customers_default_payment_terms.sql",
+      "141_income_recurring_profiles_frequency_days_30.sql",
+      "142_income_recurring_document_cycles.sql",
+      "143_income_recurring_cycles_approval.sql",
+      "144_income_recurring_cycle_overrides.sql",
+      "145_delivery_attempts_foundation.sql",
+      "146_work_engine_module_registry.sql",
+      "147_income_document_tax_allocation_number.sql",
+      "148_accounting_base_payment_allocation_foundation.sql",
+      "149_income_document_payment_orchestration.sql",
+      "150_income_document_payment_org_immutability.sql",
+      "151_income_document_drafts_user_saved_at.sql",
+      "152_income_client_document_management_panel_stats.sql",
+      "153_accounting_base_accounts_receivable_portfolio.sql",
+      "154_accounting_base_reverse_income_payment_allocation.sql",
+      "155_owner_invoice_document_layout_versions.sql",
+      "156_owner_document_layout_template_family.sql",
+      "157_income_client_document_management_panel_unpaid_ab.sql",
+      "158_income_document_conversion_and_preliminary_cancel.sql",
+      "159_income_preliminary_document_edit_in_place.sql",
+      "160_income_preliminary_document_edit_trigger_contract.sql",
+      "163_income_client_panel_unpaid_subtract_issued_credits.sql"
+    ]
+  },
+  "exclude_from_executable_chain": {
+    "reason": "Gated, experimental, or explicitly not in the release pipeline",
+    "files": [
+      {
+        "name": "229_user_access_token_revocations.sql",
+        "why": "Header: do not apply to production without explicit approval"
+      },
+      {
+        "name": "230_postgrest_and_storage_lockdown.sql",
+        "why": "Header: do not apply to production without explicit approval"
+      },
+      {
+        "name": "231_client_import_idempotency.sql",
+        "why": "Header: do not apply to production without explicit approval"
+      },
+      {
+        "name": "257_smart_archive_content_search.sql",
+        "why": "Header: not applied by the release pipeline"
+      },
+      {
+        "name": "278_secure_login_assistant_grants.sql",
+        "why": "Header: do not apply without explicit approval; experimental assistant"
+      },
+      {
+        "name": "280_financial_command_receipts.sql",
+        "why": "RESILIENCE-03 deferred; not in git migrations"
+      }
+    ]
+  },
+  "duplicate_prefixes_keep_both": [
+    "141_income_customers_default_payment_terms.sql",
+    "141_income_recurring_profiles_frequency_days_30.sql"
+  ],
+  "semantic_mismatches_owner_decision": [
+    "205_security_phase5_incidents_containment.sql",
+    "235_client_operations_itd_external_handling_and_strict.sql",
+    "259_client_operations_ita_handling_and_file_number.sql"
+  ],
+  "isolated_supabase_compatible_prereq": [
+    "Real contrib uuid-ossp (C library), not SQL shim — portable NodexPro PG17 zip omits uuid-ossp.dll",
+    "CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY) plus columns 001 references",
+    "pgcrypto already present on isolated PG17"
+  ]
+}

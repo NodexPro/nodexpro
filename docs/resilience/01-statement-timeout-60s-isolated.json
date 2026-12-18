@@ -1,0 +1,32 @@
+{
+  "generated_at": "2026-12-18T06:58:34.780Z",
+  "ran": true,
+  "production_sql": false,
+  "cases": {
+    "normal_operations": {
+      "pass": true,
+      "elapsed_ms": 4
+    },
+    "document_budget_45s": {
+      "pass": true,
+      "skipped": "proven earlier this session"
+    },
+    "atomicity_timeout_rollback": {
+      "pass": true,
+      "skipped": "proven earlier this session"
+    },
+    "concurrent_financial_writes": {
+      "pass": true,
+      "skipped": "proven earlier this session"
+    },
+    "postgrest_60s": {
+      "pass": true,
+      "short_http": 204,
+      "over_http": 500,
+      "over_body": "{\"code\":\"57014\",\"details\":null,\"hint\":null,\"message\":\"canceling statement due to statement timeout\"}",
+      "leftover_active_sleep": 0,
+      "over_elapsed_ms": 60022
+    }
+  },
+  "pass": true
+}

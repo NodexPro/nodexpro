@@ -53,6 +53,7 @@ import {
   buildAnnualFilingYearItem,
   buildAnnualOlderTaxYearOptions,
   buildAnnualYearPresentationFlags,
+  annualDocumentRowBadgeClass,
   applyCapitalDocumentControlPresentation,
   buildCapitalHistoryEntries,
   buildCapitalWorkingControlState,
@@ -266,6 +267,7 @@ export type AnnualDocumentRowDto = {
   receipt_mark?: 'none' | 'cyan_check';
   receipt_hint_key?: string | null;
   show_missing_badge?: boolean;
+  badge_class: string;
   file: AnnualDocumentFileDto;
   actions: {
     can_toggle_received: boolean;
@@ -774,6 +776,12 @@ function toAnnualDocumentRowDto(
     receipt_mark: capitalPres?.receipt_mark ?? 'none',
     receipt_hint_key: capitalPres?.receipt_hint_key ?? pres.receipt_hint_key ?? null,
     show_missing_badge: capitalPres?.show_missing_badge ?? false,
+    badge_class: annualDocumentRowBadgeClass({
+      tab_scope: scope,
+      status: pres.status,
+      receipt_mark: capitalPres?.receipt_mark ?? 'none',
+      show_missing_badge: capitalPres?.show_missing_badge ?? false,
+    }),
     file: {
       state: fid ? 'attached' : 'none',
       file_asset_id: fid,
@@ -823,6 +831,12 @@ function projectCatalogDocumentRow(input: {
     receipt_mark: capitalMissing?.receipt_mark ?? 'none',
     receipt_hint_key: capitalMissing?.receipt_hint_key ?? missing.receipt_hint_key ?? null,
     show_missing_badge: capitalMissing?.show_missing_badge ?? false,
+    badge_class: annualDocumentRowBadgeClass({
+      tab_scope: input.scope,
+      status: missing.status,
+      receipt_mark: capitalMissing?.receipt_mark ?? 'none',
+      show_missing_badge: capitalMissing?.show_missing_badge ?? false,
+    }),
     file: { state: 'none', file_asset_id: null, file_name: null },
     actions: {
       can_toggle_received: input.canEdit,

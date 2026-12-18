@@ -327,6 +327,7 @@ function annualFixture(tab_key: AnnualTabModel['tab_key'], tab_title_he: string)
           row_note: 'הערה לדוגמה',
           status: 'missing',
           status_label_he: 'חסר',
+          badge_class: 'nx-annual-status-badge nx-annual-status-missing',
           row_style: 'warning',
           file: { state: 'none', file_asset_id: null, file_name: null },
           actions: {

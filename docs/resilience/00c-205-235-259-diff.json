@@ -1,0 +1,172 @@
+{
+  "generated_at": "2026-12-18T06:50:18.257Z",
+  "rows": [
+    {
+      "name": "205_security_phase5_incidents_containment.sql",
+      "git_bytes": 5898,
+      "zentax_bytes": 5758,
+      "crlf_only": false,
+      "identical_normalized": false,
+      "git_sha256_norm": "ac63a70b0570591c1605e82c5d29a18dd74db9b1dd84c2b63678454ed2508641",
+      "zentax_sha256_norm": "d12f81d81b3fee0ca1c2e626c7e6e1aac83ceb2ab984a1defe40161f0a2e3a0d",
+      "git_lines": 140,
+      "zentax_lines": 139,
+      "differing_lines": 1,
+      "first_diffs": [
+        {
+          "line": 140,
+          "git": "",
+          "zentax": null
+        }
+      ]
+    },
+    {
+      "name": "235_client_operations_itd_external_handling_and_strict.sql",
+      "git_bytes": 12160,
+      "zentax_bytes": 4870,
+      "crlf_only": false,
+      "identical_normalized": false,
+      "git_sha256_norm": "6c73c15fd59d8e5d2d473bee8eda4e7a848168071019d4b26826123b3d09a1df",
+      "zentax_sha256_norm": "ed732ca5039e2e3558058597bb394d0964705fc83d90771f638042a7e86f5b21",
+      "git_lines": 263,
+      "zentax_lines": 100,
+      "differing_lines": 163,
+      "first_diffs": [
+        {
+          "line": 101,
+          "git": "-- ---------------------------------------------------------------------------",
+          "zentax": null
+        },
+        {
+          "line": 102,
+          "git": "-- Historical Excel: tenant/period isolation of cells → rows, atomic save.",
+          "zentax": null
+        },
+        {
+          "line": 103,
+          "git": "-- Do not edit applied 233.",
+          "zentax": null
+        },
+        {
+          "line": 104,
+          "git": "-- ---------------------------------------------------------------------------",
+          "zentax": null
+        },
+        {
+          "line": 105,
+          "git": "alter table public.client_operations_historical_sheet_cells",
+          "zentax": null
+        },
+        {
+          "line": 106,
+          "git": "  drop constraint if exists client_operations_historical_sheet_cells_row_id_fkey;",
+          "zentax": null
+        },
+        {
+          "line": 107,
+          "git": "",
+          "zentax": null
+        },
+        {
+          "line": 108,
+          "git": "alter table public.client_operations_historical_sheet_cells",
+          "zentax": null
+        },
+        {
+          "line": 109,
+          "git": "  drop constraint if exists client_operations_historical_sheet_cells_row_period_fkey;",
+          "zentax": null
+        },
+        {
+          "line": 110,
+          "git": "",
+          "zentax": null
+        },
+        {
+          "line": 111,
+          "git": "alter table public.client_operations_historical_sheet_cells",
+          "zentax": null
+        },
+        {
+          "line": 112,
+          "git": "  add constraint client_operations_historical_sheet_cells_row_period_fkey",
+          "zentax": null
+        }
+      ]
+    },
+    {
+      "name": "259_client_operations_ita_handling_and_file_number.sql",
+      "git_bytes": 12101,
+      "zentax_bytes": 12122,
+      "crlf_only": false,
+      "identical_normalized": false,
+      "git_sha256_norm": "5735a05a930213f4796264b2ce19f56a02be80c522de82df0cdc40927c7cc296",
+      "zentax_sha256_norm": "ff5e7c45eea7507a1ba5fc59009c1a007c95d779523339b69810cbfba42a3c5d",
+      "git_lines": 305,
+      "zentax_lines": 309,
+      "differing_lines": 306,
+      "first_diffs": [
+        {
+          "line": 1,
+          "git": "-- Client Operations: office-responsibility for מקדמות מס הכנסה + תיק במס הכנסה.",
+          "zentax": "BEGIN;"
+        },
+        {
+          "line": 2,
+          "git": "-- Do not treat טיפול חיצוני as a legal reporting frequency (Country Pack unchanged).",
+          "zentax": ""
+        },
+        {
+          "line": 3,
+          "git": "-- income_tax_file_number is an identifier string; do not store a duplicate of clients.tax_id.",
+          "zentax": "-- Client Operations: office-responsibility for מקדמות מס הכנסה + תיק במס הכנסה."
+        },
+        {
+          "line": 4,
+          "git": "--",
+          "zentax": "-- Do not treat טיפול חיצוני as a legal reporting frequency (Country Pack unchanged)."
+        },
+        {
+          "line": 5,
+          "git": "-- Production compatibility:",
+          "zentax": "-- income_tax_file_number is an identifier string; do not store a duplicate of clients.tax_id."
+        },
+        {
+          "line": 6,
+          "git": "--   Additive columns only. Existing rows keep current income_tax_advance_frequency.",
+          "zentax": "--"
+        },
+        {
+          "line": 7,
+          "git": "--   NULL income_tax_advance_handling = office (API normalizes). No backfill UPDATE.",
+          "zentax": "-- Production compatibility:"
+        },
+        {
+          "line": 8,
+          "git": "--   CREATE OR REPLACE of client_operations_quick_profile_facts adds tax_settings.income_tax_file_number",
+          "zentax": "--   Additive columns only. Existing rows keep current income_tax_advance_frequency."
+        },
+        {
+          "line": 9,
+          "git": "--   to the JSON object. Older API ignores unknown keys. New API treats a missing column as",
+          "zentax": "--   NULL income_tax_advance_handling = office (API normalizes). No backfill UPDATE."
+        },
+        {
+          "line": 10,
+          "git": "--   a Hebrew operator error until this file is applied.",
+          "zentax": "--   CREATE OR REPLACE of client_operations_quick_profile_facts adds tax_settings.income_tax_file_number"
+        },
+        {
+          "line": 11,
+          "git": "-- RLS / RBAC / tenant isolation:",
+          "zentax": "--   to the JSON object. Older API ignores unknown keys. New API treats a missing column as"
+        },
+        {
+          "line": 12,
+          "git": "--   Columns inherit existing client_tax_settings RLS. RPC stays security definer, org+client",
+          "zentax": "--   a Hebrew operator error until this file is applied."
+        }
+      ]
+    }
+  ]
+}

@@ -29,6 +29,7 @@ export type AnnualDocumentRowDto = {
   receipt_mark?: 'none' | 'cyan_check';
   receipt_hint_key?: string | null;
   show_missing_badge?: boolean;
+  badge_class: string;
   file: AnnualDocumentFileDto;
   actions: {
     can_toggle_received: boolean;

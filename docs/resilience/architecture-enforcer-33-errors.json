@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-12-17T20:25:00.000Z",
+  "baseline_generated_at": "2026-04-23T15:03:43.422Z",
+  "ci": "failure on f20ad330, 3281df8b, a55cfb86 — pre-existing, not Phase I",
+  "new_error_rows": 33,
+  "unique_signatures": 26,
+  "hide_by_baseline_update": false,
+  "phase_i_files_in_new_errors": [],
+  "by_rule": {
+    "RULE_E_NO_FRONTEND_BUSINESS_LOGIC": 13,
+    "RULE_D_FULL_REFRESH_AFTER_COMMAND": 11,
+    "RULE_B_AGGREGATE_ONLY_READ": 6,
+    "RULE_C_COMMAND_ONLY_WRITE": 3
+  },
+  "by_file": {
+    "apps/web/src/components/ClientAnnualReportTab.tsx": 17,
+    "apps/web/src/components/ClientWorkspacePanel.tsx": 7,
+    "apps/web/src/components/ClientAccountingSettingsTab.tsx": 7,
+    "apps/web/src/components/ClientDocumentsTab.tsx": 2
+  },
+  "remediation": "Fix UI to Core→Commands→Aggregate→UI (fees pattern). Do not expand architecture-baseline.json to silence these. RULE_A PATCH routes remain in baseline as known debt."
+}

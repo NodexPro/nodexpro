@@ -5,6 +5,7 @@ import { requirePermission } from '../../middleware/requirePermission.js';
 import { requireModuleActive } from '../../middleware/requireModuleActive.js';
 import { requireAuthorizedClientParam } from '../../middleware/requireAuthorizedClient.js';
 import type { RequestContext } from '../../shared/context.js';
+import { AppError } from '../../shared/errors.js';
 import {
   listClientOperationsRegistry,
   getClientOperationsCase,
@@ -88,6 +89,7 @@ import {
   type AnnualTabScope,
   type AnnualTabCommandBody,
 } from './client-annual-report-tab.service.js';
+import { annualCommandMayRetryAfterVersionConflict } from './client-annual-report-tab.pure.js';
 import {
   executeClientDocumentsTabCommand,
   getClientDocumentFileOpenUrl,
@@ -581,6 +583,29 @@ router.post('/clients/:clientId/annual/commands', ...withAnnualEdit, async (req,
       result: 'failure',
       http_status: (e as { status?: number } | undefined)?.status ?? 500,
     });
+    if (
+      e instanceof AppError &&
+      e.statusCode === 409 &&
+      (e.code === 'CONFLICT' || e.code === 'VERSION_CONFLICT') &&
+      ctx
+    ) {
+      const clientId = String(req.params.clientId ?? '');
+      if (clientId) {
+        try {
+          const feesPv = parseFeesPriceChartView(
+            (req.body as { fees_price_chart_view?: unknown })?.fees_price_chart_view,
+          );
+          const refreshed = await getClientOperationsCase(ctx, clientId, { feesPriceChartView: feesPv });
+          e.details = {
+            ...(e.details ?? {}),
+            case: refreshed,
+            can_retry: annualCommandMayRetryAfterVersionConflict(command),
+          };
+        } catch {
+          /* keep original 409 if refresh fails */
+        }
+      }
+    }
     next(e);
   }
 });
