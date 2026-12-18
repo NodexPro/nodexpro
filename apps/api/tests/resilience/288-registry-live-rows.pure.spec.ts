@@ -103,3 +103,12 @@ test('288 cold replace is snapshot-CAS and does not wipe concurrent upserts', ()
   assert.match(sql, /grant execute[\s\S]*client_operations_registry_live_replace\(uuid, text, text, jsonb, jsonb, jsonb, timestamptz\)[\s\S]*to service_role/);
   assert.doesNotMatch(sql, /grant execute[\s\S]*to authenticated/i);
 });
+
+test('288 live setup_gap is the full ClientOperationsClientNeedingSetup aggregate', () => {
+  assert.match(api, /readClientOperationsClientNeedingSetup/);
+  assert.match(api, /clients_needing_setup: ClientOperationsClientNeedingSetup\[\]/);
+  assert.match(api, /clientsNeedingSetup\?: ClientOperationsClientNeedingSetup\[\]/);
+  assert.match(api, /setupGap\?: ClientOperationsClientNeedingSetup \| null/);
+  assert.doesNotMatch(api, /clients_needing_setup: Array<\{ client_id: string \}>/);
+  assert.doesNotMatch(api, /setupGap\?: \{ client_id: string \}/);
+});

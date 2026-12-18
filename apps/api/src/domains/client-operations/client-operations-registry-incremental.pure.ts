@@ -8,17 +8,21 @@
  * only pins the saved client when search/KPI filters would hide it.
  */
 
-export type RegistryMaterializationSlice<TRow extends { client_id: string }> = {
+export type RegistryMaterializationSlice<
+  TRow extends { client_id: string },
+  TSetup extends { client_id: string } = { client_id: string },
+> = {
   built_rows: TRow[];
   stage_timings?: Record<string, number>;
   materialized_at_ms?: number;
-  clients_needing_setup?: Array<{ client_id: string }>;
+  clients_needing_setup?: TSetup[];
 };
 
 export function spliceClientRowIntoRegistryMaterialization<
   TRow extends { client_id: string },
-  TMat extends RegistryMaterializationSlice<TRow>,
->(cached: TMat, rebuilt: TMat, clientId: string): TMat {
+  TSetup extends { client_id: string },
+  TCached extends RegistryMaterializationSlice<TRow, TSetup>,
+>(cached: TCached, rebuilt: RegistryMaterializationSlice<TRow, TSetup>, clientId: string): TCached {
   const id = String(clientId ?? '').trim();
   if (!id) return cached;
   const rebuiltRow = rebuilt.built_rows.find((row) => row.client_id === id);

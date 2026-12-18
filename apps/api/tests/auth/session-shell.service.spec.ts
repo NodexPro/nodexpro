@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { computeSessionShellFromModules } from '../../src/domains/auth/session-shell.pure.js';
+
+const authRoutes = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '../../src/domains/auth/auth.routes.ts'),
+  'utf8',
+);
 
 const coreNav = [
   { path: '/dashboard', label: 'Dashboard', order: 0 },
@@ -68,4 +76,34 @@ test('multiple commercial modules returns full_platform shell', () => {
   assert.ok(paths.includes('/dashboard'));
   assert.ok(paths.includes('/m/income'));
   assert.ok(paths.includes('/m/client-operations'));
+});
+
+test('core nav label_key is preserved on the session shell', () => {
+  const shell = computeSessionShellFromModules({
+    commercialModuleCodes: ['client-operations', 'income'],
+    permissions: ['accounting_base.view'],
+    allCoreNavItems: [
+      ...coreNav,
+      {
+        path: '/accounting-base',
+        label: 'Accounting Base',
+        label_key: 'nav.accountingBase',
+        order: 27,
+      },
+    ],
+    moduleAppNavItems: moduleNav,
+    incomeOnboardingComplete: true,
+  });
+  const accounting = shell.visible_nav_items.find((item) => item.path === '/accounting-base');
+  assert.equal(accounting?.label_key, 'nav.accountingBase');
+});
+
+test('auth session core nav is NavItemDto so accounting-base can carry label_key', () => {
+  assert.match(authRoutes, /import type \{ NavItemDto \} from '\.\/session-shell\.pure\.js'/);
+  assert.match(authRoutes, /const navItems: NavItemDto\[\] = \[\]/);
+  assert.match(authRoutes, /label_key: 'nav\.accountingBase'/);
+  assert.doesNotMatch(
+    authRoutes,
+    /const navItems: \{ path: string; label: string; order: number \}\[\]/,
+  );
 });

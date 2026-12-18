@@ -6,6 +6,7 @@ import {
   buildClientsNeedingSetupAggregate,
   clientReportingSetupGaps,
   formatClientsAddedGeneration,
+  readClientOperationsClientNeedingSetup,
   setupWarningVisible,
 } from '../../src/domains/client-operations/client-operations-reporting-setup-gaps.pure.js';
 
@@ -192,5 +193,31 @@ test('clients-added generation is numeric, monotonic on add, and stable across a
     }),
     false,
     'archive reduces live count but must not reopen a dismissed warning',
+  );
+});
+
+test('stored live setup_gap is the full ready-to-render object, not a client_id stub', () => {
+  const stored = buildClientNeedingSetup({
+    client_id: 'c-live',
+    display_name: 'לקוח',
+    gap: clientReportingSetupGaps({
+      business_type: null,
+      vat_type: null,
+      vat_frequency: null,
+      vat_due_type: null,
+    }),
+  });
+  const parsed = readClientOperationsClientNeedingSetup(JSON.parse(JSON.stringify(stored)));
+  assert.deepEqual(parsed, stored);
+  assert.equal(parsed?.display_name, 'לקוח');
+  assert.match(parsed?.settings_href ?? '', /tab=taxes/);
+  assert.ok((parsed?.missing_settings.length ?? 0) > 0);
+  assert.equal(readClientOperationsClientNeedingSetup({ client_id: 'c-live' }), null);
+  assert.equal(
+    readClientOperationsClientNeedingSetup({
+      ...stored,
+      missing_settings: [{ key: 'not_a_gap', label_key: 'x' }],
+    }),
+    null,
   );
 });

@@ -41,6 +41,7 @@ import { config } from '../../config.js';
 import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import type { RequestContext } from '../../shared/context.js';
 import { resolveSessionShell } from './session-shell.service.js';
+import type { NavItemDto } from './session-shell.pure.js';
 import { loadSessionPreferenceSlices } from './session-preferences.service.js';
 import { loadCoreSessionShellFactsRpc } from './core-session-shell-facts.rpc.js';
 import { isIncomeOnboardingComplete } from '../income/income-issuer-profile-sync.service.js';
@@ -169,7 +170,7 @@ async function buildMeResponse(
   }
 
   let enabledModules: string[] = [];
-  const navItems: { path: string; label: string; order: number }[] = [];
+  const navItems: NavItemDto[] = [];
 
   navItems.push({ path: '/dashboard', label: 'Dashboard', order: 0 });
   const { hasPermission } = await import('../rbac/rbac.service.js');
@@ -183,7 +184,7 @@ async function buildMeResponse(
   if (hasPermission(permissions, 'access_billing') || permissions.includes('subscriptions:read') || permissions.includes('modules:read')) navItems.push({ path: '/modules', label: 'Modules', order: 30 });
   if (hasPermission(permissions, 'access_billing') || permissions.includes('subscriptions:read')) navItems.push({ path: '/billing', label: 'Billing', order: 40 });
 
-  const moduleAppNavItems: { path: string; label: string; label_key?: string; order: number }[] = [];
+  const moduleAppNavItems: NavItemDto[] = [];
   let commercialModuleCodes: string[] = [];
   if (activeOrgId) {
     const modList = (modsRes.data ?? []) as { module_id: string; modules: unknown }[];

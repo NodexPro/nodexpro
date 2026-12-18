@@ -9,6 +9,10 @@ import {
   spliceClientRowIntoRegistryMaterialization,
   SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS,
 } from '../../src/domains/client-operations/client-operations-registry-incremental.pure.js';
+import {
+  buildClientNeedingSetup,
+  clientReportingSetupGaps,
+} from '../../src/domains/client-operations/client-operations-reporting-setup-gaps.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(dir, rel), 'utf8');
@@ -49,22 +53,33 @@ test('splice removes a row that the rebuilt aggregate filtered out', () => {
 });
 
 test('splice refreshes clients_needing_setup for the mutated client only', () => {
+  const emptyGap = clientReportingSetupGaps({
+    business_type: null,
+    vat_type: null,
+    vat_frequency: null,
+    vat_due_type: null,
+  });
+  const gapA = buildClientNeedingSetup({ client_id: 'a', display_name: 'A', gap: emptyGap });
+  const gapB = buildClientNeedingSetup({ client_id: 'b', display_name: 'B', gap: emptyGap });
   const cached = {
     ...mat([
       { client_id: 'a', mark: 0 },
       { client_id: 'b', mark: 0 },
     ]),
-    clients_needing_setup: [{ client_id: 'a' }, { client_id: 'b' }],
+    clients_needing_setup: [gapA, gapB],
   };
   const rebuilt = {
     ...mat([{ client_id: 'b', mark: 1 }]),
-    clients_needing_setup: [] as Array<{ client_id: string }>,
+    clients_needing_setup: [] as typeof cached.clients_needing_setup,
   };
   const next = spliceClientRowIntoRegistryMaterialization(cached, rebuilt, 'b');
   assert.deepEqual(
     next.clients_needing_setup?.map((row) => row.client_id),
     ['a'],
   );
+  assert.equal(next.clients_needing_setup?.[0]?.display_name, 'A');
+  assert.match(next.clients_needing_setup?.[0]?.settings_href ?? '', /tab=taxes/);
+  assert.ok((next.clients_needing_setup?.[0]?.missing_settings.length ?? 0) > 0);
 });
 
 test('splice inserts a newly matching client at the end', () => {

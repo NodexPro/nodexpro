@@ -4,6 +4,10 @@
  */
 import { supabaseAdmin } from '../../db/client.js';
 import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
+import {
+  readClientOperationsClientNeedingSetup,
+  type ClientOperationsClientNeedingSetup,
+} from './client-operations-reporting-setup-gaps.pure.js';
 
 export const CLIENT_OPERATIONS_REGISTRY_LIVE_LOAD_RPC = 'client_operations_registry_live_load' as const;
 export const CLIENT_OPERATIONS_REGISTRY_LIVE_REPLACE_RPC = 'client_operations_registry_live_replace' as const;
@@ -14,7 +18,7 @@ let liveRowsRpcDisabled = false;
 
 export type RegistryLivePayload<TRow extends { client_id: string }> = {
   rows: TRow[];
-  clients_needing_setup: Array<{ client_id: string }>;
+  clients_needing_setup: ClientOperationsClientNeedingSetup[];
   previous_periods: unknown;
   outstanding_payment_periods: unknown;
   as_of: string | null;
@@ -46,9 +50,13 @@ export async function loadClientOperationsRegistryLiveRows<TRow extends { client
   }
   const row = (data ?? {}) as Record<string, unknown>;
   const rows = Array.isArray(row.rows) ? (row.rows as TRow[]) : [];
-  const setup = Array.isArray(row.setup)
-    ? (row.setup as Array<{ client_id: string }>).filter((item) => item && item.client_id)
-    : [];
+  const setup: ClientOperationsClientNeedingSetup[] = [];
+  if (Array.isArray(row.setup)) {
+    for (const item of row.setup) {
+      const parsed = readClientOperationsClientNeedingSetup(item);
+      if (parsed) setup.push(parsed);
+    }
+  }
   return {
     rows,
     clients_needing_setup: setup,
@@ -63,7 +71,7 @@ export async function replaceClientOperationsRegistryLiveRows<TRow extends { cli
   periodKey: string;
   workspaceKey: string;
   rows: TRow[];
-  clientsNeedingSetup?: Array<{ client_id: string }>;
+  clientsNeedingSetup?: ClientOperationsClientNeedingSetup[];
   previousPeriods?: unknown;
   outstandingPaymentPeriods?: unknown;
   snapshotAt?: string | null;
@@ -107,7 +115,7 @@ export async function upsertClientOperationsRegistryLiveRow<TRow extends { clien
   workspaceKey: string;
   clientId: string;
   row: TRow | null;
-  setupGap?: { client_id: string } | null;
+  setupGap?: ClientOperationsClientNeedingSetup | null;
   observedAt?: string | null;
 }): Promise<void> {
   if (liveRowsRpcDisabled) return;

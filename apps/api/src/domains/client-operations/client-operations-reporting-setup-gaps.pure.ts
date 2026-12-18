@@ -260,3 +260,65 @@ export function buildClientsNeedingSetupAggregate(
     clients: list,
   };
 }
+
+function isReportingSetupGapKey(value: unknown): value is ReportingSetupGapKey {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(GAP_LABEL_KEY, value);
+}
+
+function isReportingBlockedFunctionKey(value: unknown): value is ReportingBlockedFunctionKey {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(BLOCKED_LABEL_KEY, value);
+}
+
+function readLabeledSetting<TKey extends string>(
+  value: unknown,
+  isKey: (candidate: unknown) => candidate is TKey,
+): { key: TKey; label_key: string } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!('key' in value) || !('label_key' in value)) return null;
+  if (!isKey(value.key) || typeof value.label_key !== 'string') return null;
+  const label_key = value.label_key.trim();
+  if (!label_key) return null;
+  return { key: value.key, label_key };
+}
+
+/** Reconstruct a stored setup-gap aggregate from live jsonb. Null when the object is incomplete. */
+export function readClientOperationsClientNeedingSetup(
+  value: unknown,
+): ClientOperationsClientNeedingSetup | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (
+    !('client_id' in value) ||
+    !('display_name' in value) ||
+    !('settings_href' in value) ||
+    !('missing_settings' in value) ||
+    !('blocked_functions' in value)
+  ) {
+    return null;
+  }
+  if (typeof value.client_id !== 'string') return null;
+  if (typeof value.display_name !== 'string') return null;
+  if (typeof value.settings_href !== 'string') return null;
+  if (!Array.isArray(value.missing_settings) || !Array.isArray(value.blocked_functions)) return null;
+  const client_id = value.client_id.trim();
+  const settings_href = value.settings_href.trim();
+  if (!client_id || !settings_href) return null;
+  const missing_settings: ClientOperationsClientNeedingSetup['missing_settings'] = [];
+  for (const item of value.missing_settings) {
+    const parsed = readLabeledSetting(item, isReportingSetupGapKey);
+    if (!parsed) return null;
+    missing_settings.push(parsed);
+  }
+  const blocked_functions: ClientOperationsClientNeedingSetup['blocked_functions'] = [];
+  for (const item of value.blocked_functions) {
+    const parsed = readLabeledSetting(item, isReportingBlockedFunctionKey);
+    if (!parsed) return null;
+    blocked_functions.push(parsed);
+  }
+  return {
+    client_id,
+    display_name: value.display_name,
+    settings_href,
+    missing_settings,
+    blocked_functions,
+  };
+}
