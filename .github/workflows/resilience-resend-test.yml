@@ -1,0 +1,117 @@
+name: Resilience Resend test
+
+# One-shot owner TEST email. Does not probe production Web/API.
+# Accident/recovery is proven against a local test endpoint in the runner.
+# Not a client email. Does not stop production.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: resilience-resend-test
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Simulate accident/recovery and send one test email
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Simulate test-endpoint accident then recovery; send one Resend TEST mail
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, threading, time
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+
+          class H(BaseHTTPRequestHandler):
+              n = 0
+              def do_GET(self):
+                  H.n += 1
+                  code = 500 if H.n == 1 else 200
+                  self.send_response(code)
+                  self.end_headers()
+                  self.wfile.write(b'test-endpoint')
+              def log_message(self, format, *args):
+                  return
+
+          httpd = HTTPServer(('127.0.0.1', 8765), H)
+          threading.Thread(target=httpd.serve_forever, daemon=True).start()
+          time.sleep(0.2)
+
+          def probe():
+              p = subprocess.run(
+                  ['curl', '-sS', '--max-time', '3', '--retry', '0', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:8765/health'],
+                  capture_output=True, text=True,
+              )
+              return p.stdout.strip(), p.returncode
+
+          def kind(down, previous):
+              if previous is None:
+                  return 'accident' if down else 'none'
+              if down and not previous:
+                  return 'accident'
+              if (not down) and previous:
+                  return 'recovery'
+              return 'none'
+
+          first_code, first_exit = probe()
+          first_down = first_exit != 0 or first_code != '200'
+          first_kind = kind(first_down, None)
+          second_code, second_exit = probe()
+          second_down = second_exit != 0 or second_code != '200'
+          second_kind = kind(second_down, first_down)
+          third_code, third_exit = probe()
+          third_down = third_exit != 0 or third_code != '200'
+          third_kind = kind(third_down, second_down)
+
+          print(f'test_endpoint first_http={first_code} kind={first_kind} down={int(first_down)}')
+          print(f'test_endpoint second_http={second_code} kind={second_kind} down={int(second_down)}')
+          print(f'test_endpoint third_http={third_code} kind={third_kind} down={int(third_down)} stay_ok_no_spam={third_kind == "none"}')
+
+          ok = first_kind == 'accident' and second_kind == 'recovery' and third_kind == 'none' and not third_down
+          if not ok:
+              raise SystemExit('accident/recovery simulation failed against test endpoint')
+
+          api_key = os.environ.get('RESEND_API_KEY', '').strip()
+          to = os.environ.get('PLATFORM_OWNER_EMAIL', '').strip().lower()
+          frm = os.environ.get('EMAIL_FROM', '').strip()
+          if not api_key or not to or not frm:
+              raise SystemExit('Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, EMAIL_FROM).')
+          if '<' not in frm:
+              frm = f'NodexPro <{frm}>'
+          recorded_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+          payload = json.dumps({
+              'from': frm,
+              'to': [to],
+              'subject': '[NodexPro] TEST Resend (Phase I) — not a production accident',
+              'text': (
+                  'NodexPro Resend TEST. This is not a production outage.\n\n'
+                  f'Time: {recorded_at}\n'
+                  'Components: test_endpoint\n\n'
+                  f'Simulated accident http={first_code} then recovery http={second_code} '
+                  f'against 127.0.0.1:8765. Stay-ok kind={third_kind}. Production was not stopped.\n\n'
+                  'This message is sent only to the platform owner. It is not a client email.'
+              ),
+          })
+          send = subprocess.run(
+              [
+                  'curl', '-sS', '--max-time', '8', '--retry', '0',
+                  '-X', 'POST', 'https://api.resend.com/emails',
+                  '-H', f'Authorization: Bearer {api_key}',
+                  '-H', 'content-type: application/json',
+                  '-d', payload,
+              ],
+              capture_output=True, text=True,
+          )
+          print(send.stdout)
+          print(send.stderr, end='')
+          if send.returncode != 0:
+              raise SystemExit(f'Resend HTTPS send failed (curl {send.returncode}).')
+          print('Owner TEST email sent kind=test accident_then_recovery_simulated=1')
+          httpd.shutdown()
+          PY
