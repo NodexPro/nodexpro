@@ -425,4 +425,12 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(availability, /kind="recovery"/);
   assert.doesNotMatch(availability, /--retry [1-9]/);
   assert.doesNotMatch(availability, /SECURITY_ALERT_WEBHOOK_URL/);
+  const resendTest = readFileSync(join(repoRoot, '.github/workflows/resilience-resend-test.yml'), 'utf8');
+  assert.match(resendTest, /workflow_dispatch/);
+  assert.match(resendTest, /api\.resend\.com\/emails/);
+  assert.match(resendTest, /urllib\.request/);
+  assert.match(resendTest, /resend_http=/);
+  assert.match(resendTest, /status < 200 or status >= 300 or not email_id/);
+  assert.doesNotMatch(resendTest, /subprocess\.run/);
+  assert.doesNotMatch(resendTest, /from '\.\/email\.service/);
 });

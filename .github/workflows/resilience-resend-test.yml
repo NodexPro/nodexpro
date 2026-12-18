@@ -3,6 +3,7 @@ name: Resilience Resend test
 # One-shot owner TEST email. Does not probe production Web/API.
 # Accident/recovery is proven against a local test endpoint in the runner.
 # Not a client email. Does not stop production.
+# Success requires Resend HTTP 2xx and a returned email id. Curl exit 0 is not enough.
 
 on:
   workflow_dispatch:
@@ -22,10 +23,11 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          INVITE_FROM_EMAIL: ${{ secrets.INVITE_FROM_EMAIL }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os, subprocess, threading, time
+          import json, os, threading, time, urllib.error, urllib.request
           from http.server import BaseHTTPRequestHandler, HTTPServer
 
           class H(BaseHTTPRequestHandler):
@@ -44,11 +46,13 @@ jobs:
           time.sleep(0.2)
 
           def probe():
-              p = subprocess.run(
-                  ['curl', '-sS', '--max-time', '3', '--retry', '0', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:8765/health'],
-                  capture_output=True, text=True,
-              )
-              return p.stdout.strip(), p.returncode
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3) as resp:
+                      return resp.status, 0
+              except urllib.error.HTTPError as err:
+                  return err.code, 0
+              except Exception:
+                  return 0, 1
 
           def kind(down, previous):
               if previous is None:
@@ -60,13 +64,13 @@ jobs:
               return 'none'
 
           first_code, first_exit = probe()
-          first_down = first_exit != 0 or first_code != '200'
+          first_down = first_exit != 0 or first_code != 200
           first_kind = kind(first_down, None)
           second_code, second_exit = probe()
-          second_down = second_exit != 0 or second_code != '200'
+          second_down = second_exit != 0 or second_code != 200
           second_kind = kind(second_down, first_down)
           third_code, third_exit = probe()
-          third_down = third_exit != 0 or third_code != '200'
+          third_down = third_exit != 0 or third_code != 200
           third_kind = kind(third_down, second_down)
 
           print(f'test_endpoint first_http={first_code} kind={first_kind} down={int(first_down)}')
@@ -79,9 +83,15 @@ jobs:
 
           api_key = os.environ.get('RESEND_API_KEY', '').strip()
           to = os.environ.get('PLATFORM_OWNER_EMAIL', '').strip().lower()
-          frm = os.environ.get('EMAIL_FROM', '').strip()
+          frm = os.environ.get('EMAIL_FROM', '').strip() or os.environ.get('INVITE_FROM_EMAIL', '').strip()
+          print(f'secret_present RESEND_API_KEY={"yes" if api_key else "no"}')
+          print(f'secret_present PLATFORM_OWNER_EMAIL={"yes" if to else "no"}')
+          print(f'secret_present EMAIL_FROM_OR_INVITE={"yes" if frm else "no"}')
+          print(f'to_has_at={"yes" if "@" in to else "no"} from_has_at={"yes" if "@" in frm else "no"} from_named={"yes" if "<" in frm else "no"}')
           if not api_key or not to or not frm:
-              raise SystemExit('Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, EMAIL_FROM).')
+              raise SystemExit('Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, EMAIL_FROM or INVITE_FROM_EMAIL). Email not sent.')
+          if '@' not in to or '@' not in frm:
+              raise SystemExit('Owner Resend to/from is not an email address. Email not sent.')
           if '<' not in frm:
               frm = f'NodexPro <{frm}>'
           recorded_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
@@ -97,21 +107,40 @@ jobs:
                   f'against 127.0.0.1:8765. Stay-ok kind={third_kind}. Production was not stopped.\n\n'
                   'This message is sent only to the platform owner. It is not a client email.'
               ),
-          })
-          send = subprocess.run(
-              [
-                  'curl', '-sS', '--max-time', '8', '--retry', '0',
-                  '-X', 'POST', 'https://api.resend.com/emails',
-                  '-H', f'Authorization: Bearer {api_key}',
-                  '-H', 'content-type: application/json',
-                  '-d', payload,
-              ],
-              capture_output=True, text=True,
+          }).encode('utf-8')
+          req = urllib.request.Request(
+              'https://api.resend.com/emails',
+              data=payload,
+              method='POST',
+              headers={
+                  'Authorization': f'Bearer {api_key}',
+                  'content-type': 'application/json',
+              },
           )
-          print(send.stdout)
-          print(send.stderr, end='')
-          if send.returncode != 0:
-              raise SystemExit(f'Resend HTTPS send failed (curl {send.returncode}).')
-          print('Owner TEST email sent kind=test accident_then_recovery_simulated=1')
+          try:
+              with urllib.request.urlopen(req, timeout=8) as resp:
+                  status = resp.status
+                  raw = resp.read().decode('utf-8', errors='replace')
+          except urllib.error.HTTPError as err:
+              status = err.code
+              raw = err.read().decode('utf-8', errors='replace')
+          except Exception as err:
+              raise SystemExit(f'Resend HTTPS send failed: {type(err).__name__}') from err
+
+          parsed = {}
+          try:
+              parsed = json.loads(raw) if raw else {}
+          except json.JSONDecodeError:
+              parsed = {}
+          email_id = parsed.get('id') if isinstance(parsed, dict) else None
+          err_name = parsed.get('name') if isinstance(parsed, dict) else None
+          err_code = parsed.get('statusCode') if isinstance(parsed, dict) else None
+          err_msg = str(parsed.get('message') or '')[:160]
+          import re
+          err_msg = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', err_msg)
+          print(f'resend_http={status} resend_id={"yes" if email_id else "no"} resend_error_name={err_name or "none"} resend_error_status={err_code or "none"} resend_error_message={err_msg or "none"}')
+          if status < 200 or status >= 300 or not email_id:
+              raise SystemExit(f'Resend rejected the TEST email (http={status} id={"yes" if email_id else "no"}).')
+          print(f'Owner TEST email sent kind=test accident_then_recovery_simulated=1 resend_id={email_id}')
           httpd.shutdown()
           PY
