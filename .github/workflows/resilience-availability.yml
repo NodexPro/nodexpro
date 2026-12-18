@@ -3,6 +3,8 @@ name: Resilience availability
 # Independent of PostgreSQL and of the API process.
 # Owner mail goes to Resend HTTPS. State lives in Actions cache, not Postgres.
 # Accident once on ok→down; recovery once on down→ok. Stay-down does not re-mail.
+# Success requires Resend HTTP 2xx and a valid email id. Curl exit 0 is not enough.
+# Failed send is not stored as lastKind, so the next run can retry (max 3) without spam.
 
 on:
   schedule:
@@ -35,7 +37,7 @@ jobs:
           READY_URL: https://nodexpro.onrender.com/api/v1/ready
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          RESILIENCE_ALERT_FROM: ${{ secrets.RESILIENCE_ALERT_FROM }}
         run: |
           set -euo pipefail
           STATE_FILE=".resilience-availability-state.json"
@@ -87,10 +89,14 @@ jobs:
           prev_down=""
           last_kind=""
           last_at=""
+          pending_kind=""
+          pending_attempts="0"
           if [ -f "$STATE_FILE" ]; then
             prev_down="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("1" if d.get("down") else "0")' "$STATE_FILE" 2>/dev/null || true)"
             last_kind="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("lastKind") or "")' "$STATE_FILE" 2>/dev/null || true)"
             last_at="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("lastAt") or "")' "$STATE_FILE" 2>/dev/null || true)"
+            pending_kind="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("pendingKind") or "")' "$STATE_FILE" 2>/dev/null || true)"
+            pending_attempts="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(int(d.get("pendingAttempts") or 0))' "$STATE_FILE" 2>/dev/null || true)"
           fi
 
           now_ms="$(python3 -c 'import time; print(int(time.time()*1000))')"
@@ -119,39 +125,159 @@ jobs:
           recorded_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           details="web_http=${web_code} health_http=${health_code} ready_http=${ready_code}"
 
-          if [ "$kind" != "none" ]; then
-            if [ -z "${RESEND_API_KEY:-}" ] || [ -z "${PLATFORM_OWNER_EMAIL:-}" ] || [ -z "${EMAIL_FROM:-}" ]; then
-              echo "::error::Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, EMAIL_FROM). Email not sent."
-            else
-              if [ "$kind" = "accident" ]; then
-                subject="[NodexPro] Accident: ${reason_text}"
-                body="$(printf 'NodexPro availability accident.\n\nTime: %s\nComponents: %s\n\n%s\n\nThis message is sent only to the platform owner. It is not a client email.' "$recorded_at" "$reason_text" "$details")"
-              else
-                subject="[NodexPro] Recovered: ${reason_text}"
-                body="$(printf 'NodexPro availability recovered.\n\nTime: %s\nComponents: %s\n\n%s\n\nThis message is sent only to the platform owner. It is not a client email.' "$recorded_at" "$reason_text" "$details")"
-              fi
-              payload="$(python3 -c 'import json,os,sys; print(json.dumps({"from":os.environ["EMAIL_FROM"],"to":[os.environ["PLATFORM_OWNER_EMAIL"].strip().lower()],"subject":sys.argv[1],"text":sys.argv[2]}))' "$subject" "$body")"
-              set +e
-              curl -sS --max-time 8 --retry 0 -X POST "https://api.resend.com/emails" \
-                -H "Authorization: Bearer ${RESEND_API_KEY}" \
-                -H "content-type: application/json" \
-                -d "$payload"
-              mail_exit=$?
-              set -e
-              if [ "$mail_exit" -ne 0 ]; then
-                echo "::error::Resend HTTPS send failed (curl ${mail_exit})."
-              else
-                echo "Owner email sent kind=${kind}"
-              fi
-            fi
-            last_kind="$kind"
-            last_at="$now_ms"
-          fi
+          export KIND="$kind"
+          export PENDING_KIND="${pending_kind:-}"
+          export PENDING_ATTEMPTS="${pending_attempts:-0}"
+          export LAST_KIND="${last_kind:-}"
+          export LAST_AT="${last_at:-}"
+          export NOW_MS="$now_ms"
+          export REASON_TEXT="$reason_text"
+          export DETAILS="$details"
+          export RECORDED_AT="$recorded_at"
+          send_json="$(
+            python3 - <<'PY'
+          import json, os, time, urllib.error, urllib.request, re
 
-          python3 -c 'import json,sys; json.dump({"down": sys.argv[1]=="1", "lastKind": sys.argv[2] or None, "lastAt": int(sys.argv[3]) if sys.argv[3] else None, "updatedAt": sys.argv[4]}, open(sys.argv[5],"w"))' \
-            "$down" "${last_kind:-}" "${last_at:-}" "$recorded_at" "$STATE_FILE"
+          MAX_ATTEMPTS = 3
+          IN_PROCESS = 3
+          ID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
 
-          echo "down=${down} kind=${kind} ready_http=${ready_code} prev_down=${prev_down:-unset}"
+          def parse_resend(status, raw):
+              parsed = {}
+              try:
+                  parsed = json.loads(raw) if raw else {}
+              except json.JSONDecodeError:
+                  parsed = {}
+              if not isinstance(parsed, dict):
+                  parsed = {}
+              email_id = parsed.get('id')
+              valid = isinstance(email_id, str) and ID_RE.match(email_id.strip())
+              sent = 200 <= status < 300 and bool(valid)
+              retryable = (not sent) and (status in (0, 408, 429) or status >= 500)
+              return sent, (email_id.strip() if valid else None), retryable, parsed.get('name'), parsed.get('statusCode'), parsed.get('message')
+
+          kind = os.environ.get('KIND') or 'none'
+          pending_kind = os.environ.get('PENDING_KIND') or None
+          pending_attempts = int(os.environ.get('PENDING_ATTEMPTS') or 0)
+          last_kind = os.environ.get('LAST_KIND') or None
+          last_at_raw = os.environ.get('LAST_AT') or ''
+          last_at = int(last_at_raw) if last_at_raw.isdigit() else None
+          now = int(os.environ.get('NOW_MS') or 0)
+          reason_text = os.environ.get('REASON_TEXT') or 'unspecified'
+          details = os.environ.get('DETAILS') or ''
+          recorded_at = os.environ.get('RECORDED_AT') or ''
+
+          if kind not in ('accident', 'recovery', 'none'):
+              kind = 'none'
+          if pending_kind not in ('accident', 'recovery'):
+              pending_kind = None
+          if last_kind not in ('accident', 'recovery'):
+              last_kind = None
+
+          if kind != 'none':
+              to_send, pending_kind, pending_attempts = kind, kind, 0
+          elif pending_kind and pending_attempts < MAX_ATTEMPTS:
+              to_send = pending_kind
+          else:
+              to_send = None
+              if pending_kind and pending_attempts >= MAX_ATTEMPTS:
+                  pending_kind = None
+
+          mail_sent = False
+          resend_http = 0
+          resend_id = None
+          if to_send:
+              api_key = os.environ.get('RESEND_API_KEY', '').strip()
+              to = os.environ.get('PLATFORM_OWNER_EMAIL', '').strip().lower()
+              frm = os.environ.get('RESILIENCE_ALERT_FROM', '').strip()
+              print(f'secret_present RESEND_API_KEY={"yes" if api_key else "no"}', file=__import__('sys').stderr)
+              print(f'secret_present PLATFORM_OWNER_EMAIL={"yes" if to else "no"}', file=__import__('sys').stderr)
+              print(f'secret_present RESILIENCE_ALERT_FROM={"yes" if frm else "no"}', file=__import__('sys').stderr)
+              if not api_key or not to or not frm or '@' not in to or '@' not in frm:
+                  print('::error::Owner Resend secrets missing or not an email. Email not sent.', file=__import__('sys').stderr)
+              else:
+                  if '<' not in frm:
+                      frm = f'NodexPro <{frm}>'
+                  accident = to_send == 'accident'
+                  subject = f'[NodexPro] Accident: {reason_text}' if accident else f'[NodexPro] Recovered: {reason_text}'
+                  body = (
+                      ('NodexPro availability accident.' if accident else 'NodexPro availability recovered.')
+                      + f'\n\nTime: {recorded_at}\nComponents: {reason_text}\n\n{details}\n\n'
+                      + 'This message is sent only to the platform owner. It is not a client email.'
+                  )
+                  payload = json.dumps({'from': frm, 'to': [to], 'subject': subject, 'text': body}).encode('utf-8')
+                  last_retryable = True
+                  for attempt in range(IN_PROCESS):
+                      if attempt and last_retryable:
+                          time.sleep(min(0.8, 0.2 * (2 ** (attempt - 1))))
+                      req = urllib.request.Request(
+                          'https://api.resend.com/emails',
+                          data=payload,
+                          method='POST',
+                          headers={'Authorization': f'Bearer {api_key}', 'content-type': 'application/json'},
+                      )
+                      try:
+                          with urllib.request.urlopen(req, timeout=8) as resp:
+                              resend_http = resp.status
+                              raw = resp.read().decode('utf-8', errors='replace')
+                      except urllib.error.HTTPError as err:
+                          resend_http = err.code
+                          raw = err.read().decode('utf-8', errors='replace')
+                      except Exception as err:
+                          resend_http = 0
+                          raw = type(err).__name__
+                      sent, resend_id, last_retryable, err_name, err_code, err_msg = parse_resend(resend_http, raw if resend_http else '')
+                      err_msg = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', str(err_msg or ''))[:160]
+                      print(
+                          f'resend_http={resend_http} resend_id={"yes" if resend_id else "no"} '
+                          f'attempt={attempt + 1} resend_error_name={err_name or "none"} '
+                          f'resend_error_status={err_code or "none"} resend_error_message={err_msg or "none"}',
+                          file=__import__('sys').stderr,
+                      )
+                      if sent:
+                          mail_sent = True
+                          break
+                      if not last_retryable:
+                          print(f'::error::Resend rejected owner mail (http={resend_http} id=no).', file=__import__('sys').stderr)
+                          break
+                  if not mail_sent and last_retryable:
+                      print(f'::error::Resend HTTPS send failed after retries (http={resend_http}).', file=__import__('sys').stderr)
+
+              if mail_sent:
+                  pending_kind = None
+                  pending_attempts = 0
+                  last_kind = to_send
+                  last_at = now
+                  print(f'Owner email sent kind={to_send} resend_id={resend_id}', file=__import__('sys').stderr)
+              else:
+                  pending_attempts = pending_attempts + 1
+                  if pending_attempts >= MAX_ATTEMPTS:
+                      pending_kind = None
+                  else:
+                      pending_kind = to_send
+
+          print(json.dumps({
+              'mail_sent': mail_sent,
+              'needed_send': bool(to_send),
+              'lastKind': last_kind,
+              'lastAt': last_at,
+              'pendingKind': pending_kind,
+              'pendingAttempts': pending_attempts,
+          }))
+          PY
+          )"
+
+          last_kind="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("lastKind") or "")' "$send_json")"
+          last_at="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get("lastAt"); print(v if v is not None else "")' "$send_json")"
+          pending_kind="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("pendingKind") or "")' "$send_json")"
+          pending_attempts="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(int(d.get("pendingAttempts") or 0))' "$send_json")"
+          needed_send="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("1" if d.get("needed_send") else "0")' "$send_json")"
+          mail_sent="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("1" if d.get("mail_sent") else "0")' "$send_json")"
+
+          python3 -c 'import json,sys; json.dump({"down": sys.argv[1]=="1", "lastKind": sys.argv[2] or None, "lastAt": int(sys.argv[3]) if sys.argv[3] else None, "pendingKind": sys.argv[4] or None, "pendingAttempts": int(sys.argv[5]), "updatedAt": sys.argv[6]}, open(sys.argv[7],"w"))' \
+            "$down" "${last_kind:-}" "${last_at:-}" "${pending_kind:-}" "${pending_attempts:-0}" "$recorded_at" "$STATE_FILE"
+
+          echo "down=${down} kind=${kind} ready_http=${ready_code} prev_down=${prev_down:-unset} mail_sent=${mail_sent} pending_kind=${pending_kind:-none} pending_attempts=${pending_attempts}"
           if [ "$ready_exit" -ne 0 ] || [ "$ready_code" != "200" ]; then
             echo "Ready probe failed (API process may still be up). Owner email for postgres is sent by the API, not duplicated here."
           fi
@@ -159,6 +285,10 @@ jobs:
             echo "external_down=1" >> "$GITHUB_OUTPUT"
           else
             echo "external_down=0" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$needed_send" = "1" ] && [ "$mail_sent" != "1" ]; then
+            echo "::error::Owner Resend mail was not accepted (need HTTP 2xx and email id). Not marked sent."
+            exit 1
           fi
 
       - name: Save availability state

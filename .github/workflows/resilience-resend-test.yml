@@ -22,8 +22,7 @@ jobs:
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          INVITE_FROM_EMAIL: ${{ secrets.INVITE_FROM_EMAIL }}
+          RESILIENCE_ALERT_FROM: ${{ secrets.RESILIENCE_ALERT_FROM }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -83,13 +82,13 @@ jobs:
 
           api_key = os.environ.get('RESEND_API_KEY', '').strip()
           to = os.environ.get('PLATFORM_OWNER_EMAIL', '').strip().lower()
-          frm = os.environ.get('EMAIL_FROM', '').strip() or os.environ.get('INVITE_FROM_EMAIL', '').strip()
+          frm = os.environ.get('RESILIENCE_ALERT_FROM', '').strip()
           print(f'secret_present RESEND_API_KEY={"yes" if api_key else "no"}')
           print(f'secret_present PLATFORM_OWNER_EMAIL={"yes" if to else "no"}')
-          print(f'secret_present EMAIL_FROM_OR_INVITE={"yes" if frm else "no"}')
+          print(f'secret_present RESILIENCE_ALERT_FROM={"yes" if frm else "no"}')
           print(f'to_has_at={"yes" if "@" in to else "no"} from_has_at={"yes" if "@" in frm else "no"} from_named={"yes" if "<" in frm else "no"}')
           if not api_key or not to or not frm:
-              raise SystemExit('Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, EMAIL_FROM or INVITE_FROM_EMAIL). Email not sent.')
+              raise SystemExit('Owner Resend secrets missing (RESEND_API_KEY, PLATFORM_OWNER_EMAIL, RESILIENCE_ALERT_FROM). Email not sent.')
           if '@' not in to or '@' not in frm:
               raise SystemExit('Owner Resend to/from is not an email address. Email not sent.')
           if '<' not in frm:

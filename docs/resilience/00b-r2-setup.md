@@ -44,7 +44,7 @@ Owner accident mail reuses the existing Resend account. On Render, confirm these
 
 - `RESEND_API_KEY`
 - `PLATFORM_OWNER_EMAIL`
-- `EMAIL_FROM` (or `INVITE_FROM_EMAIL`)
+- `RESILIENCE_ALERT_FROM` (not `EMAIL_FROM` / not invite from)
 
 Save. A restart is needed only when you deploy the Phase I API (or if you want current production to start writing samples immediately — that code is not live until this package is deployed).
 
@@ -56,7 +56,7 @@ GitHub → Settings → Secrets and variables → Actions. Add the **same values
 
 - `RESEND_API_KEY`
 - `PLATFORM_OWNER_EMAIL`
-- `EMAIL_FROM`
+- `RESILIENCE_ALERT_FROM`
 
 Mail is sent only on **accident** (ok→down) and **recovery** (down→ok). Stay-down does not re-mail. `/ready` failure while `/health` is 200 is emailed by the API (Postgres), not duplicated by GitHub.
 

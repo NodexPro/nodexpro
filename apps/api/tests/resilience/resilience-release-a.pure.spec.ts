@@ -331,7 +331,12 @@ test('unavailable metrics stay unavailable and owner alerts are rate limited', (
     'none',
   );
   assert.equal(resolveOwnerAlertTo({ PLATFORM_OWNER_EMAIL: '  Owner@Example.com ' }), 'owner@example.com');
-  assert.equal(resolveOwnerAlertFrom({ EMAIL_FROM: 'alerts@nodexpro.com', APP_NAME: 'NodexPro' }), 'NodexPro <alerts@nodexpro.com>');
+  assert.equal(resolveOwnerAlertFrom({ RESILIENCE_ALERT_FROM: 'alerts@nodexpro.com', APP_NAME: 'NodexPro' }), 'NodexPro <alerts@nodexpro.com>');
+  const inviteFromOnly = {
+    EMAIL_FROM: 'invites@mailer.nodexpro.com',
+    INVITE_FROM_EMAIL: 'noreply@mailer.nodexpro.com',
+  };
+  assert.equal(resolveOwnerAlertFrom(inviteFromOnly), null);
   const mail = ownerAlertEmailPayload({
     kind: 'accident',
     to: 'owner@example.com',
@@ -394,13 +399,20 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.doesNotMatch(diagnostics, /persistSample\(sample\)\.catch\(\(\) => undefined\)/);
   assert.match(diagnostics, /resolveDiagnosticsWebUrl/);
   assert.match(diagnostics, /sendOwnerResilienceAlertEmail/);
+  assert.match(diagnostics, /planOwnerAlertSend/);
+  assert.match(diagnostics, /applyOwnerAlertSendResult/);
+  assert.doesNotMatch(diagnostics, /lastAlertAt = now/);
   assert.doesNotMatch(diagnostics, /from '\.\/email\.service\.js'/);
   const ownerAlert = readFileSync(join(repoRoot, 'apps/api/src/shared/owner-resilience-alert.service.ts'), 'utf8');
   const ownerAlertPure = readFileSync(join(repoRoot, 'apps/api/src/shared/owner-resilience-alert.pure.ts'), 'utf8');
   assert.match(ownerAlert, /RESEND_EMAILS_URL/);
+  assert.match(ownerAlert, /parseResendSendResponse/);
   assert.match(ownerAlertPure, /api\.resend\.com\/emails/);
+  assert.match(ownerAlertPure, /isValidResendEmailId/);
   assert.doesNotMatch(ownerAlert, /from '\.\/email\.service\.js'/);
   assert.doesNotMatch(ownerAlert, /supabaseAdmin/);
+  assert.doesNotMatch(ownerAlert, /EMAIL_FROM/);
+  assert.match(ownerAlert, /RESILIENCE_ALERT_FROM/);
   assert.equal(existsSync(join(repoRoot, 'supabase/migrations/280_financial_command_receipts.sql')), false);
   const feesRoute = readFileSync(join(repoRoot, 'apps/api/src/domains/client-operations/client-operations.routes.ts'), 'utf8');
   const feesBlock = feesRoute.slice(feesRoute.indexOf("router.post('/clients/:clientId/fees/commands'"));
@@ -420,17 +432,33 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(availability, /api\.resend\.com\/emails/);
   assert.match(availability, /secrets\.RESEND_API_KEY/);
   assert.match(availability, /secrets\.PLATFORM_OWNER_EMAIL/);
-  assert.match(availability, /secrets\.EMAIL_FROM/);
+  assert.match(availability, /secrets\.RESILIENCE_ALERT_FROM/);
+  assert.doesNotMatch(availability, /secrets\.EMAIL_FROM/);
+  assert.doesNotMatch(availability, /INVITE_FROM_EMAIL/);
   assert.match(availability, /actions\/cache\/save/);
   assert.match(availability, /kind="recovery"/);
+  assert.match(availability, /resend_id=/);
+  assert.match(availability, /pendingKind/);
+  assert.match(availability, /urllib.request/);
+  assert.match(availability, /ID_RE/);
+  assert.doesNotMatch(availability, /mail_exit=/);
   assert.doesNotMatch(availability, /--retry [1-9]/);
   assert.doesNotMatch(availability, /SECURITY_ALERT_WEBHOOK_URL/);
+  assert.doesNotMatch(availability, /from '\.\/email\.service/);
   const resendTest = readFileSync(join(repoRoot, '.github/workflows/resilience-resend-test.yml'), 'utf8');
   assert.match(resendTest, /workflow_dispatch/);
   assert.match(resendTest, /api\.resend\.com\/emails/);
   assert.match(resendTest, /urllib\.request/);
   assert.match(resendTest, /resend_http=/);
   assert.match(resendTest, /status < 200 or status >= 300 or not email_id/);
+  assert.match(resendTest, /secrets\.RESILIENCE_ALERT_FROM/);
   assert.doesNotMatch(resendTest, /subprocess\.run/);
+  assert.doesNotMatch(resendTest, /secrets\.EMAIL_FROM/);
+  assert.doesNotMatch(resendTest, /INVITE_FROM_EMAIL/);
   assert.doesNotMatch(resendTest, /from '\.\/email\.service/);
+  const inviteMail = readFileSync(join(repoRoot, 'apps/api/src/shared/email.service.ts'), 'utf8');
+  assert.match(inviteMail, /EMAIL_FROM \?\? process\.env\.INVITE_FROM_EMAIL/);
+  assert.doesNotMatch(inviteMail, /RESILIENCE_ALERT_FROM/);
+  assert.doesNotMatch(ownerAlertPure, /EMAIL_FROM/);
+  assert.doesNotMatch(ownerAlertPure, /INVITE_FROM_EMAIL/);
 });

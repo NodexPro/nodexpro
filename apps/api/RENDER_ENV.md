@@ -85,7 +85,7 @@ Independent diagnostics (Cloudflare R2, not PostgreSQL, not Render disk):
 - `DIAGNOSTICS_R2_BUCKET` — must **not** be `nodexpro-backups` and must not contain `backup`
 - `DIAGNOSTICS_R2_PREFIX` — default `diagnostics`
 - `DIAGNOSTICS_WEB_URL` — public Web origin to probe (default: first `CORS_ALLOWED_ORIGINS` entry)
-- Owner accident/recovery email reuses existing Resend: `RESEND_API_KEY`, `PLATFORM_OWNER_EMAIL`, `EMAIL_FROM` (or `INVITE_FROM_EMAIL`). Direct HTTPS to `api.resend.com`. Not PostgreSQL. Not the client invite path.
+- Owner accident/recovery email uses existing Resend key plus a **separate** from address: `RESEND_API_KEY`, `PLATFORM_OWNER_EMAIL`, `RESILIENCE_ALERT_FROM`. Do **not** reuse `EMAIL_FROM` / `INVITE_FROM_EMAIL` (those stay invitation/client mail). Direct HTTPS to `api.resend.com`. Not PostgreSQL. Not the client invite path.
 - Credentials must **not** reuse `R2_ACCESS_KEY_ID` (backup engine). Create a separate R2 API token limited to the diagnostics bucket.
 - Step-by-step: `docs/resilience/00b-r2-setup.md`
 - If R2 is unset, history is `unavailable`. JSONL / `%TEMP%` / API local disk are not used.

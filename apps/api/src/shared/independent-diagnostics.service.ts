@@ -19,7 +19,13 @@ import {
   resolveDiagnosticsWebUrl,
   type IndependentDiagnosticSample,
 } from './independent-diagnostics.pure.js';
-import { decideOwnerAlertTransition, type OwnerAlertKind } from './owner-resilience-alert.pure.js';
+import {
+  applyOwnerAlertSendResult,
+  decideOwnerAlertTransition,
+  planOwnerAlertSend,
+  type OwnerAlertKind,
+  type OwnerAlertPendingKind,
+} from './owner-resilience-alert.pure.js';
 import { sendOwnerResilienceAlertEmail } from './owner-resilience-alert.service.js';
 import { readDiagnosticCounters } from './independent-diagnostics-counters.js';
 import { peekCachedRuntimePgMetrics } from './performance-observability.js';
@@ -34,6 +40,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
 let lastAlertAt: number | null = null;
 let lastAlertKind: OwnerAlertKind | null = null;
+let pendingUnsentKind: OwnerAlertPendingKind | null = null;
+let pendingAttempts = 0;
 let previousInternalDown: boolean | null = null;
 let lastSample: IndependentDiagnosticSample | null = null;
 let persistWarned = false;
@@ -87,7 +95,7 @@ async function notifyOwnerEmail(input: {
   kind: Exclude<OwnerAlertKind, 'none'>;
   reasons: string[];
   sample: IndependentDiagnosticSample;
-}): Promise<void> {
+}): Promise<{ sent: boolean }> {
   const details = [
     `postgres=${input.sample.postgres.status}`,
     `auth=${input.sample.auth.status}`,
@@ -103,6 +111,7 @@ async function notifyOwnerEmail(input: {
   if (!result.sent) {
     console.error('[resilience] owner email skipped', { skipped: result.skipped, kind: input.kind });
   }
+  return { sent: result.sent };
 }
 
 export async function collectIndependentDiagnosticSample(opts?: {
@@ -234,13 +243,35 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
       minIntervalMs: OWNER_DEGRADATION_ALERT_COOLDOWN_MS,
     });
     previousInternalDown = internalDown;
-    if (kind !== 'none') {
-      lastAlertAt = now;
-      lastAlertKind = kind;
-      const reasons = kind === 'recovery' ? ['postgres', 'auth'] : internalReasons;
-      await notifyOwnerEmail({ kind, reasons, sample }).catch((error) => {
+    const plan = planOwnerAlertSend({
+      kind,
+      pendingKind: pendingUnsentKind,
+      pendingAttempts,
+    });
+    pendingUnsentKind = plan.pendingKind;
+    pendingAttempts = plan.pendingAttempts;
+    if (plan.toSend) {
+      const reasons = plan.toSend === 'recovery' ? ['postgres', 'auth'] : internalReasons;
+      let sent = false;
+      try {
+        const result = await notifyOwnerEmail({ kind: plan.toSend, reasons, sample });
+        sent = result.sent;
+      } catch (error) {
         console.error('[resilience] owner alert failed', error instanceof Error ? error.message : error);
+      }
+      const next = applyOwnerAlertSendResult({
+        pendingKind: pendingUnsentKind,
+        pendingAttempts,
+        lastKind: lastAlertKind,
+        lastAt: lastAlertAt,
+        toSend: plan.toSend,
+        sent,
+        now,
       });
+      pendingUnsentKind = next.pendingKind;
+      pendingAttempts = next.pendingAttempts;
+      lastAlertKind = next.lastKind;
+      lastAlertAt = next.lastAt;
     }
   } finally {
     inFlight = false;
@@ -262,5 +293,7 @@ export function stopIndependentDiagnosticsForTests(): void {
   inFlight = false;
   lastAlertAt = null;
   lastAlertKind = null;
+  pendingUnsentKind = null;
+  pendingAttempts = 0;
   previousInternalDown = null;
 }

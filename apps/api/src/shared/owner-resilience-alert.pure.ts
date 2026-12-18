@@ -46,12 +46,11 @@ export function decideOwnerAlertTransition(input: OwnerAlertTransitionInput): Ow
 }
 
 export function resolveOwnerAlertFrom(env: {
-  EMAIL_FROM?: string;
-  INVITE_FROM_EMAIL?: string;
+  RESILIENCE_ALERT_FROM?: string;
   APP_NAME?: string;
 }): string | null {
-  const raw = String(env.EMAIL_FROM ?? env.INVITE_FROM_EMAIL ?? '').trim();
-  if (!raw) return null;
+  const raw = String(env.RESILIENCE_ALERT_FROM ?? '').trim();
+  if (!raw || !raw.includes('@')) return null;
   if (raw.includes('<')) return raw;
   const name = String(env.APP_NAME ?? 'NodexPro').trim() || 'NodexPro';
   return `${name} <${raw}>`;
@@ -61,6 +60,115 @@ export function resolveOwnerAlertTo(env: { PLATFORM_OWNER_EMAIL?: string }): str
   const to = String(env.PLATFORM_OWNER_EMAIL ?? '').trim().toLowerCase();
   if (!to || !to.includes('@')) return null;
   return to;
+}
+
+/** Resend documents POST /emails success as `{ id: uuid }`. Anything else is not a send. */
+export const RESEND_EMAIL_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const OWNER_ALERT_MAX_SEND_ATTEMPTS = 3;
+export const OWNER_ALERT_IN_PROCESS_ATTEMPTS = 3;
+
+export function isValidResendEmailId(id: unknown): id is string {
+  return typeof id === 'string' && RESEND_EMAIL_ID_RE.test(id.trim());
+}
+
+export type ResendSendParse = {
+  sent: boolean;
+  id: string | null;
+  retryable: boolean;
+  errorName: string | null;
+};
+
+export function parseResendSendResponse(status: number, bodyText: string): ResendSendParse {
+  let parsed: unknown = null;
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : null;
+  } catch {
+    parsed = null;
+  }
+  const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  const id = isValidResendEmailId(obj.id) ? String(obj.id).trim() : null;
+  const sent = status >= 200 && status < 300 && id != null;
+  const retryable =
+    !sent && (status === 0 || status === 408 || status === 429 || status >= 500);
+  const errorName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : null;
+  return { sent, id, retryable, errorName };
+}
+
+export type OwnerAlertPendingKind = Exclude<OwnerAlertKind, 'none'>;
+
+export type OwnerAlertDispatchState = {
+  pendingKind: OwnerAlertPendingKind | null;
+  pendingAttempts: number;
+  lastKind: OwnerAlertKind | null;
+  lastAt: number | null;
+};
+
+/**
+ * New transition always sends (attempt counter resets). Stay-none retries a
+ * pending unsent kind up to OWNER_ALERT_MAX_SEND_ATTEMPTS. Does not mark sent.
+ */
+export function planOwnerAlertSend(input: {
+  kind: OwnerAlertKind;
+  pendingKind: OwnerAlertPendingKind | null;
+  pendingAttempts: number;
+}): {
+  toSend: OwnerAlertPendingKind | null;
+  pendingKind: OwnerAlertPendingKind | null;
+  pendingAttempts: number;
+} {
+  if (input.kind !== 'none') {
+    return { toSend: input.kind, pendingKind: input.kind, pendingAttempts: 0 };
+  }
+  if (input.pendingKind && input.pendingAttempts < OWNER_ALERT_MAX_SEND_ATTEMPTS) {
+    return {
+      toSend: input.pendingKind,
+      pendingKind: input.pendingKind,
+      pendingAttempts: input.pendingAttempts,
+    };
+  }
+  return {
+    toSend: null,
+    pendingKind: input.pendingKind && input.pendingAttempts < OWNER_ALERT_MAX_SEND_ATTEMPTS ? input.pendingKind : null,
+    pendingAttempts: input.pendingAttempts,
+  };
+}
+
+/** Persist lastKind/lastAt only after a real Resend id. Failed send is not “sent”. */
+export function applyOwnerAlertSendResult(input: {
+  pendingKind: OwnerAlertPendingKind | null;
+  pendingAttempts: number;
+  lastKind: OwnerAlertKind | null;
+  lastAt: number | null;
+  toSend: OwnerAlertPendingKind | null;
+  sent: boolean;
+  now: number;
+}): OwnerAlertDispatchState {
+  if (!input.toSend) {
+    return {
+      pendingKind: input.pendingKind,
+      pendingAttempts: input.pendingAttempts,
+      lastKind: input.lastKind,
+      lastAt: input.lastAt,
+    };
+  }
+  if (input.sent) {
+    return {
+      pendingKind: null,
+      pendingAttempts: 0,
+      lastKind: input.toSend,
+      lastAt: input.now,
+    };
+  }
+  const attempts = input.pendingAttempts + 1;
+  const giveUp = attempts >= OWNER_ALERT_MAX_SEND_ATTEMPTS;
+  return {
+    pendingKind: giveUp ? null : input.toSend,
+    pendingAttempts: attempts,
+    lastKind: input.lastKind,
+    lastAt: input.lastAt,
+  };
 }
 
 export function ownerAlertEmailPayload(input: {
