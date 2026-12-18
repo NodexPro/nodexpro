@@ -1,5 +1,10 @@
 // Paths only. No logic.
 
+/** Accounting Base journal — one screen, one aggregate, SQL-complete totals. */
+export const ACCOUNTING_BASE = {
+  entriesWorkspace: '/accounting-base/aggregates/entries-workspace',
+} as const;
+
 /** Work Engine aggregates and command surface (Stage 3D / 3E backend). */
 export const WORK_ENGINE = {
   aggregateFoundation: '/work-engine/aggregates/foundation',

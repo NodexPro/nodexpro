@@ -177,6 +177,9 @@ async function buildMeResponse(
   if (hasPermission(permissions, 'view_users') || permissions.includes('members:read')) navItems.push({ path: '/users-roles', label: 'Users & Roles', order: 20 });
   if (hasPermission(permissions, 'view_clients') || permissions.includes('clients:read')) navItems.push({ path: '/clients', label: 'Clients', order: 25 });
   if (hasPermission(permissions, 'view_documents') || permissions.includes('documents:read')) navItems.push({ path: '/documents', label: 'Documents', order: 26 });
+  if (permissions.includes('accounting_base.view')) {
+    navItems.push({ path: '/accounting-base', label: 'Accounting Base', label_key: 'nav.accountingBase', order: 27 });
+  }
   if (hasPermission(permissions, 'access_billing') || permissions.includes('subscriptions:read') || permissions.includes('modules:read')) navItems.push({ path: '/modules', label: 'Modules', order: 30 });
   if (hasPermission(permissions, 'access_billing') || permissions.includes('subscriptions:read')) navItems.push({ path: '/billing', label: 'Billing', order: 40 });
 

@@ -73,6 +73,21 @@ router.post(
   },
 );
 
+router.post(
+  '/:id/documents/commands/requeue_dead_document_upload',
+  authMiddleware,
+  requireOrg,
+  requirePermission('documents:write'),
+  async (req, res, next) => {
+    try {
+      if (req.params.id !== req.context!.organizationId) return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+      return res.json(await documentsCommands.executeRequeueDeadDocumentUploadCommand(req.context!, req.params.id, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
 router.get(
   '/:id/documents/smart-archive',
   authMiddleware,

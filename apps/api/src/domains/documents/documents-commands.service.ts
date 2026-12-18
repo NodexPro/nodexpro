@@ -4,12 +4,15 @@
  */
 import type { RequestContext } from '../../shared/context.js';
 import { badRequest } from '../../shared/errors.js';
+import { supabaseAdmin } from '../../db/client.js';
+import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import * as documentsService from './documents.service.js';
 import { getDocumentCardData, type DocumentCardData } from './document-card.service.js';
 import {
   beginDocumentDirectUpload,
   completeDocumentDirectUpload,
 } from './document-direct-upload.service.js';
+import { DOCUMENT_PROCESSING_MAX_ATTEMPTS } from './document-direct-upload.pure.js';
 import { restoreDocumentVersion } from './document-versions.service.js';
 
 export type UpdateDocumentCommandBody = Partial<{
@@ -84,4 +87,37 @@ export async function executeRestoreDocumentVersionCommand(
   if (!versionId) throw badRequest('version_id is required');
   await restoreDocumentVersion(ctx, orgId, documentId, versionId);
   return getDocumentCardData(ctx, orgId, documentId);
+}
+
+export async function executeRequeueDeadDocumentUploadCommand(
+  ctx: RequestContext,
+  orgId: string,
+  body: Record<string, unknown>,
+): Promise<{ ok: boolean; requeued: boolean; code?: string; upload_session_id: string }> {
+  const uploadSessionId = typeof body.upload_session_id === 'string' ? body.upload_session_id.trim() : '';
+  if (!uploadSessionId) throw badRequest('upload_session_id is required');
+  const { data, error } = await supabaseAdmin.rpc('document_upload_session_requeue_dead', {
+    p_id: uploadSessionId,
+    p_organization_id: orgId,
+    p_max_attempts: DOCUMENT_PROCESSING_MAX_ATTEMPTS,
+  });
+  if (error) throw error;
+  const row = (data ?? {}) as { ok?: boolean; requeued?: boolean; code?: string };
+  if (row.requeued) {
+    await writeAudit({
+      organizationId: orgId,
+      actorUserId: ctx.user.id,
+      moduleCode: 'documents',
+      entityType: 'document_upload_session',
+      entityId: uploadSessionId,
+      action: AUDIT_ACTIONS.DOCUMENT_PROCESSING_REQUEUED,
+      payload: { upload_session_id: uploadSessionId, previous: row },
+    });
+  }
+  return {
+    ok: row.ok === true,
+    requeued: row.requeued === true,
+    code: row.code,
+    upload_session_id: uploadSessionId,
+  };
 }

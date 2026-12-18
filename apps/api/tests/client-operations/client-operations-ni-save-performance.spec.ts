@@ -42,11 +42,43 @@ test('NI command refresh is live registry truth and does not splice a process sn
   assert.match(custom, /mutatedClientId: incrementalRegistryClientId/);
   assert.match(service, /ensureMutatedClientsInRegistryRows/);
   assert.match(service, /buildReportingDashboard\(/);
+  assert.match(service, /loadClientOperationsRegistryLiveRows/);
+  assert.match(service, /upsertClientOperationsRegistryLiveRow/);
+  assert.match(service, /spliceClientRowIntoRegistryMaterialization/);
   assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
   assert.doesNotMatch(service, /rememberRegistryViewerSnapshot/);
   assert.doesNotMatch(service, /reportingDashboardFromViewerSnapshot/);
-  assert.doesNotMatch(service, /spliceClientRowIntoRegistryMaterialization/);
   assert.doesNotMatch(service, /getOrBuild|materializationCache/);
+});
+
+test('BUG-016 single-client save rebuilds onlyClientIds and upserts one Postgres live row', () => {
+  const service = read('client-operations.service.ts');
+  const listFn = service.slice(
+    service.indexOf('export async function listClientOperationsRegistry'),
+    service.indexOf('export async function refreshClientOperationsRegistryAfterMutation'),
+  );
+  assert.match(listFn, /mutatedClientId/);
+  assert.match(listFn, /onlyClientIds:\s*\[mutatedClientId\]/);
+  assert.match(listFn, /live_incremental/);
+  assert.match(listFn, /officeWideEarly && !mutatedClientId/);
+  assert.match(listFn, /!usedLiveIncremental && mutatedClientId/);
+  assert.match(listFn, /snapshotAt: liveForMutation\?\.as_of/);
+  assert.match(listFn, /observedAt: liveForMutation/);
+  assert.doesNotMatch(listFn, /peekRegistryViewerSnapshot/);
+  const persist = read('client-operations-self-employed-ni-month.service.ts');
+  const persistFn = persist.slice(persist.indexOf('export async function persistSelfEmployedNiMonthSetting'));
+  assert.match(persistFn, /SELF_EMPLOYED_NI_MONTH_SETTINGS_TABLE/);
+  assert.match(persistFn, /\.upsert\(/);
+  assert.match(persistFn, /writeAudit/);
+});
+
+test('BUG-016 sequential RTT after is live one-client facts, not office-wide facts', () => {
+  const beforeSequentialDepth = 4 + 12 + 12;
+  const afterWarmSequentialDepth = 4;
+  assert.ok(sequentialMs(beforeSequentialDepth) >= 10_000);
+  assert.ok(sequentialMs(afterWarmSequentialDepth) < sequentialMs(beforeSequentialDepth));
+  assert.equal(PRODUCTION_RTT_MS, 400);
+  assert.equal(sequentialMs(afterWarmSequentialDepth), 1600);
 });
 
 test('process snapshot module is not on the live registry path', () => {

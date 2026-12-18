@@ -1,5 +1,5 @@
 /**
- * Accounting Base HTTP surface — INV-5A payment allocation only (no generic CRUD).
+ * Accounting Base HTTP surface — journal aggregate + INV-5A payment allocation.
  * Mounted at /api/v1/accounting-base.
  */
 
@@ -15,15 +15,43 @@ import {
   withCriticalCommandObs,
 } from '../../shared/observability.js';
 import { executeAccountingBaseCommand } from './accounting-base-commands.service.js';
+import { buildAccountingEntriesWorkspaceAggregate } from './accounting-base-read-models.service.js';
+import { ACCOUNTING_JOURNAL_ENTRY_LIMIT } from './accounting-base-aggregates.service.js';
 import {
   ACCOUNTING_BASE_COMMAND_RECORD_AND_ALLOCATE_INCOME_PAYMENT,
   ACCOUNTING_BASE_COMMAND_REVERSE_INCOME_PAYMENT_ALLOCATION,
+  ACCOUNTING_BASE_VIEW_PERMISSION,
+  ACCOUNTING_BASE_PAYMENT_WRITE_PERMISSION,
 } from './accounting-base-income-payment.pure.js';
+import { forbidden } from '../../shared/errors.js';
 import { buildIncomeInvoicePaymentCaseAggregate } from './accounting-base-income-payment-case.read.js';
 import { buildAccountsReceivableAggregate } from './accounting-base-accounts-receivable.read-model.service.js';
 import { buildAccountsReceivablePortfolioAggregate } from './accounting-base-accounts-receivable-portfolio.read-model.service.js';
 
 const router = Router();
+
+router.get(
+  '/aggregates/entries-workspace',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const ctx = req.context as RequestContext;
+      const orgId = getRequiredOrgId(req);
+      const perms = ctx.membership?.permissions ?? [];
+      if (!perms.includes(ACCOUNTING_BASE_VIEW_PERMISSION) && !perms.includes(ACCOUNTING_BASE_PAYMENT_WRITE_PERMISSION)) {
+        throw forbidden('accounting_base.view required');
+      }
+      const limitRaw = Number(req.query.limit);
+      const offsetRaw = Number(req.query.offset);
+      const aggregate = await buildAccountingEntriesWorkspaceAggregate(ctx, orgId, undefined, {
+        entryLimit: Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, ACCOUNTING_JOURNAL_ENTRY_LIMIT) : ACCOUNTING_JOURNAL_ENTRY_LIMIT,
+        entryOffset: Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0,
+      });
+      return res.json(aggregate);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 
 router.get(
   '/aggregates/income-invoice-payment-case',

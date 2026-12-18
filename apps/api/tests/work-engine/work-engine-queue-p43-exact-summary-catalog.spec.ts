@@ -35,11 +35,11 @@ const feQueueSource = readFileSync(
   'utf8',
 );
 
-test('1 — summary truth is not capped at 5000 rows (exact head counts)', () => {
-  assert.match(exactSource, /count: 'exact',\s*head: true/);
+test('1 — summary truth is not capped at 5000 rows (exact grouped RPC)', () => {
+  assert.match(exactSource, /work_engine_count_items_by_state/);
+  assert.doesNotMatch(exactSource, /count: 'exact',\s*head: true/);
   assert.match(exactSource, /loadWorkItemCountsByStateExact/);
   assert.match(readModelSource, /loadWorkItemCountsByStateExact/);
-  // Queue + foundation no longer scan work_state with .limit(5000)
   assert.doesNotMatch(
     readModelSource,
     /\.select\('work_state'\)[\s\S]{0,120}\.limit\(5000\)/,

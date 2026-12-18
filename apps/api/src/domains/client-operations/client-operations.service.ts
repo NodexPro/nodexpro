@@ -195,9 +195,19 @@ import {
   loadManualRowValuesBySlotColumnForRegistryAggregate,
 } from './client-operations-manual-rows.service.js';
 import { loadUserPeriodDataCopySourcePeriods } from './client-operations-user-period-data-copy.service.js';
-import { ensureMutatedClientsInRegistryRows } from './client-operations-registry-incremental.pure.js';
+import {
+  ensureMutatedClientsInRegistryRows,
+  spliceClientRowIntoRegistryMaterialization,
+} from './client-operations-registry-incremental.pure.js';
+import {
+  liveRowsAreWarm,
+  loadClientOperationsRegistryLiveRows,
+  replaceClientOperationsRegistryLiveRows,
+  upsertClientOperationsRegistryLiveRow,
+} from './client-operations-registry-live-rows.service.js';
 import {
   manualRowWorkspaceKeyForScope,
+  manualWorkspaceCacheKey,
   materializeClientOperationsManualRows,
   type ClientOperationsManualRegistryRow,
   type ClientOperationsManualWorkspaceKey,
@@ -844,15 +854,25 @@ export async function listClientOperationsRegistry(
       })
     : Promise.resolve(null);
   chromePromise.catch(() => undefined);
-  const earlyRegistryFactsPromise = officeWideEarly
-    ? loadClientOperationsRegistryFactsRpc({
-        organizationId: orgId,
-        periodKey: selectedPeriodKey,
-        payrollPeriodKey,
-        clientIds: null,
-      })
-    : null;
+  const earlyRegistryFactsPromise =
+    officeWideEarly && !mutatedClientId
+      ? loadClientOperationsRegistryFactsRpc({
+          organizationId: orgId,
+          periodKey: selectedPeriodKey,
+          payrollPeriodKey,
+          clientIds: null,
+        })
+      : null;
   earlyRegistryFactsPromise?.catch(() => undefined);
+  const earlyLiveRowsPromise =
+    mutatedClientId && officeWideEarly && earlyManualWorkspace
+      ? loadClientOperationsRegistryLiveRows<ClientOperationsRegistryRow>({
+          organizationId: orgId,
+          periodKey: selectedPeriodKey,
+          workspaceKey: manualWorkspaceCacheKey(earlyManualWorkspace),
+        })
+      : Promise.resolve(null);
+  earlyLiveRowsPromise.catch(() => undefined);
 
   const { workspace, materializationAccess } = await resolveClientOperationsWorkspaceScopeFromContext(ctx, {
     workspace_scope: query.workspace_scope,
@@ -898,25 +918,154 @@ export async function listClientOperationsRegistry(
   const anyBusinessFilter = isAnyClientOperationsBusinessFilterActive(filterActive);
 
   // Live PRE-SEARCH materialization. Auth / org / RBAC / Stage 3 ACL / Stage 4
-  // workspace already resolved above. Process-local snapshots are not truth:
-  // concurrent staff, ACL changes, parallel commands, and multiple API instances
-  // would otherwise return stale rows.
-  const materialization = await buildClientOperationsRegistryPreSearchMaterialization({
-    orgId,
-    accessScope: materializationAccess,
-    manualWorkspace,
-    selectedPeriodKey,
-    defaultPeriodKey,
-    canEditRegistry,
-    filterActive,
-    anyBusinessFilter,
-    viewerUserId: ctx.user.id,
-    viewerOfficeScope: officeScope,
-    preloadedChrome: chromeForWorkspace,
-    preloadedRegistryFacts:
-      officeWideEarly && workspace.scope_kind === 'OFFICE' ? earlyRegistryFactsPromise : null,
-    preloadedRuleset: reportingRulesetPromise,
-  });
+  // workspace already resolved above. Process-local snapshots are not truth.
+  // After a single-client command, rebuild that client from DB and splice into
+  // tenant-scoped Postgres live rows (per-client upsert, shared across instances).
+  const workspaceLiveKey = manualWorkspaceCacheKey(manualWorkspace);
+  const liveForMutation = mutatedClientId
+    ? await (earlyManualWorkspace &&
+      earlyManualWorkspace.workspace_kind === manualWorkspace.workspace_kind &&
+      earlyManualWorkspace.subject_user_id === manualWorkspace.subject_user_id
+        ? earlyLiveRowsPromise
+        : loadClientOperationsRegistryLiveRows<ClientOperationsRegistryRow>({
+            organizationId: orgId,
+            periodKey: selectedPeriodKey,
+            workspaceKey: workspaceLiveKey,
+          }))
+    : null;
+
+  let materialization: ClientOperationsRegistryPreSearchMaterialization;
+  let usedLiveIncremental = false;
+  if (mutatedClientId && liveRowsAreWarm(liveForMutation)) {
+    const authorized = materializationAccess.authorized_client_ids;
+    const liveRows =
+      authorized === null
+        ? liveForMutation.rows
+        : liveForMutation.rows.filter(
+            (row) => authorized.includes(row.client_id) || row.client_id === mutatedClientId,
+          );
+    if (authorized && authorized.length === 0) {
+      materialization = await buildClientOperationsRegistryPreSearchMaterialization({
+        orgId,
+        accessScope: materializationAccess,
+        manualWorkspace,
+        selectedPeriodKey,
+        defaultPeriodKey,
+        canEditRegistry,
+        filterActive,
+        anyBusinessFilter,
+        viewerUserId: ctx.user.id,
+        viewerOfficeScope: officeScope,
+        preloadedChrome: chromeForWorkspace,
+        preloadedRegistryFacts: null,
+        preloadedRuleset: reportingRulesetPromise,
+      });
+    } else {
+      const rebuilt = await buildClientOperationsRegistryPreSearchMaterialization({
+        orgId,
+        accessScope: materializationAccess,
+        manualWorkspace,
+        selectedPeriodKey,
+        defaultPeriodKey,
+        canEditRegistry,
+        filterActive,
+        anyBusinessFilter,
+        onlyClientIds: [mutatedClientId],
+        viewerUserId: ctx.user.id,
+        viewerOfficeScope: officeScope,
+        preloadedChrome: chromeForWorkspace,
+        preloadedRegistryFacts: null,
+        preloadedRuleset: reportingRulesetPromise,
+      });
+      const spliced = spliceClientRowIntoRegistryMaterialization(
+        {
+          built_rows: liveRows,
+          clients_needing_setup: liveForMutation.clients_needing_setup,
+          materialized_at_ms: Date.now(),
+          stage_timings: { live_load: 1 },
+        },
+        rebuilt,
+        mutatedClientId,
+      );
+      materialization = {
+        ...rebuilt,
+        built_rows: spliced.built_rows,
+        clients_needing_setup: spliced.clients_needing_setup,
+        reporting_previous_periods:
+          (liveForMutation.previous_periods as typeof rebuilt.reporting_previous_periods) ??
+          rebuilt.reporting_previous_periods,
+        reporting_outstanding_payment_periods:
+          (liveForMutation.outstanding_payment_periods as typeof rebuilt.reporting_outstanding_payment_periods) ??
+          rebuilt.reporting_outstanding_payment_periods,
+        stage_timings: {
+          ...rebuilt.stage_timings,
+          ...spliced.stage_timings,
+          live_incremental: 1,
+        },
+      };
+      usedLiveIncremental = true;
+      const nextRow = rebuilt.built_rows.find((row) => row.client_id === mutatedClientId) ?? null;
+      const nextGap = (rebuilt.clients_needing_setup ?? []).find(
+        (client) => client.client_id === mutatedClientId,
+      );
+      await upsertClientOperationsRegistryLiveRow({
+        organizationId: orgId,
+        periodKey: selectedPeriodKey,
+        workspaceKey: workspaceLiveKey,
+        clientId: mutatedClientId,
+        row: nextRow,
+        setupGap: nextGap ?? null,
+        observedAt: liveForMutation.as_of,
+      });
+    }
+  } else {
+    materialization = await buildClientOperationsRegistryPreSearchMaterialization({
+      orgId,
+      accessScope: materializationAccess,
+      manualWorkspace,
+      selectedPeriodKey,
+      defaultPeriodKey,
+      canEditRegistry,
+      filterActive,
+      anyBusinessFilter,
+      viewerUserId: ctx.user.id,
+      viewerOfficeScope: officeScope,
+      preloadedChrome: chromeForWorkspace,
+      preloadedRegistryFacts:
+        officeWideEarly && workspace.scope_kind === 'OFFICE' && !mutatedClientId
+          ? earlyRegistryFactsPromise
+          : null,
+      preloadedRuleset: reportingRulesetPromise,
+    });
+  }
+  // GET is read-only. Persist live rows only after a command refresh so
+  // concurrent per-client upserts are not clobbered by a hidden GET write.
+  // Cold replace is snapshot-CAS: rows upserted after live load are kept.
+  if (!usedLiveIncremental && mutatedClientId) {
+    await replaceClientOperationsRegistryLiveRows({
+      organizationId: orgId,
+      periodKey: selectedPeriodKey,
+      workspaceKey: workspaceLiveKey,
+      rows: materialization.built_rows,
+      clientsNeedingSetup: materialization.clients_needing_setup,
+      previousPeriods: materialization.reporting_previous_periods,
+      outstandingPaymentPeriods: materialization.reporting_outstanding_payment_periods,
+      snapshotAt: liveForMutation?.as_of ?? null,
+    });
+    const nextRow = materialization.built_rows.find((row) => row.client_id === mutatedClientId) ?? null;
+    const nextGap = (materialization.clients_needing_setup ?? []).find(
+      (client) => client.client_id === mutatedClientId,
+    );
+    await upsertClientOperationsRegistryLiveRow({
+      organizationId: orgId,
+      periodKey: selectedPeriodKey,
+      workspaceKey: workspaceLiveKey,
+      clientId: mutatedClientId,
+      row: nextRow,
+      setupGap: nextGap ?? null,
+      observedAt: liveForMutation?.as_of ?? null,
+    });
+  }
 
   // Request-scoped search / sort / business filters on canonical pre-search rows.
   const searchMs = Date.now();
@@ -1056,8 +1205,9 @@ export async function listClientOperationsRegistry(
 
 /**
  * Command refresh: full live aggregate. Auth / RBAC / Stage 3 ACL run inside the list.
- * `mutatedClientId` only pins the saved client in `rows` when search/KPI filters
- * would hide it. KPI is built by the same `buildReportingDashboard` path as GET.
+ * `mutatedClientId` rebuilds that client from DB and upserts the tenant-scoped
+ * Postgres live row. Other rows come from live rows, not a process snapshot.
+ * KPI is built by the same `buildReportingDashboard` path as GET.
  */
 export async function refreshClientOperationsRegistryAfterMutation(
   ctx: RequestContext,

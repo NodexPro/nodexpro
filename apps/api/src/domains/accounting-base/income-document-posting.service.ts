@@ -8,7 +8,6 @@
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AppError, badRequest, notFound } from '../../shared/errors.js';
-import { forSystemRecomputeDerivedSummaries } from './summary.service.js';
 import type { IncomeDocumentType } from '../income/income.types.js';
 import {
   buildAccountingPostingSignature,
@@ -17,7 +16,8 @@ import {
   type IncomeAccountingPostingPlan,
 } from '../income/income-accounting-posting.mapping.js';
 
-export const ACCOUNTING_BASE_POST_INCOME_DOCUMENT_RPC = 'accounting_base_post_income_document' as const;
+export const ACCOUNTING_BASE_POST_INCOME_DOCUMENT_RPC =
+  'accounting_base_post_income_document_with_summaries' as const;
 
 export interface PostIncomeDocumentToAccountingInput {
   income_document_id: string;
@@ -148,11 +148,6 @@ async function postRequiredEntries(
   const result = asPostedResult(row, signature);
   if (!result.accounting_entry_id) {
     throw new AppError(502, 'Accounting Base posting RPC missing entry id', 'INCOME_ACCOUNTING_POSTING_RPC_INVALID');
-  }
-
-  const periodId = row.accounting_period_id ? String(row.accounting_period_id) : '';
-  if (periodId) {
-    await forSystemRecomputeDerivedSummaries(ctx, input.organization_id, { period_id: periodId });
   }
 
   return result;

@@ -100,6 +100,8 @@ test('03A production diagnostic is read-only and capped', () => {
   assert.match(sql, /posted_amount_vs_document_totals/);
   assert.match(sql, /credit_posted_gross_instead_of_net/);
   assert.match(sql, /subtotal_reference/);
+  assert.match(sql, /canonical_net_amount/);
+  assert.match(sql, /lines_snapshot_json/);
   assert.doesNotMatch(sql, /Credit notes use grand_total_reference/);
   assert.doesNotMatch(sql, /^\s*(insert|update|delete|drop|alter|create)\b/im);
 });
@@ -140,7 +142,7 @@ test('fees add buttons disable while saveBusy', () => {
 test('income posting TS has no sequential entry/link fallback', () => {
   const posting = readSrc('apps/api/src/domains/accounting-base/income-document-posting.service.ts');
   const apply = readSrc('apps/api/src/domains/income/income-accounting-posting.service.ts');
-  assert.match(posting, /accounting_base_post_income_document/);
+  assert.match(posting, /accounting_base_post_income_document_with_summaries/);
   assert.doesNotMatch(posting, /forCommandCreateEntry/);
   assert.doesNotMatch(posting, /forCommandCreateLink/);
   assert.doesNotMatch(posting, /forCommandUpdateEntry/);

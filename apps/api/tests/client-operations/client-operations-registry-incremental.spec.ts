@@ -97,10 +97,11 @@ test('command path returns a full live aggregate without a process snapshot', ()
   assert.match(service, /ensureMutatedClientsInRegistryRows/);
   assert.match(service, /buildReportingDashboard\(/);
   assert.match(service, /phase1EarlyPromise/);
+  assert.match(service, /loadClientOperationsRegistryLiveRows/);
+  assert.match(service, /spliceClientRowIntoRegistryMaterialization/);
   assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
   assert.doesNotMatch(service, /rememberRegistryViewerSnapshot/);
   assert.doesNotMatch(service, /reportingDashboardFromViewerSnapshot/);
-  assert.doesNotMatch(service, /spliceClientRowIntoRegistryMaterialization/);
   assert.doesNotMatch(service, /getOrBuild|materializationCache/);
   assert.doesNotMatch(custom, /invalidateClientOperationsRegistryMaterializationCache\(orgId\);\s*const responseQuery/);
   assert.ok(SINGLE_CLIENT_REGISTRY_REFRESH_COMMANDS.has('set_material_brought'));
@@ -142,7 +143,7 @@ test('no-op ensure slots still returns a live full registry aggregate', () => {
   assert.doesNotMatch(custom, /materializationCache: true/);
 });
 
-test('splicing a process snapshot can drop a concurrent staff write — live refresh must not splice', () => {
+test('splicing a process snapshot can drop a concurrent staff write — live path uses Postgres rows', () => {
   const t0 = mat([
     { client_id: 'a', mark: 0 },
     { client_id: 'b', mark: 0 },
@@ -154,7 +155,8 @@ test('splicing a process snapshot can drop a concurrent staff write — live ref
     'B splicing T0 would drop a concurrent A write if A had already updated a',
   );
   const service = read('../../src/domains/client-operations/client-operations.service.ts');
-  assert.doesNotMatch(service, /spliceClientRowIntoRegistryMaterialization/);
+  assert.match(service, /spliceClientRowIntoRegistryMaterialization/);
+  assert.match(service, /upsertClientOperationsRegistryLiveRow/);
   assert.doesNotMatch(service, /peekRegistryViewerSnapshot/);
 });
 

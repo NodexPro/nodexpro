@@ -9,6 +9,7 @@ import {
   buildPublishedDocumentStorageKey,
   canBeginDocumentUploadSession,
   canClaimDocumentProcessingJob,
+  canRequeueDeadDocumentProcessingJob,
   canCompleteDocumentUploadSession,
   DOCUMENT_DIRECT_UPLOAD_MAX_BYTES,
   DOCUMENT_DIRECT_UPLOAD_MAX_CONCURRENT_PER_ORG,
@@ -200,6 +201,10 @@ test('signed TUS uses the Storage hostname and published keys stay org-prefixed'
     }).ok,
     false,
   );
+  assert.equal(canRequeueDeadDocumentProcessingJob({ status: 'failed', attempts: 5 }).ok, true);
+  assert.equal(canRequeueDeadDocumentProcessingJob({ status: 'uploaded', attempts: 5 }).ok, true);
+  assert.equal(canRequeueDeadDocumentProcessingJob({ status: 'uploaded', attempts: 1 }).ok, false);
+  assert.equal(canRequeueDeadDocumentProcessingJob({ status: 'completed', attempts: 5 }).ok, false);
 });
 
 test('TUS fallback to PUT is only allowed before TUS create succeeds', () => {

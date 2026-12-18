@@ -53,6 +53,11 @@ const WorkEngineQueue = lazy(() =>
 const IncomeWorkspacePage = lazy(() =>
   import('./pages/IncomeWorkspacePage').then((m) => ({ default: m.IncomeWorkspacePage })),
 );
+const AccountingEntriesWorkspacePage = lazy(() =>
+  import('./pages/AccountingEntriesWorkspacePage').then((m) => ({
+    default: m.AccountingEntriesWorkspacePage,
+  })),
+);
 const DocflowCommunicationReviewPage = lazy(() =>
   import('./pages/DocflowCommunicationReviewPage').then((m) => ({
     default: m.DocflowCommunicationReviewPage,
@@ -187,6 +192,14 @@ function AppRoutes() {
         <Route path="clients/:clientId" element={<ClientCard />} />
         <Route path="documents" element={<Documents />} />
         <Route path="documents/:documentId" element={<DocumentCard />} />
+        <Route
+          path="accounting-base"
+          element={
+            <Suspense fallback={<RouteChunkFallback />}>
+              <AccountingEntriesWorkspacePage />
+            </Suspense>
+          }
+        />
         <Route path="modules" element={<Modules />} />
         <Route path="billing" element={<Billing />} />
         <Route path="m/example" element={<ExampleModulePage />} />

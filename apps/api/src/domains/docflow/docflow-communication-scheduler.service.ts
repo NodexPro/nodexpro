@@ -101,6 +101,25 @@ export async function runDocflowCommunicationDailyScheduler(params?: {
     throw new AppError(503, 'INTERNAL_CRON_SECRET is not configured', 'CRON_MISCONFIGURED');
   }
 
+  const runId = `docflow:${date}:${runContextKey}`;
+  const { data: lease, error: leaseError } = await supabaseAdmin.rpc('platform_job_try_lease', {
+    p_job_key: 'scheduler:docflow',
+    p_holder: runId,
+    p_ttl_seconds: 900,
+  });
+  if (leaseError) throw leaseError;
+  if (!(lease as { acquired?: boolean } | null)?.acquired) {
+    return {
+      date,
+      scanned_orgs: 0,
+      entitled_orgs: 0,
+      triggered_rules: 0,
+      skipped_rules: 0,
+      errors: [{ org_id: '', error: 'run_in_progress' }],
+    };
+  }
+
+  try {
   const orgIds = await listDocflowActiveOrgIds();
   const result: SchedulerRunResult = {
     date,
@@ -113,6 +132,11 @@ export async function runDocflowCommunicationDailyScheduler(params?: {
 
   for (const orgId of orgIds) {
     try {
+      await supabaseAdmin.rpc('platform_job_renew_lease', {
+        p_job_key: 'scheduler:docflow',
+        p_holder: runId,
+        p_ttl_seconds: 900,
+      });
       await assertDocflowEntitled(orgId);
       result.entitled_orgs += 1;
 
@@ -153,5 +177,11 @@ export async function runDocflowCommunicationDailyScheduler(params?: {
   }
 
   return result;
+  } finally {
+    await supabaseAdmin.rpc('platform_job_release_lease', {
+      p_job_key: 'scheduler:docflow',
+      p_holder: runId,
+    });
+  }
 }
 

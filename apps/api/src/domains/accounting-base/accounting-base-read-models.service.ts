@@ -1,7 +1,14 @@
 import type { RequestContext } from '../../shared/context.js';
 import { notFound } from '../../shared/errors.js';
-import type { AccountingBaseRefreshedAggregate } from './accounting-base-aggregates.service.js';
-import { getAccountingBaseRefreshedAggregate } from './accounting-base-aggregates.service.js';
+import type {
+  AccountingBaseRefreshedAggregate,
+  AccountingBaseSummaryTotals,
+} from './accounting-base-aggregates.service.js';
+import {
+  ACCOUNTING_JOURNAL_ENTRY_LIMIT,
+  getAccountingBaseRefreshedAggregate,
+  getAccountingBaseSummaryTotals,
+} from './accounting-base-aggregates.service.js';
 import type { AccountingCategoryRow, AccountingEntryRow, AccountingPeriodRow } from './accounting-base.types.js';
 
 type ActionDef = {
@@ -58,7 +65,9 @@ export type AccountingEntriesWorkspaceAggregate = {
     columns: TableColumn[];
     rows: EntryWorkspaceRow[];
     table_actions: ActionDef[];
+    page: { limit: number; offset: number; has_more: boolean; total: number };
   };
+  financial_totals: AccountingBaseSummaryTotals | null;
 };
 
 export type AccountingEntryDetailsAggregate = {
@@ -164,11 +173,22 @@ function categoryMap(categories: AccountingCategoryRow[]): Map<string, Accountin
   return new Map(categories.map((c) => [c.id, c]));
 }
 
+async function loadAccountingBaseAggregate(
+  ctx: RequestContext,
+  organizationId: string,
+  preloaded?: AccountingBaseRefreshedAggregate,
+  page?: { entryLimit?: number; entryOffset?: number; focusEntryId?: string | null },
+): Promise<AccountingBaseRefreshedAggregate> {
+  return preloaded ?? getAccountingBaseRefreshedAggregate(ctx, organizationId, page);
+}
+
 export async function buildAccountingEntriesWorkspaceAggregate(
   ctx: RequestContext,
-  organizationId: string
+  organizationId: string,
+  preloaded?: AccountingBaseRefreshedAggregate,
+  page?: { entryLimit?: number; entryOffset?: number; focusEntryId?: string | null },
 ): Promise<AccountingEntriesWorkspaceAggregate> {
-  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId);
+  const agg = await loadAccountingBaseAggregate(ctx, organizationId, preloaded, page);
   const perms = getPermissions(ctx);
   const periods = periodMap(agg.periods);
   const categories = categoryMap(agg.categories);
@@ -217,16 +237,18 @@ export async function buildAccountingEntriesWorkspaceAggregate(
     };
   });
 
+  const counts = agg.entry_counts;
+  const total = counts.total || rows.length;
   return {
     aggregate_key: 'accounting_entries_workspace_aggregate',
     title: 'Accounting Entries',
-    status: { code: rows.length ? 'ok' : 'empty', label: rows.length ? 'Entries available' : 'No entries' },
+    status: { code: total ? 'ok' : 'empty', label: total ? 'Entries available' : 'No entries' },
     permissions: perms,
     sections: {
       summary_cards: [
-        { key: 'entries_total', label: 'Entries total', value: String(rows.length) },
-        { key: 'draft_total', label: 'Draft entries', value: String(rows.filter((r) => r.posting_state === 'draft').length) },
-        { key: 'finalized_total', label: 'Finalized entries', value: String(rows.filter((r) => r.posting_state === 'finalized').length) },
+        { key: 'entries_total', label: 'Entries total', value: String(total) },
+        { key: 'draft_total', label: 'Draft entries', value: String(counts.draft || rows.filter((r) => r.posting_state === 'draft').length) },
+        { key: 'finalized_total', label: 'Finalized entries', value: String(counts.finalized || rows.filter((r) => r.posting_state === 'finalized').length) },
       ],
       empty_state: {
         visible: rows.length === 0,
@@ -253,7 +275,14 @@ export async function buildAccountingEntriesWorkspaceAggregate(
           disabled_reason: perms.can_create ? null : 'No permission to create entries',
         },
       ],
+      page: {
+        limit: agg.entries_limit,
+        offset: agg.entries_offset,
+        has_more: agg.entries_has_more,
+        total,
+      },
     },
+    financial_totals: agg.financial_totals,
   };
 }
 
@@ -262,7 +291,10 @@ export async function buildAccountingEntryDetailsAggregate(
   organizationId: string,
   entryId: string
 ): Promise<AccountingEntryDetailsAggregate> {
-  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId);
+  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId, {
+    entryLimit: 0,
+    focusEntryId: entryId,
+  });
   const perms = getPermissions(ctx);
   const entry = agg.entries.find((e) => e.id === entryId);
   if (!entry) throw notFound('Accounting entry not found');
@@ -349,13 +381,15 @@ export async function buildAccountingEntryDetailsAggregate(
 
 export async function buildAccountingPeriodsWorkspaceAggregate(
   ctx: RequestContext,
-  organizationId: string
+  organizationId: string,
+  preloaded?: AccountingBaseRefreshedAggregate,
 ): Promise<AccountingPeriodsWorkspaceAggregate> {
-  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId);
+  const agg = await loadAccountingBaseAggregate(ctx, organizationId, preloaded);
   const perms = getPermissions(ctx);
 
+  const periodCounts = new Map(agg.period_entry_counts.map((row) => [row.period_id, row.count]));
   const rows = agg.periods.map((p) => {
-    const entriesCount = agg.entries.filter((e) => e.period_id === p.id).length;
+    const entriesCount = periodCounts.get(p.id) ?? agg.entries.filter((e) => e.period_id === p.id).length;
     return {
       period_id: p.id,
       period_label: p.period_label,
@@ -404,13 +438,15 @@ export async function buildAccountingPeriodsWorkspaceAggregate(
 
 export async function buildAccountingCategoriesWorkspaceAggregate(
   ctx: RequestContext,
-  organizationId: string
+  organizationId: string,
+  preloaded?: AccountingBaseRefreshedAggregate,
 ): Promise<AccountingCategoriesWorkspaceAggregate> {
-  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId);
+  const agg = await loadAccountingBaseAggregate(ctx, organizationId, preloaded);
   const perms = getPermissions(ctx);
 
+  const usageCounts = new Map(agg.category_usage_counts.map((row) => [row.category_id, row.count]));
   const rows = agg.categories.map((c) => {
-    const usageCount = agg.entries.filter((e) => e.category_id === c.id).length;
+    const usageCount = usageCounts.get(c.id) ?? agg.entries.filter((e) => e.category_id === c.id).length;
     const isOrg = !c.is_system;
     return {
       category_id: c.id,
@@ -460,81 +496,91 @@ export async function buildAccountingCategoriesWorkspaceAggregate(
   };
 }
 
-function sumEntries(entries: AccountingEntryRow[]): Map<string, number> {
-  const byCurrency = new Map<string, number>();
-  for (const e of entries) {
-    const sign = e.direction === 'credit' ? 1 : -1;
-    byCurrency.set(e.currency, (byCurrency.get(e.currency) ?? 0) + sign * e.amount);
-  }
-  return byCurrency;
-}
-
 export async function buildAccountingSummaryWorkspaceAggregate(
   ctx: RequestContext,
-  organizationId: string
+  organizationId: string,
+  preloaded?: AccountingBaseRefreshedAggregate,
 ): Promise<AccountingSummaryWorkspaceAggregate> {
-  const agg: AccountingBaseRefreshedAggregate = await getAccountingBaseRefreshedAggregate(ctx, organizationId);
+  const agg = await loadAccountingBaseAggregate(ctx, organizationId, preloaded);
+  const totals = agg.financial_totals ?? (await getAccountingBaseSummaryTotals(ctx, organizationId));
   const perms = getPermissions(ctx);
   const categories = categoryMap(agg.categories);
   const periods = periodMap(agg.periods);
 
-  const totalsByDirectionMap = new Map<string, number>();
-  for (const e of agg.entries) {
-    totalsByDirectionMap.set(e.direction, (totalsByDirectionMap.get(e.direction) ?? 0) + e.amount);
-  }
+  const totalsByDirection = totals
+    ? totals.totals_by_direction
+    : (() => {
+        const map = new Map<string, { amount_total: number; currency: string }>();
+        for (const e of agg.entries) {
+          const prev = map.get(e.direction);
+          map.set(e.direction, {
+            amount_total: (prev?.amount_total ?? 0) + e.amount,
+            currency: prev?.currency ?? e.currency,
+          });
+        }
+        return Array.from(map.entries()).map(([direction, v]) => ({ direction, ...v }));
+      })();
+  const byPeriod = totals
+    ? totals.totals_by_period
+    : (() => {
+        const map = new Map<string, { amount_total: number; currency: string }>();
+        for (const e of agg.entries) {
+          const prev = map.get(e.period_id);
+          map.set(e.period_id, {
+            amount_total: (prev?.amount_total ?? 0) + e.amount,
+            currency: prev?.currency ?? e.currency,
+          });
+        }
+        return Array.from(map.entries()).map(([period_id, v]) => ({ period_id, ...v }));
+      })();
+  const byCategory = totals
+    ? totals.totals_by_category
+    : (() => {
+        const map = new Map<string, { amount_total: number; currency: string }>();
+        for (const e of agg.entries) {
+          const prev = map.get(e.category_id);
+          map.set(e.category_id, {
+            amount_total: (prev?.amount_total ?? 0) + e.amount,
+            currency: prev?.currency ?? e.currency,
+          });
+        }
+        return Array.from(map.entries()).map(([category_id, v]) => ({ category_id, ...v }));
+      })();
 
-  const byPeriod = new Map<string, { amount_total: number; currency: string }>();
-  for (const e of agg.entries) {
-    const prev = byPeriod.get(e.period_id);
-    byPeriod.set(e.period_id, {
-      amount_total: (prev?.amount_total ?? 0) + e.amount,
-      currency: prev?.currency ?? e.currency,
-    });
-  }
-
-  const byCategory = new Map<string, { amount_total: number; currency: string }>();
-  for (const e of agg.entries) {
-    const prev = byCategory.get(e.category_id);
-    byCategory.set(e.category_id, {
-      amount_total: (prev?.amount_total ?? 0) + e.amount,
-      currency: prev?.currency ?? e.currency,
-    });
-  }
-
-  const latestCalculatedAt = agg.summaries.length
-    ? agg.summaries
-        .map((s) => s.calculated_at)
-        .sort((a, b) => (a > b ? -1 : 1))[0]
-    : null;
+  const latestCalculatedAt = totals?.last_calculated_at
+    ?? (agg.summaries.length
+      ? agg.summaries.map((s) => s.calculated_at).sort((a, b) => (a > b ? -1 : 1))[0]
+      : null);
+  const entryCount = totals?.entry_count ?? agg.entries.length;
 
   return {
     aggregate_key: 'accounting_summary_workspace_aggregate',
     status: {
-      code: agg.entries.length ? 'fresh' : 'empty',
-      label: agg.entries.length ? 'Summary available' : 'No data for summary',
+      code: entryCount ? 'fresh' : 'empty',
+      label: entryCount ? 'Summary available' : 'No data for summary',
     },
     permissions: perms,
     sections: {
-      totals_by_direction: Array.from(totalsByDirectionMap.entries()).map(([direction, amount_total]) => ({
-        direction,
-        amount_total,
-        currency: agg.entries[0]?.currency ?? 'ILS',
+      totals_by_direction: totalsByDirection.map((row) => ({
+        direction: row.direction,
+        amount_total: row.amount_total,
+        currency: row.currency,
       })),
-      totals_by_period: Array.from(byPeriod.entries()).map(([periodId, v]) => ({
-        period_id: periodId,
-        period_label: periods.get(periodId)?.period_label ?? '—',
-        amount_total: v.amount_total,
-        currency: v.currency,
+      totals_by_period: byPeriod.map((row) => ({
+        period_id: row.period_id,
+        period_label: periods.get(row.period_id)?.period_label ?? '—',
+        amount_total: row.amount_total,
+        currency: row.currency,
       })),
-      totals_by_category: Array.from(byCategory.entries()).map(([categoryId, v]) => ({
-        category_id: categoryId,
-        category_name: categories.get(categoryId)?.name ?? '—',
-        amount_total: v.amount_total,
-        currency: v.currency,
+      totals_by_category: byCategory.map((row) => ({
+        category_id: row.category_id,
+        category_name: categories.get(row.category_id)?.name ?? '—',
+        amount_total: row.amount_total,
+        currency: row.currency,
       })),
       metadata: {
         last_calculated_at: latestCalculatedAt,
-        rows_count: agg.summaries.length,
+        rows_count: totals?.summary_rows ?? agg.summaries.length,
       },
     },
     actions: [
@@ -549,18 +595,23 @@ export async function buildAccountingSummaryWorkspaceAggregate(
 
 export async function buildAccountingBaseWorkspaceAggregates(
   ctx: RequestContext,
-  organizationId: string
+  organizationId: string,
+  page?: { entryLimit?: number; entryOffset?: number },
 ): Promise<{
   accounting_entries_workspace_aggregate: AccountingEntriesWorkspaceAggregate;
   accounting_periods_workspace_aggregate: AccountingPeriodsWorkspaceAggregate;
   accounting_categories_workspace_aggregate: AccountingCategoriesWorkspaceAggregate;
   accounting_summary_workspace_aggregate: AccountingSummaryWorkspaceAggregate;
 }> {
+  const agg = await getAccountingBaseRefreshedAggregate(ctx, organizationId, {
+    entryLimit: page?.entryLimit ?? ACCOUNTING_JOURNAL_ENTRY_LIMIT,
+    entryOffset: page?.entryOffset ?? 0,
+  });
   const [entries, periods, categories, summary] = await Promise.all([
-    buildAccountingEntriesWorkspaceAggregate(ctx, organizationId),
-    buildAccountingPeriodsWorkspaceAggregate(ctx, organizationId),
-    buildAccountingCategoriesWorkspaceAggregate(ctx, organizationId),
-    buildAccountingSummaryWorkspaceAggregate(ctx, organizationId),
+    buildAccountingEntriesWorkspaceAggregate(ctx, organizationId, agg),
+    buildAccountingPeriodsWorkspaceAggregate(ctx, organizationId, agg),
+    buildAccountingCategoriesWorkspaceAggregate(ctx, organizationId, agg),
+    buildAccountingSummaryWorkspaceAggregate(ctx, organizationId, agg),
   ]);
 
   return {

@@ -331,40 +331,47 @@ function formatSlaDueLabel(iso: string): string {
   return `${dateOnly} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+async function markDueActiveObligationsBreachedForWorkItems(
+  orgId: string,
+  workItemIds: string[],
+  actorUserId: string | null,
+): Promise<void> {
+  if (workItemIds.length === 0) return;
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from('work_sla_obligations')
+    .update({
+      status: 'breached',
+      breached_at: nowIso,
+    })
+    .eq('org_id', orgId)
+    .in('work_item_id', workItemIds)
+    .eq('status', 'active')
+    .is('paused_at', null)
+    .lt('due_at', nowIso)
+    .select('id, kind, work_item_id');
+  if (error) throw error;
+  for (const row of data ?? []) {
+    await auditSla(
+      orgId,
+      actorUserId,
+      String((row as { work_item_id: string }).work_item_id),
+      AUDIT_ACTIONS.WORK_ITEM_SLA_OBLIGATION_BREACHED,
+      {
+        obligation_id: String((row as { id: string }).id),
+        kind: String((row as { kind: string }).kind),
+        breached_at: nowIso,
+      },
+    );
+  }
+}
+
 async function markDueActiveObligationsBreached(
   orgId: string,
   workItemId: string,
   actorUserId: string | null,
 ): Promise<void> {
-  const nowIso = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
-    .from('work_sla_obligations')
-    .select('id, kind, due_at, paused_at')
-    .eq('org_id', orgId)
-    .eq('work_item_id', workItemId)
-    .eq('status', 'active')
-    .lt('due_at', nowIso);
-  if (error) throw error;
-  for (const row of data ?? []) {
-    if ((row as { paused_at?: string | null }).paused_at) continue;
-    const id = String((row as { id: string }).id);
-    const kind = String((row as { kind: string }).kind);
-    const { error: updErr } = await supabaseAdmin
-      .from('work_sla_obligations')
-      .update({
-        status: 'breached',
-        breached_at: nowIso,
-      })
-      .eq('id', id)
-      .eq('org_id', orgId)
-      .eq('status', 'active');
-    if (updErr) throw updErr;
-    await auditSla(orgId, actorUserId, workItemId, AUDIT_ACTIONS.WORK_ITEM_SLA_OBLIGATION_BREACHED, {
-      obligation_id: id,
-      kind,
-      breached_at: nowIso,
-    });
-  }
+  await markDueActiveObligationsBreachedForWorkItems(orgId, [workItemId], actorUserId);
 }
 
 async function persistWorkItemSlaFields(args: {
@@ -411,60 +418,46 @@ export type RecomputeWorkItemSlaStatusResult = {
   escalation: EvaluateEscalationsForWorkItemResult;
 };
 
-export async function recomputeWorkItemSlaStatus(
-  orgId: string,
-  workItemId: string,
-  opts?: {
-    actorUserId?: string | null;
-    auditOnStatusChange?: boolean;
-    /** INV-4B — only collection reminder scan may auto-create collection candidates. */
-    collectionDebtPrechecked?: boolean;
+const EMPTY_SLA_RESULT: RecomputeWorkItemSlaStatusResult = {
+  slaStatus: 'none',
+  reminders: { evaluated_steps: 0, created_candidate_ids: [], dedup_hits: 0 },
+  escalation: {
+    evaluated: false,
+    created: false,
+    skipped_reason: 'work_item_not_found',
+    escalation_owner_id: null,
   },
+};
+
+type WorkItemSlaRecomputeOpts = {
+  actorUserId?: string | null;
+  auditOnStatusChange?: boolean;
+  collectionDebtPrechecked?: boolean;
+};
+
+async function finishWorkItemSlaRecompute(
+  orgId: string,
+  item: {
+    id: string;
+    work_type: string;
+    sla_status: string;
+    due_at?: string | null;
+    version?: number;
+  },
+  obligations: WorkSlaObligationRow[],
+  policy: WorkTypeSlaPolicy,
+  opts?: WorkItemSlaRecomputeOpts,
 ): Promise<RecomputeWorkItemSlaStatusResult> {
-  const { data: item, error: itemErr } = await supabaseAdmin
-    .from('work_items')
-    .select('id, org_id, work_type, sla_status, due_at, version')
-    .eq('id', workItemId)
-    .eq('org_id', orgId)
-    .maybeSingle();
-  if (itemErr) throw itemErr;
-  if (!item) {
-    return {
-      slaStatus: 'none',
-      reminders: { evaluated_steps: 0, created_candidate_ids: [], dedup_hits: 0 },
-      escalation: {
-        evaluated: false,
-        created: false,
-        skipped_reason: 'work_item_not_found',
-        escalation_owner_id: null,
-      },
-    };
-  }
-
-  const workType = String((item as { work_type: string }).work_type);
-  const policy = await resolveWorkTypeSlaPolicy(orgId, workType);
-  const previousStatus = String((item as { sla_status: string }).sla_status) as SlaStatus;
-
-  await markDueActiveObligationsBreached(orgId, workItemId, opts?.actorUserId ?? null);
-
-  const { data: rows, error: obErr } = await supabaseAdmin
-    .from('work_sla_obligations')
-    .select('*')
-    .eq('org_id', orgId)
-    .eq('work_item_id', workItemId)
-    .in('status', ['active', 'breached']);
-  if (obErr) throw obErr;
-  const obligations = (rows ?? []) as WorkSlaObligationRow[];
+  const workItemId = item.id;
+  const previousStatus = String(item.sla_status) as SlaStatus;
   const nextStatus = computeSlaStatusFromObligations(obligations, policy);
-
   const primaryDue =
     obligations.find((o) => o.status === 'active' && o.kind === 'response')?.due_at ??
     obligations.find((o) => o.status === 'active' && o.kind === 'review')?.due_at ??
     obligations.find((o) => o.status === 'active')?.due_at ??
     null;
-
-  const currentDue = (item as { due_at?: string | null }).due_at ?? null;
-  const expectedVersion = Number((item as { version?: number }).version ?? 0);
+  const currentDue = item.due_at ?? null;
+  const expectedVersion = Number(item.version ?? 0);
   let persistDecision: SlaPersistDecision = 'skip_unchanged';
   if (
     slaPersistNeeded({
@@ -508,6 +501,79 @@ export async function recomputeWorkItemSlaStatus(
   });
 
   return { slaStatus: nextStatus, reminders, escalation };
+}
+
+export async function recomputeWorkItemsSlaStatusBatch(
+  orgId: string,
+  workItemIds: string[],
+  opts?: WorkItemSlaRecomputeOpts,
+): Promise<RecomputeWorkItemSlaStatusResult[]> {
+  const ids = [...new Set(workItemIds.map((id) => String(id ?? '').trim()).filter(Boolean))];
+  if (ids.length === 0) return [];
+
+  const { data: items, error: itemErr } = await supabaseAdmin
+    .from('work_items')
+    .select('id, org_id, work_type, sla_status, due_at, version')
+    .eq('org_id', orgId)
+    .in('id', ids);
+  if (itemErr) throw itemErr;
+  const found = (items ?? []) as Array<{
+    id: string;
+    work_type: string;
+    sla_status: string;
+    due_at?: string | null;
+    version?: number;
+  }>;
+  if (found.length === 0) return ids.map(() => EMPTY_SLA_RESULT);
+  await markDueActiveObligationsBreachedForWorkItems(orgId, found.map((row) => row.id), opts?.actorUserId ?? null);
+
+  const { data: rows, error: obErr } = await supabaseAdmin
+    .from('work_sla_obligations')
+    .select('*')
+    .eq('org_id', orgId)
+    .in('work_item_id', found.map((row) => row.id))
+    .in('status', ['active', 'breached']);
+  if (obErr) throw obErr;
+  const obligationsByItem = new Map<string, WorkSlaObligationRow[]>();
+  for (const row of (rows ?? []) as WorkSlaObligationRow[]) {
+    const list = obligationsByItem.get(row.work_item_id) ?? [];
+    list.push(row);
+    obligationsByItem.set(row.work_item_id, list);
+  }
+
+  const policyByType = new Map<string, WorkTypeSlaPolicy>();
+  const byId = new Map(found.map((row) => [row.id, row]));
+  const results: RecomputeWorkItemSlaStatusResult[] = [];
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (!item) {
+      results.push(EMPTY_SLA_RESULT);
+      continue;
+    }
+    const workType = String(item.work_type);
+    if (!policyByType.has(workType)) {
+      policyByType.set(workType, await resolveWorkTypeSlaPolicy(orgId, workType));
+    }
+    results.push(
+      await finishWorkItemSlaRecompute(
+        orgId,
+        item,
+        obligationsByItem.get(id) ?? [],
+        policyByType.get(workType) ?? DEFAULT_SLA_POLICY,
+        opts,
+      ),
+    );
+  }
+  return results;
+}
+
+export async function recomputeWorkItemSlaStatus(
+  orgId: string,
+  workItemId: string,
+  opts?: WorkItemSlaRecomputeOpts,
+): Promise<RecomputeWorkItemSlaStatusResult> {
+  const [result] = await recomputeWorkItemsSlaStatusBatch(orgId, [workItemId], opts);
+  return result ?? EMPTY_SLA_RESULT;
 }
 
 /** Command-time SLA obligation hooks (Phase 3A). */

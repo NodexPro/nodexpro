@@ -227,6 +227,21 @@ export function canClaimDocumentProcessingJob(input: {
   return { ok: true };
 }
 
+export function canRequeueDeadDocumentProcessingJob(input: {
+  status: string;
+  attempts: number;
+  maxAttempts?: number;
+}): { ok: true } | { ok: false; code: string } {
+  const maxAttempts = input.maxAttempts ?? DOCUMENT_PROCESSING_MAX_ATTEMPTS;
+  if (input.status === 'completed' || input.status === 'rejected') {
+    return { ok: false, code: 'TERMINAL_SUCCESS' };
+  }
+  if (input.attempts < maxAttempts && input.status !== 'failed') {
+    return { ok: false, code: 'NOT_DEAD' };
+  }
+  return { ok: true };
+}
+
 export function officeStorageLedgerDelta(input: {
   usedBytes: number;
   documentCount: number;

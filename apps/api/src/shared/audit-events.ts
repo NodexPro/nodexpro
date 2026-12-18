@@ -116,6 +116,7 @@ export const AUDIT_ACTIONS = {
   DOCUMENT_LINKED: 'document.linked',
   DOCUMENT_UNLINKED: 'document.unlinked',
   DOCUMENT_STATUS_CHANGED: 'document.status_changed',
+  DOCUMENT_PROCESSING_REQUEUED: 'document.processing_requeued',
   DOCUMENT_REMOVED: 'document.removed',
   SETTINGS_FILE_VIEWED: 'settings_file.viewed',
   // Secure file access

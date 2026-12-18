@@ -105,7 +105,8 @@ test('P4.4 — P4.2 anchors: selectedYear in DB; no Node multi-year filter resto
 });
 
 test('P4.4 — P4.3 anchors: exact state counts; catalogs page; row pagination unchanged', () => {
-  assert.match(queueExactSource, /count: 'exact',\s*head: true/);
+  assert.match(queueExactSource, /work_engine_count_items_by_state/);
+  assert.doesNotMatch(queueExactSource, /count: 'exact',\s*head: true/);
   assert.match(queueExactSource, /\.range\(from,\s*to\)/);
   assert.doesNotMatch(queueExactSource, /\.limit\(5000\)/);
   assert.match(queueReadSource, /loadWorkItemCountsByStateExact/);

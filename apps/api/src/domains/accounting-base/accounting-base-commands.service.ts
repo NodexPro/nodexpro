@@ -326,7 +326,7 @@ async function handleArchiveEntry(ctx: RequestContext, organizationId: string, p
   if (entry.status === 'archived') throw conflict('Entry already archived');
   await ensurePeriodWritableForEntry(ctx, organizationId, entry.period_id);
 
-  await forCommandUpdateEntry(ctx, organizationId, entryId, { status: 'archived' });
+  await forCommandUpdateEntry(ctx, organizationId, entryId, { status: 'archived', is_archived: true });
   await audit(ctx, organizationId, 'accounting_entry', entryId, AUDIT_ACTIONS.ACCOUNTING_BASE_ENTRY_ARCHIVED, payload);
   return { primary: 'accounting_entries_workspace_aggregate', entryId };
 }

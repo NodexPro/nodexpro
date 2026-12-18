@@ -93,6 +93,8 @@ test('unchanged sla_status still evaluates reminders and escalation after persis
   const sla = readFileSync(join(dir, '../../src/domains/work-engine/work-engine.sla.service.ts'), 'utf8');
   assert.match(sla, /slaSideEffectsAfterPersist/);
   assert.match(sla, /apply_work_item_sla_fields/);
+  assert.match(sla, /recomputeWorkItemsSlaStatusBatch/);
+  assert.match(sla, /markDueActiveObligationsBreachedForWorkItems/);
   assert.deepEqual(slaSideEffectsAfterPersist('skip_unchanged'), {
     auditStatusChange: false,
     evaluateRemindersAndEscalation: true,
@@ -106,7 +108,8 @@ test('unchanged sla_status still evaluates reminders and escalation after persis
   );
   assert.ok(remindersAt > persistSkip);
   assert.match(followupScan, /scanRecurringDocumentSendFollowupsForOrg/);
-  assert.match(followupScan, /recomputeWorkItemSlaStatus/);
+  assert.match(followupScan, /recomputeWorkItemsSlaStatusBatch/);
+  assert.match(followupScan, /platform_job_renew_lease/);
   assert.equal(
     shouldAutoEscalateForSla({
       work_state: 'assigned',
@@ -224,7 +227,7 @@ test('skip_stale after a parallel command version bump still evaluates reminders
   assert.match(reminder, /const workItem = await loadWorkItemForReminderEvaluation/);
   assert.match(escalation, /const workItem = await loadWorkItemForEscalation/);
   const scheduler = readFileSync(join(dir, '../../src/domains/work-engine/work-engine.scheduler.service.ts'), 'utf8');
-  const slaCall = scheduler.indexOf('await recomputeWorkItemSlaStatus');
+  const slaCall = scheduler.indexOf('await recomputeWorkItemsSlaStatusBatch');
   const followupCall = scheduler.indexOf('await scanRecurringDocumentSendFollowupsForOrg');
   assert.ok(slaCall > 0 && followupCall > slaCall);
 });

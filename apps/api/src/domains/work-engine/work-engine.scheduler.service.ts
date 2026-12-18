@@ -22,7 +22,7 @@ import { scanRecurringDocumentSendFollowupsForOrg } from './work-engine-invoice-
 import { scanCollectionReminderCandidatesForOrg } from './work-engine-collection-reminder.scheduler.service.js';
 import type { RequestContext } from '../../shared/context.js';
 import { wakeExpiredSnoozedReminderCandidates } from './work-engine.reminder-review.service.js';
-import { recomputeWorkItemSlaStatus } from './work-engine.sla.service.js';
+import { recomputeWorkItemsSlaStatusBatch } from './work-engine.sla.service.js';
 import { resolveApiDeployMarker } from '../income/income-issue-diagnostic.js';
 import { resolveCorrelationId } from '../../shared/observability.js';
 import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
@@ -79,45 +79,22 @@ type SchedulerRunLock = {
 
 let activeSchedulerRun: SchedulerRunLock | null = null;
 
+function rotateOrgIds(orgIds: string[], cursor: string | null | undefined): string[] {
+  if (!orgIds.length || !cursor) return orgIds;
+  const idx = orgIds.indexOf(cursor);
+  if (idx < 0) return orgIds;
+  return [...orgIds.slice(idx + 1), ...orgIds.slice(0, idx + 1)];
+}
+
 async function listSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   if (singleOrgId?.trim()) return [singleOrgId.trim()];
 
-  const seen = new Set<string>();
-  const { data: itemRows, error: itemErr } = await supabaseAdmin
-    .from('work_items')
-    .select('org_id')
-    .not('work_state', 'in', '(done,archived)')
-    .limit(5000);
-  if (itemErr) throw itemErr;
-  for (const r of itemRows ?? []) {
-    const id = String((r as { org_id?: string }).org_id ?? '').trim();
-    if (id) seen.add(id);
+  const { data, error } = await supabaseAdmin.rpc('work_engine_scheduler_org_ids');
+  if (error) throw error;
+  if (Array.isArray(data)) {
+    return data.map((id) => String(id ?? '').trim()).filter(Boolean);
   }
-
-  const { data: eventRows, error: eventErr } = await supabaseAdmin
-    .from('work_events')
-    .select('org_id')
-    .is('work_item_id', null)
-    .limit(2000);
-  if (eventErr) throw eventErr;
-  for (const r of eventRows ?? []) {
-    const id = String((r as { org_id?: string }).org_id ?? '').trim();
-    if (id) seen.add(id);
-  }
-
-  const { data: recurringRows, error: recurringErr } = await supabaseAdmin
-    .from('income_recurring_document_profiles')
-    .select('organization_id')
-    .eq('status', 'active')
-    .not('document_template_snapshot', 'is', null)
-    .limit(2000);
-  if (recurringErr) throw recurringErr;
-  for (const r of recurringRows ?? []) {
-    const id = String((r as { organization_id?: string }).organization_id ?? '').trim();
-    if (id) seen.add(id);
-  }
-
-  return [...seen].sort();
+  return [];
 }
 
 async function pickSchedulerActorUserId(orgId: string): Promise<string | null> {
@@ -201,6 +178,22 @@ export async function runWorkEngineScheduler(
   }
 
   const runId = randomUUID();
+  const leaseHolder = `work-engine:${runId}`;
+  const { data: lease, error: leaseError } = await supabaseAdmin.rpc('platform_job_try_lease', {
+    p_job_key: 'scheduler:work_engine',
+    p_holder: leaseHolder,
+    p_ttl_seconds: 900,
+  });
+  if (leaseError) throw leaseError;
+  if (!(lease as { acquired?: boolean } | null)?.acquired) {
+    return emptySummary({
+      skipped: true,
+      skipped_reason: 'run_in_progress',
+      run_context_key: params?.run_context_key ?? 'scheduler:work_engine',
+      dry_run: params?.dry_run === true,
+      correlation_id: params?.correlation_id,
+    });
+  }
   const correlationId = resolveCorrelationId(params?.correlation_id ?? null);
   const startedAtIso = new Date().toISOString();
   const runContextKey = String(params?.run_context_key ?? 'scheduler:work_engine').trim();
@@ -257,13 +250,18 @@ export async function runWorkEngineScheduler(
   };
 
   try {
-    const orgIds = await listSchedulerOrgIds(params?.org_id);
+    const orgIds = rotateOrgIds(
+      await listSchedulerOrgIds(params?.org_id),
+      String((lease as { last_cursor?: string | null } | null)?.last_cursor ?? '').trim() || null,
+    );
     summary.scanned_orgs = orgIds.length;
+    let lastOrg: string | null = null;
 
     let remainingWorkItemBudget = maxWorkItems;
 
     for (const orgId of orgIds) {
       if (remainingWorkItemBudget <= 0) break;
+      lastOrg = orgId;
 
       try {
         const pending = await reprocessPendingWorkEventsForOrg({
@@ -285,21 +283,27 @@ export async function runWorkEngineScheduler(
         summary.scanned_work_items += workItemIds.length;
         remainingWorkItemBudget -= workItemIds.length;
 
-        for (const workItemId of workItemIds) {
-          if (dryRun) continue;
+        if (!dryRun && workItemIds.length) {
           try {
-            const outcome = await recomputeWorkItemSlaStatus(orgId, workItemId, {
+            const outcomes = await recomputeWorkItemsSlaStatusBatch(orgId, workItemIds, {
               actorUserId: null,
               auditOnStatusChange: true,
             });
-            summary.recomputed_sla += 1;
-            summary.reminders_created += outcome.reminders.created_candidate_ids.length;
-            if (outcome.escalation.created) summary.escalations_created += 1;
+            summary.recomputed_sla += outcomes.length;
+            for (const outcome of outcomes) {
+              summary.reminders_created += outcome.reminders.created_candidate_ids.length;
+              if (outcome.escalation.created) summary.escalations_created += 1;
+            }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e ?? 'unknown_error');
-            summary.errors.push({ org_id: orgId, work_item_id: workItemId, error: msg });
+            summary.errors.push({ org_id: orgId, error: msg });
           }
         }
+        await supabaseAdmin.rpc('platform_job_renew_lease', {
+          p_job_key: 'scheduler:work_engine',
+          p_holder: leaseHolder,
+          p_ttl_seconds: 900,
+        });
 
         const wake = await wakeExpiredSnoozedReminderCandidates({
           orgId,
@@ -382,10 +386,21 @@ export async function runWorkEngineScheduler(
       deploy_marker: resolveApiDeployMarker(),
     });
 
+    if (lastOrg) {
+      await supabaseAdmin.rpc('platform_job_set_cursor', {
+        p_job_key: 'scheduler:work_engine',
+        p_holder: leaseHolder,
+        p_last_cursor: lastOrg,
+      });
+    }
     noteSchedulerActivity(summary.ok && summary.errors.length === 0);
     return summary;
   } finally {
     activeSchedulerRun = null;
+    await supabaseAdmin.rpc('platform_job_release_lease', {
+      p_job_key: 'scheduler:work_engine',
+      p_holder: leaseHolder,
+    });
   }
 }
 

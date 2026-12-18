@@ -276,11 +276,12 @@ where document_status = 'issued'
   and accounting_posting_status in ('pending', 'failed')
 limit 50;
 
--- 17. Posted entry amount vs canonical AB posting amount (net / subtotal).
---     Invoices and credit notes both use subtotal_reference. AR collectible
---     remains grand_total_reference and is not compared here. Not auto-repair.
---     Known production net credit rows (entry 2000 vs grand 2360; entry 100 vs
---     grand 118) match subtotal and must not appear here.
+-- 17. Posted entry amount vs canonical AB posting amount (net).
+--     Canonical net = subtotal_reference when > 0, else sum of positive
+--     line amount_reference (same fallback as 286 / extractPostingAmountFromTotals).
+--     AR collectible remains grand_total_reference and is not compared here.
+--     Not auto-repair. Known production net credit rows (entry 2000 vs grand
+--     2360; entry 100 vs grand 118) match canonical net and must not appear.
 select
   'posted_amount_vs_document_totals' as probe,
   d.organization_id,
@@ -288,7 +289,20 @@ select
   d.document_type,
   e.amount as entry_amount,
   (d.totals_snapshot_json->>'subtotal_reference')::numeric as subtotal_amount,
-  (d.totals_snapshot_json->>'grand_total_reference')::numeric as grand_total_amount
+  (d.totals_snapshot_json->>'grand_total_reference')::numeric as grand_total_amount,
+  round(
+    case
+      when coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+        then (d.totals_snapshot_json->>'subtotal_reference')::numeric
+      else coalesce((
+        select sum((elem->>'amount_reference')::numeric)
+          from jsonb_array_elements(coalesce(d.lines_snapshot_json, '[]'::jsonb)) as elem
+         where jsonb_typeof(elem) = 'object'
+           and (elem->>'amount_reference')::numeric > 0
+      ), 0)
+    end,
+    2
+  ) as canonical_net_amount
 from public.income_documents d
 join public.accounting_entries e
   on e.id = d.accounting_entry_id
@@ -296,7 +310,16 @@ join public.accounting_entries e
 where d.accounting_posting_status = 'posted'
   and d.document_type in ('tax_invoice', 'receipt', 'tax_invoice_receipt', 'credit_tax_invoice')
   and e.amount is distinct from round(
-    coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0),
+    case
+      when coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+        then (d.totals_snapshot_json->>'subtotal_reference')::numeric
+      else coalesce((
+        select sum((elem->>'amount_reference')::numeric)
+          from jsonb_array_elements(coalesce(d.lines_snapshot_json, '[]'::jsonb)) as elem
+         where jsonb_typeof(elem) = 'object'
+           and (elem->>'amount_reference')::numeric > 0
+      ), 0)
+    end,
     2
   )
 limit 50;
@@ -389,11 +412,9 @@ where h.service_line_id is not null
   )
 limit 50;
 
--- 22. Credit notes posted at grand_total (gross, with VAT) instead of subtotal (net).
---     Read-only. Do not repair these rows in this script. Replay after 286 will
---     raise INCOME_ACCOUNTING_POSTING_MISMATCH; that is integrity, not a rewrite.
---     Known production net credit rows (entry 2000 vs grand 2360; entry 100 vs
---     grand 118) match subtotal and must not appear here.
+-- 22. Credit notes posted at grand_total (gross, with VAT) instead of canonical net.
+--     Canonical net uses the same subtotal / positive-line fallback as probe 17.
+--     Read-only. Do not repair these rows in this script.
 select
   'credit_posted_gross_instead_of_net' as probe,
   d.organization_id,
@@ -401,16 +422,53 @@ select
   d.document_number,
   e.amount as entry_amount,
   (d.totals_snapshot_json->>'subtotal_reference')::numeric as subtotal_amount,
-  (d.totals_snapshot_json->>'grand_total_reference')::numeric as grand_total_amount
+  (d.totals_snapshot_json->>'grand_total_reference')::numeric as grand_total_amount,
+  round(
+    case
+      when coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+        then (d.totals_snapshot_json->>'subtotal_reference')::numeric
+      else coalesce((
+        select sum((elem->>'amount_reference')::numeric)
+          from jsonb_array_elements(coalesce(d.lines_snapshot_json, '[]'::jsonb)) as elem
+         where jsonb_typeof(elem) = 'object'
+           and (elem->>'amount_reference')::numeric > 0
+      ), 0)
+    end,
+    2
+  ) as canonical_net_amount
 from public.income_documents d
 join public.accounting_entries e
   on e.id = d.accounting_entry_id
  and e.organization_id = d.organization_id
 where d.accounting_posting_status = 'posted'
   and d.document_type = 'credit_tax_invoice'
-  and coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+  and round(
+        case
+          when coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+            then (d.totals_snapshot_json->>'subtotal_reference')::numeric
+          else coalesce((
+            select sum((elem->>'amount_reference')::numeric)
+              from jsonb_array_elements(coalesce(d.lines_snapshot_json, '[]'::jsonb)) as elem
+             where jsonb_typeof(elem) = 'object'
+               and (elem->>'amount_reference')::numeric > 0
+          ), 0)
+        end,
+        2
+      ) > 0
   and round(coalesce((d.totals_snapshot_json->>'grand_total_reference')::numeric, 0), 2)
-      is distinct from round((d.totals_snapshot_json->>'subtotal_reference')::numeric, 2)
+      is distinct from round(
+        case
+          when coalesce((d.totals_snapshot_json->>'subtotal_reference')::numeric, 0) > 0
+            then (d.totals_snapshot_json->>'subtotal_reference')::numeric
+          else coalesce((
+            select sum((elem->>'amount_reference')::numeric)
+              from jsonb_array_elements(coalesce(d.lines_snapshot_json, '[]'::jsonb)) as elem
+             where jsonb_typeof(elem) = 'object'
+               and (elem->>'amount_reference')::numeric > 0
+          ), 0)
+        end,
+        2
+      )
   and e.amount is not distinct from round(
     (d.totals_snapshot_json->>'grand_total_reference')::numeric,
     2

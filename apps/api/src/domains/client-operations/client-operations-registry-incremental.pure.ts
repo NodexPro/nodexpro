@@ -2,8 +2,9 @@
  * Row helpers for registry command refresh.
  *
  * Process-local snapshots are not live truth (concurrent staff, ACL changes,
- * parallel commands, multiple API instances). Command refresh rematerializes
- * the authorized registry from the database. `ensureMutatedClientsInRegistryRows`
+ * parallel commands, multiple API instances). Command refresh rebuilds the
+ * mutated client from the database and splices into tenant-scoped Postgres
+ * live rows (per-client upsert). `ensureMutatedClientsInRegistryRows`
  * only pins the saved client when search/KPI filters would hide it.
  */
 

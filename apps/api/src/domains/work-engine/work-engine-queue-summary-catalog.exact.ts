@@ -29,6 +29,8 @@ export type WorkItemFilterCatalogDimensions = {
  * Exact per-state counts for one org (no row hydration).
  * total_active = all states except done/archived (matches prior Node semantics).
  */
+export const WORK_ENGINE_COUNT_ITEMS_BY_STATE_RPC = 'work_engine_count_items_by_state' as const;
+
 export async function loadWorkItemCountsByStateExact(
   orgId: string,
   allowedClientIds: readonly string[] | null = null,
@@ -36,30 +38,33 @@ export async function loadWorkItemCountsByStateExact(
   const by_state = {} as Record<WorkState, number>;
   for (const s of WORK_STATES) by_state[s] = 0;
 
-  const stateResults = await Promise.all(
-    WORK_STATES.map(async (state) => {
-      const resp = await scopeQueryToAllowedClients(
-        supabaseAdmin
-          .from('work_items')
-          .select('id', { count: 'exact', head: true })
-          .eq('org_id', orgId)
-          .eq('work_state', state),
-        allowedClientIds,
-      );
-      if (resp.error) throw resp.error;
-      return { state, count: resp.count ?? 0 };
-    }),
-  );
-
+  const { data, error } = await supabaseAdmin.rpc(WORK_ENGINE_COUNT_ITEMS_BY_STATE_RPC, {
+    p_org_id: orgId,
+    p_allowed_client_ids: allowedClientIds,
+  });
+  if (error) throw error;
+  const row = (data ?? {}) as { by_state?: Record<string, number>; total_active?: number; total_all?: number };
+  const incoming = row.by_state ?? {};
   let total_all = 0;
   let total_active = 0;
-  for (const { state, count } of stateResults) {
+  for (const state of WORK_STATES) {
+    const count = Number(incoming[state] ?? 0);
     by_state[state] = count;
     total_all += count;
     if (state !== 'done' && state !== 'archived') total_active += count;
   }
+  for (const [state, raw] of Object.entries(incoming)) {
+    if ((WORK_STATES as readonly string[]).includes(state)) continue;
+    const count = Number(raw ?? 0);
+    total_all += count;
+    if (state !== 'done' && state !== 'archived') total_active += count;
+  }
 
-  return { by_state, total_active, total_all };
+  return {
+    by_state,
+    total_active: Number(row.total_active ?? total_active),
+    total_all: Number(row.total_all ?? total_all),
+  };
 }
 
 type CatalogScanRow = {

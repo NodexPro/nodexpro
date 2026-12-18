@@ -37,6 +37,7 @@ type UpdateEntryInput = Partial<
     | 'source_type'
     | 'finalized_at'
     | 'finalized_by'
+    | 'is_archived'
   >
 >;
 

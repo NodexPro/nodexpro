@@ -13,6 +13,7 @@ const OFFICE_ADMIN_EXACT = new Set([
   '/billing',
   '/clients',
   '/documents',
+  '/accounting-base',
 ]);
 
 export function workerMayOpenPath(input: {

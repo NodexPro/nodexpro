@@ -6,6 +6,7 @@ const EXACT_NAV_I18N_KEYS: Record<string, string> = {
   '/users-roles': 'nav.usersRoles',
   '/clients': 'nav.clients',
   '/documents': 'nav.documents',
+  '/accounting-base': 'nav.accountingBase',
   '/modules': 'nav.modules',
   '/billing': 'nav.billing',
   '/m/client-operations': 'nav.clientOperations',
