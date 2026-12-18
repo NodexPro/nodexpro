@@ -9,6 +9,7 @@ import { DIAGNOSTIC_PROBE_DEADLINE_MS, jitteredBackoffMs } from './resilience-de
 import {
   OWNER_ALERT_IN_PROCESS_ATTEMPTS,
   RESEND_EMAILS_URL,
+  RESEND_HTTP_USER_AGENT,
   ownerAlertEmailPayload,
   parseResendSendResponse,
   resolveOwnerAlertFrom,
@@ -60,6 +61,8 @@ export async function sendOwnerResilienceAlertEmail(input: {
           headers: {
             authorization: `Bearer ${apiKey}`,
             'content-type': 'application/json',
+            accept: 'application/json',
+            'user-agent': RESEND_HTTP_USER_AGENT,
           },
           body: JSON.stringify(body),
         },

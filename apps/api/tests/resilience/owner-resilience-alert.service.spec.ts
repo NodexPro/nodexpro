@@ -12,8 +12,11 @@ const env = {
 test('owner alert send returns id only on HTTP 2xx with Resend id', async () => {
   const original = globalThis.fetch;
   const urls: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     urls.push(String(input));
+    const headers = new Headers(init?.headers);
+    assert.match(String(headers.get('user-agent') || ''), /^resend-node:/);
+    assert.equal(headers.get('accept'), 'application/json');
     return new Response(JSON.stringify({ id: ID }), { status: 200 });
   }) as typeof fetch;
   try {

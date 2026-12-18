@@ -136,7 +136,7 @@ jobs:
           export RECORDED_AT="$recorded_at"
           send_json="$(
             python3 - <<'PY'
-          import json, os, time, urllib.error, urllib.request, re
+          import json, os, pathlib, re, subprocess, tempfile, time
 
           MAX_ATTEMPTS = 3
           IN_PROCESS = 3
@@ -206,39 +206,73 @@ jobs:
                       + 'This message is sent only to the platform owner. It is not a client email.'
                   )
                   payload = json.dumps({'from': frm, 'to': [to], 'subject': subject, 'text': body}).encode('utf-8')
+                  UA = 'resend-node:6.34.1'
                   last_retryable = True
                   for attempt in range(IN_PROCESS):
                       if attempt and last_retryable:
                           time.sleep(min(0.8, 0.2 * (2 ** (attempt - 1))))
-                      req = urllib.request.Request(
-                          'https://api.resend.com/emails',
-                          data=payload,
-                          method='POST',
-                          headers={'Authorization': f'Bearer {api_key}', 'content-type': 'application/json'},
+                      td = tempfile.mkdtemp(prefix='resend-avail-')
+                      pay_path = os.path.join(td, 'pay.json')
+                      body_path = os.path.join(td, 'body')
+                      hdr_path = os.path.join(td, 'hdr')
+                      pathlib.Path(pay_path).write_bytes(payload)
+                      curl = subprocess.run(
+                          [
+                              'curl', '-sS', '--max-time', '8', '--retry', '0',
+                              '-X', 'POST', 'https://api.resend.com/emails',
+                              '-A', UA,
+                              '-H', f'Authorization: Bearer {api_key}',
+                              '-H', 'Content-Type: application/json',
+                              '-H', 'Accept: application/json',
+                              '-D', hdr_path,
+                              '-o', body_path,
+                              '-w', '%{http_code}',
+                              '--data-binary', f'@{pay_path}',
+                          ],
+                          capture_output=True,
+                          text=True,
                       )
-                      try:
-                          with urllib.request.urlopen(req, timeout=8) as resp:
-                              resend_http = resp.status
-                              raw = resp.read().decode('utf-8', errors='replace')
-                      except urllib.error.HTTPError as err:
-                          resend_http = err.code
-                          raw = err.read().decode('utf-8', errors='replace')
-                      except Exception as err:
-                          resend_http = 0
-                          raw = type(err).__name__
-                      sent, resend_id, last_retryable, err_name, err_code, err_msg = parse_resend(resend_http, raw if resend_http else '')
+                      resend_http = int((curl.stdout or '0').strip() or 0)
+                      raw = pathlib.Path(body_path).read_text(encoding='utf-8', errors='replace') if os.path.exists(body_path) else ''
+                      hdr_text = pathlib.Path(hdr_path).read_text(encoding='utf-8', errors='replace') if os.path.exists(hdr_path) else ''
+                      safe = {}
+                      for line in hdr_text.splitlines():
+                          if ':' not in line:
+                              continue
+                          key, val = line.split(':', 1)
+                          lk = key.strip().lower()
+                          if lk in ('content-type', 'server', 'cf-ray', 'cf-mitigated', 'x-content-type-options'):
+                              safe[lk] = 'yes' if lk == 'cf-ray' and val.strip() else val.strip()[:80]
+                      low = raw[:400].lower()
+                      ct = (safe.get('content-type') or '').lower()
+                      if raw.lstrip().startswith('{') or 'json' in ct:
+                          body_class = 'json'
+                      elif not raw.strip():
+                          body_class = 'empty'
+                      elif 'html' in ct or '<html' in low or '<!doctype' in low or 'cloudflare' in low:
+                          body_class = 'html'
+                      else:
+                          body_class = 'other'
+                      sent, resend_id, last_retryable, err_name, err_code, err_msg = parse_resend(resend_http, raw if body_class == 'json' else '')
+                      if body_class == 'html' and not err_name:
+                          err_name = 'edge_block'
+                          last_retryable = False
                       err_msg = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', str(err_msg or ''))[:160]
                       print(
                           f'resend_http={resend_http} resend_id={"yes" if resend_id else "no"} '
-                          f'attempt={attempt + 1} resend_error_name={err_name or "none"} '
-                          f'resend_error_status={err_code or "none"} resend_error_message={err_msg or "none"}',
+                          f'attempt={attempt + 1} body_class={body_class} body_len={len(raw)} '
+                          f'content_type={safe.get("content-type") or "none"} server={safe.get("server") or "none"} '
+                          f'cf_ray={safe.get("cf-ray") or "no"} cf_mitigated={safe.get("cf-mitigated") or "none"} '
+                          f'ua={UA} curl_exit={curl.returncode} '
+                          f'resend_error_name={err_name or "none"} resend_error_status={err_code or "none"} '
+                          f'resend_error_message={err_msg or "none"}',
                           file=__import__('sys').stderr,
                       )
                       if sent:
                           mail_sent = True
                           break
                       if not last_retryable:
-                          print(f'::error::Resend rejected owner mail (http={resend_http} id=no).', file=__import__('sys').stderr)
+                          print(f'::error::Resend rejected owner mail (http={resend_http} id=no body_class={body_class}).', file=__import__('sys').stderr)
                           break
                   if not mail_sent and last_retryable:
                       print(f'::error::Resend HTTPS send failed after retries (http={resend_http}).', file=__import__('sys').stderr)

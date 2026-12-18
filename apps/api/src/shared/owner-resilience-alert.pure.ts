@@ -92,7 +92,10 @@ export function parseResendSendResponse(status: number, bodyText: string): Resen
   const sent = status >= 200 && status < 300 && id != null;
   const retryable =
     !sent && (status === 0 || status === 408 || status === 429 || status >= 500);
-  const errorName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : null;
+  let errorName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : null;
+  if (!sent && !errorName && classifyResendResponseBody(status, '', bodyText) === 'html') {
+    errorName = 'edge_block';
+  }
   return { sent, id, retryable, errorName };
 }
 
@@ -203,3 +206,19 @@ export function ownerAlertEmailPayload(input: {
 }
 
 export const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+
+/** Same family as the official `resend` Node SDK (`resend-node:<version>`). Python-urllib is blocked at the edge. */
+export const RESEND_HTTP_USER_AGENT = 'resend-node:6.34.1';
+
+export function classifyResendResponseBody(status: number, contentType: string, bodyText: string): 'json' | 'html' | 'empty' | 'other' {
+  const raw = String(bodyText ?? '');
+  const ct = String(contentType ?? '').toLowerCase();
+  if (!raw.trim()) return 'empty';
+  if (ct.includes('json') || raw.trimStart().startsWith('{')) return 'json';
+  const low = raw.slice(0, 400).toLowerCase();
+  if (ct.includes('html') || low.includes('<html') || low.includes('<!doctype') || low.includes('cloudflare')) {
+    return 'html';
+  }
+  if (status === 403 && !raw.trim().startsWith('{')) return 'html';
+  return 'other';
+}

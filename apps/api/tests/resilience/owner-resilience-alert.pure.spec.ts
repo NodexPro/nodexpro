@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyOwnerAlertSendResult,
+  classifyResendResponseBody,
   isValidResendEmailId,
   OWNER_ALERT_MAX_SEND_ATTEMPTS,
   parseResendSendResponse,
@@ -39,6 +40,9 @@ test('Resend 4xx is not sent and not retryable; 5xx/429 are retryable', () => {
   assert.equal(parseResendSendResponse(429, '{"name":"rate_limit"}').retryable, true);
   assert.equal(parseResendSendResponse(500, '{}').retryable, true);
   assert.equal(parseResendSendResponse(0, '').retryable, true);
+  assert.equal(classifyResendResponseBody(403, 'text/html', '<!DOCTYPE html><html>cloudflare</html>'), 'html');
+  assert.equal(parseResendSendResponse(403, '<!DOCTYPE html><html>Attention Required</html>').errorName, 'edge_block');
+  assert.equal(parseResendSendResponse(403, '<!DOCTYPE html><html>Attention Required</html>').sent, false);
 });
 
 test('failed send is not marked lastKind; pending retries then stops', () => {

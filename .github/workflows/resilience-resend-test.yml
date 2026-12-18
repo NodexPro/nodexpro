@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os, threading, time, urllib.error, urllib.request
+          import json, os, pathlib, subprocess, tempfile, threading, time, urllib.error, urllib.request
           from http.server import BaseHTTPRequestHandler, HTTPServer
 
           class H(BaseHTTPRequestHandler):
@@ -107,28 +107,52 @@ jobs:
                   'This message is sent only to the platform owner. It is not a client email.'
               ),
           }).encode('utf-8')
-          req = urllib.request.Request(
-              'https://api.resend.com/emails',
-              data=payload,
-              method='POST',
-              headers={
-                  'Authorization': f'Bearer {api_key}',
-                  'content-type': 'application/json',
-              },
+          UA = 'resend-node:6.34.1'
+          td = tempfile.mkdtemp(prefix='resend-test-')
+          pay_path = os.path.join(td, 'pay.json')
+          body_path = os.path.join(td, 'body')
+          hdr_path = os.path.join(td, 'hdr')
+          pathlib.Path(pay_path).write_bytes(payload)
+          curl = subprocess.run(
+              [
+                  'curl', '-sS', '--max-time', '8', '--retry', '0',
+                  '-X', 'POST', 'https://api.resend.com/emails',
+                  '-A', UA,
+                  '-H', f'Authorization: Bearer {api_key}',
+                  '-H', 'Content-Type: application/json',
+                  '-H', 'Accept: application/json',
+                  '-D', hdr_path,
+                  '-o', body_path,
+                  '-w', '%{http_code}',
+                  '--data-binary', f'@{pay_path}',
+              ],
+              capture_output=True,
+              text=True,
           )
-          try:
-              with urllib.request.urlopen(req, timeout=8) as resp:
-                  status = resp.status
-                  raw = resp.read().decode('utf-8', errors='replace')
-          except urllib.error.HTTPError as err:
-              status = err.code
-              raw = err.read().decode('utf-8', errors='replace')
-          except Exception as err:
-              raise SystemExit(f'Resend HTTPS send failed: {type(err).__name__}') from err
-
+          status = int((curl.stdout or '0').strip() or 0)
+          raw = pathlib.Path(body_path).read_text(encoding='utf-8', errors='replace') if os.path.exists(body_path) else ''
+          hdr_text = pathlib.Path(hdr_path).read_text(encoding='utf-8', errors='replace') if os.path.exists(hdr_path) else ''
+          safe = {}
+          for line in hdr_text.splitlines():
+              if ':' not in line:
+                  continue
+              key, val = line.split(':', 1)
+              lk = key.strip().lower()
+              if lk in ('content-type', 'server', 'cf-ray', 'cf-mitigated', 'x-content-type-options'):
+                  safe[lk] = 'yes' if lk == 'cf-ray' and val.strip() else val.strip()[:80]
+          low = raw[:400].lower()
+          ct = (safe.get('content-type') or '').lower()
+          if raw.lstrip().startswith('{') or 'json' in ct:
+              body_class = 'json'
+          elif not raw.strip():
+              body_class = 'empty'
+          elif 'html' in ct or '<html' in low or '<!doctype' in low or 'cloudflare' in low:
+              body_class = 'html'
+          else:
+              body_class = 'other'
           parsed = {}
           try:
-              parsed = json.loads(raw) if raw else {}
+              parsed = json.loads(raw) if raw and body_class == 'json' else {}
           except json.JSONDecodeError:
               parsed = {}
           email_id = parsed.get('id') if isinstance(parsed, dict) else None
@@ -137,9 +161,21 @@ jobs:
           err_msg = str(parsed.get('message') or '')[:160]
           import re
           err_msg = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', err_msg)
-          print(f'resend_http={status} resend_id={"yes" if email_id else "no"} resend_error_name={err_name or "none"} resend_error_status={err_code or "none"} resend_error_message={err_msg or "none"}')
+          if body_class == 'html' and not err_name:
+              err_name = 'edge_block'
+          print(
+              f'resend_http={status} resend_id={"yes" if email_id else "no"} '
+              f'body_class={body_class} body_len={len(raw)} '
+              f'content_type={safe.get("content-type") or "none"} server={safe.get("server") or "none"} '
+              f'cf_ray={safe.get("cf-ray") or "no"} cf_mitigated={safe.get("cf-mitigated") or "none"} '
+              f'ua={UA} curl_exit={curl.returncode} '
+              f'resend_error_name={err_name or "none"} resend_error_status={err_code or "none"} '
+              f'resend_error_message={err_msg or "none"}'
+          )
+          if curl.stderr:
+              print(curl.stderr, end='')
           if status < 200 or status >= 300 or not email_id:
-              raise SystemExit(f'Resend rejected the TEST email (http={status} id={"yes" if email_id else "no"}).')
+              raise SystemExit(f'Resend rejected the TEST email (http={status} id={"yes" if email_id else "no"} body_class={body_class}).')
           print(f'Owner TEST email sent kind=test accident_then_recovery_simulated=1 resend_id={email_id}')
           httpd.shutdown()
           PY
