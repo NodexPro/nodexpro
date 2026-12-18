@@ -152,10 +152,13 @@ test('diagnostics R2 refuses backup bucket and backup keys; missing env is unava
 test('diagnostics R2 PUT retries the EU jurisdiction endpoint and never writes backups', async () => {
   const urls: string[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
     assert.equal(url.includes('nodexpro-backups'), false);
+    const body = init?.body;
+    assert.ok(body instanceof Uint8Array);
+    assert.deepEqual(Buffer.from(body), Buffer.from('{"ok":true}', 'utf8'));
     if (!url.includes('.eu.')) {
       return new Response('The bucket must be accessed using the eu.r2.cloudflarestorage.com endpoint', { status: 400 });
     }

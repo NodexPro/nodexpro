@@ -14,7 +14,7 @@ function hmac(key: Buffer | string, data: string): Buffer {
   return createHmac('sha256', key).update(data).digest();
 }
 
-function sha256Hex(buf: Buffer | string): string {
+function sha256Hex(buf: Uint8Array<ArrayBuffer> | string): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
@@ -118,7 +118,7 @@ export function parseDiagnosticsR2Config(env: NodeJS.ProcessEnv): DiagnosticsR2C
   return { accessKeyId, secretAccessKey, endpoint, bucket, prefix };
 }
 
-function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Buffer) {
+function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Uint8Array<ArrayBuffer>) {
   const region = 'auto';
   const service = 's3';
   const now = new Date();
@@ -144,7 +144,7 @@ function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; 
   };
 }
 
-async function putOnce(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Buffer): Promise<{ ok: boolean; status: number; body: string }> {
+async function putOnce(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Uint8Array<ArrayBuffer>): Promise<{ ok: boolean; status: number; body: string }> {
   const signed = signPut(cfg, target, payload);
   const res = await fetchWithDeadline(
     target.url,
@@ -168,7 +168,7 @@ export async function putDiagnosticsObject(
   key: string,
   body: string,
 ): Promise<void> {
-  const payload = Buffer.from(body);
+  const payload: Uint8Array<ArrayBuffer> = new TextEncoder().encode(body);
   const first = diagnosticsR2PutUrl(cfg, key);
   const attempt = await putOnce(cfg, first, payload);
   if (attempt.ok) return;
