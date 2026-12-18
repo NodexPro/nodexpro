@@ -4,6 +4,7 @@ import { AppError, badRequest } from '../../shared/errors.js';
 import { resolveCountryContext } from '../country-pack/country-pack-resolver.service.js';
 import { assertDocflowEntitled } from './docflow.guards.js';
 import { parseDocflowCommunicationPayload, runCommunicationRuleCore } from './docflow-communication-rule.service.js';
+import { shouldAbortSchedulerAfterLeaseRenew } from '../../shared/platform-job-lease.pure.js';
 
 type SchedulerRunResult = {
   date: string;
@@ -132,11 +133,16 @@ export async function runDocflowCommunicationDailyScheduler(params?: {
 
   for (const orgId of orgIds) {
     try {
-      await supabaseAdmin.rpc('platform_job_renew_lease', {
+      const { data: renewed, error: renewError } = await supabaseAdmin.rpc('platform_job_renew_lease', {
         p_job_key: 'scheduler:docflow',
         p_holder: runId,
         p_ttl_seconds: 900,
       });
+      if (renewError) throw renewError;
+      if (shouldAbortSchedulerAfterLeaseRenew(renewed as { renewed?: boolean } | null)) {
+        result.errors.push({ org_id: orgId, error: 'lease_lost' });
+        break;
+      }
       await assertDocflowEntitled(orgId);
       result.entitled_orgs += 1;
 

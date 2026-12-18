@@ -14,6 +14,10 @@ import {
   pingDatabase,
   type SharedFailureFacts,
 } from './owner-system-health.shared-read.js';
+import {
+  platformHealthFromIndependentProbe,
+  type IndependentDiagnosticSample,
+} from '../../shared/independent-diagnostics.pure.js';
 
 function componentRow(params: {
   component_key: string;
@@ -44,10 +48,34 @@ export function buildSchedulerSourceNote(): SystemHealthSourceNote {
   };
 }
 
+function overlayIndependentProbe(
+  rows: PlatformHealthRow[],
+  componentKey: string,
+  componentLabel: string,
+  probe: IndependentDiagnosticSample['scheduler'] | IndependentDiagnosticSample['storage'] | undefined,
+  lastCheckedAt: string,
+): void {
+  const mapped = platformHealthFromIndependentProbe(probe);
+  if (mapped.status === 'not_monitored') return;
+  const next = componentRow({
+    component_key: componentKey,
+    component_label: componentLabel,
+    status: mapped.status,
+    problem: mapped.problem,
+    recommendation: mapped.status === 'healthy' ? null : 'Review independent diagnostics sample for this instance.',
+    last_check_at: lastCheckedAt,
+    severity: mapped.severity,
+  });
+  const idx = rows.findIndex((row) => row.component_key === componentKey);
+  if (idx >= 0) rows[idx] = next;
+  else rows.push(next);
+}
+
 export async function loadPlatformHealthRows(
   lastCheckedAt: string,
   pingP?: Promise<{ ok: boolean }>,
   sharedP?: Promise<SharedFailureFacts>,
+  independentSample?: IndependentDiagnosticSample | null,
 ): Promise<{
   rows: PlatformHealthRow[];
   legacyRows: SystemHealthRow[];
@@ -270,6 +298,11 @@ export async function loadPlatformHealthRows(
       source_ref: null,
     });
   }
+
+  overlayIndependentProbe(rows, 'scheduler', 'Scheduler', independentSample?.scheduler, lastCheckedAt);
+  overlayIndependentProbe(rows, 'storage', 'Storage', independentSample?.storage, lastCheckedAt);
+  overlayIndependentProbe(rows, 'background_workers', 'Background workers', independentSample?.workers, lastCheckedAt);
+  overlayIndependentProbe(rows, 'backup_engine', 'Backup engine', independentSample?.backup_engine, lastCheckedAt);
 
   for (const group of deliveryGroups.slice(0, 20)) {
     const issue = resolveSystemHealthIssue(

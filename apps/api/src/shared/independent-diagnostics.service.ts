@@ -14,8 +14,11 @@ import {
   recordDependencySuccess,
 } from './resilience-circuit.service.js';
 import {
+  classifyStorageGateway,
   componentProbe,
+  heartbeatActivity,
   ownerInternalDownReasons,
+  recoveryAlertReasons,
   resolveDiagnosticsWebUrl,
   type IndependentDiagnosticSample,
 } from './independent-diagnostics.pure.js';
@@ -43,6 +46,7 @@ let lastAlertKind: OwnerAlertKind | null = null;
 let pendingUnsentKind: OwnerAlertPendingKind | null = null;
 let pendingAttempts = 0;
 let previousInternalDown: boolean | null = null;
+let lastDownReasons: string[] = [];
 let lastSample: IndependentDiagnosticSample | null = null;
 let persistWarned = false;
 
@@ -68,10 +72,10 @@ function processCpuPct(): number | null {
 async function probeHttp(
   url: string,
   headers: Record<string, string>,
-): Promise<{ ok: boolean; latencyMs: number }> {
+): Promise<{ ok: boolean; status: number; latencyMs: number }> {
   const started = performance.now();
   const response = await fetchWithDeadline(url, { method: 'GET', headers }, DIAGNOSTIC_PROBE_DEADLINE_MS);
-  return { ok: response.ok, latencyMs: Math.round(performance.now() - started) };
+  return { ok: response.ok, status: response.status, latencyMs: Math.round(performance.now() - started) };
 }
 
 async function persistSample(sample: IndependentDiagnosticSample): Promise<void> {
@@ -99,6 +103,7 @@ async function notifyOwnerEmail(input: {
   const details = [
     `postgres=${input.sample.postgres.status}`,
     `auth=${input.sample.auth.status}`,
+    `storage=${input.sample.storage.status}`,
     `web=${input.sample.web.status}`,
     `circuit=${input.sample.circuit_state}`,
   ].join('\n');
@@ -122,11 +127,8 @@ export async function collectIndependentDiagnosticSample(opts?: {
   const ram = memoryUsage().rss;
   const loopMs = eventLoop.count > 0 ? eventLoop.mean / 1e6 : null;
   const now = Date.now();
-  const activity = (at: number | null, ok: boolean | null, staleMs: number) => {
-    if (at == null || ok == null) return { skipped: true as const };
-    if (now - at > staleMs) return { ok: false, latencyMs: now - at, detail: 'stale' };
-    return { ok, latencyMs: now - at, detail: ok ? 'ok' : 'down' };
-  };
+  const activity = (at: number | null, ok: boolean | null, staleMs: number) =>
+    heartbeatActivity({ at, ok, staleMs, now });
 
   let postgresOk: boolean | null = null;
   let postgresMs: number | null = null;
@@ -159,6 +161,19 @@ export async function collectIndependentDiagnosticSample(opts?: {
     authOk = false;
   }
 
+  let storageStatus: number | null = null;
+  let storageMs: number | null = null;
+  const storageUrl = `${config.supabaseUrl.replace(/\/$/, '')}/storage/v1/bucket`;
+  try {
+    const probe = await probeHttp(storageUrl, { apikey: config.supabaseAnonKey });
+    storageStatus = probe.status;
+    storageMs = probe.latencyMs;
+  } catch {
+    storageStatus = 0;
+    storageMs = null;
+  }
+  const storageClassified = classifyStorageGateway(storageStatus);
+
   const webUrl = resolveDiagnosticsWebUrl(process.env);
   let webOk: boolean | null = null;
   let webMs: number | null = null;
@@ -190,6 +205,11 @@ export async function collectIndependentDiagnosticSample(opts?: {
       skipped: postgresOk == null && !opts?.pingDatabase,
     }),
     auth: componentProbe('auth', { ok: authOk, latencyMs: authMs, detail: authOk ? 'ok' : 'down' }),
+    storage: componentProbe('storage', {
+      status: storageClassified.status,
+      latencyMs: storageMs,
+      detail: storageClassified.detail,
+    }),
     in_flight_requests: circuit.global_in_flight,
     db_calls_last_command: counters.lastCommandDbCalls ?? 'unavailable',
     auth_failures: counters.authFailureCount,
@@ -234,6 +254,7 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
       auth: sample.auth.status,
     });
     const internalDown = internalReasons.length > 0;
+    if (internalDown) lastDownReasons = internalReasons;
     const kind = decideOwnerAlertTransition({
       down: internalDown,
       previousDown: previousInternalDown,
@@ -251,7 +272,11 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
     pendingUnsentKind = plan.pendingKind;
     pendingAttempts = plan.pendingAttempts;
     if (plan.toSend) {
-      const reasons = plan.toSend === 'recovery' ? ['postgres', 'auth'] : internalReasons;
+      const reasons = recoveryAlertReasons({
+        kind: plan.toSend,
+        current: internalReasons,
+        lastDown: lastDownReasons,
+      });
       let sent = false;
       try {
         const result = await notifyOwnerEmail({ kind: plan.toSend, reasons, sample });
@@ -296,4 +321,5 @@ export function stopIndependentDiagnosticsForTests(): void {
   pendingUnsentKind = null;
   pendingAttempts = 0;
   previousInternalDown = null;
+  lastDownReasons = [];
 }

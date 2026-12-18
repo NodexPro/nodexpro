@@ -138,6 +138,7 @@ test('phase 2: notes still rebuilds full case; GET tabs do not insert; tax reads
   const getTax = taxSettings.slice(taxSettings.indexOf('export async function getClientTaxSettings'));
   const getTaxFn = getTax.slice(0, getTax.indexOf('export type UpdateClientTaxSettingsBody'));
   assert.match(getTaxFn, /Promise\.all\(\[/);
+  assert.match(getTaxFn, /resolveOrganizationActiveRuleset/);
   assert.match(getTaxFn, /getClientOperationalProfileSlice/);
   assert.match(getTaxFn, /loadClientTaxIdAndName/);
   assert.match(getTaxFn, /getPaymentSecureSessionsForUser/);

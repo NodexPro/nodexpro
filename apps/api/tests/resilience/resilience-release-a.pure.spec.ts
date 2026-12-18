@@ -34,7 +34,16 @@ import {
   publicCommandTimeoutPayload,
 } from '../../src/shared/command-outcome.pure.js';
 import { publicLivenessResponse, publicReadinessResponse, schedulerShouldPost } from '../../src/shared/public-health.pure.js';
-import { componentProbe, ownerInternalDownReasons, resolveDiagnosticsWebUrl, shouldAlertOwner } from '../../src/shared/independent-diagnostics.pure.js';
+import {
+  classifyStorageGateway,
+  componentProbe,
+  heartbeatActivity,
+  ownerInternalDownReasons,
+  platformHealthFromIndependentProbe,
+  recoveryAlertReasons,
+  resolveDiagnosticsWebUrl,
+  shouldAlertOwner,
+} from '../../src/shared/independent-diagnostics.pure.js';
 import {
   decideOwnerAlertTransition,
   ownerAlertEmailPayload,
@@ -264,6 +273,25 @@ test('unavailable metrics stay unavailable and owner alerts are rate limited', (
   );
   assert.equal(resolveDiagnosticsWebUrl({}), null);
   assert.deepEqual(ownerInternalDownReasons({ postgres: 'down', auth: 'ok' }), ['postgres']);
+  assert.deepEqual(classifyStorageGateway(200), { status: 'ok', detail: 'ok' });
+  assert.deepEqual(classifyStorageGateway(0), { status: 'down', detail: 'gateway_unreachable' });
+  assert.deepEqual(classifyStorageGateway(503), { status: 'down', detail: 'gateway_503' });
+  assert.deepEqual(classifyStorageGateway(401), { status: 'degraded', detail: 'gateway_401' });
+  assert.equal(heartbeatActivity({ at: null, ok: true, staleMs: 45 * 60_000, now: 1 }).skipped, true);
+  assert.equal(
+    heartbeatActivity({ at: 1, ok: true, staleMs: 10 * 60_000, now: 1 + 11 * 60_000 }).ok,
+    false,
+  );
+  assert.equal(
+    heartbeatActivity({ at: 1, ok: true, staleMs: 45 * 60_000, now: 1 + 5 * 60_000 }).ok,
+    true,
+  );
+  assert.deepEqual(
+    recoveryAlertReasons({ kind: 'recovery', current: [], lastDown: ['auth'] }),
+    ['auth'],
+  );
+  assert.equal(platformHealthFromIndependentProbe({ name: 'scheduler', status: 'down', latency_ms: 1, detail: 'stale' }).status, 'critical');
+  assert.equal(platformHealthFromIndependentProbe({ name: 'storage', status: 'ok', latency_ms: 1, detail: 'ok' }).status, 'healthy');
   assert.equal(
     decideOwnerAlertTransition({
       down: true,
@@ -398,6 +426,11 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(diagnostics, /diagnostic history persist failed/);
   assert.doesNotMatch(diagnostics, /persistSample\(sample\)\.catch\(\(\) => undefined\)/);
   assert.match(diagnostics, /resolveDiagnosticsWebUrl/);
+  assert.match(diagnostics, /storage\/v1\/bucket/);
+  assert.match(diagnostics, /classifyStorageGateway/);
+  assert.match(diagnostics, /DIAGNOSTIC_PROBE_DEADLINE_MS/);
+  assert.match(diagnostics, /recoveryAlertReasons/);
+  assert.doesNotMatch(diagnostics, /listBuckets/);
   assert.match(diagnostics, /sendOwnerResilienceAlertEmail/);
   assert.match(diagnostics, /planOwnerAlertSend/);
   assert.match(diagnostics, /applyOwnerAlertSendResult/);

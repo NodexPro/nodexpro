@@ -509,6 +509,7 @@ async function resolveVatFilingDueDateFromCalendar(input: {
   vat_type: string | null;
   vat_due_type: string | null;
   vat_frequency: string | null;
+  ruleset?: { country_code: string; ruleset_id: string | null };
 }): Promise<string | null> {
   const operationalPeriodKey = resolveDefaultOperationalPeriodKey();
   const lookup = resolveVatCalendarLookupPeriodKey({
@@ -520,7 +521,8 @@ async function resolveVatFilingDueDateFromCalendar(input: {
     vat_due_type: input.vat_due_type,
   });
   if (!lookup || !obligationKey) return null;
-  const ruleset = await resolveOrganizationActiveRuleset(input.organizationId, businessYmd(new Date()));
+  const ruleset =
+    input.ruleset ?? (await resolveOrganizationActiveRuleset(input.organizationId, businessYmd(new Date())));
   const resolved = await resolveReportingDueDatesBatch({
     country_code: ruleset.country_code,
     country_pack_ruleset_id: ruleset.ruleset_id,
@@ -876,6 +878,7 @@ async function loadClientTaxIdAndName(
 
 export async function getClientTaxSettings(ctx: RequestContext, clientId: string): Promise<ClientTaxSettingsResponse> {
   const orgId = assertOrg(ctx);
+  const rulesetP = resolveOrganizationActiveRuleset(orgId, businessYmd(new Date()));
   const [rpc, sessionRows] = await Promise.all([
     loadTaxSettingsFactsRpc(orgId, clientId),
     getPaymentSecureSessionsForUser(orgId, ctx.user.id, clientId),
@@ -964,6 +967,7 @@ export async function getClientTaxSettings(ctx: RequestContext, clientId: string
       vat_type: effective.vat_type,
       vat_due_type: effective.vat_due_type,
       vat_frequency: effective.vat_frequency,
+      ruleset: await rulesetP,
     });
     return {
       settings: mergeTaxSettingsWithClientAndSessions(
@@ -982,6 +986,7 @@ export async function getClientTaxSettings(ctx: RequestContext, clientId: string
     vat_type: r.vat_type,
     vat_due_type: r.vat_due_type,
     vat_frequency: r.vat_frequency,
+    ruleset: await rulesetP,
   });
   return {
     settings: mergeTaxSettingsWithClientAndSessions(

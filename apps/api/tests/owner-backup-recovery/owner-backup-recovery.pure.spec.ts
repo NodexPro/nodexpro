@@ -208,6 +208,7 @@ test('routes and UI do not restore production or execute powershell', () => {
   assert.match(service, /ensureAutomaticBackupJob/);
   assert.match(service, /activeRun/);
   assert.match(service, /writeAudit/);
+  assert.match(service, /noteBackupActivity\(true\)/);
   assert.match(service, /BACKUP_JOB_PENDING/);
   assert.doesNotMatch(service, /due \|\| missed/);
   assert.match(service, /integrity_status === 'verified'/);

@@ -3,7 +3,7 @@ import { metricOrUnavailable, unavailableMetric } from './resilience-circuit.pur
 export type ProbeStatus = 'ok' | 'degraded' | 'down' | 'unavailable';
 
 export type ComponentProbe = {
-  name: 'web' | 'api' | 'postgres' | 'auth' | 'scheduler' | 'workers' | 'backup_engine';
+  name: 'web' | 'api' | 'postgres' | 'auth' | 'storage' | 'scheduler' | 'workers' | 'backup_engine';
   status: ProbeStatus;
   latency_ms: number | 'unavailable';
   detail: string | 'unavailable';
@@ -15,6 +15,7 @@ export type IndependentDiagnosticSample = {
   api: ComponentProbe;
   postgres: ComponentProbe;
   auth: ComponentProbe;
+  storage: ComponentProbe;
   in_flight_requests: number | 'unavailable';
   db_calls_last_command: number | 'unavailable';
   auth_failures: number | 'unavailable';
@@ -36,10 +37,24 @@ export type IndependentDiagnosticSample = {
 
 export function componentProbe(
   name: ComponentProbe['name'],
-  input: { ok?: boolean | null; latencyMs?: number | null; detail?: string | null; skipped?: boolean },
+  input: {
+    ok?: boolean | null;
+    latencyMs?: number | null;
+    detail?: string | null;
+    skipped?: boolean;
+    status?: ProbeStatus;
+  },
 ): ComponentProbe {
   if (input.skipped) {
     return { name, status: 'unavailable', latency_ms: unavailableMetric(), detail: 'unavailable' };
+  }
+  if (input.status) {
+    return {
+      name,
+      status: input.status,
+      latency_ms: metricOrUnavailable(input.latencyMs),
+      detail: input.detail?.trim() || input.status,
+    };
   }
   if (input.ok == null) {
     return {
@@ -78,6 +93,61 @@ export function ownerInternalDownReasons(input: {
   if (input.postgres === 'down') reasons.push('postgres');
   if (input.auth === 'down') reasons.push('auth');
   return reasons;
+}
+
+export function classifyStorageGateway(status: number | null): {
+  status: ProbeStatus;
+  detail: string;
+} {
+  if (status == null || status === 0) return { status: 'down', detail: 'gateway_unreachable' };
+  if (status >= 200 && status < 300) return { status: 'ok', detail: 'ok' };
+  if (status >= 500) return { status: 'down', detail: `gateway_${status}` };
+  return { status: 'degraded', detail: `gateway_${status}` };
+}
+
+export function heartbeatActivity(input: {
+  at: number | null;
+  ok: boolean | null;
+  staleMs: number;
+  now: number;
+}): { skipped: true } | { ok: boolean; latencyMs: number; detail: string } {
+  if (input.at == null || input.ok == null) return { skipped: true };
+  if (input.now - input.at > input.staleMs) {
+    return { ok: false, latencyMs: input.now - input.at, detail: 'stale' };
+  }
+  return { ok: input.ok, latencyMs: input.now - input.at, detail: input.ok ? 'ok' : 'down' };
+}
+
+export function recoveryAlertReasons(input: {
+  kind: 'accident' | 'recovery' | 'none';
+  current: string[];
+  lastDown: string[];
+}): string[] {
+  if (input.kind === 'recovery') return input.lastDown.length ? input.lastDown : ['postgres', 'auth'];
+  return input.current;
+}
+
+export function platformHealthFromIndependentProbe(probe: ComponentProbe | null | undefined): {
+  status: 'healthy' | 'degraded' | 'critical' | 'not_monitored';
+  problem: string | null;
+  severity: 'none' | 'warning' | 'critical' | 'info';
+} {
+  if (!probe || probe.status === 'unavailable') {
+    return { status: 'not_monitored', problem: null, severity: 'info' };
+  }
+  if (probe.status === 'ok') return { status: 'healthy', problem: null, severity: 'none' };
+  if (probe.status === 'degraded') {
+    return {
+      status: 'degraded',
+      problem: probe.detail === 'unavailable' ? 'degraded' : String(probe.detail),
+      severity: 'warning',
+    };
+  }
+  return {
+    status: 'critical',
+    problem: probe.detail === 'stale' ? 'Heartbeat stale' : 'Probe down',
+    severity: 'critical',
+  };
 }
 
 export function shouldAlertOwner(input: {

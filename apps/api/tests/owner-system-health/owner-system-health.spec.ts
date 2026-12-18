@@ -553,6 +553,10 @@ test('scheduler persisted source is reported as not included', () => {
   assert.match(platformReadSource, /buildSchedulerSourceNote/);
   assert.match(platformReadSource, /status:\s*'not_included'/);
   assert.match(platformReadSource, /No platform-wide persisted scheduler/);
+  assert.match(platformReadSource, /overlayIndependentProbe/);
+  assert.match(platformReadSource, /independentSample/);
+  const readSrc = readFileSync(join(dir, '../../src/domains/owner-system-health/owner-system-health.read.ts'), 'utf8');
+  assert.match(readSrc, /getLastIndependentDiagnosticSample/);
 });
 
 test('service uses assertPlatformOwner and customer health is organization scoped', () => {

@@ -5,6 +5,7 @@ import { writeAudit } from '../../shared/audit-events.js';
 import { AppError, badRequest, conflict, forbidden, unauthorized } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
 import { config } from '../../config.js';
+import { noteBackupActivity } from '../../shared/independent-diagnostics-counters.js';
 import {
   OPEN_RESTORE_LIMITATIONS,
   allowedActionsForBackup,
@@ -625,6 +626,7 @@ export async function heartbeatBackupAgent(agent: BackupAgentAuth): Promise<{
     missed: boolean;
   };
 }> {
+  noteBackupActivity(true);
   await supabaseAdmin.from('platform_backup_agents').update({ last_seen_at: new Date().toISOString() }).eq('id', agent.id);
   const settings = await supabaseAdmin.from('platform_backup_settings').select('daily_at, timezone').eq('id', 1).maybeSingle();
   const lastComplete = await supabaseAdmin

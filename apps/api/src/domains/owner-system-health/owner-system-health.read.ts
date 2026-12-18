@@ -10,6 +10,7 @@ import {
 } from './owner-system-health.platform-health.read.js';
 import { refreshDatabaseAvailability } from '../../shared/performance-observability.js';
 import { loadSharedFailureFacts, pingDatabase } from './owner-system-health.shared-read.js';
+import { getLastIndependentDiagnosticSample } from '../../shared/independent-diagnostics.service.js';
 
 export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
   const sourceNotes: SystemHealthSourceNote[] = [
@@ -62,7 +63,7 @@ export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
   })();
   const sharedP = loadSharedFailureFacts();
   const [{ rows: platformHealthRows, legacyRows }, customerHealthRows] = await Promise.all([
-    loadPlatformHealthRows(lastCheckedAt, pingP, sharedP),
+    loadPlatformHealthRows(lastCheckedAt, pingP, sharedP, getLastIndependentDiagnosticSample()),
     loadCustomerHealthRows(sharedP),
   ]);
 

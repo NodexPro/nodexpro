@@ -27,6 +27,8 @@ import { resolveApiDeployMarker } from '../income/income-issue-diagnostic.js';
 import { resolveCorrelationId } from '../../shared/observability.js';
 import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
 import { noteSchedulerActivity } from '../../shared/independent-diagnostics-counters.js';
+import { rotateOrgIds } from './work-engine.scheduler.pure.js';
+import { shouldAbortSchedulerAfterLeaseRenew } from '../../shared/platform-job-lease.pure.js';
 
 const DEFAULT_BATCH_SIZE = 100;
 const DEFAULT_MAX_WORK_ITEMS_PER_RUN = 500;
@@ -78,13 +80,6 @@ type SchedulerRunLock = {
 };
 
 let activeSchedulerRun: SchedulerRunLock | null = null;
-
-function rotateOrgIds(orgIds: string[], cursor: string | null | undefined): string[] {
-  if (!orgIds.length || !cursor) return orgIds;
-  const idx = orgIds.indexOf(cursor);
-  if (idx < 0) return orgIds;
-  return [...orgIds.slice(idx + 1), ...orgIds.slice(0, idx + 1)];
-}
 
 async function listSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   if (singleOrgId?.trim()) return [singleOrgId.trim()];
@@ -264,6 +259,17 @@ export async function runWorkEngineScheduler(
       lastOrg = orgId;
 
       try {
+        const { data: renewed, error: renewError } = await supabaseAdmin.rpc('platform_job_renew_lease', {
+          p_job_key: 'scheduler:work_engine',
+          p_holder: leaseHolder,
+          p_ttl_seconds: 900,
+        });
+        if (renewError) throw renewError;
+        if (shouldAbortSchedulerAfterLeaseRenew(renewed as { renewed?: boolean } | null)) {
+          summary.errors.push({ error: 'lease_lost' });
+          break;
+        }
+
         const pending = await reprocessPendingWorkEventsForOrg({
           orgId,
           limit: maxPendingEvents,
@@ -299,11 +305,6 @@ export async function runWorkEngineScheduler(
             summary.errors.push({ org_id: orgId, error: msg });
           }
         }
-        await supabaseAdmin.rpc('platform_job_renew_lease', {
-          p_job_key: 'scheduler:work_engine',
-          p_holder: leaseHolder,
-          p_ttl_seconds: 900,
-        });
 
         const wake = await wakeExpiredSnoozedReminderCandidates({
           orgId,
