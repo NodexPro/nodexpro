@@ -789,9 +789,8 @@ export function ClientAnnualReportTab({
   const filingStatus = yearView?.filing_status ?? (isAnnualBoard ? null : annualTab.filing_status);
   const documentReadiness = yearView?.document_readiness ?? (isAnnualBoard ? null : annualTab.document_readiness ?? annualTab.status);
   const completionPercent = yearView?.completion_percent ?? (annualYearReady ? annualTab.completion_percent : 0);
-  const missingRows = (yearView?.documents_table.rows ?? (isAnnualBoard ? [] : annualTab.documents_table.rows)).filter(
-    (row) => row.status !== 'completed',
-  );
+  const missingDocuments =
+    yearView?.missing_documents ?? (isAnnualBoard ? [] : annualTab.missing_documents);
   const docHeaders = activeDocuments.column_headers_he;
   const subHeaders = annualTab.submissions_table.column_headers_he;
 
@@ -1065,12 +1064,12 @@ export function ClientAnnualReportTab({
                   annualTab.missing_documents_section_title_he,
                 )}
               </option>
-              {missingRows.length === 0 ? (
+              {missingDocuments.length === 0 ? (
                 <option value="none">{t('clientOperations.annual.noMissingDocuments')}</option>
               ) : (
-                missingRows.map((row) => (
-                    <option key={row.row_id} value={row.row_id}>
-                      {annualDocLabel(t, row)}
+                missingDocuments.map((name, index) => (
+                    <option key={`${name}:${index}`} value={name}>
+                      {name}
                     </option>
                   ))
               )}

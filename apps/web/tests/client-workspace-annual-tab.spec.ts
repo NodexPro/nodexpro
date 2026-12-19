@@ -43,6 +43,8 @@ test('Annual and capital-declaration tabs still render aggregate sections and na
   assert.match(annualSrc, /activeDocuments\.summary\.unreceived_count/);
   assert.match(annualSrc, /activeDocuments\.summary\.unreceived_label_he/);
   assert.doesNotMatch(annualSrc, /rows\.filter\(\(r\) => r\.status === 'missing'\)/);
+  assert.doesNotMatch(annualSrc, /status !== 'completed'/);
+  assert.match(annualSrc, /yearView\?\.missing_documents/);
   assert.doesNotMatch(annualSrc, /missing_count:\s*rows\.length/);
   assert.doesNotMatch(annualSrc, /unreceived_count:\s*rows\.length/);
 });
