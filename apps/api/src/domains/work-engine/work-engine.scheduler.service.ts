@@ -17,6 +17,8 @@ import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { AppError } from '../../shared/errors.js';
 import { reprocessPendingWorkEventsForOrg } from './work-engine.event-intake.service.js';
 import { scanAndEmitIncomeInvoiceOverdueForOrg } from '../income/income-work-engine-bridge.js';
+import { resolveIncomeInvoiceOriginalAmount } from '../accounting-base/accounting-base-income-payment.pure.js';
+import { composeCollectibleAfterCredit } from '../income/income-document-tax-invoice-credit.pure.js';
 import { runWorkEngineRecurringDocumentScheduler } from './work-engine-invoice-retainer.scheduler.service.js';
 import { scanRecurringDocumentSendFollowupsForOrg } from './work-engine-invoice-retainer-send-followup.scheduler.service.js';
 import { scanCollectionReminderCandidatesForOrg } from './work-engine-collection-reminder.scheduler.service.js';
@@ -125,9 +127,56 @@ async function listDueSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
 const OVERDUE_INVOICE_ORG_PAGE = 500;
 const OVERDUE_INVOICE_ORG_MAX_PAGES = 40;
 
+type OverdueInvoiceOrgScanRow = {
+  organization_id?: string;
+  id?: string;
+  totals_snapshot_json?: Record<string, unknown> | null;
+};
+
+async function loadPostedAllocationTotalsByDocument(documentIds: string[]): Promise<Map<string, number>> {
+  const paid = new Map<string, number>();
+  for (const id of documentIds) paid.set(id, 0);
+  if (documentIds.length === 0) return paid;
+  const { data, error } = await supabaseAdmin
+    .from('accounting_payment_allocations')
+    .select('source_entity_id, allocated_amount')
+    .eq('source_module', 'income')
+    .eq('status', 'posted')
+    .is('reversal_of_allocation_id', null)
+    .in('source_entity_id', documentIds);
+  if (error) throw error;
+  for (const row of data ?? []) {
+    const id = String((row as { source_entity_id?: string }).source_entity_id ?? '').trim();
+    const amount = Number((row as { allocated_amount?: number }).allocated_amount);
+    if (!id || !Number.isFinite(amount) || amount <= 0) continue;
+    paid.set(id, Math.round(((paid.get(id) ?? 0) + amount) * 100) / 100);
+  }
+  return paid;
+}
+
+async function loadIssuedCreditTotalsByInvoice(documentIds: string[]): Promise<Map<string, number>> {
+  const credited = new Map<string, number>();
+  for (const id of documentIds) credited.set(id, 0);
+  if (documentIds.length === 0) return credited;
+  const { data, error } = await supabaseAdmin
+    .from('income_document_credit_links')
+    .select('source_invoice_id, credited_amount_reference')
+    .eq('status', 'issued')
+    .in('source_invoice_id', documentIds);
+  if (error) throw error;
+  for (const row of data ?? []) {
+    const id = String((row as { source_invoice_id?: string }).source_invoice_id ?? '').trim();
+    const amount = Number((row as { credited_amount_reference?: number }).credited_amount_reference);
+    if (!id || !Number.isFinite(amount) || amount <= 0) continue;
+    credited.set(id, Math.round(((credited.get(id) ?? 0) + amount) * 100) / 100);
+  }
+  return credited;
+}
+
 /**
- * Orgs with issued tax invoices past due_date. Remaining unpaid is decided by
- * scanAndEmitIncomeInvoiceOverdueForOrg (INV-4A). Works without migration 295.
+ * Orgs with issued tax invoices past due_date and Accounting Base remaining > 0.
+ * Paid and credit-closed invoices are excluded here so they do not keep an org
+ * in the due-set. INV-4A remains the emit gate. Works without migration 295.
  */
 async function listOverdueInvoiceSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   if (singleOrgId?.trim()) return [singleOrgId.trim()];
@@ -138,7 +187,7 @@ async function listOverdueInvoiceSchedulerOrgIds(singleOrgId?: string): Promise<
     const to = from + OVERDUE_INVOICE_ORG_PAGE - 1;
     const { data, error } = await supabaseAdmin
       .from('income_documents')
-      .select('organization_id')
+      .select('organization_id, id, totals_snapshot_json')
       .eq('document_status', 'issued')
       .eq('document_type', 'tax_invoice')
       .not('represented_client_id', 'is', null)
@@ -147,11 +196,25 @@ async function listOverdueInvoiceSchedulerOrgIds(singleOrgId?: string): Promise<
       .order('organization_id', { ascending: true })
       .range(from, to);
     if (error) throw error;
-    const rows = data ?? [];
+    const rows = (data ?? []) as OverdueInvoiceOrgScanRow[];
     if (rows.length === 0) break;
+    const ids = rows
+      .map((row) => String(row.id ?? '').trim())
+      .filter(Boolean);
+    const [paidMap, creditedMap] = await Promise.all([
+      loadPostedAllocationTotalsByDocument(ids),
+      loadIssuedCreditTotalsByInvoice(ids),
+    ]);
     for (const row of rows) {
-      const id = String((row as { organization_id?: string }).organization_id ?? '').trim();
-      if (id) seen.add(id);
+      const orgId = String(row.organization_id ?? '').trim();
+      const documentId = String(row.id ?? '').trim();
+      if (!orgId || !documentId) continue;
+      const collectible = composeCollectibleAfterCredit({
+        originalAmount: resolveIncomeInvoiceOriginalAmount(row.totals_snapshot_json),
+        creditedAmount: creditedMap.get(documentId) ?? 0,
+        allocatedPayments: paidMap.get(documentId) ?? 0,
+      });
+      if (collectible.remaining_receivable > 0.005) seen.add(orgId);
     }
     if (rows.length < OVERDUE_INVOICE_ORG_PAGE) break;
   }

@@ -9,8 +9,11 @@ import {
 } from '../../src/domains/income/income-document-payment.pure.js';
 import {
   decidePendingEmailDeliveryAction,
+  EMAIL_SEND_RESULT_UNCERTAIN,
   RESEND_IDEMPOTENCY_RETRY_WINDOW_MS,
   RESEND_IDEMPOTENCY_TTL_MS,
+  SMTP_UNCERTAIN_PENDING_RELEASE_MS,
+  shouldMintNewEmailIdempotencyKey,
 } from '../../src/domains/delivery/delivery-email.pure.js';
 import { resolveIssueAndSendEmailDeliveryAction } from '../../src/domains/income/income-document-issue-and-send.pure.js';
 import {
@@ -146,6 +149,7 @@ test('canonical issue keys ignore a client UUID and stay stable per draft', () =
 test('Resend Idempotency-Key TTL is 24h; retry window is 23h; SMTP never resends pending', () => {
   assert.equal(RESEND_IDEMPOTENCY_TTL_MS, 24 * 60 * 60 * 1000);
   assert.equal(RESEND_IDEMPOTENCY_RETRY_WINDOW_MS, 23 * 60 * 60 * 1000);
+  assert.equal(SMTP_UNCERTAIN_PENDING_RELEASE_MS, 2 * 60 * 1000);
   const now = Date.parse('2026-12-18T10:00:00.000Z');
   assert.equal(
     decidePendingEmailDeliveryAction({
@@ -172,7 +176,7 @@ test('Resend Idempotency-Key TTL is 24h; retry window is 23h; SMTP never resends
       nowMs: now,
       providerMessageId: null,
     }),
-    'leave_pending',
+    'expire_uncertain',
   );
   assert.equal(
     decidePendingEmailDeliveryAction({
@@ -182,6 +186,15 @@ test('Resend Idempotency-Key TTL is 24h; retry window is 23h; SMTP never resends
       providerMessageId: null,
     }),
     'leave_pending',
+  );
+  assert.equal(
+    decidePendingEmailDeliveryAction({
+      providerType: 'smtp',
+      createdAtIso: '2026-12-18T09:57:00.000Z',
+      nowMs: now,
+      providerMessageId: null,
+    }),
+    'expire_uncertain',
   );
   assert.equal(
     decidePendingEmailDeliveryAction({
@@ -199,7 +212,14 @@ test('Resend Idempotency-Key TTL is 24h; retry window is 23h; SMTP never resends
       nowMs: now,
       providerMessageId: null,
     }),
-    'leave_pending',
+    'expire_uncertain',
+  );
+  assert.equal(
+    shouldMintNewEmailIdempotencyKey({
+      result: 'failed',
+      failureReason: EMAIL_SEND_RESULT_UNCERTAIN,
+    }),
+    true,
   );
 });
 

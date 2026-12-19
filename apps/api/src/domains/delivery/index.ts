@@ -24,8 +24,10 @@ export type {
 export { DELIVERY_ATTEMPT_RESULTS, DELIVERY_CHANNELS } from './delivery.types.js';
 export { sendEmail, type DeliveryEmailTransportDeps } from './delivery-email.transport.js';
 export {
+  EMAIL_SEND_RESULT_UNCERTAIN,
   RESEND_IDEMPOTENCY_RETRY_WINDOW_MS,
   RESEND_IDEMPOTENCY_TTL_MS,
+  SMTP_UNCERTAIN_PENDING_RELEASE_MS,
   decidePendingEmailDeliveryAction,
   resendProviderSupportsEmailLookup,
   isResendIdempotencyConflict,

@@ -168,6 +168,8 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /listAttempts/);
   assert.match(service, /shouldMintNewEmailIdempotencyKey/);
   assert.match(service, /decidePendingEmailDeliveryAction/);
+  assert.match(service, /expire_uncertain/);
+  assert.match(service, /EMAIL_SEND_RESULT_UNCERTAIN/);
   assert.match(service, /isUncertainEmailDeliveryFailure/);
   assert.match(service, /reusedExisting && attempt.result === 'sent'/);
   assert.match(service, /randomUUID\(\)/);

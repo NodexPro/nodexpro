@@ -96,6 +96,10 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /listDueWorkItemIdsForOrg/);
   assert.match(scheduler, /listDueSchedulerOrgIds/);
   assert.match(scheduler, /listOverdueInvoiceSchedulerOrgIds/);
+  assert.match(scheduler, /composeCollectibleAfterCredit/);
+  assert.match(scheduler, /accounting_payment_allocations/);
+  assert.match(scheduler, /income_document_credit_links/);
+  assert.match(scheduler, /remaining_receivable > 0\.005/);
   assert.match(scheduler, /mergeUniqueOrgIds/);
   assert.match(scheduler, /scanAndEmitIncomeInvoiceOverdueForOrg/);
   assert.match(scheduler, /overdueInvoiceOrgSet.has\(orgId\)/);
@@ -156,6 +160,12 @@ test('migration 295 adds overdue tax-invoice orgs to due_org_ids and is service_
   assert.match(sql, /idx_income_documents_overdue_invoice_org/);
   assert.match(sql, /document_type = 'tax_invoice'/);
   assert.match(sql, /due_date < \(\(p_now at time zone 'Asia\/Jerusalem'\)::date\)/);
+  assert.match(sql, /accounting_base_income_invoice_original_amount/);
+  assert.match(sql, /accounting_payment_allocations/);
+  assert.match(sql, /income_document_credit_links/);
+  assert.match(sql, /reversal_of_allocation_id is null/);
+  assert.match(sql, /l\.status = 'issued'/);
+  assert.match(sql, /> 0\.005/);
   assert.match(sql, /work_engine_scheduler_due_org_ids/);
   assert.match(sql, /grant execute on function public\.work_engine_scheduler_due_org_ids/);
   assert.match(sql, /revoke all on function public\.work_engine_scheduler_due_org_ids/);

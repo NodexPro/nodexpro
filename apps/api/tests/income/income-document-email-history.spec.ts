@@ -212,6 +212,8 @@ test('email history aggregate builder and send command return send_view without 
   assert.match(commandsSource, /buildIncomeDocumentEmailHistoryAggregate/);
   assert.match(commandsSource, /income_document_email_history_aggregate/);
   assert.match(historyServiceSource, /ensureIssuedDocumentCanonicalPdfAsset/);
+  assert.match(historyServiceSource, /pendingAction === 'leave_pending'/);
+  assert.doesNotMatch(historyServiceSource, /pendingAction === 'expire_uncertain'/);
 });
 
 test('email send is enabled when canonical pdf_asset_id exists despite stale/failed render status', () => {

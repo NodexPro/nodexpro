@@ -151,3 +151,15 @@ test('income email delivery idempotent replay skips send and finalize when attem
   assert.match(serviceSource, /deps\.sendEmail/);
   assert.match(serviceSource, /deps\.finalizeAttempt/);
 });
+
+test('hung SMTP pending expires without retrying the same send', () => {
+  assert.match(serviceSource, /pendingAction === 'expire_uncertain'/);
+  assert.match(serviceSource, /EMAIL_SEND_RESULT_UNCERTAIN/);
+  assert.match(serviceSource, /pendingAction === 'leave_pending'/);
+  assert.match(serviceSource, /delivery_provider_idempotency_unavailable/);
+  const expireIdx = serviceSource.indexOf("pendingAction === 'expire_uncertain'");
+  const sendRetryIdx = serviceSource.indexOf('pendingAction === \'retry_same_key\'');
+  assert.ok(expireIdx > 0 && sendRetryIdx > 0);
+  const expireBlock = serviceSource.slice(expireIdx, expireIdx + 500);
+  assert.doesNotMatch(expireBlock, /deps\.sendEmail/);
+});

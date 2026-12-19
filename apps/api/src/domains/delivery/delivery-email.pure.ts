@@ -31,8 +31,18 @@ export function validateDeliveryEmailEnvelope(envelope: DeliveryEmailEnvelope): 
 export const RESEND_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 /** Retry the same key only inside this window so we never cross provider expiry. */
 export const RESEND_IDEMPOTENCY_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
+/**
+ * SMTP/SendGrid/custom have no provider lookup. Socket timeout is 15s; keep the
+ * pending row in-flight past that, then expire without retrying the same send.
+ */
+export const SMTP_UNCERTAIN_PENDING_RELEASE_MS = 2 * 60 * 1000;
+export const EMAIL_SEND_RESULT_UNCERTAIN = 'email_send_result_uncertain';
 
-export type PendingEmailDeliveryAction = 'lookup_provider' | 'retry_same_key' | 'leave_pending';
+export type PendingEmailDeliveryAction =
+  | 'lookup_provider'
+  | 'retry_same_key'
+  | 'leave_pending'
+  | 'expire_uncertain';
 
 export function resendProviderSupportsEmailLookup(providerType: string | null): boolean {
   return String(providerType ?? '').trim().toLowerCase() === 'resend';
@@ -56,6 +66,9 @@ export function decidePendingEmailDeliveryAction(input: {
   if (provider === 'resend' && ageMs >= 0 && ageMs < RESEND_IDEMPOTENCY_RETRY_WINDOW_MS) {
     return 'retry_same_key';
   }
+  const releaseMs =
+    provider === 'resend' ? RESEND_IDEMPOTENCY_RETRY_WINDOW_MS : SMTP_UNCERTAIN_PENDING_RELEASE_MS;
+  if (ageMs >= releaseMs) return 'expire_uncertain';
   return 'leave_pending';
 }
 

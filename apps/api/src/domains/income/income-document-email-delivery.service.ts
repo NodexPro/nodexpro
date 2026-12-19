@@ -11,6 +11,7 @@ import { loadClientOperationsCoreClient } from '../client-operations/client-oper
 import {
   beginAttempt,
   decidePendingEmailDeliveryAction,
+  EMAIL_SEND_RESULT_UNCERTAIN,
   finalizeAttempt,
   listAttempts,
   sendEmail,
@@ -293,6 +294,14 @@ export async function executeSendIncomeDocumentByEmail(
             providerMessageId: sendResult.provider_message_id,
           });
         }
+      } else if (finalized.result === 'pending' && pendingAction === 'expire_uncertain') {
+        finalized = await deps.finalizeAttempt({
+          attemptId: attempt.id,
+          organizationId: scope.org_id,
+          result: 'failed',
+          failureReason: EMAIL_SEND_RESULT_UNCERTAIN,
+          providerMessageId: attempt.providerMessageId,
+        });
       } else if (finalized.result === 'pending' && pendingAction === 'leave_pending') {
         return {
           deliveryAttemptId: attempt.id,

@@ -8,6 +8,7 @@ import { peekCaseWorkspaceFacts } from './client-operations-case-workspace-als.j
 import {
   beginAttempt,
   decidePendingEmailDeliveryAction,
+  EMAIL_SEND_RESULT_UNCERTAIN,
   finalizeAttempt,
   isResendIdempotencyConflict,
   isUncertainEmailDeliveryFailure,
@@ -656,6 +657,15 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     }
     if (pendingAction === 'retry_same_key') {
       allowProviderSend = true;
+    } else if (pendingAction === 'expire_uncertain') {
+      await finalizeAttempt({
+        attemptId: attempt.id,
+        organizationId: input.orgId,
+        result: 'failed',
+        failureReason: EMAIL_SEND_RESULT_UNCERTAIN,
+        providerMessageId: attempt.providerMessageId,
+      });
+      throw badRequest(EMAIL_SEND_RESULT_UNCERTAIN, EMAIL_SEND_RESULT_UNCERTAIN);
     } else {
       throw badRequest('email_send_in_progress', 'email_send_in_progress');
     }

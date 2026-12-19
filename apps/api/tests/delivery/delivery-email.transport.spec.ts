@@ -9,6 +9,7 @@ import type { DeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-
 import type { EmailDeliveryAdapter, EmailSendInput } from '../../src/shared/email-delivery.adapter.js';
 import type { OwnerEmailProviderConfigResolved } from '../../src/shared/owner-email-provider-config.service.js';
 import {
+  EMAIL_SEND_RESULT_UNCERTAIN,
   isUncertainEmailDeliveryFailure,
   normalizeDeliveryEmailFailureReason,
   shouldMintNewEmailIdempotencyKey,
@@ -180,6 +181,11 @@ test('timeout and network failures stay uncertain and do not mint a new idempote
     shouldMintNewEmailIdempotencyKey({ result: 'failed', failureReason: 'email_provider_not_configured' }),
     true,
   );
+  assert.equal(
+    shouldMintNewEmailIdempotencyKey({ result: 'failed', failureReason: EMAIL_SEND_RESULT_UNCERTAIN }),
+    true,
+  );
+  assert.equal(isUncertainEmailDeliveryFailure(EMAIL_SEND_RESULT_UNCERTAIN), false);
   assert.equal(shouldMintNewEmailIdempotencyKey({ result: 'sent' }), true);
 });
 

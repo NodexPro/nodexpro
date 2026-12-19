@@ -1,8 +1,9 @@
 -- Package 4 closer: overdue unpaid tax invoices must enter the scheduler due-set
 -- even when the org has no other due work items.
--- Reuses INC-8 index family and existing due_org_ids unions. Remaining-amount
--- eligibility stays in TypeScript scanAndEmitIncomeInvoiceOverdueForOrg (INV-4A).
--- This SQL only discovers candidate orgs (issued tax_invoice past due_date).
+-- Reuses INC-8 index family, existing due_org_ids unions, and Accounting Base
+-- remaining (original − posted allocations − issued credits) from migrations
+-- 148/153/161/163. INV-4A remains the emit gate.
+-- Fully paid or credit-closed invoices must not keep an org in the due-set.
 -- service_role execute only. Do not apply from this package.
 
 create index if not exists idx_income_documents_overdue_invoice_org
@@ -84,6 +85,26 @@ as $$
          and d.represented_client_id is not null
          and d.due_date is not null
          and d.due_date < ((p_now at time zone 'Asia/Jerusalem')::date)
+         and greatest(
+               0::numeric,
+               round(public.accounting_base_income_invoice_original_amount(d.totals_snapshot_json), 2)
+                 - coalesce((
+                     select round(coalesce(sum(a.allocated_amount), 0)::numeric, 2)
+                       from public.accounting_payment_allocations a
+                      where a.organization_id = d.organization_id
+                        and a.source_module = 'income'
+                        and a.status = 'posted'
+                        and a.reversal_of_allocation_id is null
+                        and a.source_entity_id = d.id
+                   ), 0::numeric)
+                 - coalesce((
+                     select round(coalesce(sum(l.credited_amount_reference), 0)::numeric, 2)
+                       from public.income_document_credit_links l
+                      where l.organization_id = d.organization_id
+                        and l.status = 'issued'
+                        and l.source_invoice_id = d.id
+                   ), 0::numeric)
+             ) > 0.005
     ) s
     where org_id is not null;
 $$;
