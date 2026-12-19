@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { badRequest, forbidden } from '../../shared/errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
-import { beginAttempt, finalizeAttempt, sendEmail } from '../delivery/index.js';
+import { peekCaseWorkspaceFacts } from './client-operations-case-workspace-als.js';
+import { beginAttempt, finalizeAttempt, listAttempts, sendEmail } from '../delivery/index.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
 import { executeDocflowOfficeCommand } from '../docflow/docflow-commands.service.js';
 import {
@@ -176,6 +178,11 @@ async function loadDocumentListSends(
 }
 
 export async function loadClientEmail(orgId: string, clientId: string): Promise<string | null> {
+  const peeked = peekCaseWorkspaceFacts<{ client?: { email?: string | null } | null }>(orgId, clientId);
+  if (peeked && Object.prototype.hasOwnProperty.call(peeked.client ?? {}, 'email')) {
+    const email = String(peeked.client?.email ?? '').trim();
+    return email || null;
+  }
   const { data, error } = await supabaseAdmin
     .from('clients')
     .select('email')
@@ -246,8 +253,7 @@ export async function applyAnnualDocumentClientListSelection(input: {
       .in('id', ids);
     if (error) throw badRequest('client document list update failed');
   };
-  await patch(includeIds, true);
-  await patch(excludeIds, false);
+  await Promise.all([patch(includeIds, true), patch(excludeIds, false)]);
 }
 
 async function uploadGeneratedListPdf(input: {
@@ -314,25 +320,36 @@ export async function generateAnnualClientDocumentListPdf(input: {
   workingTaxYear: number | null;
   assignedDueDate: string | null;
   selectedRowIds?: string[] | null;
+  officePreload?: {
+    org: { name?: string | null } | null;
+    settings: Record<string, unknown> | null;
+    client: { display_name?: string | null } | null;
+  };
 }): Promise<{ file_asset_id: string; snapshot: ClientDocumentListPdfSnapshot }> {
   const totalStarted = Date.now();
   const officeStarted = Date.now();
-  const [{ data: org }, { data: settings }, { data: client }] = await Promise.all([
-    supabaseAdmin.from('organizations').select('name').eq('id', input.orgId).maybeSingle(),
-    supabaseAdmin
-      .from('organization_settings')
-      .select(
-        'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
-      )
-      .eq('organization_id', input.orgId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('clients')
-      .select('display_name')
-      .eq('id', input.clientId)
-      .eq('organization_id', input.orgId)
-      .maybeSingle(),
-  ]);
+  const [{ data: org }, { data: settings }, { data: client }] = input.officePreload
+    ? [
+        { data: input.officePreload.org },
+        { data: input.officePreload.settings },
+        { data: input.officePreload.client },
+      ]
+    : await Promise.all([
+        supabaseAdmin.from('organizations').select('name').eq('id', input.orgId).maybeSingle(),
+        supabaseAdmin
+          .from('organization_settings')
+          .select(
+            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
+          )
+          .eq('organization_id', input.orgId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('clients')
+          .select('display_name')
+          .eq('id', input.clientId)
+          .eq('organization_id', input.orgId)
+          .maybeSingle(),
+      ]);
   const officeMs = Date.now() - officeStarted;
   const officeSettings = settings as {
     organization_name?: string | null;
@@ -541,6 +558,24 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   const html = english
     ? `<p>A document is attached: ${file.fileName}</p>`
     : `<div dir="rtl"><p>מצורף מסמך: ${file.fileName}</p></div>`;
+  const previous = await listAttempts({
+    organizationId: input.orgId,
+    sourceModule: 'client-operations',
+    sourceEntityType: 'client_annual_document_list',
+    sourceEntityId: sendRow.id,
+    channel: 'email',
+    limit: 8,
+  });
+  const pending = previous.find((row) => row.result === 'pending');
+  const last = previous
+    .slice()
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const stableKey = `client-document-list-email:${sendRow.id}`;
+  const idempotencyKey = pending
+    ? pending.idempotencyKey
+    : !last || last.result === 'pending'
+      ? stableKey
+      : `${stableKey}:${randomUUID()}`;
   const attempt = await beginAttempt({
     organizationId: input.orgId,
     representedClientId: input.clientId,
@@ -558,9 +593,13 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         content_type: file.mimeType,
       },
     ],
-    idempotencyKey: `client-document-list-email:${sendRow.id}`,
+    idempotencyKey,
     sentByUserId: input.ctx.user.id,
   });
+  if (attempt.reusedExisting && attempt.result === 'sent') return;
+  if (attempt.reusedExisting && attempt.result === 'pending') {
+    throw badRequest('email_send_in_progress', 'email_send_in_progress');
+  }
   const sendResult = await sendEmail({
     organizationId: input.orgId,
     to: email,
@@ -574,7 +613,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         content_base64: file.fileBase64,
       },
     ],
-    idempotencyKey: `client-document-list-email:${sendRow.id}`,
+    idempotencyKey,
   });
   const finalized = await finalizeAttempt({
     attemptId: attempt.id,
@@ -585,6 +624,6 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   });
   if (finalized.result !== 'sent') {
     const reason = String(finalized.failureReason || 'email_send_failed').slice(0, 180);
-    throw badRequest(reason, reason);
+    throw badRequest(reason, 'email_send_failed');
   }
 }

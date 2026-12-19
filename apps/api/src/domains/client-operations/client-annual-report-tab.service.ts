@@ -2094,7 +2094,7 @@ export async function getAnnualTabReadModel(
   if (!p) {
     if (options?.readOnly) {
       if (scope === 'capital_declaration') {
-        const folders = await loadCapitalRequirementFoldersForClient({ orgId, clientId });
+        const folders = await loadSharedCapitalFolders(options?.share, { orgId, clientId });
         return buildCapitalFallbackReadModel(canEditEarly, folders);
       }
       return buildAnnualFallbackReadModel(canEditEarly);
@@ -3551,6 +3551,22 @@ export async function executeAnnualTabCommand(
     }
     case 'generate_client_document_list_pdf': {
       const ensureMs = Date.now();
+      const officeP = Promise.all([
+        supabaseAdmin.from('organizations').select('name').eq('id', orgId).maybeSingle(),
+        supabaseAdmin
+          .from('organization_settings')
+          .select(
+            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
+          )
+          .eq('organization_id', orgId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('clients')
+          .select('display_name')
+          .eq('id', clientId)
+          .eq('organization_id', orgId)
+          .maybeSingle(),
+      ]);
       await ensureSystemDocumentRows(orgId, clientId, scope, {
         workingTaxYear,
         yearColumnSupported,
@@ -3563,7 +3579,7 @@ export async function executeAnnualTabCommand(
         .eq('organization_id', orgId)
         .eq('client_id', clientId);
       if (scoped) listDocQ = listDocQ.eq('tab_scope', scope);
-      const { data: listDocRows, error: listDocErr } = await listDocQ;
+      const [{ data: listDocRows, error: listDocErr }, office] = await Promise.all([listDocQ, officeP]);
       if (listDocErr) throw annualDbError('client document list read failed', listDocErr);
       const listWorkingRows = workingDocumentRowsForTaxYear(
         ((listDocRows ?? []) as Array<Record<string, unknown> & { tax_year?: number | null }>),
@@ -3578,27 +3594,33 @@ export async function executeAnnualTabCommand(
         : null;
       const workingIds = persistedListRows.map((row) => row.row_id).filter(Boolean);
       mark('list_read', listReadMs);
-      if (remappedSelected) {
-        const applyMs = Date.now();
-        await applyAnnualDocumentClientListSelection({
+      const applyP = remappedSelected
+        ? applyAnnualDocumentClientListSelection({
+            orgId,
+            clientId,
+            rowIds: workingIds,
+            selectedRowIds: remappedSelected,
+          })
+        : Promise.resolve();
+      const generateMs = Date.now();
+      await Promise.all([
+        applyP,
+        generateAnnualClientDocumentListPdf({
+          ctx,
           orgId,
           clientId,
-          rowIds: workingIds,
+          scope,
+          documentRows: persistedListRows as unknown as Array<Record<string, unknown>>,
+          workingTaxYear,
+          assignedDueDate: scope === 'capital_declaration' ? String(payload.declaration_date ?? '').trim() || null : null,
           selectedRowIds: remappedSelected,
-        });
-        mark('apply_selection', applyMs);
-      }
-      const generateMs = Date.now();
-      await generateAnnualClientDocumentListPdf({
-        ctx,
-        orgId,
-        clientId,
-        scope,
-        documentRows: persistedListRows as unknown as Array<Record<string, unknown>>,
-        workingTaxYear,
-        assignedDueDate: scope === 'capital_declaration' ? String(payload.declaration_date ?? '').trim() || null : null,
-        selectedRowIds: remappedSelected,
-      });
+          officePreload: {
+            org: (office[0].data as { name?: string | null } | null) ?? null,
+            settings: (office[1].data as Record<string, unknown> | null) ?? null,
+            client: (office[2].data as { display_name?: string | null } | null) ?? null,
+          },
+        }),
+      ]);
       mark('generate_pdf', generateMs);
       const auditMs = Date.now();
       await auditAnnual(ctx, orgId, clientId, cmd, {

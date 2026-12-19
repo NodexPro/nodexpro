@@ -301,13 +301,14 @@ test('filed 2025 hides working checklist and missing-as-problem; 2026 not filed 
 
 test('GET capital tab loads existing instance folders without seeding a profile', () => {
   assert.match(serviceSrc, /loadCapitalRequirementFoldersForClient/);
+  assert.match(serviceSrc, /loadSharedCapitalFolders/);
   assert.match(serviceSrc, /buildCapitalFallbackReadModel\(canEditEarly, folders\)/);
   assert.match(serviceSrc, /Does not seed a profile or create instances/);
   assert.match(serviceSrc, /client_capital_declaration_instances/);
   const readOnlyIdx = serviceSrc.indexOf('if (options?.readOnly)');
   const throwIdx = serviceSrc.indexOf("throw annualDbError('annual profile read failed'", readOnlyIdx);
   const readOnlyBlock = serviceSrc.slice(readOnlyIdx, throwIdx > readOnlyIdx ? throwIdx : readOnlyIdx + 800);
-  assert.match(readOnlyBlock, /loadCapitalRequirementFoldersForClient/);
+  assert.match(readOnlyBlock, /loadSharedCapitalFolders/);
   assert.match(readOnlyBlock, /buildAnnualFallbackReadModel/);
   assert.doesNotMatch(readOnlyBlock, /ensureProfile\(/);
   assert.doesNotMatch(readOnlyBlock, /ensureSystemDocumentRows\(/);

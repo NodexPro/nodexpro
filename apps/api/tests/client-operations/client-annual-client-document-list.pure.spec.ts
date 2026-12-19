@@ -165,8 +165,18 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   const sendFn = service.slice(service.indexOf('export async function sendAnnualClientDocumentListViaDocflow'));
   assert.match(sendFn, /idempotency_key: idempotencyKey/);
   assert.match(service, /client-document-list-email:\$\{sendRow\.id\}/);
-  assert.doesNotMatch(service, /client-document-list-email:\$\{sendRow\.id\}:\$\{crypto\.randomUUID\(\)\}/);
-  assert.match(service, /idempotencyKey: `client-document-list-email:\$\{sendRow\.id\}`/);
+  assert.match(service, /listAttempts/);
+  assert.match(service, /reusedExisting && attempt.result === 'sent'/);
+  assert.match(service, /reusedExisting && attempt.result === 'pending'/);
+  assert.match(service, /randomUUID\(\)/);
+  const generateCmd = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-annual-report-tab.service.ts'),
+    'utf8',
+  );
+  const generateFn = generateCmd.slice(generateCmd.indexOf("case 'generate_client_document_list_pdf'"));
+  assert.match(generateFn, /officePreload/);
+  assert.match(generateFn, /Promise\.all\(\[\s*applyP/);
+  assert.match(generateFn, /select\('\*'\)/);
   assert.match(sendFn, /skipRefreshedAggregate: true/);
   assert.match(sendFn, /\.update\(\{ docflow_message_id: messageId \}\)/);
   assert.doesNotMatch(sendFn, /\.update\([\s\S]*snapshot_json/);

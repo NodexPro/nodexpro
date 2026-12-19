@@ -109,17 +109,6 @@ type SchedulerRunLock = {
 
 let activeSchedulerRun: SchedulerRunLock | null = null;
 
-async function listSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
-  if (singleOrgId?.trim()) return [singleOrgId.trim()];
-
-  const { data, error } = await supabaseAdmin.rpc('work_engine_scheduler_org_ids');
-  if (error) throw error;
-  if (Array.isArray(data)) {
-    return data.map((id) => String(id ?? '').trim()).filter(Boolean);
-  }
-  return [];
-}
-
 function asUuidList(data: unknown): string[] {
   if (!Array.isArray(data)) return [];
   return data.map((id) => String(id ?? '').trim()).filter(Boolean);
@@ -189,21 +178,6 @@ function buildSchedulerIncomeBridgeContext(orgId: string, userId: string): Reque
     },
     organizationId: orgId,
   };
-}
-
-async function listActiveWorkItemIdsForOrg(
-  orgId: string,
-  limit: number,
-): Promise<string[]> {
-  const { data, error } = await supabaseAdmin
-    .from('work_items')
-    .select('id')
-    .eq('org_id', orgId)
-    .not('work_state', 'in', '(done,archived)')
-    .order('updated_at', { ascending: true })
-    .limit(limit);
-  if (error) throw error;
-  return (data ?? []).map((r) => String((r as { id: string }).id));
 }
 
 /**
@@ -336,9 +310,7 @@ export async function runWorkEngineScheduler(
     summary.daily_reconciliation = dailyDue;
     summary.trigger_source = schedulerTriggerFromContext(runContextKey);
 
-    const dueOrgIds = dailyDue
-      ? await listSchedulerOrgIds(params?.org_id)
-      : await listDueSchedulerOrgIds(params?.org_id);
+    const dueOrgIds = await listDueSchedulerOrgIds(params?.org_id);
     const orgIds = rotateOrgIds(dueOrgIds, cursor.last_org);
     summary.scanned_orgs = orgIds.length;
     summary.scanned = orgIds.length;
@@ -380,9 +352,7 @@ export async function runWorkEngineScheduler(
         }
 
         const orgWorkItemLimit = Math.min(batchSize, remainingWorkItemBudget);
-        const workItemIds = dailyDue
-          ? await listActiveWorkItemIdsForOrg(orgId, orgWorkItemLimit)
-          : await listDueWorkItemIdsForOrg(orgId, orgWorkItemLimit);
+        const workItemIds = await listDueWorkItemIdsForOrg(orgId, orgWorkItemLimit);
         summary.scanned_work_items += workItemIds.length;
         claimedItems += workItemIds.length;
         remainingWorkItemBudget -= workItemIds.length;

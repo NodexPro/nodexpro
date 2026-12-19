@@ -92,6 +92,10 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /resolveOperationalCommunicationPolicies/);
   assert.match(scheduler, /orgAllowsNewIncomeSideEffects/);
   assert.match(scheduler, /dailyDue && allowNewIncome/);
+  assert.match(scheduler, /listDueWorkItemIdsForOrg/);
+  assert.match(scheduler, /listDueSchedulerOrgIds/);
+  assert.doesNotMatch(scheduler, /listActiveWorkItemIdsForOrg/);
+  assert.doesNotMatch(scheduler, /work_engine_scheduler_org_ids/);
   assert.match(scheduler, /composeSchedulerPublicMetrics/);
   const metricsIdx = scheduler.indexOf('const publicMetrics = composeSchedulerPublicMetrics');
   const auditIdx = scheduler.indexOf('action: AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN');

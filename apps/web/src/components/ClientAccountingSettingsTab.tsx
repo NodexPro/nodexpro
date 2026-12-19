@@ -13,11 +13,8 @@ import {
   moduleClientOperationsAccountingCommands,
   moduleClientOperationsAccountingVehicleFleetFileOpen,
   moduleClientOperationsAccountingVehicleFleetUpload,
-  moduleClientOperationsAccountingSettingsBlockNormalizeDraft,
-  moduleClientOperationsAccountingSettingsModalVisibility,
   moduleClientOperationsAccountingRevealSoftwareSecret,
   moduleClientOperationsVehicleFleetItemModal,
-  moduleClientOperationsVehicleFleetItemModalVisibility,
 } from '../api/endpoints';
 import type { ClientOperationsCaseResponse } from './ClientWorkspacePanel';
 import { ClientOperationsConfirmDialog } from './client-operations/ClientOperationsChromeDialogs';
@@ -528,24 +525,8 @@ export function ClientAccountingSettingsTab({
     }
   };
 
-  const refreshVehicleItemVisibility = async (draft: Record<string, unknown>) => {
-    try {
-      const out = await apiJson<{ field_visibility: Record<string, boolean> }>(
-        moduleClientOperationsVehicleFleetItemModalVisibility(clientId),
-        { method: 'POST', body: JSON.stringify(draft) }
-      );
-      setVehicleItemVis(out.field_visibility);
-    } catch {
-      /* keep previous */
-    }
-  };
-
   const patchVehicleItemDraft = (patch: Record<string, unknown>) => {
-    setVehicleItemDraft((d) => {
-      const merged = { ...d, ...patch };
-      void refreshVehicleItemVisibility(merged);
-      return merged;
-    });
+    setVehicleItemDraft((d) => ({ ...d, ...patch }));
   };
 
   const saveVehicleItem = async () => {
@@ -1150,23 +1131,7 @@ export function ClientAccountingSettingsTab({
               value={(draft[f.key] as string | null | undefined) ?? ''}
               onChange={(e) => {
                 const next = e.target.value ? e.target.value : null;
-                setDraft((d) => {
-                  const merged = { ...d, [f.key]: next };
-                  if (f.key === 'expense_delivery_method') {
-                    void (async () => {
-                      try {
-                        const out = await apiJson<{ field_visibility: Record<string, boolean> }>(
-                          moduleClientOperationsAccountingSettingsModalVisibility(clientId, 'expense_management'),
-                          { method: 'POST', body: JSON.stringify(merged) }
-                        );
-                        setFieldVisibility(out.field_visibility);
-                      } catch {
-                        /* keep map */
-                      }
-                    })();
-                  }
-                  return merged;
-                });
+                setDraft((d) => ({ ...d, [f.key]: next }));
               }}
               disabled={disabled}
               style={{
@@ -1757,29 +1722,7 @@ export function ClientAccountingSettingsTab({
                             value={(draft[f.key] as string | null | undefined) ?? ''}
                             onChange={(e) => {
                               const next = e.target.value ? e.target.value : null;
-                              setDraft((d) => {
-                                const merged = { ...d, [f.key]: next };
-                                if (
-                                  modal.block_key === 'expense_management' &&
-                                  f.key === 'expense_delivery_method'
-                                ) {
-                                  void (async () => {
-                                    try {
-                                      const out = await apiJson<{ field_visibility: Record<string, boolean> }>(
-                                        moduleClientOperationsAccountingSettingsModalVisibility(
-                                          clientId,
-                                          'expense_management'
-                                        ),
-                                        { method: 'POST', body: JSON.stringify(merged) }
-                                      );
-                                      setFieldVisibility(out.field_visibility);
-                                    } catch {
-                                      /* keep map */
-                                    }
-                                  })();
-                                }
-                                return merged;
-                              });
+                              setDraft((d) => ({ ...d, [f.key]: next }));
                             }}
                             disabled={disabled}
                             style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit', appearance: 'none' }}
@@ -1954,23 +1897,9 @@ export function ClientAccountingSettingsTab({
                                       checked={Boolean(it.selected)}
                                       disabled={disabled}
                                       onChange={(e) => {
-                                        void (async () => {
-                                          const next = [...(value as Array<any>)];
-                                          next[idx] = { ...next[idx], selected: e.target.checked };
-                                          try {
-                                            const out = await apiJson<{
-                                              income_source_items: unknown[];
-                                              field_visibility?: Record<string, boolean>;
-                                            }>(moduleClientOperationsAccountingSettingsBlockNormalizeDraft(clientId, 'income'), {
-                                              method: 'POST',
-                                              body: JSON.stringify({ income_source_items: next }),
-                                            });
-                                            setDraft((d) => ({ ...d, [f.key]: out.income_source_items }));
-                                            if (out.field_visibility) setFieldVisibility(out.field_visibility);
-                                          } catch (err) {
-                                            setModalError(err instanceof Error ? err.message : t('clientOperations.accounting.error'));
-                                          }
-                                        })();
+                                        const next = [...(value as Array<any>)];
+                                        next[idx] = { ...next[idx], selected: e.target.checked };
+                                        setDraft((d) => ({ ...d, [f.key]: next }));
                                       }}
                                     />
                                     <span>{localizeSystemLabel(t, it.source_label_key, it.source_label_he)}</span>

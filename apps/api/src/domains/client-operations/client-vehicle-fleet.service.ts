@@ -498,8 +498,8 @@ export async function getVehicleFleetItemModal(
   vehicleId: string | null,
   canEdit: boolean
 ): Promise<VehicleFleetItemModalResponse> {
-  const parent = await ensureAccountingParent(orgId, clientId, ctx.user.id);
-  const parentV = Number(parent.vehicles_version ?? 0);
+  const parent = await loadAccountingParent(orgId, clientId);
+  const parentV = Number(parent?.vehicles_version ?? 0);
 
   let draft: Record<string, unknown>;
   if (vehicleId) {
@@ -565,6 +565,17 @@ async function ensureClientInOrgFleet(orgId: string, clientId: string): Promise<
   if (isCurrentAuthorizedClient(orgId, clientId)) return;
   const { data } = await supabaseAdmin.from('clients').select('id').eq('organization_id', orgId).eq('id', clientId).maybeSingle();
   if (!data) throw forbidden('Client not found');
+}
+
+async function loadAccountingParent(orgId: string, clientId: string): Promise<Record<string, unknown> | null> {
+  const { data: row, error } = await supabaseAdmin
+    .from('client_accounting_settings')
+    .select('*')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+  if (error) throw new AppError(500, error.message ?? 'client_accounting_settings read failed', 'SUPABASE_ERROR');
+  return (row as Record<string, unknown> | null) ?? null;
 }
 
 async function ensureAccountingParent(orgId: string, clientId: string, userId: string): Promise<Record<string, unknown>> {

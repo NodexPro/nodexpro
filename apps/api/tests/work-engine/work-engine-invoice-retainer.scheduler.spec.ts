@@ -165,6 +165,12 @@ test('orphan draft reuse: only when cycle points at an active draft', () => {
   assert.match(schedulerSource, /reusableDraftId \?\?/);
 });
 
+test('standalone org scan is due-horizon bounded, not 5000 active-all', () => {
+  assert.match(schedulerSource, /lte\('next_document_date'/);
+  assert.match(schedulerSource, /\.limit\(500\)/);
+  assert.doesNotMatch(schedulerSource, /\.limit\(5000\)/);
+});
+
 test('work_event intake failure remains swallowed after successful generation (gap documented)', () => {
   assert.match(bridgeSource, /emitRecurringDocumentDraftCreatedWorkEvent/);
   assert.match(bridgeSource, /await auditBridgeFailure/);

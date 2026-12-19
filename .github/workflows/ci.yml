@@ -60,20 +60,27 @@ jobs:
         working-directory: apps/web
         run: npm audit --omit=dev --audit-level=high
 
+      - name: Architecture Enforcer
+        run: npm run architecture:check
+
       - name: API regression tests (skip live DB / isolation IT)
         working-directory: apps/api
         run: |
+          node scripts/run-ci-pure-tests.mjs
           npx tsx --test \
-            tests/client-operations/client-annual-client-document-list.pure.spec.ts \
             tests/income/income-document-pdf-browser.spec.ts \
             tests/delivery/delivery-email.transport.spec.ts \
             tests/resilience/res-01-02-circuit-bulkhead.spec.ts \
             tests/owner-system-health/owner-system-health.spec.ts \
-            tests/resilience/resilience-release-a.pure.spec.ts
+            tests/work-engine/work-engine-invoice-retainer.scheduler.spec.ts
 
-      - name: Web source-lock tests
+      - name: Web source-lock and pure tests
         working-directory: apps/web
-        run: npx --prefix ../api tsx --test tests/client-document-list-pdf-open.spec.ts
+        run: |
+          node scripts/run-ci-pure-tests.mjs
+          npx --prefix ../api tsx --test \
+            tests/client-document-list-pdf-open.spec.ts \
+            tests/client-workspace-accounting-tab.spec.ts
 
       - name: SBOM (npm cyclonedx, if supported)
         run: |

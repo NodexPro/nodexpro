@@ -66,13 +66,21 @@ export function isResendIdempotencyConflict(error: unknown): boolean {
   );
 }
 
+export function redactDeliveryFailureSecrets(message: string): string {
+  return message
+    .replace(/\bBearer\s+\S+/gi, 'Bearer ***')
+    .replace(/(pass(word)?|user(name)?|api[_-]?key|authorization)\s*[=:]\s*\S+/gi, '$1=***')
+    .replace(/\/\/[^@/\s]+@/g, '//***@')
+    .slice(0, 180);
+}
+
 export function normalizeDeliveryEmailFailureReason(error: unknown): string {
   if (error instanceof Error) {
     const message = error.message.trim();
-    if (message.startsWith('email_send_failed:')) {
-      return message.slice('email_send_failed:'.length) || 'email_send_failed';
-    }
-    return message || 'email_send_failed';
+    const raw = message.startsWith('email_send_failed:')
+      ? message.slice('email_send_failed:'.length) || 'email_send_failed'
+      : message || 'email_send_failed';
+    return redactDeliveryFailureSecrets(raw) || 'email_send_failed';
   }
   return 'email_send_failed';
 }

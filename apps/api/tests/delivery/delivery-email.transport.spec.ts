@@ -8,7 +8,10 @@ import type { DeliveryEmailTransportDeps } from '../../src/domains/delivery/deli
 import type { DeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-email.types.js';
 import type { EmailDeliveryAdapter, EmailSendInput } from '../../src/shared/email-delivery.adapter.js';
 import type { OwnerEmailProviderConfigResolved } from '../../src/shared/owner-email-provider-config.service.js';
-import { validateDeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-email.pure.js';
+import {
+  normalizeDeliveryEmailFailureReason,
+  validateDeliveryEmailEnvelope,
+} from '../../src/domains/delivery/delivery-email.pure.js';
 import { randomUUID } from 'node:crypto';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -131,6 +134,34 @@ test('SMTP adapter bounds connect/socket wait and closes the transport', () => {
   assert.match(adapter, /greetingTimeout: 8_000/);
   assert.match(adapter, /socketTimeout: 15_000/);
   assert.match(adapter, /transporter\.close\(\)/);
+});
+
+test('provider path is org-resolved Resend, SMTP, SendGrid, or custom API', () => {
+  const adapter = readFileSync(join(dir, '../../src/shared/email-delivery.adapter.ts'), 'utf8');
+  const transport = readFileSync(join(dir, '../../src/domains/delivery/delivery-email.transport.ts'), 'utf8');
+  assert.match(transport, /resolveEmailProvider/);
+  assert.match(transport, /createEmailDeliveryAdapter/);
+  assert.match(adapter, /providerType === 'resend'/);
+  assert.match(adapter, /providerType === 'sendgrid'/);
+  assert.match(adapter, /providerType === 'smtp'/);
+  assert.match(adapter, /providerType === 'custom_api'/);
+});
+
+test('provider failure reasons redact credentials and stay bounded', async () => {
+  const redacted = normalizeDeliveryEmailFailureReason(
+    new Error('email_send_failed:Invalid login: password=secret smtp://user:pass@smtp.example.com'),
+  );
+  assert.doesNotMatch(redacted, /secret/);
+  assert.doesNotMatch(redacted, /user:pass@/);
+  assert.ok(redacted.length <= 180);
+  const viaSend = await sendEmail(
+    baseEnvelope(),
+    mockDeps(async () => {
+      throw new Error('email_send_failed:Authorization: Bearer super-secret-token');
+    }),
+  );
+  assert.equal(viaSend.status, 'failed');
+  assert.doesNotMatch(String(viaSend.failure_reason), /super-secret-token/);
 });
 
 test('sendEmail forwards idempotencyKey to the adapter', async () => {

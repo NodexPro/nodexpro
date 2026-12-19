@@ -202,6 +202,9 @@ test('Fixed-expense circles toggle locally and add-vehicle chrome opens before t
   assert.match(accountingSrc, /next\[idx\] = \{ \.\.\.next\[idx\], selected: e\.target\.checked \}/);
   assert.match(accountingSrc, /setDraft\(\(d\) => \(\{ \.\.\.d, \[f\.key\]: next \}\)\)/);
   assert.doesNotMatch(accountingSrc, /NormalizeDraft\(clientId, 'expenses'\)/);
+  assert.doesNotMatch(accountingSrc, /NormalizeDraft\(clientId, 'income'\)/);
+  assert.doesNotMatch(accountingSrc, /AccountingSettingsModalVisibility/);
+  assert.doesNotMatch(accountingSrc, /VehicleFleetItemModalVisibility/);
   assert.match(accountingSrc, /save_accounting_fixed_expenses_block/);
   assert.match(accountingSrc, /setVehicleItemOpen\(true\)/);
   assert.match(accountingSrc, /fetchVehicleItemModal\(null\)/);

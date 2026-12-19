@@ -115,12 +115,15 @@ function buildSchedulerIssuerScope(
 async function listRecurringSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   if (singleOrgId?.trim()) return [singleOrgId.trim()];
 
+  const dueHorizon = new Date();
+  dueHorizon.setUTCDate(dueHorizon.getUTCDate() + 62);
   const { data, error } = await supabaseAdmin
     .from('income_recurring_document_profiles')
     .select('organization_id')
     .eq('status', 'active')
     .not('document_template_snapshot', 'is', null)
-    .limit(5000);
+    .lte('next_document_date', dueHorizon.toISOString().slice(0, 10))
+    .limit(500);
   if (error) throw error;
 
   const seen = new Set<string>();
