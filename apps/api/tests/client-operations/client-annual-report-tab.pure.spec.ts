@@ -722,12 +722,21 @@ test('client document list generate and send keep OCC assert and skip the traili
     serviceSrc.indexOf("case 'send_client_document_list_via_email'"),
     serviceSrc.indexOf("case 'select_annual_working_tax_year'"),
   );
+  const inclusionFn = serviceSrc.slice(
+    serviceSrc.indexOf("case 'set_annual_document_client_list_inclusion'"),
+    serviceSrc.indexOf("case 'generate_client_document_list_pdf'"),
+  );
   assert.match(generateFn, /skipVersionBump = true/);
+  assert.match(generateFn, /tabScope: scope/);
   assert.match(emailFn, /skipVersionBump = true/);
+  assert.doesNotMatch(inclusionFn, /skipVersionBump = true/);
+  assert.match(inclusionFn, /include_in_client_list/);
   const preSwitch = serviceSrc.slice(
     serviceSrc.indexOf('let skipVersionBump'),
     serviceSrc.indexOf('switch (cmd)'),
   );
   assert.match(preSwitch, /assertExpectedVersionLoaded/);
   assert.doesNotMatch(preSwitch, /generate_client_document_list_pdf/);
+  const persist = serviceSrc.slice(serviceSrc.indexOf('if (!skipVersionBump)'));
+  assert.match(persist, /applyAnnualDocumentCommandAtomic/);
 });

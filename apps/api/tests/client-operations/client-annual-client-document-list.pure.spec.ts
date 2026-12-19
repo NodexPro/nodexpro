@@ -233,7 +233,10 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /content_id: branded\.officeLogoContentId/);
   assert.match(service, /client_portal_users/);
   assert.match(service, /whatsapp_number/);
+  assert.match(service, /buildOfficeMailChooserUrl/);
   assert.match(service, /buildMailtoUrl/);
+  assert.match(service, /\.eq\('tab_scope', input\.tabScope\)/);
+  assert.match(service, /highlight: false/);
   assert.match(service, /clientDocumentListCapital/);
   assert.match(service, /clientDisplayName/);
   assert.match(service, /pngBytesToEmailLogoDerivative/);

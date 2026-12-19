@@ -53,12 +53,19 @@ export function ClientAnnualClientDocumentListModal(props: {
     () => new Set(list.items.filter((item) => item.include_in_client_list).map((item) => item.row_id)),
   );
   useEffect(() => {
-    setSelected(new Set(list.items.filter((item) => item.include_in_client_list).map((item) => item.row_id)));
-  }, [itemIdSignature]);
+    setSelected((current) => {
+      const available = new Set(list.items.map((item) => item.row_id));
+      const kept = [...current].filter((id) => available.has(id));
+      if (kept.length) return new Set(kept);
+      return new Set(list.items.filter((item) => item.include_in_client_list).map((item) => item.row_id));
+    });
+  }, [itemIdSignature, list.items]);
 
   const selectedIds = useMemo(() => list.items.map((item) => item.row_id).filter((id) => selected.has(id)), [list.items, selected]);
   const previewId = list.preview.file_asset_id;
   const latestSendId = list.send_history[0]?.send_id ?? null;
+  const generateBusy = busy && props.busyKind === 'generate';
+  const emailBusy = busy && props.busyKind === 'email';
 
   const toggle = (rowId: string) => {
     setSelected((current) => {
@@ -142,32 +149,35 @@ export function ClientAnnualClientDocumentListModal(props: {
                 </select>
               </label>
             ) : null}
-            {list.recipient_email ? (
-              <p className="nx-co-pdf-list-modal__email">{list.recipient_email}</p>
-            ) : null}
-            {busy && props.busyLabel ? (
-              <p className="nx-co-pdf-list-modal__busy" role="status">
-                <span className="nx-co-pdf-list-modal__spinner" aria-hidden />
-                {props.busyLabel}
-              </p>
-            ) : null}
-            {props.statusMessage ? (
-              <p
-                className={`nx-co-pdf-list-modal__status nx-co-pdf-list-modal__status--${props.statusMessage.kind}`}
-                role={props.statusMessage.kind === 'err' ? 'alert' : 'status'}
-              >
-                {props.statusMessage.text}
-              </p>
-            ) : null}
+            <div className="nx-co-pdf-list-modal__email-row">
+              {list.recipient_email ? (
+                <p className="nx-co-pdf-list-modal__email">{list.recipient_email}</p>
+              ) : (
+                <span />
+              )}
+              {props.statusMessage ? (
+                <p
+                  className={`nx-co-pdf-list-modal__status nx-co-pdf-list-modal__status--${props.statusMessage.kind}`}
+                  role={props.statusMessage.kind === 'err' ? 'alert' : 'status'}
+                >
+                  {props.statusMessage.text}
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="nx-clients-form__footer nx-tax-nested-modal-footer nx-co-pdf-list-modal__footer">
             <button
               type="button"
-              className="nx-btn nx-btn-primary nx-btn-taxes-compact"
+              className="nx-btn nx-btn-primary nx-btn-taxes-compact nx-co-pdf-list-modal__generate"
               disabled={busy || !list.can_generate || selectedIds.length === 0}
               onClick={() => props.onGenerate(selectedIds)}
             >
-              {t(list.generate_label_key)}
+              <span className="nx-co-pdf-list-modal__generate-inner">
+                {generateBusy ? <span className="nx-co-pdf-list-modal__spinner" aria-hidden /> : null}
+                <span>
+                  {generateBusy && props.busyLabel ? props.busyLabel : t(list.generate_label_key)}
+                </span>
+              </span>
             </button>
             <button
               type="button"
@@ -199,7 +209,7 @@ export function ClientAnnualClientDocumentListModal(props: {
               disabled={busy || !list.can_send_email}
               onClick={() => props.onSendEmail(latestSendId)}
             >
-              {busy && props.busyKind === 'email' && props.busyLabel ? props.busyLabel : t(list.email_label_key)}
+              {emailBusy && props.busyLabel ? props.busyLabel : t(list.email_label_key)}
             </button>
           </div>
         </div>

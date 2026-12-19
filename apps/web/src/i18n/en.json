@@ -954,6 +954,15 @@
     "createOrganizationFailed": "Could not create the organization",
     "organizationCreatedSessionFailed": "Organization created but the workspace is out of sync. Refresh or open Dashboard."
   },
+  "mailCompose": {
+    "title": "Email the office",
+    "lead": "Choose how to open email to the office. Documents are not sent automatically.",
+    "noAutoSend": "The message is sent only after you write and send it yourself.",
+    "openApp": "Open email app",
+    "copy": "Copy office email",
+    "copied": "Address copied",
+    "invalid": "This email link is not valid."
+  },
   "landing": {
     "brandHome": "NodexPro home",
     "navAria": "Account",

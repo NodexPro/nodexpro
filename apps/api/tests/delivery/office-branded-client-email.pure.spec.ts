@@ -7,7 +7,9 @@ import {
   NODEXPRO_POWERED_BY_LABEL,
   OFFICE_BRANDED_CLIENT_FROM_EMAIL,
   OFFICE_LOGO_CONTENT_ID,
+  OFFICE_MAIL_COMPOSE_PATH,
   buildOfficeBrandedClientEmail,
+  buildOfficeMailChooserUrl,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
   personalClientEmailGreeting,
@@ -367,11 +369,21 @@ test('greeting uses the client card name and keeps the office name only in the s
   assert.match(named.bodyHtml, /cid:office-logo/);
   const header = named.bodyHtml.slice(0, named.bodyHtml.indexOf('שלום, ישראל ישראלי,'));
   assert.doesNotMatch(header, /כהן ושות׳/);
+  assert.doesNotMatch(header, /cid:office-logo/);
   assert.match(named.bodyHtml, /בברכה,<br>כהן ושות׳/);
+  assert.match(named.bodyHtml, /max-width:72px/);
+  assert.ok(named.bodyHtml.indexOf('cid:office-logo') > named.bodyHtml.indexOf('שלום, ישראל ישראלי,'));
   assert.match(fallback.bodyHtml, /שלום רב,/);
 });
 
-test('email channel is a real mailto anchor with a visible office address fallback', () => {
+test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () => {
+  const chooser = buildOfficeMailChooserUrl(
+    'https://www.nodexpro.com',
+    'office@firm.co.il',
+    'annual',
+  );
+  assert.equal(chooser, `https://www.nodexpro.com${OFFICE_MAIL_COMPOSE_PATH}?to=office%40firm.co.il&k=annual`);
+  assert.equal(buildOfficeMailChooserUrl('http://localhost:3001', 'office@firm.co.il', 'annual'), '');
   const built = buildOfficeBrandedClientEmail({
     organizationId: 'org',
     documentType: 'annual_client_document_list',
@@ -381,8 +393,15 @@ test('email channel is a real mailto anchor with a visible office address fallba
     recipientEmail: 'client@example.com',
     channels: [
       {
+        id: 'docflow',
+        href: 'https://www.nodexpro.com/client-portal/docflow?intent=annual_documents&year=2025',
+        title: 'DocFlow',
+        subtitle: 'Secure upload',
+        highlight: true,
+      },
+      {
         id: 'email',
-        href: 'mailto:office@firm.co.il?subject=%D7%9E%D7%A1%D7%9E%D7%9B%D7%99%D7%9D',
+        href: chooser,
         title: 'Email',
         subtitle: 'Send documents',
         highlight: false,
@@ -390,9 +409,12 @@ test('email channel is a real mailto anchor with a visible office address fallba
       },
     ],
   });
-  assert.match(built.bodyHtml, /<a href="mailto:office@firm\.co\.il\?subject=/);
-  assert.match(built.bodyHtml, /<a href="mailto:office@firm\.co\.il"/);
+  assert.match(built.bodyHtml, /href="https:\/\/www\.nodexpro\.com\/mail\?to=office%40firm\.co\.il&amp;k=annual"/);
   assert.match(built.bodyHtml, />office@firm\.co\.il</);
+  assert.match(built.bodyHtml, /text-align:center/);
+  assert.equal((built.bodyHtml.match(/background:#123756/g) ?? []).length, 2);
+  assert.doesNotMatch(built.bodyHtml, /background:#0E8A96/);
+  assert.doesNotMatch(built.bodyHtml, / · /);
   assert.doesNotMatch(built.bodyHtml, /javascript:/i);
 });
 

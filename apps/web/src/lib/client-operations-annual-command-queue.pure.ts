@@ -71,6 +71,53 @@ export function nextMonotonicAnnualVersion(current: number, incoming: number | n
   return incoming > current ? incoming : current;
 }
 
+/** Isolate Annual vs Capital PDF/email UI and OCC expected_version by org, client, type, and period. */
+export function annualDocumentListUiScopeKey(input: {
+  organizationId?: string | null;
+  clientId: string;
+  tabKey: string;
+  taxYear?: number | null;
+  capitalPeriodKey?: string | null;
+}): string {
+  const tabKey = String(input.tabKey ?? '').trim();
+  const period =
+    tabKey === 'capital_declaration'
+      ? String(input.capitalPeriodKey ?? '').trim()
+      : String(input.taxYear ?? '');
+  return [
+    String(input.organizationId ?? '').trim(),
+    String(input.clientId ?? '').trim(),
+    tabKey,
+    period,
+  ].join(':');
+}
+
+/**
+ * Same tab/period: OCC expected_version only moves forward.
+ * Different tab/period: replace with that scope's aggregate version — never carry Annual into Capital.
+ */
+export function nextExpectedAnnualVersionForScope(input: {
+  scopeKey: string;
+  previousScopeKey: string | null;
+  currentExpected: number;
+  incomingVersion: number | null | undefined;
+}): { scopeKey: string; expected: number } {
+  const incoming =
+    input.incomingVersion != null && Number.isFinite(input.incomingVersion)
+      ? input.incomingVersion
+      : null;
+  if (input.previousScopeKey !== input.scopeKey) {
+    return {
+      scopeKey: input.scopeKey,
+      expected: incoming ?? input.currentExpected,
+    };
+  }
+  return {
+    scopeKey: input.scopeKey,
+    expected: nextMonotonicAnnualVersion(input.currentExpected, incoming),
+  };
+}
+
 export function isAnnualDocumentRowBusy(input: {
   uploadPending?: boolean;
   removePending?: boolean;

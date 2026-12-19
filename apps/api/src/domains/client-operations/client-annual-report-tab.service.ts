@@ -3606,6 +3606,7 @@ export async function executeAnnualTabCommand(
         ? applyAnnualDocumentClientListSelection({
             orgId,
             clientId,
+            tabScope: scope,
             rowIds: workingIds,
             selectedRowIds: remappedSelected,
           })

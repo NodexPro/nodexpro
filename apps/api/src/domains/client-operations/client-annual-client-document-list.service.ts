@@ -18,6 +18,7 @@ import {
   annualClientDocumentChannelCopy,
   capitalClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
+  buildOfficeMailChooserUrl,
   parseOfficeBrandedReportingYear,
   resolveOfficeDocumentDisplayName,
   resolvePlatformProductionResendConfig,
@@ -291,6 +292,7 @@ export async function setAnnualDocumentClientListInclusion(input: {
 export async function applyAnnualDocumentClientListSelection(input: {
   orgId: string;
   clientId: string;
+  tabScope: AnnualTabScope;
   rowIds: string[];
   selectedRowIds: string[];
 }): Promise<void> {
@@ -306,6 +308,7 @@ export async function applyAnnualDocumentClientListSelection(input: {
       .update({ include_in_client_list: include })
       .eq('organization_id', input.orgId)
       .eq('client_id', input.clientId)
+      .eq('tab_scope', input.tabScope)
       .in('id', ids);
     if (error) throw badRequest('client document list update failed');
   };
@@ -730,7 +733,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
       href: docflowHref,
       title: channelCopy.docflowTitle,
       subtitle: channelCopy.docflowSubtitle,
-      highlight: true,
+      highlight: false,
     });
   }
   if (branding.whatsappNumber) {
@@ -743,9 +746,14 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     });
   }
   if (branding.officeEmail) {
+    const chooserHref = buildOfficeMailChooserUrl(
+      portalBase,
+      branding.officeEmail,
+      isCapital ? 'capital' : 'annual',
+    );
     channels.push({
       id: 'email',
-      href: buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
+      href: chooserHref || buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
       title: channelCopy.emailTitle,
       subtitle: channelCopy.emailSubtitle,
       highlight: false,

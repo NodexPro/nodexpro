@@ -1208,6 +1208,7 @@ export function ClientWorkspacePanel({
           </div>
         ) : activeTab === 'annual' && localWorkspace.annual_tab ? (
           <ClientAnnualReportTab
+            key={`annual:${localWorkspace.client.id}`}
             clientId={localWorkspace.client.id}
             annualTab={localWorkspace.annual_tab}
             onCaseUpdated={(next) => setLocalWorkspace(next)}
@@ -1221,6 +1222,7 @@ export function ClientWorkspacePanel({
           </div>
         ) : activeTab === 'equity' && localWorkspace.capital_declaration_tab ? (
           <ClientAnnualReportTab
+            key={`equity:${localWorkspace.client.id}`}
             clientId={localWorkspace.client.id}
             annualTab={localWorkspace.capital_declaration_tab}
             onCaseUpdated={(next) => setLocalWorkspace(next)}

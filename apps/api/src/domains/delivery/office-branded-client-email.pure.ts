@@ -8,7 +8,9 @@ export const OFFICE_BRANDED_CLIENT_FROM_EMAIL = 'noreply@mailer.nodexpro.com';
 export const NODEXPRO_POWERED_BY_URL = 'https://www.nodexpro.com';
 export const NODEXPRO_POWERED_BY_LABEL = 'Powered by NodexPro';
 export const OFFICE_LOGO_CONTENT_ID = 'office-logo';
-const NODEXPRO_CHANNEL_HIGHLIGHT = '#0E8A96';
+export const OFFICE_MAIL_COMPOSE_PATH = '/mail';
+const CHANNEL_BUTTON_BG = '#123756';
+const CHANNEL_BUTTON_FG = '#FFFFFF';
 
 export const OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES = [
   'annual_client_document_list',
@@ -295,6 +297,33 @@ function safeChannelHref(raw: string): string {
   return href;
 }
 
+export function buildOfficeMailChooserUrl(
+  publicBaseUrl: string | null | undefined,
+  officeEmail: string,
+  kind: 'annual' | 'capital',
+): string {
+  const to = String(officeEmail ?? '').trim();
+  if (!to || !to.includes('@') || /[\u0000-\u001F\u007F<>"\\]/.test(to)) return '';
+  const base = String(publicBaseUrl ?? '').replace(/\/+$/, '');
+  if (!/^https:\/\//i.test(base)) return '';
+  try {
+    const url = new URL(`${base}${OFFICE_MAIL_COMPOSE_PATH}`);
+    if (url.searchParams.get('redirect') || url.searchParams.get('next')) return '';
+    url.search = '';
+    url.searchParams.set('to', to);
+    url.searchParams.set('k', kind === 'capital' ? 'capital' : 'annual');
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+function channelIconHtml(id: OfficeBrandedClientEmailChannelId): string {
+  if (id === 'docflow') return '&#128274;';
+  if (id === 'whatsapp') return '&#128172;';
+  return '&#9993;';
+}
+
 function renderChannelsHtml(
   channels: readonly OfficeBrandedClientEmailChannel[],
   heading: string,
@@ -305,40 +334,27 @@ function renderChannelsHtml(
     .map((channel) => {
       const href = safeChannelHref(channel.href);
       if (!href) return '';
-      const bg = channel.highlight ? NODEXPRO_CHANNEL_HIGHLIGHT : '#F4F7F8';
-      const color = channel.highlight ? '#FFFFFF' : '#16323A';
-      const subColor = channel.highlight ? '#E7F7F8' : '#5A6B70';
-      return `<td style="padding:0 6px;width:33%;vertical-align:top;">
-        <a href="${escapeHtml(href)}" style="display:inline-block;width:100%;box-sizing:border-box;text-decoration:none;background:${bg};color:${color};border-radius:8px;padding:12px 10px;text-align:center;font-size:14px;font-weight:700;line-height:1.2;">
+      return `<td style="padding:0 4px;width:33%;vertical-align:top;">
+        <a href="${escapeHtml(href)}" style="display:inline-block;width:100%;box-sizing:border-box;text-decoration:none;background:${CHANNEL_BUTTON_BG};color:${CHANNEL_BUTTON_FG};border-radius:6px;padding:10px 8px;text-align:center;font-size:13px;font-weight:700;line-height:1.2;min-height:44px;">
+          <span style="display:block;font-size:16px;line-height:1;margin:0 0 4px;">${channelIconHtml(channel.id)}</span>
           ${escapeHtml(channel.title)}<br>
-          <span style="display:inline-block;margin-top:4px;font-size:12px;font-weight:500;color:${subColor};">${escapeHtml(channel.subtitle)}</span>
+          <span style="display:inline-block;margin-top:3px;font-size:11px;font-weight:500;color:${CHANNEL_BUTTON_FG};">${escapeHtml(channel.subtitle)}</span>
         </a>
       </td>`;
     })
     .join('');
-  const textLinks = channels
-    .map((channel) => {
-      const href = safeChannelHref(channel.href);
-      if (!href) return '';
-      const address = String(channel.visibleAddress ?? '').trim();
-      const label = address && channel.id === 'email' ? address : `${channel.title} — ${channel.subtitle}`;
-      return `<a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(label)}</a>`;
-    })
-    .filter(Boolean)
-    .join(' · ');
   const emailFallback = channels
     .filter((channel) => channel.id === 'email')
     .map((channel) => {
       const address = String(channel.visibleAddress ?? '').trim();
       if (!address || !address.includes('@')) return '';
-      const href = safeChannelHref(`mailto:${address}`) || safeChannelHref(channel.href);
+      const href = safeChannelHref(channel.href);
       if (!href) return '';
-      return `<p style="margin:0 0 18px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};"><a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(address)}</a></p>`;
+      return `<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#5A6B70;text-align:center;"><a href="${escapeHtml(href)}" style="color:#5A6B70;text-decoration:underline;">${escapeHtml(address)}</a></p>`;
     })
     .find(Boolean) ?? '';
   return `<p style="margin:20px 0 10px;font-size:15px;font-weight:700;text-align:${align};">${escapeHtml(heading)}</p>
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 8px;"><tr>${cells}</tr></table>
-    <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};">${textLinks}</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0;"><tr>${cells}</tr></table>
     ${emailFallback}`;
 }
 
@@ -388,11 +404,17 @@ export function buildOfficeBrandedClientEmail(
     : null;
   const greeting = personalClientEmailGreeting(language, input.clientDisplayName);
   const logoHtml = logoCid
-    ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="120" style="display:block;border:0;outline:none;text-decoration:none;max-width:120px;height:auto;margin:0;" />`
+    ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="72" style="display:block;border:0;outline:none;text-decoration:none;max-width:72px;height:auto;margin:0;" />`
     : '';
-  const headerHtml = logoHtml
-    ? `<tr><td style="padding:20px 24px 12px;text-align:${align};">${logoHtml}</td></tr>`
-    : '';
+  const signatureNameHtml = `<p style="margin:0;text-align:${align};">${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>`;
+  const signatureHtml = logoHtml
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0 0;">
+        <tr>
+          <td style="vertical-align:middle;text-align:${align};">${signatureNameHtml}</td>
+          <td style="vertical-align:middle;width:80px;text-align:${align === 'right' ? 'left' : 'right'};">${logoHtml}</td>
+        </tr>
+      </table>`
+    : `<div style="margin:18px 0 0;">${signatureNameHtml}</div>`;
   const channelsHtml = renderChannelsHtml(channels, copy.channelsHeading, align);
   const bodyText = [
     greeting,
@@ -418,13 +440,12 @@ export function buildOfficeBrandedClientEmail(
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff;">
     <tr><td align="center" style="padding:16px 8px;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#12262B;font-size:16px;line-height:1.6;">
-        ${headerHtml}
-        <tr><td style="padding:8px 24px 8px;text-align:${align};">
+        <tr><td style="padding:20px 24px 8px;text-align:${align};">
           <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
           <p style="margin:0 0 12px;">${escapeHtml(copy.intro)}</p>
           <p style="margin:0 0 8px;">${escapeHtml(copy.request)}</p>
           ${channelsHtml}
-          <p style="margin:18px 0 0;">${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>
+          ${signatureHtml}
           <p style="margin:20px 0 0;font-size:13px;color:#5A6B70;">${escapeHtml(copy.footer)}</p>
         </td></tr>
         <tr><td style="padding:16px 24px 24px;text-align:${align};border-top:1px solid #E6EEEF;">

@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  annualDocumentListUiScopeKey,
   annualReceivedPeriodKey,
   createSerialAsyncQueue,
   isAnnualDocumentRowBusy,
   isConfirmedAnnualCommandFailure,
+  nextExpectedAnnualVersionForScope,
   nextMonotonicAnnualVersion,
   shouldApplyAnnualCommandCase,
   shouldApplyAnnualReturnedCase,
@@ -75,6 +77,42 @@ test('annual command queue serializes writes and ignores stale aggregates', () =
   );
   assert.equal(shouldClearOptimisticCheckboxAfterSuccess({ entry, seq: entry!.seq }), true);
   assert.equal(revertOptimisticCheckbox(map, markKey, entry!.seq), true);
+});
+
+test('Annual expected_version and PDF UI scope do not leak into Capital', () => {
+  assert.notEqual(
+    annualDocumentListUiScopeKey({
+      organizationId: 'org',
+      clientId: 'c1',
+      tabKey: 'annual_report',
+      taxYear: 2025,
+    }),
+    annualDocumentListUiScopeKey({
+      organizationId: 'org',
+      clientId: 'c1',
+      tabKey: 'capital_declaration',
+      capitalPeriodKey: '2025-11',
+    }),
+  );
+  const leaked = nextExpectedAnnualVersionForScope({
+    scopeKey: 'org:c1:capital_declaration:2025-11',
+    previousScopeKey: 'org:c1:annual_report:2025',
+    currentExpected: 12,
+    incomingVersion: 3,
+  });
+  assert.equal(leaked.expected, 3);
+  const sameTab = nextExpectedAnnualVersionForScope({
+    scopeKey: 'org:c1:capital_declaration:2025-11',
+    previousScopeKey: 'org:c1:capital_declaration:2025-11',
+    currentExpected: 3,
+    incomingVersion: 3,
+  });
+  assert.equal(sameTab.expected, 3);
+  const panel = readFileSync(join(dir, '../src/components/ClientWorkspacePanel.tsx'), 'utf8');
+  assert.match(panel, /key=\{`annual:\$\{localWorkspace\.client\.id\}`\}/);
+  assert.match(panel, /key=\{`equity:\$\{localWorkspace\.client\.id\}`\}/);
+  assert.match(annualSrc, /nextExpectedAnnualVersionForScope/);
+  assert.match(annualSrc, /setPdfListStatus\(null\)/);
 });
 
 test('serial queue runs tasks in order even when they overlap', async () => {

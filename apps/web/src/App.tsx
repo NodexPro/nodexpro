@@ -26,6 +26,10 @@ function lazyPage<M extends Record<string, unknown>>(
 }
 
 const LandingPage = lazyPage(() => import('./pages/LandingPage'), 'LandingPage');
+const OfficeMailComposePage = lazyPage(
+  () => import('./pages/OfficeMailComposePage'),
+  'OfficeMailComposePage',
+);
 const LandingClientOperationsPage = lazyPage(
   () => import('./pages/LandingClientOperationsPage'),
   'LandingClientOperationsPage',
@@ -238,6 +242,7 @@ function AppRoutes() {
     <Suspense fallback={<RouteChunkFallback />}>
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/mail" element={<OfficeMailComposePage />} />
       <Route path="/modules/client-operations" element={<LandingClientOperationsPage />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/confirm" element={<AuthConfirm />} />

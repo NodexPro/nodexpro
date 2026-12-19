@@ -17,11 +17,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nProvider';
 import { fillI18n, localizeSystemLabel } from '../lib/co-display-label.pure';
 import {
+  annualDocumentListUiScopeKey,
   annualReceivedPeriodKey,
   createSerialAsyncQueue,
   isAnnualDocumentRowBusy,
   isConfirmedAnnualCommandFailure,
-  nextMonotonicAnnualVersion,
+  nextExpectedAnnualVersionForScope,
   shouldApplyAnnualReturnedCase,
   shouldSkipUnchangedReceivedToggle,
 } from '../lib/client-operations-annual-command-queue.pure';
@@ -200,22 +201,35 @@ export function ClientAnnualReportTab({
   const selectedYearRef = useRef<number | null>(null);
   const workingYearRef = useRef(annualTab.working_tax_year ?? null);
   const expectedVersionRef = useRef(annualTab.read_model_version);
+  const documentListScopeKey = annualDocumentListUiScopeKey({
+    organizationId,
+    clientId,
+    tabKey: annualTab.tab_key,
+    taxYear: annualTab.working_tax_year ?? null,
+    capitalPeriodKey: annualTab.capital_workspace?.working_panel.operational_period_key ?? null,
+  });
+  const documentListScopeKeyRef = useRef(documentListScopeKey);
 
   useEffect(() => {
     setNotesDraft(annualTab.notes_card.notes ?? '');
   }, [annualTab.read_model_version, annualTab.notes_card.notes]);
 
   useEffect(() => {
-    const version = annualTab.read_model_version;
-    if (typeof version === 'number' && Number.isFinite(version)) {
-      expectedVersionRef.current = nextMonotonicAnnualVersion(expectedVersionRef.current, version);
-    }
+    const next = nextExpectedAnnualVersionForScope({
+      scopeKey: documentListScopeKey,
+      previousScopeKey: documentListScopeKeyRef.current,
+      currentExpected: expectedVersionRef.current,
+      incomingVersion: annualTab.read_model_version,
+    });
+    documentListScopeKeyRef.current = next.scopeKey;
+    expectedVersionRef.current = next.expected;
     workingYearRef.current = annualTab.working_tax_year ?? workingYearRef.current;
-  }, [annualTab.read_model_version, annualTab.working_tax_year]);
+  }, [annualTab.read_model_version, annualTab.working_tax_year, documentListScopeKey]);
 
   useEffect(() => {
     workingYearRef.current = annualTab.working_tax_year ?? null;
     expectedVersionRef.current = annualTab.read_model_version;
+    documentListScopeKeyRef.current = documentListScopeKey;
     const nextPeriodKey = annualReceivedPeriodKey({
       clientId,
       tabKey: annualTab.tab_key,
@@ -228,6 +242,12 @@ export function ClientAnnualReportTab({
     setPendingDueDate(null);
     setHistoryOpenKey(null);
     setPdfListOpen(false);
+    setPdfListBusy(false);
+    setPdfListBusyKind(null);
+    setPdfListBusyLabel('');
+    setPdfListStatus(null);
+    setClientListThreadId('');
+    pdfListLockRef.current = false;
     setSelectedYear(
       resolveDisplayedAnnualTaxYear({
         selectedYear: null,
@@ -236,7 +256,7 @@ export function ClientAnnualReportTab({
         extraYears: (annualTab.older_tax_years ?? []).map((year) => year.tax_year),
       }),
     );
-  }, [clientId]);
+  }, [clientId, annualTab.tab_key, documentListScopeKey]);
 
   useEffect(() => {
     const confirmed = annualTab.assigned_due_date ?? '';
@@ -308,7 +328,14 @@ export function ClientAnnualReportTab({
 
   const applyReturnedVersion = (out: ClientOperationsCaseResponse) => {
     const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
-    expectedVersionRef.current = nextMonotonicAnnualVersion(expectedVersionRef.current, nextVersion);
+    const next = nextExpectedAnnualVersionForScope({
+      scopeKey: documentListScopeKey,
+      previousScopeKey: documentListScopeKeyRef.current,
+      currentExpected: expectedVersionRef.current,
+      incomingVersion: nextVersion,
+    });
+    documentListScopeKeyRef.current = next.scopeKey;
+    expectedVersionRef.current = next.expected;
   };
 
   const applyReturnedCase = (out: ClientOperationsCaseResponse) => {
@@ -707,10 +734,14 @@ export function ClientAnnualReportTab({
           if (!begin?.signed_url || !begin.storage_key || !begin.upload_session_id) {
             throw new Error('Direct upload failed');
           }
-          expectedVersionRef.current = nextMonotonicAnnualVersion(
-            expectedVersionRef.current,
-            begin.read_model_version,
-          );
+          const next = nextExpectedAnnualVersionForScope({
+            scopeKey: documentListScopeKey,
+            previousScopeKey: documentListScopeKeyRef.current,
+            currentExpected: expectedVersionRef.current,
+            incomingVersion: begin.read_model_version,
+          });
+          documentListScopeKeyRef.current = next.scopeKey;
+          expectedVersionRef.current = next.expected;
           storageKey = begin.storage_key;
           uploadSessionId = begin.upload_session_id;
           await putFileToSignedUploadUrl(begin.signed_url, file, (ratio) => {
