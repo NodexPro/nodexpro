@@ -13,6 +13,7 @@ import { createSnapshotSession, parseJsonQuery } from './snapshot-session.mjs';
 import { emitStage, sanitizeDumpStderr } from '../../core/log.mjs';
 import {
   dumpClientEnv,
+  fileSha256Hex,
   fileSize,
   isRetryableDumpError,
   psqlCount,
@@ -340,8 +341,10 @@ async function dumpSchema(workDir, pgEnv, schema, snapshotId = '') {
   return {
     dump_exit_code: dump.code,
     dump_bytes: dump.size,
+    dump_sha256: dump.size > 0 ? await fileSha256Hex(file) : null,
     schema_sql_exit_code: sql.code,
     schema_sql_bytes: sqlSize,
+    schema_sql_sha256: sqlSize > 0 ? await fileSha256Hex(sqlFile) : null,
     schema_sql_create_policy: sqlPolicies,
     schema_sql_grants: sqlGrants,
     schema_sql_owners: sqlOwners,

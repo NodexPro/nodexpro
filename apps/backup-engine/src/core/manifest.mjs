@@ -132,6 +132,26 @@ export function buildManifest(inventory) {
       archive_format: 'nxb1',
       backup_contract: inventory.backup_contract_version ?? BACKUP_CONTRACT_VERSION,
     },
-    checksums: inventory.checksums ?? {},
+    checksums: inventory.checksums ?? checksumsFromInventory(inventory),
+  };
+}
+
+export function checksumsFromInventory(inventory) {
+  const dumps = {};
+  for (const [name, row] of Object.entries(inventory.schemas || {})) {
+    if (row?.dump_sha256) dumps[`${name}.dump`] = row.dump_sha256;
+    if (row?.schema_sql_sha256) dumps[`${name}.schema.sql`] = row.schema_sql_sha256;
+  }
+  const storage_files = {};
+  for (const file of inventory.copied_files || []) {
+    const bucket = String(file?.bucket ?? '').trim();
+    const name = String(file?.name ?? '').trim();
+    const sha = String(file?.sha256 ?? '').trim();
+    if (bucket && name && sha) storage_files[`${bucket}/${name}`] = sha;
+  }
+  return {
+    snapshot_fingerprint: inventory.snapshot_fingerprint ?? null,
+    dumps,
+    storage_files,
   };
 }

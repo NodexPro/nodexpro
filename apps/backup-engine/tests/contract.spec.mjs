@@ -10,7 +10,9 @@ import {
 } from '../src/core/backup-contract.mjs';
 import { catalogFingerprint, evaluateBackupConsistency } from '../src/core/consistency.mjs';
 import { classifyNamespace, classifyNamespaces } from '../src/core/discovery.mjs';
-import { engineStatusFrom, jobStatusFrom } from '../src/dump.mjs';
+import { engineStatusFrom, jobStatusFrom, PG_DUMP_ARGS } from '../src/dump.mjs';
+import { PG_RESTORE_ARGS } from '../src/core/constants.mjs';
+import { buildManifest, checksumsFromInventory } from '../src/core/manifest.mjs';
 import { preflightRestoreTarget } from '../src/adapters/restore/isolated-supabase.mjs';
 import { unsupportedProviderRestore } from '../src/core/profiles.mjs';
 
@@ -169,6 +171,36 @@ test('Restore Verified is never implied by backup COMPLETE or another archive', 
   assert.equal(verification.archive_sha256, 'abc');
   assert.equal(verification.contract_version, BACKUP_CONTRACT_VERSION);
   assert.match(verification.note, /never copied from another archive/i);
+});
+
+test('Independent Engine dump/restore keep owners and ACL', () => {
+  assert.deepEqual(PG_DUMP_ARGS, ['--no-password', '-Fc']);
+  assert.deepEqual(PG_RESTORE_ARGS, ['--no-password']);
+  assert.equal(PG_DUMP_ARGS.includes('--no-owner'), false);
+  assert.equal(PG_DUMP_ARGS.includes('--no-acl'), false);
+  assert.equal(PG_DUMP_ARGS.includes('--role=postgres'), false);
+  assert.equal(PG_RESTORE_ARGS.includes('--no-owner'), false);
+  assert.equal(PG_RESTORE_ARGS.includes('--no-acl'), false);
+});
+
+test('manifest checksums collect dump and storage hashes', () => {
+  const checksums = checksumsFromInventory({
+    snapshot_fingerprint: 'fp1',
+    schemas: { public: { dump_sha256: 'AA', schema_sql_sha256: 'BB' } },
+    copied_files: [{ bucket: 'client-files', name: 'a.txt', sha256: 'cc' }],
+  });
+  assert.equal(checksums.snapshot_fingerprint, 'fp1');
+  assert.equal(checksums.dumps['public.dump'], 'AA');
+  assert.equal(checksums.dumps['public.schema.sql'], 'BB');
+  assert.equal(checksums.storage_files['client-files/a.txt'], 'cc');
+  const manifest = buildManifest({
+    created_at_local: 't',
+    schemas: { public: { dump_sha256: 'AA', dump_bytes: 1, dump_exit_code: 0 } },
+    queries: { public_policies: 1 },
+    copied_files: [{ bucket: 'docs', name: 'b.txt', sha256: 'dd' }],
+  });
+  assert.equal(manifest.checksums.dumps['public.dump'], 'AA');
+  assert.equal(manifest.checksums.storage_files['docs/b.txt'], 'dd');
 });
 
 test('AWS self-hosted Supabase is an allowed restore profile; RDS is not', () => {

@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { sanitizeDumpStderr } from './log.mjs';
 
@@ -30,6 +32,16 @@ export async function fileSize(path) {
   } catch {
     return 0;
   }
+}
+
+export function fileSha256Hex(path) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(path)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex').toUpperCase()));
+  });
 }
 
 export function dumpClientEnv(pgEnv) {

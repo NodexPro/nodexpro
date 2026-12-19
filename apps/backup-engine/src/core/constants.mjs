@@ -83,6 +83,8 @@ export const SECRET_NAMES = [
 /** Custom format keeps ACL and owners. Backup role is not postgres; do not SET ROLE postgres. */
 export const PG_DUMP_ARGS = ['--no-password', '-Fc'];
 export const PG_DUMP_SCHEMA_ARGS = ['--no-password', '-Fp', '--schema-only'];
+/** Isolated restore must keep owners/ACL. Never copy the weak --no-owner --no-acl path. */
+export const PG_RESTORE_ARGS = ['--no-password'];
 export const DIRECT_HOST = `db.${PRODUCTION_REF}.supabase.co`;
 export const POOLER_HOST_RE = /^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$/;
 export const SSL_REQUIRED = new Set(['require', 'verify-ca', 'verify-full']);

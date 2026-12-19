@@ -2,8 +2,10 @@
  * Independent Windows Recovery Assistant contract.
  * Not Desktop Office Vault. Does not call NodexPro, Render, or Vercel.
  */
+import { readFile } from 'node:fs/promises';
 import { PRODUCTION_REF } from './core/constants.mjs';
 import { refuseProductionRestore, restoreVerificationStatuses } from './adapters/restore/isolated-supabase.mjs';
+import { parseBackupKey, verifyNxHmac } from './nxb1.mjs';
 
 export const ASSISTANT_STEPS = Object.freeze([
   { id: 'select_archive', title_ru: 'Выбор архива резервной копии' },
@@ -27,11 +29,23 @@ export function assistantProtectsProduction(target) {
 export function assistantResumeState(previous, stepId) {
   const known = new Set(ASSISTANT_STEPS.map((step) => step.id));
   if (!known.has(stepId)) throw new Error('Неизвестный шаг восстановления.');
+  const order = ASSISTANT_STEPS.map((step) => step.id);
+  const previousId = previous?.step_id;
+  const previousIdx = order.indexOf(previousId);
+  const nextIdx = order.indexOf(stepId);
   return {
     ...previous,
     step_id: stepId,
-    resumed: Boolean(previous?.step_id),
+    resumed: Boolean(previousId),
+    skipped_until: previousIdx >= 0 && nextIdx > previousIdx ? previousId : null,
   };
+}
+
+export async function assistantVerifyArchive(archivePath, keyHex) {
+  const key = parseBackupKey(keyHex);
+  const buf = await readFile(archivePath);
+  if (!verifyNxHmac(buf, key)) throw new Error('HMAC архива не совпал. Неверный ключ или повреждённый файл.');
+  return { ok: true, bytes: buf.length };
 }
 
 export function assistantReport(input) {

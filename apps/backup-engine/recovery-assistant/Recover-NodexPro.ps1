@@ -51,14 +51,18 @@ if ([string]::IsNullOrWhiteSpace($keyHex)) { throw "Ключ восстанов�
 
 Write-Step "3. Проверка целостности"
 $env:BACKUP_KEY_HEX = $keyHex
+$env:NX_ARCHIVE = (Resolve-Path $archive).Path
 Push-Location $EngineRoot
 try {
-  node --input-type=module -e "import { assistantProtectsProduction } from './src/recovery-assistant.mjs'; if (!assistantProtectsProduction({ host: '127.0.0.1', database: 'nodexpro_restore_drill' })) process.exit(2);"
-  if ($LASTEXITCODE -ne 0) { throw "Проверка цели восстановления не прошла." }
+  node --input-type=module -e "import { assistantProtectsProduction, assistantVerifyArchive } from './src/recovery-assistant.mjs'; if (!assistantProtectsProduction({ host: '127.0.0.1', database: 'nodexpro_restore_drill' })) process.exit(2); await assistantVerifyArchive(process.env.NX_ARCHIVE, process.env.BACKUP_KEY_HEX);"
+  if ($LASTEXITCODE -ne 0) { throw "Проверка целостности архива не прошла." }
 } finally {
   Pop-Location
   Remove-Item Env:BACKUP_KEY_HEX -ErrorAction SilentlyContinue
+  Remove-Item Env:NX_ARCHIVE -ErrorAction SilentlyContinue
 }
+$state.step_id = 'check_integrity'
+Save-State $state
 
 Write-Step "4. Ресурсы"
 $freeGb = [math]::Round((Get-PSDrive -Name (Get-Item $archive).PSDrive.Name).Free / 1GB, 1)
