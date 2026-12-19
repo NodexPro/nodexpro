@@ -24,7 +24,7 @@
     "pdf-lib": "^1.17.1",
     "pg": "^8.13.0",
     "puppeteer": "25.16.0",
-    "resend": "6.34.1"
+    "resend": "6.45.1"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
