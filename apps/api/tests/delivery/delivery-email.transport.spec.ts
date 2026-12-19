@@ -6,7 +6,11 @@ import { dirname, join } from 'node:path';
 import { sendEmail } from '../../src/domains/delivery/delivery-email.transport.js';
 import type { DeliveryEmailTransportDeps } from '../../src/domains/delivery/delivery-email.transport.js';
 import type { DeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-email.types.js';
-import type { EmailDeliveryAdapter, EmailSendInput } from '../../src/shared/email-delivery.adapter.js';
+import {
+  buildResendApiAttachments,
+  type EmailDeliveryAdapter,
+  type EmailSendInput,
+} from '../../src/shared/email-delivery.adapter.js';
 import type { OwnerEmailProviderConfigResolved } from '../../src/shared/owner-email-provider-config.service.js';
 import {
   EMAIL_SEND_RESULT_UNCERTAIN,
@@ -187,6 +191,51 @@ test('timeout and network failures stay uncertain and do not mint a new idempote
   );
   assert.equal(isUncertainEmailDeliveryFailure(EMAIL_SEND_RESULT_UNCERTAIN), false);
   assert.equal(shouldMintNewEmailIdempotencyKey({ result: 'sent' }), true);
+});
+
+test('Resend wire attachments are base64 strings, not Buffer JSON', () => {
+  const pdf = Buffer.from('%PDF-hello').toString('base64');
+  const wire = buildResendApiAttachments([
+    { filename: 'client-document-list.pdf', content_type: 'application/pdf', content_base64: pdf },
+  ]);
+  const serialized = JSON.stringify({ attachments: wire });
+  assert.equal(JSON.parse(serialized).attachments[0]?.content, pdf);
+  assert.equal(typeof JSON.parse(serialized).attachments[0]?.content, 'string');
+  assert.doesNotMatch(serialized, /"type":"Buffer"/);
+  assert.equal(Buffer.isBuffer(wire?.[0]?.content), false);
+});
+
+test('Resend adapter matches working owner-config send: base64 content and Idempotency-Key header', () => {
+  const adapter = readFileSync(join(dir, '../../src/shared/email-delivery.adapter.ts'), 'utf8');
+  const docflowInvite = readFileSync(
+    join(dir, '../../src/domains/docflow/docflow-commands.service.ts'),
+    'utf8',
+  );
+  const annualEmail = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-annual-client-document-list.service.ts'),
+    'utf8',
+  );
+  const ownerAlert = readFileSync(join(dir, '../../src/shared/owner-resilience-alert.service.ts'), 'utf8');
+  assert.match(adapter, /buildResendApiAttachments/);
+  assert.match(adapter, /content: requireAttachmentBase64\(attachment\)/);
+  assert.doesNotMatch(
+    adapter.slice(adapter.indexOf('function resendAttachments'), adapter.indexOf('function smtpAttachments')),
+    /attachmentContentBuffer/,
+  );
+  assert.match(adapter, /headers: \{ 'Idempotency-Key': idempotencyKey \}/);
+  assert.doesNotMatch(adapter, /emails\.send\(payload, \{ idempotencyKey \}\)/);
+  assert.match(ownerAlert, /'Idempotency-Key': idempotencyKey/);
+  assert.match(docflowInvite, /return adapter\.sendEmail\(\{/);
+  assert.doesNotMatch(
+    docflowInvite.slice(
+      docflowInvite.indexOf('return adapter.sendEmail({'),
+      docflowInvite.indexOf('return adapter.sendEmail({') + 220,
+    ),
+    /idempotencyKey|attachments/,
+  );
+  assert.match(annualEmail, /sendEmail\(envelope\)/);
+  assert.match(annualEmail, /content_base64: file\.fileBase64/);
+  assert.match(annualEmail, /idempotencyKey: attempt\.idempotencyKey/);
 });
 
 test('sendEmail forwards idempotencyKey to the adapter', async () => {

@@ -24,17 +24,28 @@ export interface EmailDeliveryAdapter {
 }
 
 function attachmentContentBuffer(attachment: EmailAttachmentInput): Buffer {
-  const raw = String(attachment.content_base64 ?? '').trim();
-  if (!raw) throw new Error('email_attachment_content_missing');
-  return Buffer.from(raw, 'base64');
+  return Buffer.from(requireAttachmentBase64(attachment), 'base64');
 }
 
-function resendAttachments(input: EmailSendInput): Array<{ filename: string; content: Buffer }> | undefined {
-  if (!input.attachments?.length) return undefined;
-  return input.attachments.map((attachment) => ({
+/** Resend HTTP API expects attachment `content` as a base64 string, not a Buffer. */
+export function requireAttachmentBase64(attachment: EmailAttachmentInput): string {
+  const raw = String(attachment.content_base64 ?? '').trim();
+  if (!raw) throw new Error('email_attachment_content_missing');
+  return raw;
+}
+
+export function buildResendApiAttachments(
+  attachments: EmailAttachmentInput[] | undefined,
+): Array<{ filename: string; content: string }> | undefined {
+  if (!attachments?.length) return undefined;
+  return attachments.map((attachment) => ({
     filename: attachment.filename,
-    content: attachmentContentBuffer(attachment),
+    content: requireAttachmentBase64(attachment),
   }));
+}
+
+function resendAttachments(input: EmailSendInput): Array<{ filename: string; content: string }> | undefined {
+  return buildResendApiAttachments(input.attachments);
 }
 
 function smtpAttachments(input: EmailSendInput): Array<{ filename: string; content: Buffer; contentType?: string }> | undefined {
@@ -75,8 +86,10 @@ class ResendAdapter implements EmailDeliveryAdapter {
       attachments: resendAttachments(input),
     };
     const idempotencyKey = String(input.idempotencyKey ?? '').trim();
+    // Idempotency-Key as an HTTP header, matching owner-resilience-alert.
+    // Do not pass `{ idempotencyKey }` — Resend SDK 6.34 spreads that field into fetch().
     const response = idempotencyKey
-      ? await resend.emails.send(payload, { idempotencyKey })
+      ? await resend.emails.send(payload, { headers: { 'Idempotency-Key': idempotencyKey } })
       : await resend.emails.send(payload);
     const { data, error } = response;
     if (error) {
