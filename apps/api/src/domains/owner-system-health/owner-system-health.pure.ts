@@ -779,6 +779,50 @@ function metricOrUnavailable(value: number | string | boolean | null | undefined
   return String(value);
 }
 
+export function parseSchedulerAuditPayload(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* ignore malformed audit payload */
+    }
+  }
+  return {};
+}
+
+export function finiteSchedulerMetric(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+export function isCompletedSchedulerSuccess(payload: Record<string, unknown>): boolean {
+  return payload.ok === true && payload.skipped !== true;
+}
+
+/** Prefer the latest completed success that actually persisted public metrics. */
+export function pickSchedulerMetricPayload(
+  runs: Array<{ payload_json?: unknown }>,
+): Record<string, unknown> {
+  const parsed = runs.map((row) => parseSchedulerAuditPayload(row.payload_json));
+  const withMetrics = parsed.find(
+    (payload) =>
+      isCompletedSchedulerSuccess(payload) && finiteSchedulerMetric(payload.duration_ms) != null,
+  );
+  return withMetrics ?? parsed[0] ?? {};
+}
+
+export function emailFailureUsesTimeoutLabel(sampleReason: string | null | undefined): boolean {
+  return String(sampleReason ?? '').toLowerCase().includes('timeout');
+}
+
 export function platformHealthFromSchedulerFacts(facts: SchedulerHealthFacts): {
   status: PlatformHealthComponentStatus;
   problem: string | null;

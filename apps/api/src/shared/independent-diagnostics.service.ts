@@ -6,6 +6,7 @@ import {
   DIAGNOSTIC_PROBE_DEADLINE_MS,
   OWNER_DEGRADATION_ALERT_COOLDOWN_MS,
 } from './resilience-deadlines.pure.js';
+import { classifyHttpProbe } from './availability-state.pure.js';
 import { fetchWithDeadline } from './fetch-deadline.js';
 import {
   circuitLoadSnapshot,
@@ -90,10 +91,34 @@ function processCpuPct(): number | null {
 async function probeHttp(
   url: string,
   headers: Record<string, string>,
-): Promise<{ ok: boolean; status: number; latencyMs: number }> {
+): Promise<{ ok: boolean; status: number; latencyMs: number; timedOut: boolean }> {
   const started = performance.now();
-  const response = await fetchWithDeadline(url, { method: 'GET', headers }, DIAGNOSTIC_PROBE_DEADLINE_MS);
-  return { ok: response.ok, status: response.status, latencyMs: Math.round(performance.now() - started) };
+  try {
+    const response = await fetchWithDeadline(url, { method: 'GET', headers }, DIAGNOSTIC_PROBE_DEADLINE_MS);
+    return {
+      ok: response.ok,
+      status: response.status,
+      latencyMs: Math.round(performance.now() - started),
+      timedOut: false,
+    };
+  } catch {
+    const latencyMs = Math.round(performance.now() - started);
+    return {
+      ok: false,
+      status: 0,
+      latencyMs,
+      timedOut: latencyMs >= DIAGNOSTIC_PROBE_DEADLINE_MS - 50,
+    };
+  }
+}
+
+function probeFromHttpKind(name: 'auth' | 'web', kind: ReturnType<typeof classifyHttpProbe>, latencyMs: number | null) {
+  if (kind === 'ok') return componentProbe(name, { ok: true, latencyMs, detail: 'ok' });
+  if (kind === 'slow_ok') return componentProbe(name, { status: 'degraded', latencyMs, detail: 'slow' });
+  if (kind === 'timeout' || kind === 'unreachable') {
+    return componentProbe(name, { status: 'degraded', latencyMs, detail: 'probe_timeout' });
+  }
+  return componentProbe(name, { ok: false, latencyMs, detail: 'down' });
 }
 
 export function getAvailabilityOwnerSnapshot(): {
@@ -219,13 +244,14 @@ export async function collectIndependentDiagnosticSample(opts?: {
     }
   })();
 
-  const authProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
-    try {
-      const probe = await probeHttp(authUrl, { apikey: config.supabaseAnonKey });
-      return { ok: probe.ok, ms: probe.latencyMs };
-    } catch {
-      return { ok: false, ms: null };
-    }
+  const authProbe = (async (): Promise<{
+    ok: boolean | null;
+    ms: number | null;
+    status: number | null;
+    timedOut: boolean;
+  }> => {
+    const probe = await probeHttp(authUrl, { apikey: config.supabaseAnonKey });
+    return { ok: probe.ok, ms: probe.latencyMs, status: probe.status, timedOut: probe.timedOut };
   })();
 
   const storageProbe = (async (): Promise<{ status: number | null; ms: number | null }> => {
@@ -237,14 +263,15 @@ export async function collectIndependentDiagnosticSample(opts?: {
     }
   })();
 
-  const webProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
-    if (!webUrl) return { ok: null, ms: null };
-    try {
-      const probe = await probeHttp(webUrl, {});
-      return { ok: probe.ok, ms: probe.latencyMs };
-    } catch {
-      return { ok: false, ms: null };
-    }
+  const webProbe = (async (): Promise<{
+    ok: boolean | null;
+    ms: number | null;
+    status: number | null;
+    timedOut: boolean;
+  }> => {
+    if (!webUrl) return { ok: null, ms: null, status: null, timedOut: false };
+    const probe = await probeHttp(webUrl, {});
+    return { ok: probe.ok, ms: probe.latencyMs, status: probe.status, timedOut: probe.timedOut };
   })();
 
   const [postgres, auth] = await Promise.all([postgresProbe, authProbe]);
@@ -263,12 +290,18 @@ export async function collectIndependentDiagnosticSample(opts?: {
   const pg = peekCachedRuntimePgMetrics();
   const sample: IndependentDiagnosticSample = {
     recorded_at: new Date().toISOString(),
-    web: componentProbe('web', {
-      ok: webOk,
-      latencyMs: webMs,
-      detail: webUrl ? (webOk ? 'ok' : 'down') : 'unavailable',
-      skipped: !webUrl,
-    }),
+    web: webUrl
+      ? probeFromHttpKind(
+          'web',
+          classifyHttpProbe({
+            ok: Boolean(webOk),
+            status: web.status,
+            timedOut: web.timedOut,
+            latencyMs: webMs,
+          }),
+          webMs,
+        )
+      : componentProbe('web', { skipped: true }),
     api: componentProbe('api', {
       ok: circuit.state !== 'open',
       latencyMs: 0,
@@ -280,7 +313,16 @@ export async function collectIndependentDiagnosticSample(opts?: {
       detail: postgresOk == null ? 'unavailable' : postgresOk ? 'ok' : 'down',
       skipped: postgresOk == null && !opts?.pingDatabase,
     }),
-    auth: componentProbe('auth', { ok: authOk, latencyMs: authMs, detail: authOk ? 'ok' : 'down' }),
+    auth: probeFromHttpKind(
+      'auth',
+      classifyHttpProbe({
+        ok: Boolean(authOk),
+        status: auth.status,
+        timedOut: auth.timedOut,
+        latencyMs: authMs,
+      }),
+      authMs,
+    ),
     storage: componentProbe('storage', {
       status: storageClassified.status,
       latencyMs: storageMs,

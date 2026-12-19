@@ -16,6 +16,8 @@ import {
   buildLastActivityLabel,
   buildMonthlyValueLabel,
   buildSeverityDisplay,
+  emailFailureUsesTimeoutLabel,
+  pickSchedulerMetricPayload,
   platformHealthFromQueueFacts,
   platformHealthFromSchedulerFacts,
   resolveCustomerContact,
@@ -623,6 +625,20 @@ test('scheduler and queue stay not_monitored when facts are unobserved and never
   });
   assert.equal(emptyQueue.status, 'healthy');
   assert.match(String(emptyQueue.problem), /Queue depth: 0/);
+});
+
+test('scheduler metrics come from completed success payload, including string JSON', () => {
+  const payload = pickSchedulerMetricPayload([
+    { payload_json: { ok: true, skipped: true, duration_ms: 0 } },
+    { payload_json: JSON.stringify({ ok: true, skipped: false, duration_ms: 812, claimed: 3, processed: 3, succeeded: 2, failed: 0, no_op: 1 }) },
+  ]);
+  assert.equal(payload.duration_ms, 812);
+  assert.equal(payload.claimed, 3);
+  assert.equal(emailFailureUsesTimeoutLabel('email_send_failed:connection timeout'), true);
+  assert.equal(emailFailureUsesTimeoutLabel('email_provider_not_configured'), false);
+  assert.match(platformReadSource, /PENDING_MAPPING_PROCESSING_OUTCOMES/);
+  assert.match(platformReadSource, /lastDailyFromSuccess/);
+  assert.doesNotMatch(platformReadSource, /work_state', 'in', '\(done,archived\)'/);
 });
 
 test('service uses assertPlatformOwner and customer health is organization scoped', () => {

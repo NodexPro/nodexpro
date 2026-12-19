@@ -153,9 +153,17 @@ export function platformHealthFromIndependentProbe(probe: ComponentProbe | null 
       severity: 'warning',
     };
   }
+  const detail = String(probe.detail ?? '');
+  if (detail === 'probe_timeout' || detail === 'timeout' || detail === 'unreachable') {
+    return {
+      status: 'degraded',
+      problem: 'Probe timeout',
+      severity: 'warning',
+    };
+  }
   return {
     status: 'critical',
-    problem: probe.detail === 'stale' ? 'Heartbeat stale' : 'Probe down',
+    problem: detail === 'stale' ? 'Heartbeat stale' : 'Probe down',
     severity: 'critical',
   };
 }

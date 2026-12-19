@@ -10,8 +10,14 @@ import {
   parseSchedulerCursor,
   SCHEDULER_DAILY_HOUR_JERUSALEM,
 } from '../work-engine/work-engine.scheduler.pure.js';
+import { PENDING_MAPPING_PROCESSING_OUTCOMES } from '../work-engine/work-engine.event-mapping.service.js';
 import {
   buildSystemHealthRowId,
+  emailFailureUsesTimeoutLabel,
+  finiteSchedulerMetric,
+  isCompletedSchedulerSuccess,
+  parseSchedulerAuditPayload,
+  pickSchedulerMetricPayload,
   platformHealthFromQueueFacts,
   platformHealthFromSchedulerFacts,
   resolveSystemHealthIssue,
@@ -102,21 +108,30 @@ export async function loadSchedulerHealthFacts(lastCheckedAt: string): Promise<S
       .maybeSingle(),
   ]);
   if (runErr || !Array.isArray(runs) || runs.length === 0) return empty;
-  const latest = runs[0] as { created_at?: string; payload_json?: Record<string, unknown> | null };
-  const payload = (latest.payload_json ?? {}) as Record<string, unknown>;
-  const success = runs.find((row) => (row as { payload_json?: { ok?: unknown } }).payload_json?.ok === true) as
-    | { created_at?: string }
-    | undefined;
-  const failure = runs.find((row) => (row as { payload_json?: { ok?: unknown } }).payload_json?.ok === false) as
-    | { created_at?: string }
-    | undefined;
+  const latest = runs[0] as { created_at?: string; payload_json?: unknown };
+  const payload = pickSchedulerMetricPayload(runs);
+  const success = runs.find((row) =>
+    isCompletedSchedulerSuccess(parseSchedulerAuditPayload((row as { payload_json?: unknown }).payload_json)),
+  ) as { created_at?: string; payload_json?: unknown } | undefined;
+  const failure = runs.find(
+    (row) => parseSchedulerAuditPayload((row as { payload_json?: unknown }).payload_json).ok === false,
+  ) as { created_at?: string } | undefined;
   const cursor = parseSchedulerCursor(
     leaseErr ? null : ((lease as { last_cursor?: string | null } | null)?.last_cursor ?? null),
   );
+  const successPayload = success ? parseSchedulerAuditPayload(success.payload_json) : {};
+  const lastDailyFromSuccess =
+    successPayload.daily_reconciliation === true && success?.created_at
+      ? jerusalemCalendarParts(new Date(success.created_at)).date
+      : null;
+  const lastDailyJerusalemDate = [cursor.last_daily_jerusalem_date, lastDailyFromSuccess]
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1) ?? null;
   const now = new Date();
   const missed = isDailyReconciliationDue({
     now,
-    lastDailyJerusalemDate: cursor.last_daily_jerusalem_date,
+    lastDailyJerusalemDate,
   });
   const { date, hour } = jerusalemCalendarParts(now);
   const nextExpected = missed
@@ -124,22 +139,20 @@ export async function loadSchedulerHealthFacts(lastCheckedAt: string): Promise<S
     : hour < SCHEDULER_DAILY_HOUR_JERUSALEM
       ? `${date} ${String(SCHEDULER_DAILY_HOUR_JERUSALEM).padStart(2, '0')}:00 Asia/Jerusalem`
       : `next daily ${String(SCHEDULER_DAILY_HOUR_JERUSALEM).padStart(2, '0')}:00 Asia/Jerusalem`;
-  const num = (value: unknown): number | null =>
-    typeof value === 'number' && Number.isFinite(value) ? value : null;
   return {
     observed: true,
     last_success_at: success?.created_at ?? null,
     last_failure_at: failure?.created_at ?? null,
     next_expected_at: nextExpected,
-    duration_ms: num(payload.duration_ms),
-    claimed: num(payload.claimed),
-    processed: num(payload.processed),
-    succeeded: num(payload.succeeded),
-    failed: num(payload.failed),
-    no_op: num(payload.no_op),
+    duration_ms: finiteSchedulerMetric(payload.duration_ms),
+    claimed: finiteSchedulerMetric(payload.claimed),
+    processed: finiteSchedulerMetric(payload.processed),
+    succeeded: finiteSchedulerMetric(payload.succeeded),
+    failed: finiteSchedulerMetric(payload.failed),
+    no_op: finiteSchedulerMetric(payload.no_op),
     missed_runs: missed,
-    pending: num(payload.pending),
-    oldest_due_age_ms: num(payload.oldest_due_age_ms),
+    pending: finiteSchedulerMetric(payload.pending),
+    oldest_due_age_ms: finiteSchedulerMetric(payload.oldest_due_age_ms),
     last_check_at: String(latest.created_at ?? lastCheckedAt),
   };
 }
@@ -154,34 +167,34 @@ export async function loadQueueHealthFacts(lastCheckedAt: string): Promise<Queue
     saturation: null,
     last_check_at: lastCheckedAt,
   };
-  const [depth, failedItems, failedEvents, unmappedEvents, inFlight, oldest] = await Promise.all([
-    countExact('work_items', (q) => q.not('work_state', 'in', '(done,archived)')),
-    countExact('work_items', (q) => q.in('work_state', ['overdue', 'escalated', 'rejected'])),
+  const pendingOutcomes = [...PENDING_MAPPING_PROCESSING_OUTCOMES];
+  const [retryBacklog, failedEvents, inFlight, oldest] = await Promise.all([
+    countExact('work_events', (q) =>
+      q.is('work_item_id', null).in('processing_outcome', pendingOutcomes),
+    ),
     countExact('work_events', (q) => q.eq('processing_status', 'failed')),
-    countExact('work_events', (q) => q.is('work_item_id', null)),
     countExact('work_items', (q) => q.in('work_state', ['assigned', 'review_pending'])),
     supabaseAdmin
-      .from('work_items')
-      .select('due_at')
-      .not('work_state', 'in', '(done,archived)')
-      .not('due_at', 'is', null)
-      .order('due_at', { ascending: true })
+      .from('work_events')
+      .select('received_at')
+      .is('work_item_id', null)
+      .in('processing_outcome', pendingOutcomes)
+      .order('received_at', { ascending: true })
       .limit(1)
       .maybeSingle(),
   ]);
-  if (depth == null) return empty;
+  if (retryBacklog == null) return empty;
   const oldestAt = oldest.error
     ? null
-    : String((oldest.data as { due_at?: string | null } | null)?.due_at ?? '').trim() || null;
-  const retry = failedEvents == null && unmappedEvents == null ? null : (failedEvents ?? 0) + (unmappedEvents ?? 0);
+    : String((oldest.data as { received_at?: string | null } | null)?.received_at ?? '').trim() || null;
   const saturation =
-    inFlight == null ? null : depth === 0 ? '0/0' : `${inFlight}/${depth}`;
+    inFlight == null ? `${retryBacklog} mapping retries` : `${inFlight} assigned / ${retryBacklog} mapping retries`;
   return {
     observed: true,
-    depth,
+    depth: retryBacklog,
     oldest_pending_at: oldestAt,
-    failed_tasks: failedItems,
-    retry_backlog: retry,
+    failed_tasks: failedEvents,
+    retry_backlog: retryBacklog,
     saturation,
     last_check_at: lastCheckedAt,
   };
@@ -345,10 +358,15 @@ export async function loadPlatformHealthRows(
     }),
   );
 
-  const smtpCount = deliveryGroups
-    .filter((g) => g.channel === 'email')
+  const smtpGroups = deliveryGroups.filter((g) => g.channel === 'email');
+  const smtpCount = smtpGroups.reduce((sum, g) => sum + g.count, 0);
+  const smtpTimeoutCount = smtpGroups
+    .filter((g) => emailFailureUsesTimeoutLabel(g.sample_reason))
     .reduce((sum, g) => sum + g.count, 0);
-  const smtpIssue = smtpCount > 0 ? resolveSystemHealthIssue('smtp_timeout') : null;
+  const smtpIssue =
+    smtpCount > 0
+      ? resolveSystemHealthIssue(smtpTimeoutCount > 0 ? 'smtp_timeout' : 'delivery_failed')
+      : null;
   rows.push(
     componentRow({
       component_key: 'smtp',

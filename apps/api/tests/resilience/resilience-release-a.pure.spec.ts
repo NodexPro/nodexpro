@@ -322,6 +322,8 @@ test('unavailable metrics stay unavailable and owner alerts are rate limited', (
   );
   assert.equal(platformHealthFromIndependentProbe({ name: 'scheduler', status: 'down', latency_ms: 1, detail: 'stale' }).status, 'critical');
   assert.equal(platformHealthFromIndependentProbe({ name: 'storage', status: 'ok', latency_ms: 1, detail: 'ok' }).status, 'healthy');
+  assert.equal(platformHealthFromIndependentProbe({ name: 'auth', status: 'down', latency_ms: 2500, detail: 'probe_timeout' }).status, 'degraded');
+  assert.equal(platformHealthFromIndependentProbe({ name: 'auth', status: 'down', latency_ms: 12, detail: 'down' }).status, 'critical');
   assert.equal(
     decideOwnerAlertTransition({
       down: true,
