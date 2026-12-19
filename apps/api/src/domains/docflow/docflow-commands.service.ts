@@ -48,6 +48,9 @@ function ensureObj(value: unknown): DocflowCommandPayload {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as DocflowCommandPayload) : {};
 }
 
+/** Internal nested callers (annual send) skip a discarded DocFlow aggregate rebuild. Not settable from JSON. */
+const SKIP_DOCFLOW_REFRESHED_AGGREGATE = Symbol('skipDocflowRefreshedAggregate');
+
 const IDEM_SCOPE_SEND_OFFICE_MESSAGE = 'send_office_message';
 const IDEM_SCOPE_SEND_DOCFLOW_REMINDER = 'send_docflow_reminder';
 const IDEM_SCOPE_SEND_OFFICE_MESSAGE_WITH_ATTACHMENT = 'send_office_message_with_attachment';
@@ -300,6 +303,12 @@ async function refreshOfficeTarget(
   params: { clientId: string; selectedThreadId?: string | null },
   ctx: RequestContext
 ): Promise<DocflowCommandResponse['refreshed']> {
+  if ((payload as Record<PropertyKey, unknown>)[SKIP_DOCFLOW_REFRESHED_AGGREGATE] === true) {
+    return {
+      aggregate_key: 'client_thread_context_aggregate',
+      aggregate: {},
+    };
+  }
   const aggKey = asOptionalString(payload.refresh_aggregate);
   if (aggKey === 'office_docflow_task_center_aggregate') {
     const o = parseTaskCenterOptsFromPayload(orgId, ctx.user.id, payload);
@@ -782,9 +791,13 @@ async function assertDocflowPayloadThreadsAuthorized(
 export async function executeDocflowOfficeCommand(
   ctx: RequestContext,
   command: DocflowCommandType,
-  payloadInput: unknown
+  payloadInput: unknown,
+  options?: { skipRefreshedAggregate?: boolean },
 ): Promise<DocflowCommandResponse> {
   const payload = ensureObj(payloadInput);
+  if (options?.skipRefreshedAggregate === true) {
+    (payload as Record<PropertyKey, unknown>)[SKIP_DOCFLOW_REFRESHED_AGGREGATE] = true;
+  }
   if (DOCFLOW_COMMUNICATION_COMMANDS.has(command)) {
     // Legacy communication commands still use payload org_id (separate flow).
     const orgId = reqString(payload, 'org_id');
@@ -1672,26 +1685,28 @@ export async function executeDocflowOfficeCommand(
       const idempotencyKey = reqHumanSendIdempotencyKey(payload);
       const note = asOptionalString(payload.note);
 
-      const orgCountry = await resolveOrganizationCountryCode(orgId);
+      const [orgCountry, tplRes, itemsRes] = await Promise.all([
+        resolveOrganizationCountryCode(orgId),
+        supabaseAdmin
+          .from('docflow_request_template_definitions')
+          .select('id, country_code, name, archived_at')
+          .eq('id', templateDefinitionId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('docflow_request_template_definition_items')
+          .select('id, label, description, sort_order')
+          .eq('template_definition_id', templateDefinitionId)
+          .order('sort_order', { ascending: true }),
+      ]);
       if (!orgCountry) throw badRequest('Organization country is not set; cannot send document request');
-
-      const { data: tpl, error: tErr } = await supabaseAdmin
-        .from('docflow_request_template_definitions')
-        .select('id, country_code, name, archived_at')
-        .eq('id', templateDefinitionId)
-        .maybeSingle();
-      if (tErr) throw tErr;
+      if (tplRes.error) throw tplRes.error;
+      const tpl = tplRes.data;
       if (!tpl) throw notFound('Template not found');
       if (tpl.archived_at) throw badRequest('Template is archived');
       const tplCountry = String(tpl.country_code ?? '').trim().toUpperCase().slice(0, 2);
       if (tplCountry !== orgCountry) throw badRequest('Template does not match organization country');
-
-      const { data: itemRows, error: iErr } = await supabaseAdmin
-        .from('docflow_request_template_definition_items')
-        .select('id, label, description, sort_order')
-        .eq('template_definition_id', templateDefinitionId)
-        .order('sort_order', { ascending: true });
-      if (iErr) throw iErr;
+      if (itemsRes.error) throw itemsRes.error;
+      const itemRows = itemsRes.data;
       const items = itemRows ?? [];
       if (!items.length) throw badRequest('Template has no items');
       const validIds = new Set(items.map((r) => String(r.id)));

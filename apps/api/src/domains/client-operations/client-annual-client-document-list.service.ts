@@ -475,15 +475,20 @@ export async function sendAnnualClientDocumentListViaDocflow(input: {
       : clientDocumentListPdfTitle(input.scope);
   const sendId = String((sendRow as { id: string }).id);
   const idempotencyKey = `client-document-list:${sendId}:${threadId}`;
-  await executeDocflowOfficeCommand(input.ctx, 'send_office_message_with_attachment', {
-    client_id: input.clientId,
-    thread_id: threadId,
-    file_base64: fileBase64,
-    file_name: fileName,
-    mime_type: file.mimeType,
-    body,
-    idempotency_key: idempotencyKey,
-  });
+  await executeDocflowOfficeCommand(
+    input.ctx,
+    'send_office_message_with_attachment',
+    {
+      client_id: input.clientId,
+      thread_id: threadId,
+      file_base64: fileBase64,
+      file_name: fileName,
+      mime_type: file.mimeType,
+      body,
+      idempotency_key: idempotencyKey,
+    },
+    { skipRefreshedAggregate: true },
+  );
   const { data: sentMessage } = await supabaseAdmin
     .from('client_messages')
     .select('id')

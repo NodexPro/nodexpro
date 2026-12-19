@@ -1302,27 +1302,29 @@ export async function buildClientThreadContextAggregate(params: {
   let messagesCount = 0;
   let attachmentsCount = 0;
 
-  const { data: client, error: clientErr } = await supabaseAdmin
-    .from('clients')
-    .select('id, display_name, status')
-    .eq('organization_id', params.orgId)
-    .eq('id', params.clientId)
-    .maybeSingle();
-  if (clientErr) throw clientErr;
-  if (!client) throw notFound('Client not found');
+  const [clientRes, threadsRes] = await Promise.all([
+    supabaseAdmin
+      .from('clients')
+      .select('id, display_name, status')
+      .eq('organization_id', params.orgId)
+      .eq('id', params.clientId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('client_message_threads')
+      .select('id, module_key, thread_type, thread_status, deadline_at, updated_at')
+      .eq('org_id', params.orgId)
+      .eq('client_id', params.clientId)
+      .neq('thread_status', 'archived')
+      .order('updated_at', { ascending: false })
+      .limit(threadIdInput ? 50 : 1),
+  ]);
+  if (clientRes.error) throw clientRes.error;
+  if (!clientRes.data) throw notFound('Client not found');
+  const client = clientRes.data;
   msClient = ms();
-
-  const { data: threads, error: threadsErr } = await supabaseAdmin
-    .from('client_message_threads')
-    .select('id, module_key, thread_type, thread_status, deadline_at, updated_at')
-    .eq('org_id', params.orgId)
-    .eq('client_id', params.clientId)
-    .neq('thread_status', 'archived')
-    .order('updated_at', { ascending: false })
-    .limit(threadIdInput ? 50 : 1);
-  if (threadsErr) throw threadsErr;
+  if (threadsRes.error) throw threadsRes.error;
   msThreads = ms();
-  const threadRows = (threads ?? []).map((t) => ({
+  const threadRows = (threadsRes.data ?? []).map((t) => ({
     id: String(t.id),
     module_key: String(t.module_key ?? 'docflow'),
     thread_type: String(t.thread_type ?? ''),
@@ -1335,44 +1337,14 @@ export async function buildClientThreadContextAggregate(params: {
     threadRows.find((t) => t.id === threadIdInput) ?? (threadRows.length ? threadRows[0] : null);
   selectedThreadId = selectedThread?.id ?? null;
 
-  const messages = selectedThread
-    ? await getThreadMessages(params.orgId, params.clientId, selectedThread.id, 'office', { limit: 20 })
-    : [];
+  const [messages, attachments] = selectedThread
+    ? await Promise.all([
+        getThreadMessages(params.orgId, params.clientId, selectedThread.id, 'office', { limit: 20 }),
+        getThreadAttachments(params.orgId, params.clientId, selectedThread.id, { limit: 200 }),
+      ])
+    : [[], []];
   msMessages = ms();
   messagesCount = messages.length;
-  const messageIds = messages.map((m) => String(m.id ?? '')).filter(Boolean);
-  const attachments =
-    selectedThread && messageIds.length
-      ? await (async () => {
-          const { data: rows, error: aErr } = await supabaseAdmin
-            .from('client_message_attachments')
-            .select('id, message_id, file_asset_id, created_at, file_assets(file_name, mime_type)')
-            .eq('org_id', params.orgId)
-            .eq('client_id', params.clientId)
-            .eq('thread_id', selectedThread.id)
-            .in('message_id', messageIds)
-            .order('created_at', { ascending: true })
-            .limit(200);
-          if (aErr) throw aErr;
-          return (rows ?? []).map((row) => {
-            const r = row as {
-              id: string;
-              message_id: string;
-              file_asset_id: string;
-              created_at: string;
-              file_assets?: { file_name?: string | null; mime_type?: string | null } | null;
-            };
-            return {
-              id: r.id,
-              message_id: r.message_id,
-              file_asset_id: r.file_asset_id,
-              created_at: r.created_at,
-              file_name: r.file_assets?.file_name ?? null,
-              mime_type: r.file_assets?.mime_type ?? null,
-            };
-          });
-        })()
-      : [];
   msAttachments = ms();
   attachmentsCount = attachments.length;
 

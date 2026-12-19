@@ -164,6 +164,7 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /send_office_message_with_attachment/);
   const sendFn = service.slice(service.indexOf('export async function sendAnnualClientDocumentListViaDocflow'));
   assert.match(sendFn, /idempotency_key: idempotencyKey/);
+  assert.match(sendFn, /skipRefreshedAggregate: true/);
   assert.match(sendFn, /\.update\(\{ docflow_message_id: messageId \}\)/);
   assert.doesNotMatch(sendFn, /\.update\([\s\S]*snapshot_json/);
   assert.match(migration, /client_annual_document_list_sends_freeze/);
@@ -176,4 +177,24 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.doesNotMatch(service, /NodexPro/);
   assert.match(service, /applyAnnualDocumentClientListSelection/);
   assert.doesNotMatch(service, /received:/);
+});
+
+test('DocFlow client request overlaps thread-context reads and does not honor JSON skip of refresh', () => {
+  const readModels = readFileSync(
+    join(dir, '../../src/domains/docflow/docflow-read-models.service.ts'),
+    'utf8',
+  );
+  const commands = readFileSync(
+    join(dir, '../../src/domains/docflow/docflow-commands.service.ts'),
+    'utf8',
+  );
+  const threadFn = readModels.slice(readModels.indexOf('export async function buildClientThreadContextAggregate'));
+  assert.match(threadFn, /Promise\.all\(\[\s*supabaseAdmin[\s\S]*from\('clients'\)/);
+  assert.match(threadFn, /Promise\.all\(\[\s*getThreadMessages\(/);
+  assert.match(threadFn, /getThreadAttachments\(/);
+  const requestFn = commands.slice(commands.indexOf("case 'create_docflow_document_request'"));
+  assert.match(requestFn, /Promise\.all\(\[\s*resolveOrganizationCountryCode/);
+  assert.match(commands, /SKIP_DOCFLOW_REFRESHED_AGGREGATE = Symbol/);
+  assert.match(commands, /options\?\.skipRefreshedAggregate === true/);
+  assert.doesNotMatch(commands, /refresh_target === 'none'/);
 });
