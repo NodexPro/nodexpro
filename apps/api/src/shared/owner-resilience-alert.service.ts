@@ -11,6 +11,7 @@ import {
   RESEND_EMAILS_URL,
   RESEND_HTTP_USER_AGENT,
   ownerAlertEmailPayload,
+  ownerAlertIdempotencyKey,
   parseResendSendResponse,
   resolveOwnerAlertFrom,
   resolveOwnerAlertTo,
@@ -31,6 +32,8 @@ export async function sendOwnerResilienceAlertEmail(input: {
   details?: string;
   env?: NodeJS.ProcessEnv;
   sleep?: (ms: number) => Promise<void>;
+  endpoint?: string;
+  deadlineMs?: number;
 }): Promise<{ sent: boolean; skipped?: string; id?: string }> {
   const env = input.env ?? process.env;
   const apiKey = String(env.RESEND_API_KEY ?? '').trim();
@@ -48,6 +51,12 @@ export async function sendOwnerResilienceAlertEmail(input: {
     details: input.details,
   });
   const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const idempotencyKey = ownerAlertIdempotencyKey({
+    kind: input.kind,
+    recordedAt: input.recordedAt,
+    to,
+    reasons: input.reasons,
+  });
   let lastError = 'owner alert Resend failed';
   for (let attempt = 0; attempt < OWNER_ALERT_IN_PROCESS_ATTEMPTS; attempt++) {
     if (attempt > 0) {
@@ -55,7 +64,7 @@ export async function sendOwnerResilienceAlertEmail(input: {
     }
     try {
       const res = await fetchWithDeadline(
-        RESEND_EMAILS_URL,
+        input.endpoint ?? RESEND_EMAILS_URL,
         {
           method: 'POST',
           headers: {
@@ -63,10 +72,11 @@ export async function sendOwnerResilienceAlertEmail(input: {
             'content-type': 'application/json',
             accept: 'application/json',
             'user-agent': RESEND_HTTP_USER_AGENT,
+            'Idempotency-Key': idempotencyKey,
           },
           body: JSON.stringify(body),
         },
-        DIAGNOSTIC_PROBE_DEADLINE_MS,
+        input.deadlineMs ?? DIAGNOSTIC_PROBE_DEADLINE_MS,
       );
       const text = await res.text().catch(() => '');
       const parsed = parseResendSendResponse(res.status, text);

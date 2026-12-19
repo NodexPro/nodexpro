@@ -1101,6 +1101,7 @@ export interface IncomeCommandResponse {
   work_engine_invoices_tab_aggregate?: import('../work-engine/work-engine-invoices-tab.read-model.service.js').WorkEngineInvoicesTabAggregate;
   work_engine_invoices_client_documents_by_type_aggregate?: WorkEngineInvoicesClientDocumentsByTypeAggregate;
   income_document_email_history_aggregate?: IncomeDocumentEmailHistoryAggregate;
+  income_document_docflow_send_aggregate?: IncomeDocumentDocflowSendAggregate;
   issue_result?: import('./income-document-issue-result.pure.js').IncomeIssueResult;
   meta?: IncomeCommandResponseMeta & {
     payment_id?: string;

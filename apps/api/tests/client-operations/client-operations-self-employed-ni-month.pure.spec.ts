@@ -159,12 +159,16 @@ test('7 every method change writes an immutable handling-method audit entry', ()
 
 test('8 monthly handling completion affects only the selected month', () => {
   const command = readSrc('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
-  assert.match(command, /\.eq\('period_key', periodKey\)/);
-  assert.match(command, /obligation_type: 'national_insurance_self_employed_payment'/);
+  assert.match(command, /NI_ATOMIC_RPC_REQUIRED/);
+  assert.match(command, /national_insurance_self_employed_payment/);
   assert.doesNotMatch(command, /national_insurance_self_employed_payment'\)\s*\.eq\('is_active'/);
   const persist = readSrc('../../src/domains/client-operations/client-operations-self-employed-ni-month.service.ts');
   assert.match(persist, /period_key: input\.periodKey/);
+  assert.match(persist, /NI_ATOMIC_RPC_REQUIRED/);
   assert.doesNotMatch(persist, /from\('client_obligations'\)/);
+  const sql = readSrc('../../../../supabase/migrations/290_apply_self_employed_ni_month_atomic.sql');
+  assert.match(sql, /p_period_key/);
+  assert.match(sql, /v_period/);
 });
 
 test('9-10 reminder tone uses the selected month effective method only', () => {

@@ -15,6 +15,7 @@ const shellCss = read('../src/styles/nx-client-operations-shell.css');
 const sheetCss = read('../src/styles/nx-client-operations-spreadsheet.css');
 const sidebarSource = read('../src/templates/template-1/components/AppSidebar.tsx');
 const viewSource = read('../src/components/client-operations/ClientOperationsRegistryView.tsx');
+const fieldSource = read('../src/components/client-operations/ClientOperationsRegistrySearchField.tsx');
 const pageSource = read('../src/pages/ClientOperationsRegistry.tsx');
 const presentationPure = read(
   '../../api/src/domains/client-operations/client-operations-registry-presentation.pure.ts',
@@ -74,12 +75,12 @@ test('unified amber tokens cover search X, folders, and מוכן paint indicator
 test('header search pending indicator: spinner + localized searching label + no layout shift', () => {
   assert.match(pageSource, /const \[queryRefreshPending, setQueryRefreshPending\] = useState\(false\)/);
   assert.match(pageSource, /searchPending=\{queryRefreshPending\}/);
-  assert.match(viewSource, /const searchBusy = searchPending;/);
-  assert.match(viewSource, /data-testid="client-operations-search-pending"/);
-  assert.match(viewSource, /t\('clientOperations\.searching'\)/);
-  assert.doesNotMatch(viewSource, /מחפש\.\.\./);
-  assert.match(viewSource, /role="status"/);
-  assert.match(viewSource, /aria-live="polite"/);
+  assert.match(fieldSource, /const searchBusy = remoteSearchPending;/);
+  assert.match(fieldSource, /data-testid="client-operations-search-pending"/);
+  assert.match(fieldSource, /t\('clientOperations\.searching'\)/);
+  assert.doesNotMatch(fieldSource, /מחפש\.\.\./);
+  assert.match(fieldSource, /role="status"/);
+  assert.match(fieldSource, /aria-live="polite"/);
   assert.match(sheetCss, /\.nx-co-sheet__search-pending/);
   assert.match(sheetCss, /\.nx-co-sheet__search-spinner/);
   assert.doesNotMatch(viewSource, /setTimeout\(\(\) => \{\s*applyLiveSearch/);

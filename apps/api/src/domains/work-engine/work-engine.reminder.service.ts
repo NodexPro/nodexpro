@@ -440,6 +440,8 @@ export async function evaluateRemindersForWorkItem(params: {
    * case reads and stale paid invoices from creating candidates.
    */
   collectionDebtPrechecked?: boolean;
+  workItem?: WorkItemRow;
+  obligations?: WorkSlaObligationRow[];
 }): Promise<EvaluateRemindersForWorkItemResult> {
   const result: EvaluateRemindersForWorkItemResult = {
     evaluated_steps: 0,
@@ -447,7 +449,10 @@ export async function evaluateRemindersForWorkItem(params: {
     dedup_hits: 0,
   };
 
-  const workItem = await loadWorkItemForReminderEvaluation(params.orgId, params.workItemId);
+  const workItem =
+    params.workItem && params.workItem.org_id === params.orgId && params.workItem.id === params.workItemId
+      ? params.workItem
+      : await loadWorkItemForReminderEvaluation(params.orgId, params.workItemId);
   if (!isWorkItemEligibleForAutoReminders(workItem.work_state)) {
     return result;
   }
@@ -473,7 +478,7 @@ export async function evaluateRemindersForWorkItem(params: {
 
   const reminderPolicy = resolved.active_reminder_policy;
   const obligations = obligationSnapshots(
-    await loadActiveObligationsForWorkItem(params.orgId, params.workItemId),
+    params.obligations ?? (await loadActiveObligationsForWorkItem(params.orgId, params.workItemId)),
   );
 
   for (const workflowConfig of reminderPolicy.workflows) {

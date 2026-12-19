@@ -140,8 +140,6 @@ import {
   isFilingSubmittedStatus,
   parseSelfEmployedNiHandlingMethod,
   paymentAppliesForReportingKind,
-  selfEmployedNiActionResolved,
-  selfEmployedNiStorageDate,
   type ClientOperationsReportingObligationKind,
 } from './client-operations-reporting-dashboard.pure.js';
 import { persistSelfEmployedNiMonthSetting } from './client-operations-self-employed-ni-month.service.js';
@@ -2009,78 +2007,20 @@ export async function executeClientOperationsRegistryCommand(
     const confirmResolution =
       handlingMethod === 'manual_monthly' &&
       (body.confirm_month_handled === true || body.confirm_manual_resolution === true);
-    await ensureActiveClientInOrg(orgId, clientId);
-    const { data: tax, error: taxError } = await supabaseAdmin
-      .from('client_tax_settings')
-      .select('national_insurance_type, national_insurance_standing_order_until')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle();
-    assertQueryError(taxError, 'Failed to load national insurance settings');
-    const taxRow = tax as {
-      national_insurance_type?: string | null;
-      national_insurance_standing_order_until?: string | null;
-    } | null;
-    if (!taxRow || !resolveNationalInsuranceApplicability(taxRow.national_insurance_type)) {
-      throw badRequest('self-employed national insurance is not applicable');
-    }
-    await persistSelfEmployedNiMonthSetting({
+    const persisted = await persistSelfEmployedNiMonthSetting({
       organizationId: orgId,
       clientId,
       periodKey,
       handlingMethod,
       actorUserId: ctx.user.id,
-      standingOrderUntil: taxRow.national_insurance_standing_order_until ?? null,
+      confirmResolution,
     });
-    if (confirmResolution) {
-      const { data: existingOb, error: obError } = await supabaseAdmin
-        .from('client_obligations')
-        .select('id, status, due_date, last_reported_at, docflow_message_sent_at')
-        .eq('organization_id', orgId)
-        .eq('client_id', clientId)
-        .eq('obligation_type', 'national_insurance_self_employed_payment')
-        .eq('period_key', periodKey)
-        .maybeSingle();
-      assertQueryError(obError, 'Failed to load self-employed national insurance obligation');
-      const obligation = existingOb as {
-        status?: string | null;
-        due_date?: string | null;
-        last_reported_at?: string | null;
-        docflow_message_sent_at?: string | null;
-      } | null;
-      if (!selfEmployedNiActionResolved(obligation?.status)) {
-        const storageDate = selfEmployedNiStorageDate(periodKey);
-        if (!storageDate) throw badRequest('operational_period_key must be YYYY-MM');
-        const preservedDue = String(obligation?.due_date ?? '').slice(0, 10);
-        const { error: upErr } = await supabaseAdmin.from('client_obligations').upsert(
-          {
-            organization_id: orgId,
-            client_id: clientId,
-            obligation_type: 'national_insurance_self_employed_payment',
-            period_key: periodKey,
-            due_date: /^\d{4}-\d{2}-\d{2}$/.test(preservedDue) ? preservedDue : storageDate,
-            status: 'paid_on_time',
-            blocking_reason: null,
-            docflow_message_sent_at: obligation?.docflow_message_sent_at ?? null,
-            last_reported_at: obligation?.last_reported_at ?? null,
-            related_module: 'tax',
-            is_active: true,
-            closed_at: null,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'organization_id,client_id,obligation_type,period_key' },
-        );
-        assertQueryError(upErr, 'Failed to record self-employed national insurance resolution');
-        await audit(ctx, AUDIT_ACTIONS.CLIENT_OPERATIONS_NI_MANUAL_RESOLUTION_SET, clientId, {
-          client_id: clientId,
-          operational_period_key: periodKey,
-          status: 'paid_on_time',
-          provenance: 'office_recorded_manual_resolution',
-          bank_verified: false,
-          authority_verified: false,
-          statutory_deadline: false,
-        });
-      }
+    if (persisted.usedAtomicRpc !== true) {
+      throw new AppError(
+        503,
+        'Self-employed national insurance requires atomic RPC 290. Do not apply a partial fallback.',
+        'NI_ATOMIC_RPC_REQUIRED',
+      );
     }
   } else if (command === 'attach_client_operations_filing_evidence') {
     await attachClientOperationsFilingEvidence(ctx, body);

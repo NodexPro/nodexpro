@@ -85,18 +85,19 @@ export function IncomeWorkspacePage() {
 
   const draftIdsBeforeSave = useRef<Set<string>>(new Set());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
       const [ctx, ws] = await Promise.all([
-        fetchIncomeWorkspaceContextAggregate(),
-        fetchIncomeWorkspaceAggregate(),
+        fetchIncomeWorkspaceContextAggregate({ signal }),
+        fetchIncomeWorkspaceAggregate({ signal }),
       ]);
       setContext(ctx);
       setWorkspace(ws);
       draftIdsBeforeSave.current = new Set(ws.drafts_table_model.rows.map((r) => r.draft_id));
     } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
       setError(userFacingApiMessage(e));
     } finally {
       setLoading(false);
@@ -104,7 +105,9 @@ export function IncomeWorkspacePage() {
   }, []);
 
   useEffect(() => {
-    void load();
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
   }, [load]);
 
   useEffect(() => {

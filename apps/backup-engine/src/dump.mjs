@@ -394,15 +394,30 @@ export async function createLogicalArchive(input) {
         inventory.schemas[schema] = { dump_exit_code: 1, dump_bytes: 0 };
       }
     }
-    const queries = {
-      public_users: 'set role postgres; select count(*)::int from public.users;',
-      auth_users: 'set role postgres; select count(*)::int from auth.users;',
-      storage_objects: 'set role postgres; select count(*)::int from storage.objects;',
-      storage_bucket_names: "set role postgres; select string_agg(name, ',' order by name) from storage.buckets;",
-      public_policies: "set role postgres; select count(*)::int from pg_policies where schemaname='public';",
-    };
-    for (const [key, sql] of Object.entries(queries)) {
-      inventory.queries[key] = await psqlCount(pgEnv, sql);
+    const inventorySql =
+      "set role postgres; select json_build_object(" +
+      "'public_users', (select count(*)::int from public.users)," +
+      "'auth_users', (select count(*)::int from auth.users)," +
+      "'storage_objects', (select count(*)::int from storage.objects)," +
+      "'storage_bucket_names', (select coalesce(string_agg(name, ',' order by name), '') from storage.buckets)," +
+      "'public_policies', (select count(*)::int from pg_policies where schemaname='public')" +
+      ');';
+    const inventoryRaw = await psqlCount(pgEnv, inventorySql);
+    try {
+      const parsed = JSON.parse(inventoryRaw);
+      inventory.queries.public_users = parsed.public_users == null ? 'error' : String(parsed.public_users);
+      inventory.queries.auth_users = parsed.auth_users == null ? 'error' : String(parsed.auth_users);
+      inventory.queries.storage_objects = parsed.storage_objects == null ? 'error' : String(parsed.storage_objects);
+      inventory.queries.storage_bucket_names =
+        parsed.storage_bucket_names == null ? 'error' : String(parsed.storage_bucket_names);
+      inventory.queries.public_policies =
+        parsed.public_policies == null ? 'error' : String(parsed.public_policies);
+    } catch {
+      inventory.queries.public_users = 'error';
+      inventory.queries.auth_users = 'error';
+      inventory.queries.storage_objects = 'error';
+      inventory.queries.storage_bucket_names = 'error';
+      inventory.queries.public_policies = 'error';
     }
     try {
       const copied = await copyStorage(workDir, env);

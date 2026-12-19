@@ -6,7 +6,8 @@
  */
 import { supabaseAdmin } from '../../db/client.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { AppError } from '../../shared/errors.js';
+import { AppError, badRequest, forbidden } from '../../shared/errors.js';
+import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import {
   parseSelfEmployedNiHandlingMethod,
   resolveSelfEmployedNiHandlingMethod,
@@ -17,6 +18,7 @@ import {
 
 export const SELF_EMPLOYED_NI_MONTH_SETTINGS_TABLE =
   'client_operations_self_employed_ni_month_settings';
+export const APPLY_SELF_EMPLOYED_NI_MONTH_ATOMIC_RPC = 'apply_self_employed_ni_month_atomic';
 
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
@@ -66,11 +68,48 @@ export async function persistSelfEmployedNiMonthSetting(input: {
   handlingMethod: SelfEmployedNiHandlingMethod | null;
   actorUserId: string;
   standingOrderUntil?: string | null;
+  confirmResolution?: boolean;
 }): Promise<{
   changed: boolean;
   previousMethod: SelfEmployedNiHandlingMethod | null;
   previousSource: SelfEmployedNiHandlingMethodSource;
+  usedAtomicRpc: boolean;
 }> {
+  if (input.handlingMethod) {
+    const { data, error } = await supabaseAdmin.rpc(APPLY_SELF_EMPLOYED_NI_MONTH_ATOMIC_RPC, {
+      p_organization_id: input.organizationId,
+      p_actor_user_id: input.actorUserId,
+      p_client_id: input.clientId,
+      p_period_key: input.periodKey,
+      p_handling_method: input.handlingMethod,
+      p_confirm_resolution: input.confirmResolution === true,
+    });
+    if (isSupabaseMissingRpcError(error, APPLY_SELF_EMPLOYED_NI_MONTH_ATOMIC_RPC)) {
+      throw new AppError(
+        503,
+        'Self-employed national insurance requires atomic RPC 290. Do not apply a partial fallback.',
+        'NI_ATOMIC_RPC_REQUIRED',
+      );
+    }
+    if (error) {
+      const msg = error.message || 'Failed to record self-employed national insurance handling';
+      if (/not applicable/i.test(msg)) throw badRequest('self-employed national insurance is not applicable');
+      if (/client not found/i.test(msg)) throw forbidden('Client not found');
+      if (/handling_method is required|must be YYYY-MM/i.test(msg)) throw badRequest(msg);
+      throw new AppError(500, msg, 'SUPABASE_ERROR');
+    }
+    const payload = (data ?? {}) as {
+      changed?: boolean;
+      previous_handling_method?: string | null;
+    };
+    return {
+      changed: payload.changed === true,
+      previousMethod: parseSelfEmployedNiHandlingMethod(payload.previous_handling_method),
+      previousSource: payload.previous_handling_method ? 'explicit' : 'unresolved',
+      usedAtomicRpc: true,
+    };
+  }
+
   const { data: existingRows, error: loadError } = await supabaseAdmin
     .from(SELF_EMPLOYED_NI_MONTH_SETTINGS_TABLE)
     .select('period_key, handling_method')
@@ -95,6 +134,7 @@ export async function persistSelfEmployedNiMonthSetting(input: {
       changed: false,
       previousMethod: before.method,
       previousSource: before.source,
+      usedAtomicRpc: false,
     };
   }
   const nowIso = new Date().toISOString();
@@ -134,5 +174,6 @@ export async function persistSelfEmployedNiMonthSetting(input: {
     changed: true,
     previousMethod: before.method,
     previousSource: before.source,
+    usedAtomicRpc: false,
   };
 }

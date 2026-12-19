@@ -1583,6 +1583,8 @@ export interface IncomeCommandResponse {
   work_engine_recurring_cycle_draft_review_aggregate?: WorkEngineRecurringCycleDraftReviewAggregate;
   work_engine_invoice_retainer_setup_aggregate?: WorkEngineInvoiceRetainerSetupAggregate;
   income_document_email_history_aggregate?: IncomeDocumentEmailHistoryAggregate;
+  income_document_docflow_send_aggregate?: IncomeDocumentDocflowSendAggregate;
+  income_issued_document_view_aggregate?: IncomeIssuedDocumentViewAggregate;
   meta?: IncomeCommandResponseMeta;
 }
 

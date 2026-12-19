@@ -53,6 +53,7 @@ import {
   createIncomeCommandTimings,
   logIncomeCommandTimings,
 } from './income-command-timings.pure.js';
+import { jsonByteLength } from '../../shared/observability.js';
 import {
   insertSavedIncomeRecipient,
   loadIncomeRecipientById,
@@ -91,6 +92,8 @@ import {
 import { executeSendIncomeDocumentByEmail } from './income-document-email-delivery.service.js';
 import { buildIncomeDocumentEmailHistoryAggregate } from './income-document-email-history.service.js';
 import { executeSendIncomeDocumentByDocflow } from './income-document-docflow-delivery.service.js';
+import { buildIncomeDocumentDocflowSendAggregate } from './income-document-docflow-send.service.js';
+import { buildIncomeIssuedDocumentViewAggregate } from './income-issued-document-view.service.js';
 import { parseRecurringCycleReviewCommandContext } from '../work-engine/work-engine-invoice-retainer-cycle-draft-review-context.pure.js';
 import { refreshRecurringCycleDraftReviewCase } from '../work-engine/work-engine-invoice-retainer-cycle-draft-review.service.js';
 import { buildWorkEngineInvoiceRetainerSetupAggregate } from '../work-engine/work-engine-invoice-retainer.read-model.service.js';
@@ -372,11 +375,13 @@ async function wizardDraftCommandResponse(
   );
   timings.mark('wizard_patch_aggregate_ms');
   const command_timings = timings.snapshot();
-  const serializedBytes = Buffer.byteLength(JSON.stringify(income_workspace_aggregate), 'utf8');
+  const branding = (income_workspace_aggregate as { document_branding_profile?: { studio_live_preview?: unknown } })
+    .document_branding_profile;
   logIncomeCommandTimings(command, command_timings, {
-    serialized_workspace_bytes: serializedBytes,
-    has_studio_live_preview: JSON.stringify(income_workspace_aggregate).includes(
-      'studio_live_preview',
+    serialized_workspace_bytes: jsonByteLength(income_workspace_aggregate),
+    has_studio_live_preview: Boolean(
+      (income_workspace_aggregate as { studio_live_preview?: unknown }).studio_live_preview ??
+        branding?.studio_live_preview,
     ),
   });
   return {
@@ -1161,9 +1166,16 @@ export async function executeIncomeCommand(
     assertIncomeIssuePermission(scope);
     const income_document_id = reqUuid(body.income_document_id, 'income_document_id');
     const pdfResult = await renderIncomeDocumentPdf(ctx, scope.org_id, income_document_id);
-    const response = await commandResponse(ctx, command);
+    const [response, income_document_docflow_send_aggregate, income_issued_document_view_aggregate] =
+      await Promise.all([
+        commandResponse(ctx, command),
+        buildIncomeDocumentDocflowSendAggregate({ ctx, incomeDocumentId: income_document_id }),
+        buildIncomeIssuedDocumentViewAggregate({ ctx, incomeDocumentId: income_document_id }),
+      ]);
     return {
       ...response,
+      income_document_docflow_send_aggregate,
+      income_issued_document_view_aggregate,
       meta: {
         income_document_id,
         pdf_render_status:
@@ -1199,12 +1211,20 @@ export async function executeIncomeCommand(
 
   if (command === INCOME_COMMAND_SEND_DOCUMENT_BY_DOCFLOW) {
     const sendResult = await executeSendIncomeDocumentByDocflow(ctx, body);
-    const response = await commandResponse(ctx, command);
+    const incomeDocumentId = reqUuid(body.income_document_id, 'income_document_id');
+    const [response, income_document_docflow_send_aggregate, income_issued_document_view_aggregate] =
+      await Promise.all([
+        commandResponse(ctx, command),
+        buildIncomeDocumentDocflowSendAggregate({ ctx, incomeDocumentId }),
+        buildIncomeIssuedDocumentViewAggregate({ ctx, incomeDocumentId }),
+      ]);
     return {
       ...response,
+      income_document_docflow_send_aggregate,
+      income_issued_document_view_aggregate,
       meta: {
         idempotent_replay: sendResult.idempotentReplay,
-        income_document_id: reqUuid(body.income_document_id, 'income_document_id'),
+        income_document_id: incomeDocumentId,
         delivery_attempt_id: sendResult.deliveryAttemptId,
         delivery_result: sendResult.deliveryResult,
         docflow_thread_id: sendResult.docflowThreadId,

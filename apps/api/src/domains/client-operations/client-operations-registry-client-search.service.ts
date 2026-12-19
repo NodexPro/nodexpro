@@ -1,6 +1,9 @@
 /**
  * Slim Client Operations client-search aggregate.
  * Tenant + RBAC + workspace ACL. Does not replace the registry sheet.
+ *
+ * Two parallel queries (name + tax ID), each limited to 25, then name-first
+ * merge to 25. Matches pre-PERF-16 behavior: a name flood cannot starve tax-only hits.
  */
 import { supabaseAdmin } from '../../db/client.js';
 import { forbidden } from '../../shared/errors.js';
@@ -25,6 +28,16 @@ function searchNeedle(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80);
+}
+
+function mapHit(row: { id?: string; display_name?: string | null; tax_id?: string | null }): ClientOperationsRegistryClientSearchMatch | null {
+  const clientId = String(row.id ?? '').trim();
+  if (!clientId) return null;
+  return {
+    client_id: clientId,
+    client_name: String(row.display_name ?? '').trim() || clientId,
+    tax_id: row.tax_id ?? null,
+  };
 }
 
 export async function searchClientOperationsRegistryClients(
@@ -68,21 +81,18 @@ export async function searchClientOperationsRegistryClients(
     byName = byName.in('id', assignedOnlyIds);
     byTax = byTax.in('id', assignedOnlyIds);
   }
-  const [nameResult, taxResult] = await Promise.all([byName, byTax]);
-  if (nameResult.error) throw new Error(nameResult.error.message || 'Failed to search clients');
-  if (taxResult.error) throw new Error(taxResult.error.message || 'Failed to search clients');
+
+  const [nameRes, taxRes] = await Promise.all([byName, byTax]);
+  if (nameRes.error) throw new Error(nameRes.error.message || 'Failed to search clients by name');
+  if (taxRes.error) throw new Error(taxRes.error.message || 'Failed to search clients by tax ID');
 
   const seen = new Set<string>();
   const matches: ClientOperationsRegistryClientSearchMatch[] = [];
-  for (const row of [...(nameResult.data ?? []), ...(taxResult.data ?? [])]) {
-    const clientId = String((row as { id?: string }).id ?? '').trim();
-    if (!clientId || seen.has(clientId)) continue;
-    seen.add(clientId);
-    matches.push({
-      client_id: clientId,
-      client_name: String((row as { display_name?: string | null }).display_name ?? '').trim() || clientId,
-      tax_id: (row as { tax_id?: string | null }).tax_id ?? null,
-    });
+  for (const row of [...(nameRes.data ?? []), ...(taxRes.data ?? [])]) {
+    const hit = mapHit(row as { id?: string; display_name?: string | null; tax_id?: string | null });
+    if (!hit || seen.has(hit.client_id)) continue;
+    seen.add(hit.client_id);
+    matches.push(hit);
     if (matches.length >= 25) break;
   }
   return { q, matches };

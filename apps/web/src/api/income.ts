@@ -132,12 +132,20 @@ export async function fetchIncomeIssuedDocumentViewAggregate(params: {
 }
 
 
-export async function fetchIncomeWorkspaceContextAggregate(): Promise<IncomeWorkspaceContextAggregate> {
-  return apiJson<IncomeWorkspaceContextAggregate>(INCOME.workspaceContextAggregate);
+export async function fetchIncomeWorkspaceContextAggregate(options?: {
+  signal?: AbortSignal;
+}): Promise<IncomeWorkspaceContextAggregate> {
+  return apiJson<IncomeWorkspaceContextAggregate>(INCOME.workspaceContextAggregate, {
+    signal: options?.signal,
+  });
 }
 
-export async function fetchIncomeWorkspaceAggregate(): Promise<IncomeWorkspaceAggregate> {
-  return apiJson<IncomeWorkspaceAggregate>(INCOME.workspaceAggregate);
+export async function fetchIncomeWorkspaceAggregate(options?: {
+  signal?: AbortSignal;
+}): Promise<IncomeWorkspaceAggregate> {
+  return apiJson<IncomeWorkspaceAggregate>(INCOME.workspaceAggregate, {
+    signal: options?.signal,
+  });
 }
 
 export async function fetchIncomeClientIncomeLedgerCardAggregate(params: {

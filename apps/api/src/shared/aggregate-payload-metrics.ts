@@ -9,7 +9,7 @@ function formatKb(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)}KB`;
 }
 
-/** Log top-level field sizes for an aggregate object. */
+/** Log sampled payload size. Never stringify every top-level field of a large aggregate. */
 export function logAggregatePayloadBreakdown(
   label: string,
   aggregate: Record<string, unknown>,
@@ -21,12 +21,9 @@ export function logAggregatePayloadBreakdown(
   },
 ): void {
   const totalBytes = jsonByteLength(aggregate);
-  const parts = Object.entries(aggregate)
-    .map(([key, value]) => ({ key, bytes: jsonByteLength(value) }))
-    .sort((a, b) => b.bytes - a.bytes);
-
-  const top = parts.slice(0, 8).map((p) => `${p.key}=${formatKb(p.bytes)}`).join(', ');
-  console.info(`[aggregate-payload] ${label} total=${formatKb(totalBytes)} top: ${top}`);
+  if (totalBytes > 0) {
+    console.info(`[aggregate-payload] ${label} total=${formatKb(totalBytes)} keys=${Object.keys(aggregate).length}`);
+  }
 
   if (options?.duration_ms != null) {
     emitSlowAggregateWarning({
@@ -34,7 +31,7 @@ export function logAggregatePayloadBreakdown(
       correlation_id: options.correlation_id,
       organization_id: options.organization_id,
       duration_ms: options.duration_ms,
-      payload_bytes: totalBytes,
+      payload_bytes: totalBytes > 0 ? totalBytes : null,
       stage_timings: options.stage_timings ?? null,
     });
   }

@@ -36,6 +36,7 @@ test('Resend 4xx is not sent and not retryable; 5xx/429 are retryable', () => {
   assert.equal(unauthorized.retryable, false);
   assert.equal(unauthorized.id, null);
   assert.equal(parseResendSendResponse(403, '{"id":"' + ID + '"}').sent, false);
+  assert.equal(parseResendSendResponse(409, JSON.stringify({ id: ID })).sent, true);
   assert.equal(parseResendSendResponse(422, '{"name":"validation_error"}').retryable, false);
   assert.equal(parseResendSendResponse(429, '{"name":"rate_limit"}').retryable, true);
   assert.equal(parseResendSendResponse(500, '{}').retryable, true);

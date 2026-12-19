@@ -360,8 +360,11 @@ export function IncomeIssuedDocumentViewModal({
         onBusyChange={onBusyChange}
         onClose={() => setDocflowSendOpen(false)}
         onError={onError}
-        onAfterSendComplete={async () => {
-          await loadAggregate();
+        onAfterSendComplete={async (issuedView) => {
+          if (issuedView && typeof issuedView === 'object' && 'income_document_id' in issuedView) {
+            setAggregate(issuedView as IncomeIssuedDocumentViewAggregate);
+            return;
+          }
         }}
       />
     </>,

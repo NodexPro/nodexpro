@@ -144,9 +144,9 @@ test('VAT/ITA file and mark_reported use 274 so persist failure rolls the obliga
   );
   const vat = core.slice(core.indexOf('export async function fileClientOperationsPeriodVatObligation'));
   const vatBody = vat.slice(0, vat.indexOf('export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation'));
-  assert.match(vatBody, /file_client_operations_period_vat_obligation_with_filed_event/);
+  assert.match(vatBody, /file_client_operations_period_vat_obligation_filed_audit/);
   assert.match(vatBody, /p_work_event/);
-  assert.doesNotMatch(vatBody, /rpc\('file_client_operations_period_vat_obligation'/);
+  assert.doesNotMatch(vatBody, /rpc\('file_client_operations_period_vat_obligation'\s*,/);
   const ita = core.slice(core.indexOf('export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation'));
   assert.match(ita, /file_client_operations_period_income_tax_advance_obligation_with_filed_event/);
   assert.match(ita, /p_work_event/);

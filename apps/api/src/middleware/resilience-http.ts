@@ -6,7 +6,11 @@ import {
   publicCommandTimeoutPayload,
 } from '../shared/command-outcome.pure.js';
 import { isFinancialCommandPath } from '../shared/resilience-deadlines.pure.js';
-import { acquireRequestSlot, isCircuitOpen } from '../shared/resilience-circuit.service.js';
+import {
+  acquireRequestSlot,
+  isCircuitOpen,
+  runWithCircuitProbeStore,
+} from '../shared/resilience-circuit.service.js';
 import { requestWriteStarted } from '../shared/request-timing.js';
 
 function isProbePath(path: string): boolean {
@@ -21,19 +25,31 @@ export function resilienceBulkheadMiddleware(req: Request, res: Response, next: 
   }
   const background = path.includes('/internal/');
   const tenantId = typeof req.headers['x-organization-id'] === 'string' ? req.headers['x-organization-id'] : null;
-  void acquireRequestSlot({ tenantId, background })
-    .then((release) => {
-      res.on('finish', release);
-      res.on('close', release);
-      next();
-    })
-    .catch((error) => {
-      if (error instanceof CircuitOpenError) {
-        next(serviceUnavailable('Data plane is recovering. Retry with backoff.', 'CIRCUIT_OPEN'));
-        return;
+  void runWithCircuitProbeStore(() =>
+    (async () => {
+      try {
+        const release = await acquireRequestSlot({ tenantId, background });
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            release();
+            resolve();
+          };
+          res.on('finish', done);
+          res.on('close', done);
+          next();
+        });
+      } catch (error) {
+        if (error instanceof CircuitOpenError) {
+          next(serviceUnavailable('Data plane is recovering. Retry with backoff.', 'CIRCUIT_OPEN'));
+          return;
+        }
+        next(tooManyRequests('Too many concurrent requests. Retry with backoff.'));
       }
-      next(tooManyRequests('Too many concurrent requests. Retry with backoff.'));
-    });
+    })(),
+  );
 }
 
 export function mapResilienceError(error: unknown, req: Request): AppError | null {

@@ -1398,6 +1398,14 @@ function asTabLinkedFile(input: {
 
 type AnnualFileAssetMeta = { file_name: string | null; mime_type: string | null; created_at: string | null };
 
+export type AnnualTabReadShare = {
+  submissionLinkedFilesPromise?: Promise<{
+    files: Map<string, AnnualCapitalLinkedFile[]>;
+    extraMeta: Map<string, AnnualFileAssetMeta>;
+  }>;
+  capitalFoldersPromise?: Promise<CapitalRequirementFolder[]>;
+};
+
 function fileMetaByIdFromAssets(
   assets: Array<{ id: string; file_name: string | null; mime_type?: string | null; created_at?: string | null }> | null | undefined,
 ): Map<string, AnnualFileAssetMeta> {
@@ -1412,22 +1420,38 @@ function fileMetaByIdFromAssets(
   return out;
 }
 
-async function loadSubmissionLinkedFiles(input: {
+async function loadSharedCapitalFolders(
+  share: AnnualTabReadShare | undefined,
+  input: { orgId: string; clientId: string },
+): Promise<CapitalRequirementFolder[]> {
+  if (!share) return loadCapitalRequirementFoldersForClient(input);
+  if (!share.capitalFoldersPromise) {
+    share.capitalFoldersPromise = loadCapitalRequirementFoldersForClient(input);
+  }
+  return share.capitalFoldersPromise;
+}
+
+async function fetchSubmissionLinkedFiles(input: {
   orgId: string;
   clientId: string;
-  submissionIds: string[];
+  submissionIds: string[] | null;
   fileMetaById: Map<string, AnnualFileAssetMeta>;
-}): Promise<Map<string, AnnualCapitalLinkedFile[]>> {
+}): Promise<{
+  files: Map<string, AnnualCapitalLinkedFile[]>;
+  extraMeta: Map<string, AnnualFileAssetMeta>;
+}> {
   const out = new Map<string, AnnualCapitalLinkedFile[]>();
-  if (!input.submissionIds.length) return out;
-  const { data, error } = await supabaseAdmin
+  const extraMeta = new Map<string, AnnualFileAssetMeta>();
+  if (input.submissionIds && input.submissionIds.length === 0) return { files: out, extraMeta };
+  let query = supabaseAdmin
     .from('client_annual_submission_files')
     .select('submission_id, file_asset_id, source_kind')
     .eq('organization_id', input.orgId)
-    .eq('client_id', input.clientId)
-    .in('submission_id', input.submissionIds);
+    .eq('client_id', input.clientId);
+  if (input.submissionIds) query = query.in('submission_id', input.submissionIds);
+  const { data, error } = await query;
   if (error && (isSupabaseMissingTableError(error) || /client_annual_submission_files/i.test(error.message ?? ''))) {
-    return out;
+    return { files: out, extraMeta };
   }
   if (error) throw annualDbError('Failed to load submission files', error);
   const extraIds = [
@@ -1447,6 +1471,7 @@ async function loadSubmissionLinkedFiles(input: {
       assets as Array<{ id: string; file_name: string | null; mime_type?: string | null; created_at?: string | null }>,
     )) {
       input.fileMetaById.set(id, meta);
+      extraMeta.set(id, meta);
     }
   }
   for (const raw of data ?? []) {
@@ -1471,7 +1496,44 @@ async function loadSubmissionLinkedFiles(input: {
     );
     out.set(submissionId, list);
   }
-  return out;
+  return { files: out, extraMeta };
+}
+
+async function loadSubmissionLinkedFiles(input: {
+  orgId: string;
+  clientId: string;
+  submissionIds: string[];
+  fileMetaById: Map<string, AnnualFileAssetMeta>;
+  share?: AnnualTabReadShare;
+}): Promise<Map<string, AnnualCapitalLinkedFile[]>> {
+  if (input.share) {
+    if (!input.share.submissionLinkedFilesPromise) {
+      input.share.submissionLinkedFilesPromise = fetchSubmissionLinkedFiles({
+        orgId: input.orgId,
+        clientId: input.clientId,
+        submissionIds: null,
+        fileMetaById: input.fileMetaById,
+      });
+    }
+    const loaded = await input.share.submissionLinkedFilesPromise;
+    for (const [id, meta] of loaded.extraMeta) {
+      if (!input.fileMetaById.has(id)) input.fileMetaById.set(id, meta);
+    }
+    if (!input.submissionIds.length) return loaded.files;
+    const out = new Map<string, AnnualCapitalLinkedFile[]>();
+    for (const id of input.submissionIds) {
+      const list = loaded.files.get(id);
+      if (list) out.set(id, list);
+    }
+    return out;
+  }
+  const loaded = await fetchSubmissionLinkedFiles({
+    orgId: input.orgId,
+    clientId: input.clientId,
+    submissionIds: input.submissionIds,
+    fileMetaById: input.fileMetaById,
+  });
+  return loaded.files;
 }
 
 async function loadCapitalFolderInstances(input: {
@@ -1842,18 +1904,18 @@ export async function getAnnualTabReadModel(
   ctx: RequestContext,
   clientId: string,
   scopeInput?: AnnualTabScope,
-  options?: { readOnly?: boolean; skipClientCheck?: boolean }
+  options?: { readOnly?: boolean; skipClientCheck?: boolean; share?: AnnualTabReadShare }
 ): Promise<AnnualTabResponse | null> {
   const orgId = assertOrg(ctx);
   const scope = parseAnnualTabScope(scopeInput);
-  const [scoped, yearColumnSupported] = await Promise.all([
-    supportsAnnualScopeColumns(),
-    supportsAnnualDocumentTaxYearColumns(),
-  ]);
   if (!canViewAnnualTab(ctx)) return null;
   if (!options?.skipClientCheck) {
     await ensureClientInOrg(orgId, clientId);
   }
+  const [scoped, yearColumnSupported] = await Promise.all([
+    supportsAnnualScopeColumns(),
+    supportsAnnualDocumentTaxYearColumns(),
+  ]);
   const canEditEarly = canEditAnnualTab(ctx);
   const currentTaxYear = resolveCurrentAnnualTaxYear();
   let prof: { id: string; read_model_version: number; working_tax_year: number | null } | null = null;
@@ -2049,6 +2111,7 @@ export async function getAnnualTabReadModel(
     clientId,
     submissionIds: submissions.map((row) => row.submission_id),
     fileMetaById,
+    share: options?.share,
   });
   const filesForSubmission = (row: AnnualSubmissionRowDto): AnnualCapitalLinkedFile[] => {
     const files: AnnualCapitalLinkedFile[] = [];
@@ -2221,7 +2284,9 @@ export async function getAnnualTabReadModel(
         })
       : [];
   const capital_folders =
-    scope === 'capital_declaration' ? await loadCapitalRequirementFoldersForClient({ orgId, clientId }) : [];
+    scope === 'capital_declaration'
+      ? await loadSharedCapitalFolders(options?.share, { orgId, clientId })
+      : [];
 
   const serverNow = new Date();
   const capitalWorking =
@@ -3311,12 +3376,7 @@ export async function executeAnnualTabCommand(
         .not('file_asset_id', 'is', null);
       if (scoped) prevQ = prevQ.eq('tab_scope', scope);
       if (!scoped) prevQ = prevQ.like('note', `${LEGACY_SCOPE_MARKER.capital_declaration}%`);
-      const { data: prevRows, error: prevErr } = await prevQ.order('tax_year', { ascending: false }).order('submitted_on', { ascending: false }).limit(1);
-      if (prevErr) throw new AppError(500, prevErr.message ?? 'previous declaration read failed', 'SUPABASE_ERROR');
-      const prev = (prevRows?.[0] ?? null) as { id: string; file_asset_id: string | null; tax_year: number; submitted_on: string } | null;
-      if (!prev?.file_asset_id) throw badRequest('לא נמצאה הצהרת הון קודמת עם מסמך');
-
-      const { data: targetRows, error: targetErr } = await supabaseAdmin
+      const targetQ = supabaseAdmin
         .from('client_annual_document_rows')
         .select('id')
         .eq('organization_id', orgId)
@@ -3325,6 +3385,15 @@ export async function executeAnnualTabCommand(
         .eq('system_key', 'initial_declaration_copy')
         .match(scoped ? { tab_scope: scope } : {})
         .limit(1);
+      const [prevRes, targetRes] = await Promise.all([
+        prevQ.order('tax_year', { ascending: false }).order('submitted_on', { ascending: false }).limit(1),
+        targetQ,
+      ]);
+      if (prevRes.error) throw new AppError(500, prevRes.error.message ?? 'previous declaration read failed', 'SUPABASE_ERROR');
+      const prev = (prevRes.data?.[0] ?? null) as { id: string; file_asset_id: string | null; tax_year: number; submitted_on: string } | null;
+      if (!prev?.file_asset_id) throw badRequest('לא נמצאה הצהרת הון קודמת עם מסמך');
+      const targetRows = targetRes.data;
+      const targetErr = targetRes.error;
       if (targetErr) throw new AppError(500, targetErr.message ?? 'target document row read failed', 'SUPABASE_ERROR');
       const targetRowId = String((targetRows?.[0] as { id?: string } | undefined)?.id ?? '');
       if (!targetRowId) throw badRequest('שורת יעד לא נמצאה');

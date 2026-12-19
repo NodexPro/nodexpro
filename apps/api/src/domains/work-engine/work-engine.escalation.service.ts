@@ -347,7 +347,7 @@ async function loadActiveAndBreachedObligations(
   return (data ?? []) as WorkSlaObligationRow[];
 }
 
-async function loadOrgMembersForAutoEscalation(orgId: string): Promise<AutoEscalationOwnerCandidate[]> {
+export async function loadOrgMembersForAutoEscalation(orgId: string): Promise<AutoEscalationOwnerCandidate[]> {
   const { data, error } = await supabaseAdmin
     .from('organization_memberships')
     .select('user_id, role_code')
@@ -404,8 +404,14 @@ export async function evaluateEscalationsForWorkItem(params: {
   orgId: string;
   workItemId: string;
   actorUserId?: string | null;
+  workItem?: WorkItemRow;
+  obligations?: WorkSlaObligationRow[];
+  orgMembers?: AutoEscalationOwnerCandidate[];
 }): Promise<EvaluateEscalationsForWorkItemResult> {
-  const workItem = await loadWorkItemForEscalation(params.orgId, params.workItemId);
+  const workItem =
+    params.workItem && params.workItem.org_id === params.orgId && params.workItem.id === params.workItemId
+      ? params.workItem
+      : await loadWorkItemForEscalation(params.orgId, params.workItemId);
 
   if (workItem.work_state === 'escalated') {
     return {
@@ -425,7 +431,8 @@ export async function evaluateEscalationsForWorkItem(params: {
     };
   }
 
-  const obligations = await loadActiveAndBreachedObligations(params.orgId, params.workItemId);
+  const obligations =
+    params.obligations ?? (await loadActiveAndBreachedObligations(params.orgId, params.workItemId));
   const hasBreachedObligation = obligations.some((o) => o.status === 'breached');
 
   if (
@@ -443,7 +450,7 @@ export async function evaluateEscalationsForWorkItem(params: {
     };
   }
 
-  const members = await loadOrgMembersForAutoEscalation(params.orgId);
+  const members = params.orgMembers ?? (await loadOrgMembersForAutoEscalation(params.orgId));
   const escalationOwnerId = resolveAutoEscalationOwnerId(workItem, members);
   if (!escalationOwnerId) {
     await writeAudit({

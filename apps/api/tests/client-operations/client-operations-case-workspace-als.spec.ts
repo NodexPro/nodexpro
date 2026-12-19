@@ -59,6 +59,25 @@ test('empty organizationId or clientId does not bind facts', async () => {
   });
 });
 
+test('concurrent runs for different orgs/clients/users never mix facts', async () => {
+  const seen = await Promise.all([
+    runCaseWorkspaceFacts('org-a', 'client-a', { n: 'aa' }, async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return peekCaseWorkspaceFacts<{ n: string }>('org-a', 'client-a')?.n ?? null;
+    }),
+    runCaseWorkspaceFacts('org-b', 'client-b', { n: 'bb' }, async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return peekCaseWorkspaceFacts<{ n: string }>('org-b', 'client-b')?.n ?? null;
+    }),
+    runCaseWorkspaceFacts('org-a', 'client-c', { n: 'ac' }, async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return peekCaseWorkspaceFacts<{ n: string }>('org-a', 'client-c')?.n ?? null;
+    }),
+  ]);
+  assert.deepEqual(seen, ['aa', 'bb', 'ac']);
+  assert.equal(peekCaseWorkspaceFacts('org-a', 'client-a'), null);
+});
+
 test('fallback pool never exceeds concurrency 3', async () => {
   let inflight = 0;
   let max = 0;

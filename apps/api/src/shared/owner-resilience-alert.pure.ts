@@ -3,6 +3,8 @@
  * GitHub Actions mirrors the same transition rules.
  */
 
+import { createHash } from 'node:crypto';
+
 export type OwnerAlertKind = 'accident' | 'recovery' | 'none';
 
 export type OwnerAlertTransitionInput = {
@@ -89,7 +91,7 @@ export function parseResendSendResponse(status: number, bodyText: string): Resen
   }
   const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
   const id = isValidResendEmailId(obj.id) ? String(obj.id).trim() : null;
-  const sent = status >= 200 && status < 300 && id != null;
+  const sent = ((status >= 200 && status < 300) || status === 409) && id != null;
   const retryable =
     !sent && (status === 0 || status === 408 || status === 429 || status >= 500);
   let errorName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : null;
@@ -206,6 +208,18 @@ export function ownerAlertEmailPayload(input: {
 }
 
 export const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+
+/** Stable UUID for Resend Idempotency-Key. Same logical alert → same key across retries. */
+export function ownerAlertIdempotencyKey(input: {
+  kind: Exclude<OwnerAlertKind, 'none'>;
+  recordedAt: string;
+  to: string;
+  reasons: string[];
+}): string {
+  const payload = [input.kind, input.recordedAt, input.to.toLowerCase(), ...input.reasons.map((r) => r.trim()).filter(Boolean).sort()].join('|');
+  const hex = createHash('sha256').update(payload).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 /** Same family as the official `resend` Node SDK (`resend-node:<version>`). Python-urllib is blocked at the edge. */
 export const RESEND_HTTP_USER_AGENT = 'resend-node:6.34.1';

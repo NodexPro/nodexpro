@@ -92,12 +92,14 @@ test('3 CO header hides duplicated account / language chrome', () => {
 });
 
 test('4 search field renderer exists exactly once (single renderSearchField)', () => {
-  const inputs = viewSource.match(/type="search"/g) ?? [];
-  assert.equal(inputs.length, 1, 'exactly one <input type="search"> in the registry view');
-  const placeholders = viewSource.match(/placeholder=\{t\('clientOperations\.searchPlaceholder'\)\}/g) ?? [];
+  const fieldSource = read('../src/components/client-operations/ClientOperationsRegistrySearchField.tsx');
+  const inputs = fieldSource.match(/type="search"/g) ?? [];
+  assert.equal(inputs.length, 1, 'exactly one <input type="search"> in the registry search field');
+  const placeholders = fieldSource.match(/placeholder=\{t\('clientOperations\.searchPlaceholder'\)\}/g) ?? [];
   assert.equal(placeholders.length, 1);
   assert.match(viewSource, /const renderSearchField = \(placement: 'toolbar'\) =>/);
-  assert.match(viewSource, /data-testid="client-operations-search"/);
+  assert.match(fieldSource, /data-testid="client-operations-search"/);
+  assert.doesNotMatch(viewSource, /type="search"/);
   assert.doesNotMatch(coHeaderSource, /type="search"|<input/);
 });
 
@@ -121,11 +123,13 @@ test('5 search stays in the toolbar; KPI row is portaled into the header slot', 
 });
 
 test('6 header search drives the same canonical search query (one state, one path)', () => {
-  assert.equal((viewSource.match(/useState\(query\?\.q \?\? ''\)/g) ?? []).length, 1);
+  const fieldSource = read('../src/components/client-operations/ClientOperationsRegistrySearchField.tsx');
+  assert.equal((viewSource.match(/useState\(query\?\.q \?\? ''\)/g) ?? []).length, 0);
   assert.equal((viewSource.match(/const searchDebounceRef = useRef/g) ?? []).length, 0);
-  assert.match(viewSource, /const renderSearchField[\s\S]*?value=\{searchDraft\}[\s\S]*?onChange=\{\(e\) => onSearchDraftChange\(e\.target\.value\)\}/);
-  assert.match(viewSource, /const renderSearchField[\s\S]*?confirmTypedSearch\(\)/);
-  assert.match(viewSource, /matchClientOperationsRegistrySuggestions\(rows, searchDraft\)/);
+  assert.match(viewSource, /const renderSearchField[\s\S]*?ClientOperationsRegistrySearchField/);
+  assert.match(fieldSource, /value=\{searchDraft\}[\s\S]*?onChange=\{\(e\) => onSearchDraftChange\(e\.target\.value\)\}/);
+  assert.match(fieldSource, /confirmTypedSearch\(\)/);
+  assert.match(fieldSource, /matchClientOperationsRegistrySuggestionsFromIndex\(searchIndex, searchDraft\)/);
   // applyLiveSearch → onQueryChange({ q, ... }, { quiet: true }) — aggregate read, not a command.
   assert.match(viewSource, /const applyLiveSearch = useCallback\([\s\S]*?onQueryChange\(\s*\{\s*q,/);
   assert.doesNotMatch(viewSource, /const applyLiveSearch[\s\S]{0,900}onRegistryCommand/);
@@ -138,7 +142,9 @@ test('6 header search drives the same canonical search query (one state, one pat
 });
 
 test('7 clear still works — native clear / empty draft restores immediately', () => {
-  assert.match(viewSource, /if \(!value\.trim\(\)\) \{[\s\S]*?applyLiveSearch\(''\);\s*return;\s*\}/);
+  const fieldSource = read('../src/components/client-operations/ClientOperationsRegistrySearchField.tsx');
+  assert.match(fieldSource, /if \(!value\.trim\(\)\) \{[\s\S]*?onClear\(\);\s*return;\s*\}/);
+  assert.match(viewSource, /onClear=\{\(\) => applyLiveSearch\(''\)\}/);
   assert.match(viewSource, /const q = raw\.trim\(\) \|\| null;/);
   assert.match(viewSource, /Typing only updates suggestions/);
   assert.doesNotMatch(viewSource, /setTimeout\(\(\) => \{\s*applyLiveSearch/);

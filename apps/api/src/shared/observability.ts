@@ -193,7 +193,22 @@ export function emitSlowAggregateWarning(payload: {
   });
 }
 
+const JSON_BYTE_LENGTH_SAMPLE_EVERY = 32;
+let jsonByteLengthSampleTick = 0;
+
+function shouldSampleJsonByteLength(): boolean {
+  if (process.env.NX_JSON_BYTE_LENGTH_SAMPLE === '1') return true;
+  jsonByteLengthSampleTick += 1;
+  return jsonByteLengthSampleTick % JSON_BYTE_LENGTH_SAMPLE_EVERY === 0;
+}
+
+/** Exact for strings/buffers. Objects are sampled — never stringify a large aggregate on every request. */
 export function jsonByteLength(value: unknown): number {
+  if (value == null) return 0;
+  if (typeof value === 'string') return Buffer.byteLength(value, 'utf8');
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(value)) return value.byteLength;
+  if (value instanceof Uint8Array) return value.byteLength;
+  if (!shouldSampleJsonByteLength()) return 0;
   try {
     return Buffer.byteLength(JSON.stringify(value), 'utf8');
   } catch {

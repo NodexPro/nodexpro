@@ -224,8 +224,12 @@ test('skip_stale after a parallel command version bump still evaluates reminders
   assert.doesNotMatch(sla, /stale_sla_persist/);
   const reminder = readFileSync(join(dir, '../../src/domains/work-engine/work-engine.reminder.service.ts'), 'utf8');
   const escalation = readFileSync(join(dir, '../../src/domains/work-engine/work-engine.escalation.service.ts'), 'utf8');
-  assert.match(reminder, /const workItem = await loadWorkItemForReminderEvaluation/);
-  assert.match(escalation, /const workItem = await loadWorkItemForEscalation/);
+  assert.match(reminder, /loadWorkItemForReminderEvaluation/);
+  assert.match(reminder, /params\.workItem/);
+  assert.match(escalation, /loadWorkItemForEscalation/);
+  assert.match(escalation, /params\.workItem/);
+  assert.match(sla, /resolveWorkTypePoliciesBatch/);
+  assert.match(sla, /loadOrgMembersForAutoEscalation/);
   const scheduler = readFileSync(join(dir, '../../src/domains/work-engine/work-engine.scheduler.service.ts'), 'utf8');
   const slaCall = scheduler.indexOf('await recomputeWorkItemsSlaStatusBatch');
   const followupCall = scheduler.indexOf('await scanRecurringDocumentSendFollowupsForOrg');

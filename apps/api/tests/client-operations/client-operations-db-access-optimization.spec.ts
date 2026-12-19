@@ -116,7 +116,7 @@ test('case GET binds workspace facts with AsyncLocalStorage.run and both identit
   assert.doesNotMatch(tabFacts, /globalThis|lru|ttl/i);
   assert.match(tabFacts, /peekCaseWorkspaceFacts<ClientOperationsCaseWorkspaceFacts>\(organizationId, clientId\)/);
   assert.doesNotMatch(tabFacts, /peekCaseWorkspaceFacts\(\)/);
-  assert.match(serviceSource, /getAnnualTabReadModel\(ctx, clientId, undefined, \{ readOnly: true, skipClientCheck: true \}\)/);
+  assert.match(serviceSource, /getAnnualTabReadModel\(ctx, clientId, undefined, \{ readOnly: true, skipClientCheck: true, share: annualShare \}\)/);
   assert.match(serviceSource, /skipEnsureDefaultFolders:\s*true/);
   assert.match(serviceSource, /Promise\.all\(\[\s*firstDbP/);
 });

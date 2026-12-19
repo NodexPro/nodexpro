@@ -130,62 +130,65 @@ export async function collectIndependentDiagnosticSample(opts?: {
   const activity = (at: number | null, ok: boolean | null, staleMs: number) =>
     heartbeatActivity({ at, ok, staleMs, now });
 
-  let postgresOk: boolean | null = null;
-  let postgresMs: number | null = null;
-  if (isCircuitOpen()) {
-    postgresOk = false;
-    postgresMs = null;
-  } else if (opts?.pingDatabase) {
+  const authUrl = `${config.supabaseUrl.replace(/\/$/, '')}/auth/v1/health`;
+  const storageUrl = `${config.supabaseUrl.replace(/\/$/, '')}/storage/v1/bucket`;
+  const webUrl = resolveDiagnosticsWebUrl(process.env);
+
+  const postgresProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
+    if (isCircuitOpen()) return { ok: false, ms: null };
+    if (!opts?.pingDatabase) return { ok: null, ms: null };
     const started = performance.now();
     try {
       const result = await opts.pingDatabase();
-      postgresOk = result.ok;
-      postgresMs = Math.round(performance.now() - started);
+      const ms = Math.round(performance.now() - started);
       if (result.ok) recordDependencySuccess();
       else recordDependencyFailure();
+      return { ok: result.ok, ms };
     } catch {
-      postgresOk = false;
-      postgresMs = Math.round(performance.now() - started);
       recordDependencyFailure();
+      return { ok: false, ms: Math.round(performance.now() - started) };
     }
-  }
+  })();
 
-  let authOk: boolean | null = null;
-  let authMs: number | null = null;
-  const authUrl = `${config.supabaseUrl.replace(/\/$/, '')}/auth/v1/health`;
-  try {
-    const probe = await probeHttp(authUrl, { apikey: config.supabaseAnonKey });
-    authOk = probe.ok;
-    authMs = probe.latencyMs;
-  } catch {
-    authOk = false;
-  }
+  const authProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
+    try {
+      const probe = await probeHttp(authUrl, { apikey: config.supabaseAnonKey });
+      return { ok: probe.ok, ms: probe.latencyMs };
+    } catch {
+      return { ok: false, ms: null };
+    }
+  })();
 
-  let storageStatus: number | null = null;
-  let storageMs: number | null = null;
-  const storageUrl = `${config.supabaseUrl.replace(/\/$/, '')}/storage/v1/bucket`;
-  try {
-    const probe = await probeHttp(storageUrl, { apikey: config.supabaseAnonKey });
-    storageStatus = probe.status;
-    storageMs = probe.latencyMs;
-  } catch {
-    storageStatus = 0;
-    storageMs = null;
-  }
-  const storageClassified = classifyStorageGateway(storageStatus);
+  const storageProbe = (async (): Promise<{ status: number | null; ms: number | null }> => {
+    try {
+      const probe = await probeHttp(storageUrl, { apikey: config.supabaseAnonKey });
+      return { status: probe.status, ms: probe.latencyMs };
+    } catch {
+      return { status: 0, ms: null };
+    }
+  })();
 
-  const webUrl = resolveDiagnosticsWebUrl(process.env);
-  let webOk: boolean | null = null;
-  let webMs: number | null = null;
-  if (webUrl) {
+  const webProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
+    if (!webUrl) return { ok: null, ms: null };
     try {
       const probe = await probeHttp(webUrl, {});
-      webOk = probe.ok;
-      webMs = probe.latencyMs;
+      return { ok: probe.ok, ms: probe.latencyMs };
     } catch {
-      webOk = false;
+      return { ok: false, ms: null };
     }
-  }
+  })();
+
+  const [postgres, auth] = await Promise.all([postgresProbe, authProbe]);
+  const [storage, web] = await Promise.all([storageProbe, webProbe]);
+  const postgresOk = postgres.ok;
+  const postgresMs = postgres.ms;
+  const authOk = auth.ok;
+  const authMs = auth.ms;
+  const storageStatus = storage.status;
+  const storageMs = storage.ms;
+  const storageClassified = classifyStorageGateway(storageStatus);
+  const webOk = web.ok;
+  const webMs = web.ms;
 
   const counters = readDiagnosticCounters();
   const pg = peekCachedRuntimePgMetrics();

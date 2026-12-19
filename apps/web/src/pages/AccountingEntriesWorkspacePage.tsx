@@ -53,13 +53,16 @@ export function AccountingEntriesWorkspacePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async (nextOffset: number, limit = 200) => {
+  const load = useCallback(async (nextOffset: number, limit = 200, signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
-      const data = await apiJson<JournalAggregate>(journalUrl({ limit, offset: nextOffset }));
+      const data = await apiJson<JournalAggregate>(journalUrl({ limit, offset: nextOffset }), {
+        signal,
+      });
       setAggregate(data);
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
@@ -67,7 +70,9 @@ export function AccountingEntriesWorkspacePage() {
   }, []);
 
   useEffect(() => {
-    void load(0);
+    const ac = new AbortController();
+    void load(0, 200, ac.signal);
+    return () => ac.abort();
   }, [load]);
 
   const page = aggregate?.table.page;

@@ -10,6 +10,10 @@ const viewSource = readFileSync(
   join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
   'utf8',
 );
+const fieldSource = readFileSync(
+  join(dir, '../src/components/client-operations/ClientOperationsRegistrySearchField.tsx'),
+  'utf8',
+);
 const cssSource = readFileSync(join(dir, '../src/styles/nx-client-operations-spreadsheet.css'), 'utf8');
 const reconcileSource = readFileSync(
   join(dir, '../src/lib/client-operations-manual-status-reconcile.pure.ts'),
@@ -18,12 +22,12 @@ const reconcileSource = readFileSync(
 const undoSource = readFileSync(join(dir, '../src/lib/client-operations-undo-stack.pure.ts'), 'utf8');
 
 test('search: no visible חפש text button; magnifier inside field', () => {
-  assert.match(viewSource, /nx-co-sheet__search-field/);
-  assert.match(viewSource, /nx-co-sheet__search-icon/);
-  assert.doesNotMatch(viewSource, />\s*חפש\s*</);
+  assert.match(fieldSource, /nx-co-sheet__search-field/);
+  assert.match(fieldSource, /nx-co-sheet__search-icon/);
+  assert.doesNotMatch(fieldSource, />\s*חפש\s*</);
   assert.match(viewSource, /focusRegistryClient/);
-  assert.match(viewSource, /searchClientsNotInAggregate/);
-  assert.match(viewSource, /event\.key === 'Enter'/);
+  assert.match(fieldSource, /searchClientsNotInAggregate/);
+  assert.match(fieldSource, /event\.key === 'Enter'/);
 });
 
 test('toolbar: redo and wrap hidden; alignment icons present', () => {

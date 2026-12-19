@@ -85,16 +85,17 @@ export function ClientOperationsClientCase() {
 
   useEffect(() => {
     if (!clientId) return;
+    const ac = new AbortController();
     let cancelled = false;
     setLoading(true);
     setError('');
 
-    apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId))
+    apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId), { signal: ac.signal })
       .then((res) => {
         if (!cancelled) setData(res);
       })
       .catch((e) => {
-        if (!cancelled) setError(userFacingApiMessage(e));
+        if (!cancelled && (e as Error)?.name !== 'AbortError') setError(userFacingApiMessage(e));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -102,6 +103,7 @@ export function ClientOperationsClientCase() {
 
     return () => {
       cancelled = true;
+      ac.abort();
     };
   }, [clientId]);
   if (!loading && error) {

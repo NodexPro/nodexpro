@@ -30,21 +30,63 @@ export function normalizeClientOperationsSearchText(value: string | null | undef
     .toLocaleLowerCase();
 }
 
-function includesQuery(value: string | null | undefined, q: string): boolean {
-  return normalizeClientOperationsSearchText(value).includes(q);
+export type ClientOperationsSearchIndexEntry = {
+  client_id: string;
+  client_name: string;
+  tax_id: string;
+  nameNorm: string;
+  taxNorm: string;
+  cellNorms: Array<{ raw: string; norm: string }>;
+};
+
+/** In-memory presentation index. Rebuild when the painted aggregate changes. */
+export function buildClientOperationsSearchIndex(
+  rows: readonly ClientOperationsSearchSuggestionSource[],
+): ClientOperationsSearchIndexEntry[] {
+  return rows.map((row) => {
+    const name = String(row.client_name ?? '').trim();
+    const taxId = String(row.tax_id ?? '').trim();
+    const cellNorms: Array<{ raw: string; norm: string }> = [];
+    if (row.cells) {
+      for (const [key, value] of Object.entries(row.cells)) {
+        if (key === 'client_name' || !value) continue;
+        cellNorms.push({ raw: value, norm: normalizeClientOperationsSearchText(value) });
+      }
+    }
+    return {
+      client_id: row.client_id,
+      client_name: name,
+      tax_id: taxId,
+      nameNorm: normalizeClientOperationsSearchText(name),
+      taxNorm: normalizeClientOperationsSearchText(taxId),
+      cellNorms,
+    };
+  });
 }
 
-function matchingCellValue(
-  cells: Record<string, string> | null | undefined,
-  q: string,
-): string | null {
-  if (!cells) return null;
-  for (const [key, value] of Object.entries(cells)) {
-    if (key === 'client_name') continue;
-    if (!value) continue;
-    if (includesQuery(value, q)) return value;
+export function matchClientOperationsRegistrySuggestionsFromIndex(
+  index: readonly ClientOperationsSearchIndexEntry[],
+  rawQuery: string,
+): ClientOperationsSearchSuggestion[] {
+  const q = normalizeClientOperationsSearchText(rawQuery);
+  if (!q) return [];
+  const out: ClientOperationsSearchSuggestion[] = [];
+  for (const row of index) {
+    if (!row.client_id) continue;
+    const nameHit = row.nameNorm.includes(q);
+    const cellHit = row.cellNorms.find((cell) => cell.norm.includes(q))?.raw ?? null;
+    const taxHit = !nameHit && !cellHit && row.taxNorm.includes(q);
+    if (!nameHit && !cellHit && !taxHit) continue;
+    const identifier = cellHit || (taxHit ? row.tax_id : row.tax_id && row.tax_id !== row.client_name ? row.tax_id : null);
+    const query = row.client_name || cellHit || (taxHit ? row.tax_id : '');
+    out.push({
+      client_id: row.client_id,
+      client_name: row.client_name || identifier || row.client_id,
+      identifier: identifier && identifier !== (row.client_name || row.client_id) ? identifier : null,
+      query,
+    });
   }
-  return null;
+  return out;
 }
 
 /** Case-insensitive suggestions from the current aggregate. Empty query yields none. */
@@ -52,27 +94,7 @@ export function matchClientOperationsRegistrySuggestions(
   rows: readonly ClientOperationsSearchSuggestionSource[],
   rawQuery: string,
 ): ClientOperationsSearchSuggestion[] {
-  const q = normalizeClientOperationsSearchText(rawQuery);
-  if (!q) return [];
-  const out: ClientOperationsSearchSuggestion[] = [];
-  for (const row of rows) {
-    if (!row.client_id) continue;
-    const name = String(row.client_name ?? '').trim();
-    const nameHit = includesQuery(name, q);
-    const cellHit = matchingCellValue(row.cells, q);
-    const taxId = String(row.tax_id ?? '').trim();
-    const taxHit = !nameHit && !cellHit && includesQuery(taxId, q);
-    if (!nameHit && !cellHit && !taxHit) continue;
-    const identifier = cellHit || (taxHit ? taxId : taxId && taxId !== name ? taxId : null);
-    const query = name || cellHit || (taxHit ? taxId : '');
-    out.push({
-      client_id: row.client_id,
-      client_name: name || identifier || row.client_id,
-      identifier: identifier && identifier !== (name || row.client_id) ? identifier : null,
-      query,
-    });
-  }
-  return out;
+  return matchClientOperationsRegistrySuggestionsFromIndex(buildClientOperationsSearchIndex(rows), rawQuery);
 }
 
 /** Arrow keys. -1 means no highlighted suggestion (Enter confirms the typed text). */

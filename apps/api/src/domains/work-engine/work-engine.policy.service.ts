@@ -91,17 +91,20 @@ export async function resolveWorkTypeWorkflowPolicy(
   };
 }
 
-export async function resolveWorkTypeSlaPolicy(
-  orgId: string,
-  workType: string,
-): Promise<WorkTypeSlaPolicy> {
-  const full = await resolveWorkTypeEnginePolicy(orgId, workType);
+export function slaPolicyFromEngine(full: WorkTypeEnginePolicy): WorkTypeSlaPolicy {
   return {
     response_sla_minutes: full.response_sla_minutes,
     review_sla_minutes: full.review_sla_minutes,
     waiting_client_timeout_minutes: full.waiting_client_timeout_minutes,
     due_soon_threshold_minutes: full.due_soon_threshold_minutes,
   };
+}
+
+export async function resolveWorkTypeSlaPolicy(
+  orgId: string,
+  workType: string,
+): Promise<WorkTypeSlaPolicy> {
+  return slaPolicyFromEngine(await resolveWorkTypeEnginePolicy(orgId, workType));
 }
 
 export async function resolveWorkTypeEnginePolicy(

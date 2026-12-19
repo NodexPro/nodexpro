@@ -3689,6 +3689,7 @@ export type FilePeriodVatObligationResult = {
   created: boolean;
   filed: boolean;
   paid: boolean;
+  audited?: boolean;
   previous_status: string | null;
   previous_is_active: boolean | null;
   previous_last_reported_at: string | null;
@@ -3709,6 +3710,7 @@ function mapVatPeriodFileRpcResult(
     created: row.created === true,
     filed: row.filed === true,
     paid: row.paid === true,
+    audited: row.audited === true,
     previous_status: row.previous_status == null ? null : String(row.previous_status),
     previous_is_active:
       typeof row.previous_is_active === 'boolean' ? row.previous_is_active : row.previous_is_active == null ? null : row.previous_is_active !== false,
@@ -3743,6 +3745,29 @@ function throwItaPeriodFileRpcError(error: { code?: string; message?: string; de
 
 const MARK_REPORTED_WITH_FILED_EVENT_RPC = 'mark_client_obligation_reported_with_filed_event';
 
+function canonicalVatFromRows(input: {
+  business_type?: string | null;
+  vat_type?: string | null;
+  vat_frequency?: string | null;
+  vat_due_type?: string | null;
+}): {
+  vat_type: string | null;
+  vat_frequency: string | null;
+  vat_due_type: string | null;
+} {
+  const canonical = canonicalVatFromBusinessType({
+    business_type: input.business_type,
+    vat_type: input.vat_type ?? null,
+    vat_frequency: input.vat_frequency ?? null,
+  });
+  return {
+    vat_type: canonical.vat_type,
+    vat_frequency: canonical.vat_frequency,
+    vat_due_type:
+      canonical.vat_type === 'patur' ? 'not_relevant' : (input.vat_due_type ?? null),
+  };
+}
+
 async function loadCanonicalVatForClient(
   orgId: string,
   clientId: string,
@@ -3751,38 +3776,49 @@ async function loadCanonicalVatForClient(
   vat_frequency: string | null;
   vat_due_type: string | null;
 }> {
-  const [{ data: taxRow, error: taxError }, { data: profileRow, error: profileError }] = await Promise.all([
-    supabaseAdmin
-      .from('client_tax_settings')
-      .select('vat_type,vat_frequency,vat_due_type')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('client_operational_profiles')
-      .select('business_type')
-      .eq('organization_id', orgId)
-      .eq('client_id', clientId)
-      .maybeSingle(),
-  ]);
-  if (taxError) {
-    throw new AppError(500, taxError.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
+  const peeked = peekCaseWorkspaceFacts<{
+    client?: { id?: string } | null;
+    profile?: { business_type?: string | null } | null;
+    tax?: { tax?: { vat_type?: string | null; vat_frequency?: string | null; vat_due_type?: string | null } | null };
+  }>(orgId, clientId);
+  if (peeked?.client && peeked.tax !== undefined) {
+    const tax = peeked.tax?.tax ?? {};
+    return canonicalVatFromRows({
+      business_type: peeked.profile?.business_type,
+      vat_type: tax.vat_type,
+      vat_frequency: tax.vat_frequency,
+      vat_due_type: tax.vat_due_type,
+    });
   }
-  if (profileError) {
-    throw new AppError(500, profileError.message ?? 'client_operational_profiles read failed', 'SUPABASE_ERROR');
+
+  const { data, error } = await supabaseAdmin
+    .from('clients')
+    .select(
+      'id, client_tax_settings(vat_type,vat_frequency,vat_due_type), client_operational_profiles(business_type)',
+    )
+    .eq('organization_id', orgId)
+    .eq('id', clientId)
+    .maybeSingle();
+  if (error) {
+    throw new AppError(500, error.message ?? 'canonical VAT facts read failed', 'SUPABASE_ERROR');
   }
-  const tax = (taxRow ?? {}) as Record<string, unknown>;
-  const canonical = canonicalVatFromBusinessType({
-    business_type: (profileRow as { business_type?: string | null } | null)?.business_type,
-    vat_type: (tax.vat_type as string | null) ?? null,
-    vat_frequency: (tax.vat_frequency as string | null) ?? null,
+  if (!data) throw forbidden('Client not found');
+  const taxRel = (data as { client_tax_settings?: unknown }).client_tax_settings;
+  const profileRel = (data as { client_operational_profiles?: unknown }).client_operational_profiles;
+  const taxRow = (Array.isArray(taxRel) ? taxRel[0] : taxRel) as {
+    vat_type?: string | null;
+    vat_frequency?: string | null;
+    vat_due_type?: string | null;
+  } | null;
+  const profileRow = (Array.isArray(profileRel) ? profileRel[0] : profileRel) as {
+    business_type?: string | null;
+  } | null;
+  return canonicalVatFromRows({
+    business_type: profileRow?.business_type,
+    vat_type: taxRow?.vat_type,
+    vat_frequency: taxRow?.vat_frequency,
+    vat_due_type: taxRow?.vat_due_type,
   });
-  return {
-    vat_type: canonical.vat_type,
-    vat_frequency: canonical.vat_frequency,
-    vat_due_type:
-      canonical.vat_type === 'patur' ? 'not_relevant' : ((tax.vat_due_type as string | null) ?? null),
-  };
 }
 
 async function fileClientOperationsPeriodExemptDeclaration(
@@ -3880,7 +3916,6 @@ export async function fileClientOperationsPeriodVatObligation(
   },
 ): Promise<FilePeriodVatObligationResult> {
   const orgId = assertOrg(ctx);
-  await ensureClientInOrg(orgId, input.clientId);
   // PERIOD_VAT_FILE_NULL_DUE_ALLOWED: calendar filing_due_date or null, never invented 19/23.
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
@@ -3925,7 +3960,7 @@ export async function fileClientOperationsPeriodVatObligation(
     : null;
 
   const requestedId = String(input.obligationId ?? '').trim() || null;
-  const { data, error } = await supabaseAdmin.rpc('file_client_operations_period_vat_obligation_with_filed_event', {
+  const { data, error } = await supabaseAdmin.rpc('file_client_operations_period_vat_obligation_filed_audit', {
     p_organization_id: orgId,
     p_client_id: input.clientId,
     p_actor_user_id: ctx.user.id,
@@ -3946,9 +3981,15 @@ export async function fileClientOperationsPeriodVatObligation(
       canonicalId: `vat_report::${identity.period_key}`,
     }),
   });
+  if (isSupabaseMissingRpcError(error, 'file_client_operations_period_vat_obligation_filed_audit')) {
+    throw serviceUnavailable(
+      'VAT period file requires atomic audit RPC 291. Do not apply a partial fallback.',
+      'VAT_ATOMIC_AUDIT_RPC_REQUIRED',
+    );
+  }
   if (error) throwVatPeriodFileRpcError(error);
   const result = mapVatPeriodFileRpcResult(data, identity.period_key);
-  if (result.filed) {
+  if (result.filed && result.audited !== true) {
     await writeAudit({
       organizationId: orgId,
       actorUserId: ctx.user.id,

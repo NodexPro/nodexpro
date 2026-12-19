@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, ApiError, userFacingApiMessage } from '../../api/client';
 import { localizeClientOperationsRegistryCommandError } from '../../lib/client-operations-registry-command-error.pure';
@@ -29,10 +29,9 @@ import {
   isClientOperationsOfficeInactiveRow,
 } from '../../lib/client-operations-office-inactive-row.pure';
 import {
-  matchClientOperationsRegistrySuggestions,
-  moveClientOperationsSearchSuggestionIndex,
-  type ClientOperationsSearchSuggestion,
+  buildClientOperationsSearchIndex,
 } from '../../lib/client-operations-search-suggestions.pure';
+import { ClientOperationsRegistrySearchField } from './ClientOperationsRegistrySearchField';
 import {
   isClientOperationsFormulaBarColumn,
   isClientOperationsFormulaBarEditable,
@@ -68,7 +67,6 @@ import {
 import {
   orgClients,
   moduleClientOperationsPrintableReport,
-  moduleClientOperationsRegistryClientSearch,
   moduleClientOperationsCase,
   moduleClientOperationsClientQuickProfile,
   moduleClientOperationsAnnualFileOpen,
@@ -1163,11 +1161,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     underline: false,
     wrap: false,
   }));
-  const [searchDraft, setSearchDraft] = useState(query?.q ?? '');
-  const [searchSuggestionsOpen, setSearchSuggestionsOpen] = useState(false);
-  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
   const [searchHitClientId, setSearchHitClientId] = useState<string | null>(null);
-  const [remoteSearchPending, setRemoteSearchPending] = useState(false);
   const [formulaBarActive, setFormulaBarActive] = useState(false);
   const formulaBarFocusedRef = useRef(false);
   // Freeze sticky CSS retained; toolbar toggle is hidden — keep pinned columns on by default.
@@ -1285,13 +1279,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const presentationWriteInFlightRef = useRef(0);
   const presentationWriteTailRef = useRef(Promise.resolve());
   const layoutWriteInFlightRef = useRef(0);
-  const searchFieldRef = useRef<HTMLDivElement | null>(null);
   const searchScrollClientIdRef = useRef<string | null>(null);
   const searchRequestSeqRef = useRef(0);
-
-  useEffect(() => {
-    setSearchDraft(query?.q ?? '');
-  }, [query?.q]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -1317,32 +1306,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     setOptimisticChecks(new Map(optimisticChecksRef.current));
   }, [viewedCheckboxPeriodKey]);
 
-  const searchSuggestions = useMemo(
-    () => matchClientOperationsRegistrySuggestions(rows, searchDraft),
-    [rows, searchDraft],
-  );
-
-  useEffect(() => {
-    setSearchActiveIndex(-1);
-  }, [searchDraft]);
-
-  useEffect(() => {
-    if (!searchSuggestionsOpen || searchActiveIndex < 0) return;
-    const clientId = searchSuggestions[searchActiveIndex]?.client_id;
-    if (!clientId) return;
-    document.getElementById(`client-operations-search-option-${clientId}`)?.scrollIntoView({ block: 'nearest' });
-  }, [searchActiveIndex, searchSuggestions, searchSuggestionsOpen]);
-
-  useEffect(() => {
-    if (!searchSuggestionsOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const root = searchFieldRef.current;
-      if (!root || !(event.target instanceof Node) || root.contains(event.target)) return;
-      setSearchSuggestionsOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [searchSuggestionsOpen]);
+  const searchIndex = useMemo(() => buildClientOperationsSearchIndex(rows), [rows]);
 
   useEffect(() => {
     const clientId = searchScrollClientIdRef.current;
@@ -1474,108 +1438,6 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (!row) return;
     row.scrollIntoView({ block: 'center' });
     searchScrollClientIdRef.current = null;
-  };
-
-  const confirmSearchSuggestion = (suggestion: ClientOperationsSearchSuggestion) => {
-    setSearchSuggestionsOpen(false);
-    setSearchActiveIndex(-1);
-    const nextDraft = suggestion.query || suggestion.client_name;
-    setSearchDraft(nextDraft);
-    focusRegistryClient(suggestion.client_id);
-  };
-
-  const searchClientsNotInAggregate = async (raw: string) => {
-    const q = raw.trim();
-    if (!q || remoteSearchPending) return;
-    setRemoteSearchPending(true);
-    try {
-      const result = await apiJson<{
-        matches?: Array<{ client_id?: string; client_name?: string | null; tax_id?: string | null }>;
-      }>(
-        moduleClientOperationsRegistryClientSearch({
-          q,
-          workspace_scope: query?.workspace_scope ?? null,
-          workspace_subject_user_id: query?.workspace_subject_user_id ?? null,
-        }),
-      );
-      const match = (result.matches ?? []).find((item) => String(item.client_id ?? '').trim());
-      const clientId = String(match?.client_id ?? '').trim();
-      if (!clientId) return;
-      if (rows.some((row) => row.client_id === clientId)) {
-        focusRegistryClient(clientId);
-        return;
-      }
-      openClientModal({
-        client_id: clientId,
-        client_name: match?.client_name ?? null,
-        tax_id: match?.tax_id ?? null,
-        cells: {},
-      } as ClientOperationsRegistryRow);
-    } catch {
-      // Local suggestions already covered the in-sheet set; a failed lookup must not wipe rows.
-    } finally {
-      setRemoteSearchPending(false);
-    }
-  };
-
-  const confirmTypedSearch = () => {
-    setSearchSuggestionsOpen(false);
-    if (!isCap('search')) return;
-    const highlighted = searchSuggestions[searchActiveIndex] ?? (searchSuggestions.length === 1 ? searchSuggestions[0] : undefined);
-    if (highlighted) {
-      confirmSearchSuggestion(highlighted);
-      return;
-    }
-    if (searchSuggestions[0]) {
-      confirmSearchSuggestion(searchSuggestions[0]);
-      return;
-    }
-    if (!searchDraft.trim()) {
-      applyLiveSearch('');
-      return;
-    }
-    void searchClientsNotInAggregate(searchDraft);
-  };
-
-  const onSearchDraftChange = (value: string) => {
-    setSearchDraft(value);
-    // Native clear restores the unfiltered aggregate immediately. Typing only updates suggestions.
-    if (!value.trim()) {
-      setSearchSuggestionsOpen(false);
-      setSearchActiveIndex(-1);
-      applyLiveSearch('');
-      return;
-    }
-    setSearchSuggestionsOpen(true);
-  };
-
-  const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setSearchSuggestionsOpen(false);
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!searchSuggestionsOpen && searchDraft.trim()) setSearchSuggestionsOpen(true);
-      setSearchActiveIndex((current) =>
-        moveClientOperationsSearchSuggestionIndex(
-          current,
-          event.key === 'ArrowDown' ? 1 : -1,
-          searchSuggestions.length,
-        ),
-      );
-      return;
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      const highlighted = searchSuggestionsOpen ? searchSuggestions[searchActiveIndex] : undefined;
-      if (highlighted) {
-        confirmSearchSuggestion(highlighted);
-        return;
-      }
-      confirmTypedSearch();
-    }
   };
 
   const customColumnKeySignature = columns
@@ -4684,100 +4546,32 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const moreToolbarIds = ['text_color', 'fill_color', 'number_format', 'borders', 'toggle_columns'];
 
   /**
-   * ONE search field. Typing updates suggestions from the current aggregate only.
+   * ONE search field. Typing only updates suggestions from the current aggregate.
    * Confirming a suggestion scrolls to the row; it does not filter the registry GET.
+   * Search draft lives in ClientOperationsRegistrySearchField so the table does not re-render on keystroke.
    */
-  const searchBusy = remoteSearchPending;
-  const searchListId = 'client-operations-search-suggestions';
-  const activeSuggestion = searchSuggestionsOpen ? searchSuggestions[searchActiveIndex] : undefined;
   const renderSearchField = (placement: 'toolbar') => (
-    <div className={`nx-co-sheet__search nx-co-sheet__search--${placement}`} data-testid="client-operations-search" ref={searchFieldRef}>
-      <div className="nx-co-sheet__search-field" aria-busy={searchBusy ? 'true' : undefined}>
-        <button
-          type="button"
-          className="nx-co-sheet__search-icon-btn"
-          disabled={!isCap('search')}
-          title={capTitle('search') ?? t('clientOperations.search')}
-          aria-label={t('clientOperations.search')}
-          onClick={() => confirmTypedSearch()}
-        >
-          <svg className="nx-co-sheet__search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.75" />
-            <path d="M16.2 16.2 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-          </svg>
-        </button>
-        <input
-          type="search"
-          dir="auto"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={searchSuggestionsOpen}
-          aria-controls={searchListId}
-          aria-activedescendant={activeSuggestion ? `client-operations-search-option-${activeSuggestion.client_id}` : undefined}
-          value={searchDraft}
-          disabled={!isCap('search')}
-          title={capTitle('search')}
-          placeholder={t('clientOperations.searchPlaceholder')}
-          aria-label={t('clientOperations.searchClients')}
-          onChange={(e) => onSearchDraftChange(e.target.value)}
-          onFocus={() => {
-            if (searchDraft.trim()) setSearchSuggestionsOpen(true);
-          }}
-          onKeyDown={onSearchKeyDown}
-        />
-        <span
-          className="nx-co-sheet__search-pending"
-          role="status"
-          aria-live="polite"
-          data-testid="client-operations-search-pending"
-          data-pending={searchBusy ? 'true' : 'false'}
-        >
-          {searchBusy ? (
-            <>
-              <svg className="nx-co-sheet__search-spinner" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <circle cx="12" cy="12" r="9" />
-              </svg>
-              <span className="nx-co-sheet__sr-only">{t('clientOperations.searching')}</span>
-            </>
-          ) : null}
-        </span>
-        {searchSuggestionsOpen && searchDraft.trim() ? (
-          <div
-            id={searchListId}
-            className="nx-co-sheet__search-suggestions"
-            role="listbox"
-            aria-label={t('clientOperations.searchSuggestions')}
-            data-testid="client-operations-search-suggestions"
-          >
-            {searchSuggestions.length === 0 ? (
-              <div className="nx-co-sheet__search-empty" role="status">
-                {t('clientOperations.searchNoMatches')}
-              </div>
-            ) : (
-              searchSuggestions.map((suggestion, index) => (
-                <button
-                  key={suggestion.client_id}
-                  id={`client-operations-search-option-${suggestion.client_id}`}
-                  type="button"
-                  role="option"
-                  aria-selected={index === searchActiveIndex}
-                  className={`nx-co-sheet__search-suggestion${index === searchActiveIndex ? ' is-active' : ''}`}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    confirmSearchSuggestion(suggestion);
-                  }}
-                >
-                  <span className="nx-co-sheet__search-suggestion-name">{suggestion.client_name}</span>
-                  {suggestion.identifier ? (
-                    <span className="nx-co-sheet__search-suggestion-id">{suggestion.identifier}</span>
-                  ) : null}
-                </button>
-              ))
-            )}
-          </div>
-        ) : null}
-      </div>
-    </div>
+    <ClientOperationsRegistrySearchField
+      placement={placement}
+      searchIndex={searchIndex}
+      rows={rows}
+      initialQuery={query?.q ?? ''}
+      searchEnabled={isCap('search')}
+      searchTitle={capTitle('search')}
+      workspaceScope={query?.workspace_scope ?? null}
+      workspaceSubjectUserId={query?.workspace_subject_user_id ?? null}
+      t={t}
+      onClear={() => applyLiveSearch('')}
+      onConfirmInSheet={focusRegistryClient}
+      onConfirmMissing={(hit) =>
+        openClientModal({
+          client_id: hit.client_id,
+          client_name: hit.client_name,
+          tax_id: hit.tax_id,
+          cells: {},
+        } as ClientOperationsRegistryRow)
+      }
+    />
   );
 
   const renderSpreadsheetToolbar = () => {

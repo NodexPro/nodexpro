@@ -9,11 +9,15 @@ import { isSupabaseMissingRpcError } from '../../shared/supabase-errors.js';
 import {
   DEFAULT_SLA_POLICY,
   type WorkTypeSlaPolicy,
+  resolveWorkTypePoliciesBatch,
   resolveWorkTypeSlaPolicy,
+  slaPolicyFromEngine,
 } from './work-engine.policy.service.js';
+import type { WorkItemRow } from './work-engine.types.js';
 import type { SlaStatus, WorkEngineCommandType, WorkState } from './work-engine.types.js';
 import {
   computeSlaStatusFromObligations,
+  slaDueAtUnchanged,
   slaPersistNeeded,
   slaSideEffectsAfterPersist,
   type SlaPersistDecision,
@@ -22,6 +26,7 @@ import {
 export const APPLY_WORK_ITEM_SLA_FIELDS_RPC = 'apply_work_item_sla_fields';
 import {
   evaluateEscalationsForWorkItem,
+  loadOrgMembersForAutoEscalation,
   type EvaluateEscalationsForWorkItemResult,
 } from './work-engine.escalation.service.js';
 import {
@@ -437,16 +442,12 @@ type WorkItemSlaRecomputeOpts = {
 
 async function finishWorkItemSlaRecompute(
   orgId: string,
-  item: {
-    id: string;
-    work_type: string;
-    sla_status: string;
-    due_at?: string | null;
-    version?: number;
-  },
+  item: WorkItemRow,
   obligations: WorkSlaObligationRow[],
   policy: WorkTypeSlaPolicy,
-  opts?: WorkItemSlaRecomputeOpts,
+  opts?: WorkItemSlaRecomputeOpts & {
+    orgMembers?: Array<{ user_id: string; role_code: string }>;
+  },
 ): Promise<RecomputeWorkItemSlaStatusResult> {
   const workItemId = item.id;
   const previousStatus = String(item.sla_status) as SlaStatus;
@@ -458,15 +459,9 @@ async function finishWorkItemSlaRecompute(
     null;
   const currentDue = item.due_at ?? null;
   const expectedVersion = Number(item.version ?? 0);
+  const dueUnchanged = slaDueAtUnchanged(currentDue, primaryDue);
   let persistDecision: SlaPersistDecision = 'skip_unchanged';
-  if (
-    slaPersistNeeded({
-      previousStatus,
-      nextStatus,
-      currentDue,
-      primaryDue,
-    })
-  ) {
+  if (slaPersistNeeded({ previousStatus, nextStatus, currentDue, primaryDue }) || nextStatus !== previousStatus || !dueUnchanged) {
     const updated = await persistWorkItemSlaFields({
       orgId,
       workItemId,
@@ -487,17 +482,41 @@ async function finishWorkItemSlaRecompute(
     });
   }
 
+  let workItemForSideEffects: WorkItemRow = item;
+  if (persistDecision === 'apply') {
+    workItemForSideEffects = {
+      ...item,
+      sla_status: nextStatus,
+      due_at: primaryDue,
+      version: expectedVersion + 1,
+    };
+  } else if (persistDecision === 'skip_stale') {
+    const { data: fresh, error: freshErr } = await supabaseAdmin
+      .from('work_items')
+      .select('*')
+      .eq('org_id', orgId)
+      .eq('id', workItemId)
+      .maybeSingle();
+    if (freshErr) throw freshErr;
+    if (fresh) workItemForSideEffects = fresh as WorkItemRow;
+  }
+
   const reminders = await evaluateRemindersForWorkItem({
     orgId,
     workItemId,
     actorUserId: opts?.actorUserId ?? null,
     collectionDebtPrechecked: opts?.collectionDebtPrechecked === true,
+    workItem: workItemForSideEffects,
+    obligations: obligations.filter((row) => row.status === 'active'),
   });
 
   const escalation = await evaluateEscalationsForWorkItem({
     orgId,
     workItemId,
     actorUserId: opts?.actorUserId ?? null,
+    workItem: workItemForSideEffects,
+    obligations,
+    orgMembers: opts?.orgMembers,
   });
 
   return { slaStatus: nextStatus, reminders, escalation };
@@ -513,17 +532,11 @@ export async function recomputeWorkItemsSlaStatusBatch(
 
   const { data: items, error: itemErr } = await supabaseAdmin
     .from('work_items')
-    .select('id, org_id, work_type, sla_status, due_at, version')
+    .select('*')
     .eq('org_id', orgId)
     .in('id', ids);
   if (itemErr) throw itemErr;
-  const found = (items ?? []) as Array<{
-    id: string;
-    work_type: string;
-    sla_status: string;
-    due_at?: string | null;
-    version?: number;
-  }>;
+  const found = (items ?? []) as WorkItemRow[];
   if (found.length === 0) return ids.map(() => EMPTY_SLA_RESULT);
   await markDueActiveObligationsBreachedForWorkItems(orgId, found.map((row) => row.id), opts?.actorUserId ?? null);
 
@@ -541,7 +554,15 @@ export async function recomputeWorkItemsSlaStatusBatch(
     obligationsByItem.set(row.work_item_id, list);
   }
 
+  const enginePolicies = await resolveWorkTypePoliciesBatch(
+    orgId,
+    found.map((row) => String(row.work_type)),
+  );
   const policyByType = new Map<string, WorkTypeSlaPolicy>();
+  for (const [workType, engine] of enginePolicies) {
+    policyByType.set(workType, slaPolicyFromEngine(engine));
+  }
+  const orgMembers = await loadOrgMembersForAutoEscalation(orgId);
   const byId = new Map(found.map((row) => [row.id, row]));
   const results: RecomputeWorkItemSlaStatusResult[] = [];
   for (const id of ids) {
@@ -551,16 +572,13 @@ export async function recomputeWorkItemsSlaStatusBatch(
       continue;
     }
     const workType = String(item.work_type);
-    if (!policyByType.has(workType)) {
-      policyByType.set(workType, await resolveWorkTypeSlaPolicy(orgId, workType));
-    }
     results.push(
       await finishWorkItemSlaRecompute(
         orgId,
         item,
         obligationsByItem.get(id) ?? [],
         policyByType.get(workType) ?? DEFAULT_SLA_POLICY,
-        opts,
+        { ...opts, orgMembers },
       ),
     );
   }

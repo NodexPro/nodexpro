@@ -15,7 +15,7 @@ type Props = {
   onClose: () => void;
   onError?: (message: string) => void;
   onAfterSend?: (workspace: IncomeWorkspaceAggregate) => void;
-  onAfterSendComplete?: () => void | Promise<void>;
+  onAfterSendComplete?: (issuedView?: unknown) => void | Promise<void>;
 };
 
 export function IncomeDocumentDocflowSendModal({
@@ -74,13 +74,12 @@ export function IncomeDocumentDocflowSendModal({
     if (!aggregate?.allowed_actions.includes('retry_income_document_pdf_render')) return;
     onBusyChange?.(true);
     try {
-      await executeIncomeCommand('retry_income_document_pdf_render', {
+      const res = await executeIncomeCommand('retry_income_document_pdf_render', {
         income_document_id: aggregate.income_document_id,
       });
-      const next = await fetchIncomeDocumentDocflowSendAggregate({
-        incomeDocumentId: aggregate.income_document_id,
-      });
-      setAggregate(next);
+      if ('income_document_docflow_send_aggregate' in res && res.income_document_docflow_send_aggregate) {
+        setAggregate(res.income_document_docflow_send_aggregate);
+      }
     } catch (e) {
       onError?.(e instanceof Error ? e.message : String(e));
     } finally {
@@ -103,11 +102,14 @@ export function IncomeDocumentDocflowSendModal({
       ) {
         onAfterSend?.(res.income_workspace_aggregate);
       }
-      const next = await fetchIncomeDocumentDocflowSendAggregate({
-        incomeDocumentId: aggregate.income_document_id,
-      });
-      setAggregate(next);
-      await onAfterSendComplete?.();
+      if ('income_document_docflow_send_aggregate' in res && res.income_document_docflow_send_aggregate) {
+        setAggregate(res.income_document_docflow_send_aggregate);
+      }
+      const issued =
+        'income_issued_document_view_aggregate' in res
+          ? res.income_issued_document_view_aggregate
+          : undefined;
+      await onAfterSendComplete?.(issued);
     } catch (e) {
       onError?.(e instanceof Error ? e.message : String(e));
     } finally {

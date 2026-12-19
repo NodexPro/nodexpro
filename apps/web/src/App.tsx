@@ -1,45 +1,94 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type ComponentType,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { RequireAuth } from './components/guards/RequireAuth';
 import { RequireOrg } from './components/guards/RequireOrg';
 import { AppShell } from './components/layout/AppShell';
-import { Login } from './pages/Login';
-import { ForgotPassword } from './pages/ForgotPassword';
-import { ResetPassword } from './pages/ResetPassword';
-import { AuthConfirm } from './pages/AuthConfirm';
-import { Register } from './pages/Register';
-import { CreateOrganization } from './pages/CreateOrganization';
-import { SelectOrganization } from './pages/SelectOrganization';
-import { Dashboard } from './pages/Dashboard';
-import { Settings } from './pages/Settings';
-import { UsersRoles } from './pages/UsersRoles';
-import { Modules } from './pages/Modules';
-import { Billing } from './pages/Billing';
-import { ExampleModulePage } from './pages/ExampleModulePage';
-import { Clients } from './pages/Clients';
-import { ClientCard } from './pages/ClientCard';
-import { Documents } from './pages/Documents';
-import { DocumentCard } from './pages/DocumentCard';
-import { InviteAccept } from './pages/InviteAccept';
-import { ClientPortalInvite } from './pages/ClientPortalInvite';
-import { ClientPortalDocflow } from './pages/ClientPortalDocflow';
-import { PlatformOwnerLogin } from './pages/PlatformOwnerLogin';
-import { PlatformOwnerLegalControl } from './pages/PlatformOwnerLegalControl';
-import { PlatformOwnerTaxesPage } from './pages/PlatformOwnerTaxesPage';
-import { PlatformOwnerShell } from './pages/PlatformOwnerShell';
-import { PlatformOwnerCurrenciesPage } from './pages/PlatformOwnerCurrenciesPage';
-import { PlatformOwnerLanguagesPage } from './pages/PlatformOwnerLanguagesPage';
-import { PlatformOwnerSecurityPage } from './pages/PlatformOwnerSecurityPage';
-import { PlatformOwnerPaymentsPage } from './pages/PlatformOwnerPaymentsPage';
-import { OfficePaymentsPage } from './pages/OfficePaymentsPage';
-import { VerifyAdditionalEmail } from './pages/VerifyAdditionalEmail';
-import { PlatformOwnerModulesPage } from './pages/owner-modules/PlatformOwnerModulesPage';
-import { PlatformOwnerModuleDetailPage } from './pages/owner-modules/PlatformOwnerModuleDetailPage';
-import { LandingPage } from './pages/LandingPage';
-import { LandingClientOperationsPage } from './pages/LandingClientOperationsPage';
 import { I18nProvider } from './i18n/I18nProvider';
 import { ClientOperationsRouteErrorBoundary } from './components/client-operations/ClientOperationsRouteErrorBoundary';
+
+function lazyPage<M extends Record<string, unknown>>(
+  loader: () => Promise<M>,
+  exportName: keyof M,
+) {
+  return lazy(() =>
+    loader().then((mod) => ({ default: mod[exportName] as unknown as ComponentType })),
+  );
+}
+
+const LandingPage = lazyPage(() => import('./pages/LandingPage'), 'LandingPage');
+const LandingClientOperationsPage = lazyPage(
+  () => import('./pages/LandingClientOperationsPage'),
+  'LandingClientOperationsPage',
+);
+const Login = lazyPage(() => import('./pages/Login'), 'Login');
+const ForgotPassword = lazyPage(() => import('./pages/ForgotPassword'), 'ForgotPassword');
+const ResetPassword = lazyPage(() => import('./pages/ResetPassword'), 'ResetPassword');
+const AuthConfirm = lazyPage(() => import('./pages/AuthConfirm'), 'AuthConfirm');
+const Register = lazyPage(() => import('./pages/Register'), 'Register');
+const CreateOrganization = lazyPage(() => import('./pages/CreateOrganization'), 'CreateOrganization');
+const SelectOrganization = lazyPage(() => import('./pages/SelectOrganization'), 'SelectOrganization');
+const Dashboard = lazyPage(() => import('./pages/Dashboard'), 'Dashboard');
+const Settings = lazyPage(() => import('./pages/Settings'), 'Settings');
+const UsersRoles = lazyPage(() => import('./pages/UsersRoles'), 'UsersRoles');
+const Modules = lazyPage(() => import('./pages/Modules'), 'Modules');
+const Billing = lazyPage(() => import('./pages/Billing'), 'Billing');
+const ExampleModulePage = lazyPage(() => import('./pages/ExampleModulePage'), 'ExampleModulePage');
+const Clients = lazyPage(() => import('./pages/Clients'), 'Clients');
+const ClientCard = lazyPage(() => import('./pages/ClientCard'), 'ClientCard');
+const Documents = lazyPage(() => import('./pages/Documents'), 'Documents');
+const DocumentCard = lazyPage(() => import('./pages/DocumentCard'), 'DocumentCard');
+const InviteAccept = lazyPage(() => import('./pages/InviteAccept'), 'InviteAccept');
+const ClientPortalInvite = lazyPage(() => import('./pages/ClientPortalInvite'), 'ClientPortalInvite');
+const ClientPortalDocflow = lazyPage(() => import('./pages/ClientPortalDocflow'), 'ClientPortalDocflow');
+const PlatformOwnerLogin = lazyPage(() => import('./pages/PlatformOwnerLogin'), 'PlatformOwnerLogin');
+const PlatformOwnerLegalControl = lazyPage(
+  () => import('./pages/PlatformOwnerLegalControl'),
+  'PlatformOwnerLegalControl',
+);
+const PlatformOwnerTaxesPage = lazyPage(
+  () => import('./pages/PlatformOwnerTaxesPage'),
+  'PlatformOwnerTaxesPage',
+);
+const PlatformOwnerShell = lazyPage(() => import('./pages/PlatformOwnerShell'), 'PlatformOwnerShell');
+const PlatformOwnerCurrenciesPage = lazyPage(
+  () => import('./pages/PlatformOwnerCurrenciesPage'),
+  'PlatformOwnerCurrenciesPage',
+);
+const PlatformOwnerLanguagesPage = lazyPage(
+  () => import('./pages/PlatformOwnerLanguagesPage'),
+  'PlatformOwnerLanguagesPage',
+);
+const PlatformOwnerSecurityPage = lazyPage(
+  () => import('./pages/PlatformOwnerSecurityPage'),
+  'PlatformOwnerSecurityPage',
+);
+const PlatformOwnerPaymentsPage = lazyPage(
+  () => import('./pages/PlatformOwnerPaymentsPage'),
+  'PlatformOwnerPaymentsPage',
+);
+const OfficePaymentsPage = lazyPage(() => import('./pages/OfficePaymentsPage'), 'OfficePaymentsPage');
+const VerifyAdditionalEmail = lazyPage(
+  () => import('./pages/VerifyAdditionalEmail'),
+  'VerifyAdditionalEmail',
+);
+const PlatformOwnerModulesPage = lazyPage(
+  () => import('./pages/owner-modules/PlatformOwnerModulesPage'),
+  'PlatformOwnerModulesPage',
+);
+const PlatformOwnerModuleDetailPage = lazyPage(
+  () => import('./pages/owner-modules/PlatformOwnerModuleDetailPage'),
+  'PlatformOwnerModuleDetailPage',
+);
 
 const ClientOperationsRegistry = lazy(() =>
   import('./pages/ClientOperationsRegistry').then((m) => ({ default: m.ClientOperationsRegistry })),
@@ -72,6 +121,36 @@ const DocflowMessengerPage = lazy(() =>
 
 function RouteChunkFallback() {
   return <p className="nx-we-queue__subtitle">טוען…</p>;
+}
+
+class RouteChunkErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('route chunk failed', error, info.componentStack);
+  }
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="nx-co-route-error" role="alert">
+          <p className="nx-co-route-error__title">Failed to load this screen.</p>
+          <button
+            type="button"
+            className="nx-btn nx-btn-primary nx-btn-taxes-compact"
+            onClick={() => window.location.reload()}
+          >
+            Refresh
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function PwaUpdatePrompt() {
@@ -155,6 +234,8 @@ function PwaUpdatePrompt() {
 
 function AppRoutes() {
   return (
+    <RouteChunkErrorBoundary>
+    <Suspense fallback={<RouteChunkFallback />}>
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/modules/client-operations" element={<LandingClientOperationsPage />} />
@@ -266,6 +347,8 @@ function AppRoutes() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
+    </RouteChunkErrorBoundary>
   );
 }
 

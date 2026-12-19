@@ -155,8 +155,11 @@ test('phase 2: notes still rebuilds full case; GET tabs do not insert; tax reads
   assert.match(caseFn, /firstDbP/);
   assert.match(caseFn, /Promise\.all\(\[\s*firstDbP/);
   const beforeWorkspace = caseFn.slice(0, caseFn.indexOf('const workspaceFacts = await workspaceFactsP'));
-  assert.match(beforeWorkspace, /taxSettingsP/);
-  assert.match(beforeWorkspace, /getClientTaxSettings/);
+  assert.doesNotMatch(beforeWorkspace, /getClientTaxSettings/);
+  assert.doesNotMatch(beforeWorkspace, /taxSettingsP/);
+  const afterAls = caseFn.slice(caseFn.indexOf('return runCaseWorkspaceFacts'));
+  assert.match(afterAls, /getClientTaxSettings/);
+  assert.match(afterAls, /taxSettingsP/);
 
   assert.match(fees, /options\?\.readOnly \? emptyFeeAgreement/);
   assert.match(fees, /emptyFeeAgreement/);

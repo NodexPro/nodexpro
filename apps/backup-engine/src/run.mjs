@@ -53,7 +53,7 @@ function loadKey(env) {
 
 async function uploadVerified(r2, prefix, name, buf, key) {
   const objectKey = await uniqueObjectKey(r2, `${prefix}/${name}`);
-  const uploaded = await withRetry(() => putAndVerify(r2, objectKey, buf, (downloaded) => verifyNxHmac(downloaded, key)));
+  const uploaded = await putAndVerify(r2, objectKey, buf, (downloaded) => verifyNxHmac(downloaded, key));
   return { ...uploaded, sha256: sha256Hex(buf) };
 }
 

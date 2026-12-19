@@ -69,18 +69,13 @@ function normalizeSchedulerRunDate(input: unknown): { ymd: string; dateUtc: Date
 }
 
 async function listDocflowActiveOrgIds(): Promise<string[]> {
-  const { data: mod, error: modErr } = await supabaseAdmin.from('modules').select('id').eq('code', 'docflow').maybeSingle();
-  if (modErr) throw modErr;
-  const moduleId = mod?.id as string | undefined;
-  if (!moduleId) return [];
-
   const { data: rows, error } = await supabaseAdmin
     .from('organization_modules')
-    .select('organization_id')
-    .eq('module_id', moduleId)
-    .eq('status', 'active');
+    .select('organization_id, modules!inner(code)')
+    .eq('status', 'active')
+    .eq('modules.code', 'docflow');
   if (error) throw error;
-  return [...new Set((rows ?? []).map((r) => String((r as any).organization_id ?? '').trim()).filter(Boolean))];
+  return [...new Set((rows ?? []).map((r) => String((r as { organization_id?: string }).organization_id ?? '').trim()).filter(Boolean))];
 }
 
 /**

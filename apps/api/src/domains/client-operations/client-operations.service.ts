@@ -35,6 +35,7 @@ import {
 import { getPayrollTabReadModel, type PayrollTabResponse } from './client-payroll-tab.service.js';
 import {
   getAnnualTabReadModel,
+  type AnnualTabReadShare,
   type AnnualTabResponse,
 } from './client-annual-report-tab.service.js';
 import { getClientDocumentsTabReadModel, type ClientDocumentsTabResponse } from './client-documents-tab.service.js';
@@ -938,12 +939,11 @@ export async function listClientOperationsRegistry(
   let usedLiveIncremental = false;
   if (mutatedClientId && liveRowsAreWarm(liveForMutation)) {
     const authorized = materializationAccess.authorized_client_ids;
+    const authorizedSet = authorized === null ? null : new Set(authorized);
     const liveRows =
-      authorized === null
+      authorizedSet === null
         ? liveForMutation.rows
-        : liveForMutation.rows.filter(
-            (row) => authorized.includes(row.client_id) || row.client_id === mutatedClientId,
-          );
+        : liveForMutation.rows.filter((row) => authorizedSet.has(row.client_id));
     if (authorized && authorized.length === 0) {
       materialization = await buildClientOperationsRegistryPreSearchMaterialization({
         orgId,
@@ -2349,8 +2349,9 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       if (cycles?.length) niDeductions126FactsByClient.set(clientId, cycles);
     }
     earliestNiDeductionsApplicableByClient = new Map();
+    const niDeductionsConfiguredClientIdSet = new Set(niDeductionsConfiguredClientIds);
     for (const row of rpcFacts.snapshotsHistory) {
-      if (!niDeductionsConfiguredClientIds.includes(row.client_id)) continue;
+      if (!niDeductionsConfiguredClientIdSet.has(row.client_id)) continue;
       if (!row.national_insurance_deductions_applicable) continue;
       const key = String(row.operational_period_key ?? '').trim();
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) continue;
@@ -3094,20 +3095,27 @@ export async function getClientOperationsCase(
         .eq('client_id', clientId)
         .maybeSingle(),
     ]);
+  // Independent of workspace ALS: ACL already passed; these loaders do not peek bags.
   const historyP = timed('tab_history', getClientHistoryTabReadModel(ctx, clientId, historyOpen));
   const handlersEligibleP = timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId));
   const auxFactsP = timed('case_aux_facts', loadCaseAuxFactsRpc(orgId, clientId));
   const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
   const workspaceFactsP = timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
+  const workspaceFacts = await workspaceFactsP;
+  if (workspaceFacts === null) throw forbidden('Client not found');
+  return runCaseWorkspaceFacts(orgId, clientId, workspaceFacts, async () => {
+  // Tab loaders must start inside ALS so peekCaseWorkspaceFacts hits the 245 bags
+  // (otherwise each tab re-fires its own RPC — up to 11 extra round-trips).
   const taxSettingsP = timed('tab_tax_settings', getClientTaxSettings(ctx, clientId));
   const businessProfileP = timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId));
   const accountingP = timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true }));
   const feesP = timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true }));
   const payrollP = timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true }));
-  const annualP = timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true }));
+  const annualShare: AnnualTabReadShare = {};
+  const annualP = timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true, share: annualShare }));
   const capitalP = timed(
     'tab_capital',
-    getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true }),
+    getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true, share: annualShare }),
   );
   const documentsP = timed(
     'tab_documents',
@@ -3118,9 +3126,6 @@ export async function getClientOperationsCase(
   );
   const obligationsP = timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId));
   const tasksP = timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId));
-  const workspaceFacts = await workspaceFactsP;
-  if (workspaceFacts === null) throw forbidden('Client not found');
-  return runCaseWorkspaceFacts(orgId, clientId, workspaceFacts, async () => {
   type CaseClientRow = {
     id: string;
     display_name?: string | null;

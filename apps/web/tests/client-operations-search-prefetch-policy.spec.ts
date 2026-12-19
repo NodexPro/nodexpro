@@ -16,6 +16,10 @@ const viewSource = readFileSync(
   join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
   'utf8',
 );
+const fieldSource = readFileSync(
+  join(dir, '../src/components/client-operations/ClientOperationsRegistrySearchField.tsx'),
+  'utf8',
+);
 
 test('page does not prefetch or cache period aggregates', () => {
   assert.doesNotMatch(pageSource, /prefetchPeriods/);
@@ -43,9 +47,9 @@ test('page: period / load guards untouched', () => {
 });
 
 test('search pending follows a confirmed query, not each keystroke', () => {
-  assert.match(viewSource, /t\('clientOperations\.searching'\)/);
+  assert.match(fieldSource, /t\('clientOperations\.searching'\)/);
   assert.doesNotMatch(viewSource, /setTimeout\(\(\) => \{\s*applyLiveSearch/);
-  assert.match(viewSource, /const searchBusy = searchPending;/);
+  assert.match(fieldSource, /const searchBusy = remoteSearchPending;/);
   assert.match(pageSource, /if \(\(next\.q \?\? null\) !== \(query\.q \?\? null\)\) setQueryRefreshPending\(true\);/);
   assert.match(pageSource, /searchPending=\{queryRefreshPending\}/);
 });

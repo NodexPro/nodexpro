@@ -165,7 +165,8 @@ export const timedFetch: typeof fetch = async (input, init) => {
     if (store && Number.isFinite(length) && length > 0) store.responseBytes = (store.responseBytes ?? 0) + length;
     return response;
   } catch (error) {
-    if (error instanceof CircuitOpenError || (error instanceof Error && error.name === 'TimeoutError')) {
+    if (error instanceof CircuitOpenError) throw error;
+    if (error instanceof Error && error.name === 'TimeoutError') {
       recordDependencyFailure();
     }
     throw error;
