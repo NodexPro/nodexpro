@@ -78,6 +78,7 @@ test('isolated restore accepts localhost and refuses production', () => {
 test('RDS and plain Postgres are not complete restore targets', () => {
   assert.equal(unsupportedProviderRestore('aws-rds').ok, false);
   assert.equal(unsupportedProviderRestore('plain-postgres').ok, false);
+  assert.equal(unsupportedProviderRestore('aws-selfhosted-supabase').ok, true);
   assert.equal(postgresOnlyRestoreIsComplete(), false);
 });
 

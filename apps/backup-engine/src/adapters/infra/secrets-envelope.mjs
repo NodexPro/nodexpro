@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { rm, writeFile } from 'node:fs/promises';
+import { classifySecretNames } from '../../core/backup-contract.mjs';
 import { SECRET_NAMES } from '../../core/constants.mjs';
 import { protectNxFile } from '../../nxb1.mjs';
 
@@ -21,5 +22,10 @@ export async function writeSecretsEnvelope(workDir, key, env) {
   await writeFile(plain, `${lines.join('\n')}\n`, 'utf8');
   await protectNxFile(plain, out, key);
   await rm(plain, { force: true });
-  return { present, missing, encrypted_file: 'runtime-secrets.env.aes' };
+  return {
+    present,
+    missing,
+    encrypted_file: 'runtime-secrets.env.aes',
+    classes: classifySecretNames(present, missing),
+  };
 }

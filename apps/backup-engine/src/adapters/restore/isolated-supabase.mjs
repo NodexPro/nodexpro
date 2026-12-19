@@ -21,7 +21,12 @@ export function refuseProductionRestore(input) {
 }
 
 export function preflightRestoreTarget(profileId) {
-  if (profileId === 'isolated-local' || profileId === 'new-supabase-project' || profileId === 'self-hosted-supabase') {
+  if (
+    profileId === 'isolated-local' ||
+    profileId === 'new-supabase-project' ||
+    profileId === 'self-hosted-supabase' ||
+    profileId === 'aws-selfhosted-supabase'
+  ) {
     return { ok: true, profile: profileId };
   }
   return unsupportedProviderRestore(profileId);
@@ -86,6 +91,19 @@ export function evaluateIsolatedRestore(input) {
       storageRuntime &&
       rlsRuntime,
   );
+  const applicationRuntime = Boolean(runtime.api_health && runtime.web_health);
+  const verification = restoreVerificationStatuses({
+    integrity: archive.integrity,
+    postgres,
+    authSchema,
+    authRuntime,
+    storageSchema,
+    storageRuntime,
+    files,
+    rlsRuntime,
+    applicationRuntime,
+    complete,
+  });
   return {
     postgres_data: postgres,
     auth_schema: authSchema,
@@ -99,9 +117,12 @@ export function evaluateIsolatedRestore(input) {
     auth_runtime: authRuntime,
     storage_runtime: storageRuntime,
     rls_runtime: rlsRuntime,
+    application_runtime: applicationRuntime,
     postgres_only: postgresOnly,
     postgres_only_is_complete: postgresOnlyRestoreIsComplete(),
     complete,
+    restore_verification: complete && applicationRuntime ? 'verified' : 'not_verified',
+    verification,
     status: complete ? 'COMPLETE' : postgres || authSchema ? 'PARTIAL' : 'FAILED',
     blockers: [
       !postgres ? 'postgres_data' : null,
@@ -115,6 +136,42 @@ export function evaluateIsolatedRestore(input) {
       !storageRuntime ? 'storage_runtime' : null,
       !rlsRuntime ? 'rls_runtime' : null,
     ].filter(Boolean),
+  };
+}
+
+export const RESTORE_VERIFICATION_KEYS = Object.freeze([
+  'backup_integrity',
+  'database_restore',
+  'auth_restore',
+  'storage_restore',
+  'application_restore',
+  'full_recovery',
+]);
+
+export function restoreVerificationStatuses(input) {
+  const backupIntegrity =
+    input.integrity === 'verified' ? 'verified' : input.integrity === 'failed' ? 'failed' : 'not_run';
+  const database = input.postgres ? 'verified' : 'failed';
+  const auth = input.authSchema && input.authRuntime ? 'verified' : 'failed';
+  const storage = input.storageSchema && input.storageRuntime && input.files ? 'verified' : 'failed';
+  const application = input.applicationRuntime
+    ? 'verified'
+    : 'blocked_deferred_to_aws';
+  const full =
+    backupIntegrity === 'verified' &&
+    database === 'verified' &&
+    auth === 'verified' &&
+    storage === 'verified' &&
+    application === 'verified'
+      ? 'verified'
+      : 'failed';
+  return {
+    backup_integrity: backupIntegrity,
+    database_restore: database,
+    auth_restore: auth,
+    storage_restore: storage,
+    application_restore: application,
+    full_recovery: full,
   };
 }
 

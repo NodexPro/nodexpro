@@ -5,14 +5,20 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dumpPostgresSchemas } from './adapters/database/supabase.mjs';
+import { countStorageObjects, dumpPostgresSchemas, readStorageCatalog } from './adapters/database/supabase.mjs';
+import { catalogFingerprint, evaluateBackupConsistency } from './core/consistency.mjs';
 import { writeSecretsEnvelope } from './adapters/infra/secrets-envelope.mjs';
 import { copyProductionStorage } from './adapters/storage/supabase-storage.mjs';
+import {
+  componentsFromInventory,
+  restoreVerificationNotRun,
+} from './core/backup-contract.mjs';
 import {
   ALLOWED_DIRECT_USERS,
   ALLOWED_GIT_REPO,
   ALLOWED_POOLER_USERS,
   ALLOWED_R2_BUCKET,
+  BACKUP_CONTRACT_VERSION,
   BACKUP_ROLE,
   BLOCKED_PROJECT_REFS,
   KNOWN_SCHEMAS,
@@ -45,9 +51,10 @@ export {
   PRODUCTION_REF,
   SECRET_NAMES,
   SESSION_POOLER_PORT,
+  BACKUP_CONTRACT_VERSION,
 };
 export { assertCloudPgTarget, assertGitRepo, assertProductionPgHost, assertR2Endpoint, pgEnvFromProcess };
-export { completenessFrom };
+export { completenessFrom, componentsFromInventory, restoreVerificationNotRun };
 
 function stampNow(now = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -136,8 +143,26 @@ export async function createLogicalArchive(input) {
     inventory.queries.auth_identities = '1';
     inventory.queries.auth_mfa_factors = '0';
     inventory.queries.storage_objects = '1';
+    inventory.queries.storage_objects_after = '1';
+    inventory.queries.storage_bucket_names = 'client-files';
     inventory.queries.public_policies = '1';
-    inventory.storage_copy['client-files'] = { exit_code: 0, files: 1, bytes: 3 };
+    inventory.storage_copy['client-files'] = { exit_code: 0, files: 1, bytes: 3, skipped: 0 };
+    inventory.consistency = {
+      ok: true,
+      snapshot_ok: true,
+      catalog_match: true,
+      content_match: true,
+      live_catalog_match: true,
+      document_refs_match: true,
+      count_only_is_sufficient: false,
+    };
+    inventory.discovery = {
+      present: ['public', 'auth', 'storage'],
+      dumpable: ['public', 'auth', 'storage'],
+      application: [],
+      skipped_system: [],
+      undumped: [],
+    };
     inventory.globals = { roles_sql_bytes: 120, extensions: [{ name: 'pgcrypto', version: '1.3' }], pg_version: '17' };
     inventory.extensions = inventory.globals.extensions;
     inventory.pg_version = inventory.globals.pg_version;
@@ -156,23 +181,72 @@ export async function createLogicalArchive(input) {
     inventory.pg_version = dumped.pg_version;
     inventory.dump_role = dumped.dump_role || pgEnv.PGUSER;
     inventory.dump_identity = dumped.dump_identity;
+    inventory.discovery = dumped.discovery;
+    inventory.missing_privileges = dumped.missing_privileges;
+    inventory.snapshot_id = dumped.snapshot_id;
+    inventory.snapshot_catalog = dumped.snapshot_catalog;
+    inventory.snapshot_fingerprint = dumped.snapshot_fingerprint;
+    inventory.snapshot_error = dumped.snapshot_error;
+    inventory.document_refs = dumped.document_refs;
+    inventory.document_refs_error = dumped.document_refs_error;
     inventory.errors.push(...(dumped.errors || []));
     if (dumped.preflight_blocked) {
       throw new Error(dumped.errors[0] || 'Dump preflight blocked: missing dump privileges');
     }
     emitStage(input, 'STAGE=storage.copy');
     try {
-      const copied = await copyProductionStorage(workDir, env);
+      const copied = await copyProductionStorage(workDir, env, {
+        dbBucketNames: inventory.queries.storage_bucket_names,
+      });
       inventory.storage_copy = copied.result;
+      inventory.storage_discovery = copied.discovery;
+      inventory.copied_files = copied.objects || [];
       emitStage(input, `STAGE=storage.copy.done files=${copied.files}`);
     } catch {
       inventory.warnings.push('storage copy failed');
+      inventory.storage_discovery = { api_list_failed: true };
+      inventory.copied_files = [];
       emitStage(input, 'STAGE=storage.copy.done files=0');
     }
+    try {
+      inventory.queries.storage_objects_after = await countStorageObjects(pgEnv);
+    } catch {
+      inventory.queries.storage_objects_after = inventory.queries.storage_objects;
+      inventory.warnings.push('storage object recount failed');
+    }
+    let liveCatalog = [];
+    try {
+      liveCatalog = await readStorageCatalog(pgEnv);
+    } catch {
+      liveCatalog = [];
+    }
+    const skippedDownloads = Object.values(inventory.storage_copy || {}).reduce(
+      (sum, row) => sum + Number(row.skipped || 0),
+      0,
+    );
+    inventory.consistency = evaluateBackupConsistency({
+      snapshot_id: inventory.snapshot_id,
+      snapshot_error: inventory.snapshot_error === true,
+      snapshot_catalog: inventory.snapshot_catalog || [],
+      snapshot_fingerprint: inventory.snapshot_fingerprint,
+      live_fingerprint: catalogFingerprint(liveCatalog),
+      copied_files: inventory.copied_files || [],
+      document_refs: inventory.document_refs || [],
+      document_refs_error: inventory.document_refs_error === true,
+      skipped_downloads: skippedDownloads,
+      objects_before: inventory.queries.storage_objects,
+      objects_after: inventory.queries.storage_objects_after,
+      copied_count: Object.values(inventory.storage_copy || {}).reduce(
+        (sum, row) => sum + Number(row.files || 0),
+        0,
+      ),
+      storage_copy_failed: inventory.storage_discovery?.api_list_failed === true,
+    });
   }
 
   emitStage(input, 'STAGE=logical.envelope');
   inventory.secrets_envelope = await writeSecretsEnvelope(workDir, key, env);
+  inventory.backup_contract_version = BACKUP_CONTRACT_VERSION;
   const manifest = buildManifest(inventory);
   await writeFile(join(workDir, 'inventory.json'), JSON.stringify(inventory, null, 2));
   await writeFile(join(workDir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2));
@@ -245,8 +319,9 @@ export async function createDrKitArchive(input) {
   };
 }
 
-/** Completeness of dump/files/git/secrets. Not HMAC. */
+/** Completeness of dump/files/git/secrets. Not HMAC. contract_version >= 2 adds discovery/secrets/consistency. */
 export function engineStatusFrom(components) {
+  const version = Number(components.contract_version ?? 1);
   const required = [
     components.postgres,
     components.auth,
@@ -256,6 +331,16 @@ export function engineStatusFrom(components) {
     components.secrets_envelope,
     components.realtime !== false,
   ];
+  if (version >= 2) {
+    required.push(
+      components.required_secrets === true,
+      components.discovered_schemas === true,
+      components.storage_buckets === true,
+      components.no_unsupported === true,
+      components.consistency === true,
+      components.mfa_decrypt !== false,
+    );
+  }
   const trueCount = required.filter(Boolean).length;
   if (trueCount === required.length) return 'COMPLETE';
   if (trueCount === 0 || !components.postgres) return 'FAILED';

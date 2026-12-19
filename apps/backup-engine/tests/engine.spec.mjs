@@ -152,6 +152,30 @@ test('auth, storage, or realtime dump failure is PARTIAL, not COMPLETE', () => {
   assert.equal(engineStatusFrom({ ...base, auth: false }), 'PARTIAL');
   assert.equal(engineStatusFrom({ ...base, storage_schema: false }), 'PARTIAL');
   assert.equal(engineStatusFrom({ ...base, realtime: false }), 'PARTIAL');
+  assert.equal(
+    engineStatusFrom({
+      ...base,
+      contract_version: 2,
+      required_secrets: false,
+      discovered_schemas: true,
+      storage_buckets: true,
+      no_unsupported: true,
+      consistency: true,
+    }),
+    'PARTIAL',
+  );
+  assert.equal(
+    engineStatusFrom({
+      ...base,
+      contract_version: 2,
+      required_secrets: true,
+      discovered_schemas: true,
+      storage_buckets: true,
+      no_unsupported: true,
+      consistency: true,
+    }),
+    'COMPLETE',
+  );
   assert.equal(archiveIntegrityFrom({ hmac_ok: true, r2_hmac_ok: true }), 'verified');
   assert.equal(archiveIntegrityFrom({ hmac_ok: true, r2_hmac_ok: false }), 'failed');
   assert.equal(jobStatusFrom({ completeness: 'PARTIAL', integrity: 'verified' }), 'PARTIAL');
@@ -166,6 +190,9 @@ test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored obje
     SUPABASE_URL: 'https://ttysmceteiknzputejvc.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'dry-key',
     CLIENT_DATA_ENCRYPTION_KEY: 'dry-client-key',
+    SENSITIVE_ACCESS_CODE_PEPPER: 'dry-pepper',
+    LEGAL_IDENTITY_HASH_SALT: 'dry-salt',
+    AI_GATEWAY_ENCRYPTION_KEY: 'dry-ai',
   };
   try {
     const stages = [];
@@ -190,6 +217,9 @@ test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored obje
     assert.equal(listing.has_secrets_envelope, true);
     assert.equal(listing.has_roles_sql, true);
     assert.equal(listing.has_manifest, true);
+    assert.equal(logical.manifest.backup_contract_version, 2);
+    assert.equal(logical.manifest.restore_verification.status, 'not_run');
+    assert.deepEqual(logical.manifest.completeness_gaps, []);
 
     const kit = await createDrKitArchive({
       workRoot: dir,

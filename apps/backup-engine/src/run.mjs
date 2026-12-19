@@ -10,10 +10,12 @@ import {
   createDrKitArchive,
   createLogicalArchive,
   archiveIntegrityFrom,
+  componentsFromInventory,
   engineStatusFrom,
   inspectNxb1Tar,
   jobStatusFrom,
   PRODUCTION_REF,
+  restoreVerificationNotRun,
   wipeDir,
 } from './dump.mjs';
 import { tryAcquireBackupLock } from './lock.mjs';
@@ -84,13 +86,7 @@ async function runCreate(ctx) {
       0,
     );
     const components = {
-      postgres: Boolean(logical.completeness.public_dump),
-      auth: Boolean(logical.completeness.auth_dump),
-      storage_schema: Boolean(logical.completeness.storage_dump),
-      storage_files: Boolean(logical.completeness.storage_file_count_matches_objects || dryRun),
-      git_bundle: Boolean(kit.gitOk),
-      secrets_envelope: Boolean(logical.inventory.secrets_envelope?.encrypted_file),
-      realtime: Boolean(logical.completeness.realtime_dump),
+      ...componentsFromInventory(logical.inventory, { git_bundle: Boolean(kit.gitOk), dryRun }),
       r2_uploaded: true,
       r2_verified: true,
       r2_object_key: logicalR2.key,
@@ -101,12 +97,15 @@ async function runCreate(ctx) {
     const status = jobStatusFrom({ completeness, integrity: integrity_status });
     const warnings = [...(logical.inventory.warnings || [])];
     if (!kit.gitOk) warnings.push('git bundle missing');
+    if (components.gaps?.length) warnings.push(`completeness_gaps=${components.gaps.join(',')}`);
     warnings.push('SSD_STATUS=ABSENT (SANDISK is an on-demand local copy; cloud engine cannot mount USB)');
     log(`STAGE=create.done status=${status} completeness=${completeness} integrity=${integrity_status}`);
     return {
       job_status: 'done',
       status,
       completeness,
+      backup_contract_version: components.contract_version,
+      restore_verification: restoreVerificationNotRun(logical.archiveSha256),
       ssd_status: 'ABSENT',
       integrity_status,
       archive_name: `${logical.workName}.tar.nxb1`,

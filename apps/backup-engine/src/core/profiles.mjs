@@ -45,6 +45,18 @@ export const PROVIDER_PROFILES = Object.freeze({
     auth: { kind: 'gotrue-schema', mfa: true },
     storage: { kind: 'filesystem' },
   }),
+  'aws-selfhosted-supabase': Object.freeze({
+    id: 'aws-selfhosted-supabase',
+    kind: 'supabase-selfhost',
+    supported: true,
+    dumpAllowed: false,
+    restoreAllowed: true,
+    environment: 'aws-restore-lab',
+    auth: { kind: 'gotrue-schema', mfa: true },
+    storage: { kind: 'supabase-storage-api' },
+    reason:
+      'Self-hosted GoTrue, PostgREST, Storage API, and PostgreSQL 17 on AWS. Not an RDS-only host.',
+  }),
   'aws-rds': Object.freeze({
     id: 'aws-rds',
     kind: 'aws-rds',

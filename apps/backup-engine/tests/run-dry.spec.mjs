@@ -20,6 +20,9 @@ test('dry Backup Engine encrypts, uploads to fs R2, verifies HMAC, and skips a s
     SUPABASE_URL: 'https://ttysmceteiknzputejvc.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'dry',
     CLIENT_DATA_ENCRYPTION_KEY: 'dry-client',
+    SENSITIVE_ACCESS_CODE_PEPPER: 'dry-pepper',
+    LEGAL_IDENTITY_HASH_SALT: 'dry-salt',
+    AI_GATEWAY_ENCRYPTION_KEY: 'dry-ai',
   };
   try {
     const first = await runBackupEngine(env);

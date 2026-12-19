@@ -1,0 +1,102 @@
+{
+  "id": "aws-selfhosted-supabase",
+  "status": "design-only",
+  "creates_resources": false,
+  "capacity_proven": false,
+  "capacity_note": "2 vCPU / 8 GB RAM is a preliminary candidate only. Sufficiency is not claimed without future load tests of the full stack.",
+  "backup_contract_version": 2,
+  "region": "eu-central-1",
+  "region_reason": "Frankfurt matches Backup Engine Render Cron. Lightsail is not assumed in il-central-1.",
+  "price_checked": "2026-12-12",
+  "price_sources": [
+    "https://aws.amazon.com/lightsail/pricing/",
+    "https://costsignal.org/plan/aws-lightsail/general-8gb-2vcpu-160gb-5tb"
+  ],
+  "compute": {
+    "provider": "lightsail",
+    "bundle": "large-8gb-linux-ipv4",
+    "vcpu": 2,
+    "vcpu_kind": "shared",
+    "ram_gb": 8,
+    "ssd_gb": 160,
+    "transfer_tb": 5,
+    "ipv4": true,
+    "monthly_usd_list": 44,
+    "hourly_usd_list": 0.0603
+  },
+  "limits_2vcpu_8gb": {
+    "postgres_17": "must share RAM with GoTrue, PostgREST, storage-api, Node API, web, clamd, workers, Backup Engine",
+    "clamav": "freshclam + clamd often 0.6–1.5 GB; tight on 8 GB",
+    "restore_temp": "logical restore + file unpack need free SSD; 160 GB is shared with OS, images, PG data, Storage files",
+    "cpu": "2 shared vCPU will serialize CPU-heavy OCR, antivirus, and pg_restore",
+    "not_proven": true
+  },
+  "stack": {
+    "postgres": "17",
+    "extensions": ["pgcrypto", "pg_trgm", "uuid-ossp", "btree_gist", "supabase_vault"],
+    "auth": "gotrue",
+    "mfa": "gotrue totp; existing factors need JWT secret to decrypt",
+    "api": "postgrest",
+    "storage": "storage-api",
+    "proxy_tls": "caddy-letsencrypt",
+    "app_api": "node-nodexpro-api",
+    "app_web": "static-or-node-web",
+    "work_engine": "embedded or standalone workers on same instance unless split later",
+    "antivirus": "clamd on-instance or DOCUMENT_SCAN_URL",
+    "backup_engine": "independent process; not mixed with Owner Panel",
+    "monitoring": "Lightsail metrics plus optional CloudWatch; not included in $44 list"
+  },
+  "secrets_runtime": {
+    "nxb1_envelope": "recovery archive only; not a replacement for runtime secrets management",
+    "recommended": "AWS Secrets Manager or instance-encrypted files with IAM/OS lock; never git",
+    "secrets_manager_usd": "about 0.40 per secret per month plus API calls; not created"
+  },
+  "cost_usd_month": {
+    "lightsail_8gb_ipv4_frankfurt_list": 44,
+    "lightsail_lb": { "usd": 18, "included": false, "reason": "breaks 55 USD budget; Caddy/Let's Encrypt is 0" },
+    "caddy_letsencrypt": 0,
+    "dns_route53_hosted_zone": { "usd": 0.5, "note": "or keep existing Cloudflare DNS at 0" },
+    "domain_existing": 0,
+    "snapshots_gb_month": 0.05,
+    "snapshots_example_40gb_used": 2,
+    "block_storage_extra_gb_month": 0.1,
+    "transfer_overage_frankfurt_gb": 0.09,
+    "included_transfer_tb": 5,
+    "r2_storage": {
+      "existing_bucket": "nodexpro-backups",
+      "free_tier_gb": 10,
+      "class_a_million": 4.5,
+      "class_b_million": 0.36,
+      "expected_daily_archive_mb": 107,
+      "expected_30d_lock_gb": 3.2,
+      "note": "growth is extra GB beyond free 10 GB; not a Lightsail charge"
+    },
+    "render_api_existing": {
+      "usd_band": "7-25",
+      "verified_live_invoice": false,
+      "note": "keep until cutover; not replaced by Lightsail automatically"
+    },
+    "render_backup_cron_existing": {
+      "usd": 1,
+      "note": "independent Backup Engine; keep until AWS cutover is proven"
+    },
+    "supabase_free_existing": 0,
+    "tax": {
+      "list_excludes_tax": true,
+      "de_vat_19_on_44": 52.36,
+      "il_vat_18_on_44": 51.92,
+      "reverse_charge_possible": true,
+      "actual_tax_depends_on_billing_entity": true
+    },
+    "preliminary_hosting_only_ex_tax": 44,
+    "preliminary_with_snapshots_dns_ex_tax": 46.5,
+    "preliminary_with_de_vat_on_compute": 52.36,
+    "with_render_api_band_ex_tax": "51-69 plus R2 growth and snapshot usage"
+  },
+  "refused": ["aws-rds-only", "plain-postgres-only", "lightsail-load-balancer-for-tls", "create_resources_this_task"],
+  "backup": {
+    "engine": "independent-backup-engine",
+    "object_store": "existing-cloudflare-r2-eu",
+    "snapshots": "lightsail-disk-snapshots"
+  }
+}

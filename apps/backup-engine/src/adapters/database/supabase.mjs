@@ -1,6 +1,15 @@
 import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { KNOWN_SCHEMAS, PG_DUMP_ARGS, PG_DUMP_SCHEMA_ARGS } from '../../core/constants.mjs';
+import { classifyNamespaces, isSafeSchemaName, missingPrivilegeSchema } from '../../core/discovery.mjs';
+import {
+  FILE_ASSET_COLUMNS_SQL,
+  STORAGE_COLUMNS_SQL,
+  catalogFingerprint,
+  fileAssetRefsSelectSql,
+  storageCatalogSelectSql,
+} from '../../core/consistency.mjs';
+import { KNOWN_SCHEMAS, PG_DUMP_ARGS, PG_DUMP_SCHEMA_ARGS, REQUIRED_DUMP_SCHEMAS } from '../../core/constants.mjs';
+import { createSnapshotSession, parseJsonQuery } from './snapshot-session.mjs';
 import { emitStage, sanitizeDumpStderr } from '../../core/log.mjs';
 import {
   dumpClientEnv,
@@ -32,7 +41,10 @@ from pg_extension
 
 const PG_VERSION_SQL = `select current_setting('server_version')`;
 
-const DUMP_SCHEMAS_SQL = `'public','auth','storage','vault','extensions','realtime','graphql_public','net','cron'`;
+function dumpSchemasSqlList(schemaNames) {
+  const names = (schemaNames?.length ? schemaNames : KNOWN_SCHEMAS).filter(isSafeSchemaName);
+  return names.map((name) => `'${name}'`).join(',') || `'public'`;
+}
 
 const DUMP_IDENTITY_SQL = `
 select json_build_object(
@@ -46,12 +58,14 @@ select json_build_object(
 )::text
 `;
 
-const DUMP_MISSING_PRIVILEGES_SQL = `
+function dumpMissingPrivilegesSql(schemaNames) {
+  const list = dumpSchemasSqlList(schemaNames);
+  return `
 with
 dump_ns as materialized (
   select n.oid as nspoid, n.nspname
   from pg_namespace n
-  where n.nspname in (${DUMP_SCHEMAS_SQL})
+  where n.nspname in (${list})
 ),
 tables as materialized (
   select c.oid, n.nspoid, n.nspname, c.relname
@@ -104,6 +118,7 @@ from (
     and not has_type_privilege(y.oid, 'USAGE')
 ) q
 `;
+}
 
 const DUMP_LOCK_TARGETS_SQL = `
 with tables as materialized (
@@ -179,8 +194,8 @@ export async function dumpIdentity(pgEnv) {
   return parseJsonText(out.stdout, {});
 }
 
-export async function dumpMissingPrivileges(pgEnv) {
-  const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', DUMP_MISSING_PRIVILEGES_SQL], {
+export async function dumpMissingPrivileges(pgEnv, schemaNames) {
+  const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', dumpMissingPrivilegesSql(schemaNames)], {
     env: dumpClientEnv(pgEnv),
   });
   if (out.code !== 0) {
@@ -221,19 +236,29 @@ export async function dumpLockProbe(pgEnv) {
   return results;
 }
 
-export async function dumpReadinessPreflight(pgEnv, input = {}) {
+export async function dumpReadinessPreflight(pgEnv, input = {}, options = {}) {
   const identity = await dumpIdentity(pgEnv);
   const pgUser = String(pgEnv?.PGUSER ?? '');
   emitStage(
     input,
     `STAGE=dump.identity current_user=${identity.current_user || ''} session_user=${identity.session_user || ''} current_role=${identity.current_role || ''} pguser=${pgUser} read_only=${identity.default_transaction_read_only || ''}`,
   );
-  const missing = [...(identity.error ? [`preflight_sql_error:${identity.error}`] : []), ...(await dumpMissingPrivileges(pgEnv))];
-  emitStage(input, `STAGE=dump.preflight missing_privileges=${missing.length}`);
+  const dumpable = options.schemas?.length ? options.schemas : KNOWN_SCHEMAS;
+  const required = options.requiredSchemas?.length ? options.requiredSchemas : REQUIRED_DUMP_SCHEMAS;
+  const missing = [
+    ...(identity.error ? [`preflight_sql_error:${identity.error}`] : []),
+    ...(await dumpMissingPrivileges(pgEnv, dumpable)),
+  ];
+  const requiredMissing = missing.filter((item) => {
+    if (item.startsWith('preflight_sql_error:')) return true;
+    const schema = missingPrivilegeSchema(item);
+    return required.includes(schema);
+  });
+  emitStage(input, `STAGE=dump.preflight missing_privileges=${missing.length} required_missing=${requiredMissing.length}`);
   for (const item of missing.slice(0, 40)) {
     emitStage(input, `STAGE=dump.preflight.missing ${item}`);
   }
-  const lockResults = missing.length ? [] : await dumpLockProbe(pgEnv);
+  const lockResults = requiredMissing.length ? [] : await dumpLockProbe(pgEnv);
   const lockFailed = lockResults.filter((row) => !row.ok);
   for (const row of lockResults) {
     emitStage(
@@ -241,9 +266,9 @@ export async function dumpReadinessPreflight(pgEnv, input = {}) {
       `STAGE=dump.lock_probe schema=${row.schema} table=${row.table} ok=${row.ok ? '1' : '0'}${row.error ? ` ${row.error}` : ''}`,
     );
   }
-  const blocked = missing.length > 0 || lockFailed.length > 0;
+  const blocked = requiredMissing.length > 0 || lockFailed.length > 0;
   if (blocked) emitStage(input, 'STAGE=dump.preflight.blocked');
-  return { identity, missing, lockResults, blocked };
+  return { identity, missing, requiredMissing, lockResults, blocked };
 }
 
 export function missingTypeUsageBySchema(list) {
@@ -283,13 +308,14 @@ export async function dumpGlobals(workDir, pgEnv) {
   };
 }
 
-async function dumpSchema(workDir, pgEnv, schema) {
+async function dumpSchema(workDir, pgEnv, schema, snapshotId = '') {
   const file = join(workDir, `${schema}.dump`);
   const sqlFile = join(workDir, `${schema}.schema.sql`);
   const env = dumpClientEnv(pgEnv);
+  const snapshotArgs = snapshotId ? [`--snapshot=${snapshotId}`] : [];
   const dump = await withRetry(
     async () => {
-      const result = await runCommand('pg_dump', [...PG_DUMP_ARGS, '-n', schema, '-f', file], { env });
+      const result = await runCommand('pg_dump', [...PG_DUMP_ARGS, ...snapshotArgs, '-n', schema, '-f', file], { env });
       const size = await fileSize(file);
       if (result.code !== 0 || size <= 0) {
         const error = new Error(summarizeDumpError(schema, result));
@@ -300,7 +326,7 @@ async function dumpSchema(workDir, pgEnv, schema) {
     },
     { attempts: 3, baseMs: 5000, shouldRetry: isRetryableDumpError },
   );
-  const sql = await runCommand('pg_dump', [...PG_DUMP_SCHEMA_ARGS, '-n', schema, '-f', sqlFile], { env });
+  const sql = await runCommand('pg_dump', [...PG_DUMP_SCHEMA_ARGS, ...snapshotArgs, '-n', schema, '-f', sqlFile], { env });
   const sqlSize = await fileSize(sqlFile);
   let sqlPolicies = 0;
   let sqlGrants = 0;
@@ -322,10 +348,38 @@ async function dumpSchema(workDir, pgEnv, schema) {
   };
 }
 
+export async function countStorageObjects(pgEnv) {
+  return psqlCount(pgEnv, 'select count(*)::int from storage.objects;');
+}
+
+export async function readStorageCatalog(pgEnv) {
+  const columnsCsv = await psqlCount(pgEnv, STORAGE_COLUMNS_SQL);
+  const raw = await psqlCount(pgEnv, storageCatalogSelectSql(columnsCsv));
+  return parseJsonQuery(raw, []);
+}
+
 export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   await mkdir(workDir, { recursive: true });
-  const inventory = { schemas: {}, queries: {}, errors: [] };
-  const readiness = await dumpReadinessPreflight(pgEnv, input);
+  const inventory = { schemas: {}, queries: {}, errors: [], discovery: { undumped: [] } };
+  emitStage(input, 'STAGE=dump.namespaces');
+  const namespaces = await psqlCount(
+    pgEnv,
+    "select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg_%' and nspname <> 'information_schema';",
+  );
+  inventory.queries.namespaces = namespaces;
+  const classified = classifyNamespaces(namespaces && namespaces !== 'error' ? namespaces : '');
+  inventory.discovery = {
+    present: classified.present,
+    dumpable: classified.dumpable,
+    application: classified.application,
+    skipped_system: classified.skipped,
+    undumped: [],
+  };
+  const dumpable = classified.dumpable.length ? classified.dumpable : [...REQUIRED_DUMP_SCHEMAS];
+  const readiness = await dumpReadinessPreflight(pgEnv, input, {
+    schemas: dumpable,
+    requiredSchemas: REQUIRED_DUMP_SCHEMAS.filter((name) => dumpable.includes(name) || classified.present.includes(name)),
+  });
   inventory.dump_identity = readiness.identity;
   inventory.dump_role = readiness.identity.current_user || String(pgEnv.PGUSER ?? '');
   inventory.missing_privileges = readiness.missing;
@@ -336,30 +390,52 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   emitStage(input, `STAGE=dump.preflight missing_type_usage=${missingTypes.length ? 1 : 0}`);
   if (readiness.blocked) {
     inventory.preflight_blocked = true;
-    const detail = readiness.missing.join(', ') || readiness.lockResults
+    const detail = (readiness.requiredMissing || readiness.missing).join(', ') || readiness.lockResults
       .filter((row) => !row.ok)
       .map((row) => `lock ${row.schema}.${row.table}: ${row.error}`)
       .join(', ') || 'dump privileges missing';
     inventory.errors.push(`Dump preflight blocked: ${detail}`);
     return inventory;
   }
-  emitStage(input, 'STAGE=dump.namespaces');
-  const namespaces = await psqlCount(
-    pgEnv,
-    "select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg_%' and nspname <> 'information_schema';",
+  const skipSchemas = new Set(
+    readiness.missing.map(missingPrivilegeSchema).filter((name) => name && !REQUIRED_DUMP_SCHEMAS.includes(name)),
   );
-  inventory.queries.namespaces = namespaces;
-  const present = String(namespaces)
-    .split(',')
-    .map((name) => name.trim())
-    .filter((name) => KNOWN_SCHEMAS.includes(name));
-  const ordered = ['public', 'auth', 'storage', 'vault'].filter(
-    (name) => present.includes(name) || present.length === 0,
-  );
-  for (const extra of present) {
-    if (!ordered.includes(extra)) ordered.push(extra);
+  const columnsCsv = await psqlCount(pgEnv, STORAGE_COLUMNS_SQL);
+  let snapshot = null;
+  let snapshotId = '';
+  try {
+    snapshot = createSnapshotSession(pgEnv);
+    snapshotId = await snapshot.start();
+    emitStage(input, `STAGE=dump.snapshot id_set=${snapshotId ? '1' : '0'}`);
+    const catalogRaw = await snapshot.query(storageCatalogSelectSql(columnsCsv));
+    inventory.snapshot_catalog = parseJsonQuery(catalogRaw, []);
+    inventory.snapshot_id = snapshotId;
+    inventory.snapshot_fingerprint = catalogFingerprint(inventory.snapshot_catalog);
+    try {
+      const assetCols = await snapshot.query(FILE_ASSET_COLUMNS_SQL);
+      const refsRaw = await snapshot.query(fileAssetRefsSelectSql(assetCols));
+      inventory.document_refs = parseJsonQuery(refsRaw, []);
+    } catch {
+      inventory.document_refs = [];
+      inventory.document_refs_error = true;
+    }
+  } catch (error) {
+    inventory.snapshot_error = true;
+    inventory.snapshot_id = '';
+    inventory.snapshot_catalog = [];
+    inventory.document_refs = [];
+    const detail = sanitizeDumpStderr(error instanceof Error ? error.message : 'snapshot failed');
+    emitStage(input, `STAGE=dump.snapshot status=failed${detail ? ` reason=${detail}` : ''}`);
+    if (snapshot) await snapshot.close().catch(() => undefined);
+    snapshot = null;
   }
-  for (const schema of ordered.length ? ordered : ['public', 'auth', 'storage', 'vault']) {
+  try {
+  for (const schema of dumpable) {
+    if (skipSchemas.has(schema)) {
+      inventory.discovery.undumped.push({ name: schema, reason: 'missing_privileges' });
+      emitStage(input, `STAGE=dump.schema name=${schema} status=skipped reason=missing_privileges`);
+      continue;
+    }
     try {
       if (missingBySchema[schema]?.length) {
         emitStage(
@@ -367,7 +443,7 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
           `STAGE=dump.preflight.schema name=${schema} missing_type_usage=1`,
         );
       }
-      inventory.schemas[schema] = await dumpSchema(workDir, pgEnv, schema);
+      inventory.schemas[schema] = await dumpSchema(workDir, pgEnv, schema, snapshotId);
       emitStage(
         input,
         `STAGE=dump.schema name=${schema} status=ok bytes=${inventory.schemas[schema].dump_bytes}`,
@@ -377,6 +453,7 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
       const stderr = sanitizeDumpStderr(error?.dumpStderr || detail);
       inventory.errors.push(detail);
       inventory.schemas[schema] = { dump_exit_code: 1, dump_bytes: 0, error: detail, stderr };
+      inventory.discovery.undumped.push({ name: schema, reason: 'dump_failed' });
       const reason = /permission denied for type/i.test(detail)
         ? 'permission_denied_for_type'
         : /permission denied/i.test(detail)
@@ -385,6 +462,9 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
       emitStage(input, `STAGE=dump.schema name=${schema} status=failed reason=${reason}`);
       if (stderr) emitStage(input, `STAGE=dump.stderr name=${schema} ${stderr}`);
     }
+  }
+  } finally {
+    if (snapshot) await snapshot.close().catch(() => undefined);
   }
   emitStage(input, 'STAGE=dump.queries');
   const inventorySql =
@@ -399,12 +479,7 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
     "'sequences', (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'S' and n.nspname in ('public','auth','storage'))" +
     ')';
   const inventoryRaw = await psqlCount(pgEnv, inventorySql);
-  let parsed = null;
-  try {
-    parsed = JSON.parse(inventoryRaw);
-  } catch {
-    parsed = null;
-  }
+  const parsed = parseJsonQuery(inventoryRaw, null);
   for (const key of [
     'public_users',
     'auth_users',

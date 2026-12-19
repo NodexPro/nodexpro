@@ -8,16 +8,58 @@ export const ALLOWED_GIT_REPO = 'https://github.com/NodexPro/nodexpro.git';
 export const ALLOWED_R2_BUCKET = 'nodexpro-backups';
 export const ALLOWED_POOLER_USERS = [`postgres.${PRODUCTION_REF}`, `${BACKUP_ROLE}.${PRODUCTION_REF}`];
 export const ALLOWED_DIRECT_USERS = ['postgres', `postgres.${PRODUCTION_REF}`, BACKUP_ROLE];
-export const KNOWN_SCHEMAS = [
-  'public',
-  'auth',
-  'storage',
+/** Versioned backup completeness contract. Historical archives keep their recorded status. */
+export const BACKUP_CONTRACT_VERSION = 2;
+export const REQUIRED_DUMP_SCHEMAS = ['public', 'auth', 'storage'];
+export const PROVIDER_DUMP_SCHEMAS = [
   'vault',
   'extensions',
   'realtime',
   'graphql_public',
+  'graphql',
   'net',
   'cron',
+  'supabase_functions',
+];
+/** Compat export: required + provider-managed dump candidates. Not a closed dump filter. */
+export const KNOWN_SCHEMAS = [...REQUIRED_DUMP_SCHEMAS, ...PROVIDER_DUMP_SCHEMAS];
+export const NEVER_DUMP_SCHEMAS = ['pgbouncer'];
+export const SYSTEM_SCHEMAS = ['information_schema'];
+export const DEFAULT_STORAGE_BUCKETS = [
+  'client-files',
+  'document-files',
+  'organization-assets',
+  'income-documents',
+];
+/** Class 1: needed to decrypt already stored client/office data. */
+export const SECRET_DECRYPT_EXISTING_DATA = [
+  'CLIENT_DATA_ENCRYPTION_KEY',
+  'CLIENT_DATA_ENCRYPTION_KEY_PREVIOUS',
+  'SENSITIVE_ACCESS_CODE_PEPPER',
+  'LEGAL_IDENTITY_HASH_SALT',
+  'AI_GATEWAY_ENCRYPTION_KEY',
+];
+export const SECRET_DECRYPT_REQUIRED = [
+  'CLIENT_DATA_ENCRYPTION_KEY',
+  'SENSITIVE_ACCESS_CODE_PEPPER',
+  'LEGAL_IDENTITY_HASH_SALT',
+];
+/** Class 2: restore accounts/MFA. Password hashes live in auth.users; JWT sessions may be replaced. */
+export const SECRET_RESTORE_ACCOUNTS = ['SUPABASE_JWT_SECRET'];
+/** Class 3: safe to replace on a new host after users sign in again. */
+export const SECRET_REPLACEABLE_ON_NEW_INFRA = [
+  'SUPABASE_URL',
+  'SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_JWT_SECRET',
+  'SUPABASE_DB_PASSWORD',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+  'APP_URL',
+  'CORS_ALLOWED_ORIGINS',
+  'PLATFORM_OWNER_EMAIL',
+  'PLATFORM_OWNER_PHONE',
+  'INTERNAL_CRON_SECRET',
 ];
 export const SECRET_NAMES = [
   'SUPABASE_URL',

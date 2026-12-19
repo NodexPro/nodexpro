@@ -6,6 +6,7 @@ import {
   preflightRestoreTarget,
   probeRestoreRuntime,
   refuseProductionRestore,
+  restoreVerificationStatuses,
 } from '../src/adapters/restore/isolated-supabase.mjs';
 import { PRODUCTION_REF } from '../src/core/constants.mjs';
 
@@ -30,6 +31,26 @@ const restored = {
   policies: '4',
   mfa_factors: '1',
 };
+
+test('restore verification splits integrity, database, auth, storage, application, and full recovery', () => {
+  const split = restoreVerificationStatuses({
+    integrity: 'verified',
+    postgres: true,
+    authSchema: true,
+    authRuntime: true,
+    storageSchema: true,
+    storageRuntime: true,
+    files: true,
+    applicationRuntime: false,
+    complete: true,
+  });
+  assert.equal(split.backup_integrity, 'verified');
+  assert.equal(split.database_restore, 'verified');
+  assert.equal(split.auth_restore, 'verified');
+  assert.equal(split.storage_restore, 'verified');
+  assert.equal(split.application_restore, 'blocked_deferred_to_aws');
+  assert.equal(split.full_recovery, 'failed');
+});
 
 test('postgres-only restore is PARTIAL and never complete', () => {
   assert.equal(postgresOnlyRestoreIsComplete(), false);
@@ -58,6 +79,11 @@ test('complete isolated restore requires Auth, MFA, Storage files, and RLS probe
   assert.equal(result.complete, true);
   assert.equal(result.status, 'COMPLETE');
   assert.deepEqual(result.blockers, []);
+  assert.equal(result.verification.database_restore, 'verified');
+  assert.equal(result.verification.auth_restore, 'verified');
+  assert.equal(result.verification.storage_restore, 'verified');
+  assert.equal(result.verification.application_restore, 'blocked_deferred_to_aws');
+  assert.equal(result.verification.full_recovery, 'failed');
 });
 
 test('RDS preflight fails before restore; isolated-local is allowed', () => {
@@ -65,6 +91,7 @@ test('RDS preflight fails before restore; isolated-local is allowed', () => {
   assert.equal(rds.ok, false);
   assert.match(rds.reason, /GoTrue|RDS/);
   assert.equal(preflightRestoreTarget('isolated-local').ok, true);
+  assert.equal(preflightRestoreTarget('aws-selfhosted-supabase').ok, true);
 });
 
 test('production restore path is refused', () => {

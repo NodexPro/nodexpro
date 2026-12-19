@@ -1,4 +1,5 @@
-import { PRODUCTION_REF } from './constants.mjs';
+import { completenessGaps, restoreVerificationNotRun } from './backup-contract.mjs';
+import { BACKUP_CONTRACT_VERSION, PRODUCTION_REF } from './constants.mjs';
 
 export const RESTORE_TARGET_KINDS = Object.freeze([
   'isolated-local',
@@ -9,11 +10,6 @@ export const RESTORE_TARGET_KINDS = Object.freeze([
 ]);
 
 export function completenessFrom(inventory) {
-  const copiedFiles = Object.values(inventory.storage_copy || {}).reduce(
-    (sum, row) => sum + Number(row.files || 0),
-    0,
-  );
-  const storageObjects = Number(inventory.queries.storage_objects);
   const policies = Number(inventory.queries.public_policies);
   const aclBytes = Number(inventory.globals?.roles_sql_bytes || 0);
   return {
@@ -30,8 +26,7 @@ export function completenessFrom(inventory) {
       ? Boolean(inventory.schemas.realtime.dump_bytes > 0 && inventory.schemas.realtime.dump_exit_code === 0)
       : true,
     secrets_key_present: true,
-    storage_file_count_matches_objects:
-      Number.isFinite(storageObjects) && copiedFiles === storageObjects && copiedFiles > 0,
+    storage_file_count_matches_objects: Boolean(inventory.consistency?.ok),
     rls_policies_present: Number.isFinite(policies) && policies > 0,
     roles_catalog_present: aclBytes > 0,
     jwt_secret_present: Boolean(inventory.secrets_envelope?.present?.includes?.('SUPABASE_JWT_SECRET')),
@@ -70,6 +65,11 @@ export function buildRestoreCapabilities(inventory) {
         allowed: true,
         requires: ['gotrue', 'postgrest', 'storage-api', 'jwt-secret'],
       },
+      'aws-selfhosted-supabase': {
+        allowed: true,
+        requires: ['gotrue', 'postgrest', 'storage-api', 'postgresql-17', 'jwt-secret-or-relogin'],
+        note: 'RDS-only is not this profile. Auth/MFA/Storage/PostgREST must run with PostgreSQL.',
+      },
       'aws-rds': {
         allowed: false,
         reason: 'RDS is not GoTrue/PostgREST/Storage. Preflight must fail before restore.',
@@ -87,12 +87,42 @@ export function postgresOnlyRestoreIsComplete() {
 }
 
 export function buildManifest(inventory) {
+  const envelope = inventory.secrets_envelope || {};
   return {
     created_at_local: inventory.created_at_local,
     source_project_ref: PRODUCTION_REF,
     source_profile: 'production-supabase',
     restore: 'NEVER restore these files into production ttysmceteiknzputejvc. Use isolated-local restore only.',
+    backup_contract_version: inventory.backup_contract_version ?? BACKUP_CONTRACT_VERSION,
     completeness: completenessFrom(inventory),
+    completeness_gaps: completenessGaps(inventory),
+    storage_consistency: inventory.consistency
+      ? {
+          ok: inventory.consistency.ok === true,
+          snapshot_ok: inventory.consistency.snapshot_ok === true,
+          catalog_match: inventory.consistency.catalog_match === true,
+          content_match: inventory.consistency.content_match === true,
+          live_catalog_match: inventory.consistency.live_catalog_match === true,
+          document_refs_match: inventory.consistency.document_refs_match === true,
+          count_only_is_sufficient: false,
+        }
+      : undefined,
+    secret_classes: envelope.classes
+      ? {
+          decrypt_required_missing: envelope.classes.required_decrypt_missing,
+          jwt_replaceable: envelope.classes.jwt_replaceable,
+          present_names: envelope.present || [],
+          missing_names: envelope.missing || [],
+        }
+      : undefined,
+    discovery: inventory.discovery
+      ? {
+          dumpable: inventory.discovery.dumpable,
+          application: inventory.discovery.application,
+          undumped: inventory.discovery.undumped,
+        }
+      : undefined,
+    restore_verification: restoreVerificationNotRun(null),
     restore_capabilities: buildRestoreCapabilities(inventory),
     extensions: inventory.extensions ?? [],
     pg_version: inventory.pg_version ?? null,
@@ -100,6 +130,7 @@ export function buildManifest(inventory) {
     component_versions: {
       pg_dump: inventory.pg_dump_version ?? '17',
       archive_format: 'nxb1',
+      backup_contract: inventory.backup_contract_version ?? BACKUP_CONTRACT_VERSION,
     },
     checksums: inventory.checksums ?? {},
   };
