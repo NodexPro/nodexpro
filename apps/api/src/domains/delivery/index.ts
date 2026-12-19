@@ -46,3 +46,18 @@ export type {
   DeliveryEmailSendStatus,
 } from './delivery-email.types.js';
 export { PLATFORM_PRODUCTION_RESEND_ROUTE } from './delivery-email.types.js';
+export {
+  OFFICE_BRANDED_CLIENT_FROM_EMAIL,
+  buildOfficeBrandedClientEmail,
+  officeBrandedSenderOverride,
+  parseOfficeBrandedReportingYear,
+  resolveOfficeBrandedClientEmailLanguage,
+  resolveOfficeDocumentDisplayName,
+  sanitizeEmailDisplayName,
+} from './office-branded-client-email.pure.js';
+export type {
+  OfficeBrandedClientDocumentType,
+  OfficeBrandedClientEmailBuilt,
+  OfficeBrandedClientEmailInput,
+  OfficeBrandedClientEmailLanguage,
+} from './office-branded-client-email.pure.js';

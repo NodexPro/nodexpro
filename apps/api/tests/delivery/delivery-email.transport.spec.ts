@@ -10,6 +10,7 @@ import {
   type DeliveryEmailEnvelope,
 } from '../../src/domains/delivery/delivery-email.types.js';
 import { resolvePlatformProductionResendConfig } from '../../src/domains/delivery/delivery-email.pure.js';
+import { OFFICE_BRANDED_CLIENT_FROM_EMAIL } from '../../src/domains/delivery/office-branded-client-email.pure.js';
 import {
   buildResendApiAttachments,
   type EmailDeliveryAdapter,
@@ -321,6 +322,56 @@ test('DocFlow invite and owner alerts do not use the Annual Production Resend ro
   assert.doesNotMatch(ownerAlert, /PLATFORM_PRODUCTION_RESEND_ROUTE/);
   assert.doesNotMatch(invites, /PLATFORM_PRODUCTION_RESEND_ROUTE/);
   assert.match(invites, /RESEND_API_KEY/);
+});
+
+test('office-branded Production Resend pins mailer from address and office display name', async () => {
+  const capturedConfig: OwnerEmailProviderConfigResolved[] = [];
+  const capturedInput: EmailSendInput[] = [];
+  const production = mockProviderConfig();
+  production.fromName = 'NodexPro';
+  production.fromEmail = 'other@mailer.example.com';
+  const result = await sendEmail(
+    baseEnvelope({
+      credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE,
+      from_display_name: 'כהן ושות׳',
+      reply_to: 'office@cohen.example',
+    }),
+    {
+      resolveProvider: async () => mockProviderConfig(),
+      resolvePlatformProductionResend: () => production,
+      createAdapter: (config) => {
+        capturedConfig.push(config);
+        return {
+          sendEmail: async (input) => {
+            capturedInput.push(input);
+            return { providerMessageId: 'branded-1' };
+          },
+        } as EmailDeliveryAdapter;
+      },
+      sendViaAdapter: (adapter, input) => adapter.sendEmail(input),
+    },
+  );
+  assert.equal(result.status, 'sent');
+  assert.equal(capturedConfig[0]?.fromName, 'כהן ושות׳');
+  assert.equal(capturedConfig[0]?.fromEmail, OFFICE_BRANDED_CLIENT_FROM_EMAIL);
+  assert.equal(capturedInput[0]?.reply_to, null);
+});
+
+test('organization provider route ignores office-branded from_display_name', async () => {
+  const capturedConfig: OwnerEmailProviderConfigResolved[] = [];
+  await sendEmail(
+    baseEnvelope({ from_display_name: 'Should Not Apply', reply_to: 'reply@example.com' }),
+    {
+      resolveProvider: async () => mockProviderConfig(),
+      createAdapter: (config) => {
+        capturedConfig.push(config);
+        return { sendEmail: async () => ({ providerMessageId: 'org-1' }) } as EmailDeliveryAdapter;
+      },
+      sendViaAdapter: (adapter, input) => adapter.sendEmail(input),
+    },
+  );
+  assert.equal(capturedConfig[0]?.fromName, 'Example');
+  assert.equal(capturedConfig[0]?.fromEmail, 'noreply@example.com');
 });
 
 test('sendEmail forwards idempotencyKey to the adapter', async () => {

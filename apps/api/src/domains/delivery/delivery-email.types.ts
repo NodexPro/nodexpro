@@ -23,6 +23,11 @@ export type DeliveryEmailEnvelope = {
   idempotencyKey?: string | null;
   /** Explicit Production Resend (`RESEND_API_KEY`). Default is organization provider config. */
   credentialRoute?: DeliveryEmailCredentialRoute | null;
+  /**
+   * Office display name for From on the Production Resend route.
+   * Never an office mailbox. Omitted envelopes keep the platform from-name.
+   */
+  from_display_name?: string | null;
 };
 
 export type DeliveryEmailSendStatus = 'sent' | 'failed';

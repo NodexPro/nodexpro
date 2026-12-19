@@ -14,10 +14,14 @@ import {
   isUncertainEmailDeliveryFailure,
   listAttempts,
   PLATFORM_PRODUCTION_RESEND_ROUTE,
+  buildOfficeBrandedClientEmail,
+  parseOfficeBrandedReportingYear,
+  resolveOfficeDocumentDisplayName,
   resolvePlatformProductionResendConfig,
   sendEmail,
   shouldMintNewEmailIdempotencyKey,
 } from '../delivery/index.js';
+import { printableReportLang } from './client-operations-printable-reports.pure.js';
 import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
 import { isOrganizationEmailSendingDisabled } from '../../shared/owner-email-provider-config.service.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
@@ -373,12 +377,11 @@ export async function generateAnnualClientDocumentListPdf(input: {
     email?: string | null;
     display_email_on_documents?: boolean | null;
   } | null;
-  const officeName = String(
-    officeSettings?.display_name_on_documents ||
-      officeSettings?.organization_name ||
-      (org as { name?: string | null } | null)?.name ||
-      '',
-  ).trim();
+  const officeName = resolveOfficeDocumentDisplayName({
+    displayNameOnDocuments: officeSettings?.display_name_on_documents,
+    organizationName: officeSettings?.organization_name,
+    organizationsName: (org as { name?: string | null } | null)?.name,
+  });
   const officePhone =
     officeSettings?.display_phone_on_documents === false
       ? null
@@ -442,29 +445,58 @@ export async function generateAnnualClientDocumentListPdf(input: {
   return { file_asset_id: fileAssetId, snapshot };
 }
 
+async function loadOfficeDocumentDisplayName(orgId: string): Promise<string> {
+  const [{ data: org }, { data: settings }] = await Promise.all([
+    supabaseAdmin.from('organizations').select('name').eq('id', orgId).maybeSingle(),
+    supabaseAdmin
+      .from('organization_settings')
+      .select('organization_name, display_name_on_documents')
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+  ]);
+  const officeSettings = settings as {
+    organization_name?: string | null;
+    display_name_on_documents?: string | null;
+  } | null;
+  return resolveOfficeDocumentDisplayName({
+    displayNameOnDocuments: officeSettings?.display_name_on_documents,
+    organizationName: officeSettings?.organization_name,
+    organizationsName: (org as { name?: string | null } | null)?.name,
+  });
+}
+
 async function loadLatestDocumentListSend(input: {
   orgId: string;
   clientId: string;
   scope: AnnualTabScope;
   sendId?: string | null;
-}): Promise<{ id: string; file_asset_id: string }> {
+}): Promise<{ id: string; file_asset_id: string; tax_year: number | null; snapshotOfficeName: string }> {
   let sendQ = supabaseAdmin
     .from('client_annual_document_list_sends')
-    .select('id, file_asset_id, snapshot_json')
+    .select('id, file_asset_id, tax_year, snapshot_json')
     .eq('organization_id', input.orgId)
     .eq('client_id', input.clientId)
     .eq('tab_scope', input.scope);
   if (input.sendId) sendQ = sendQ.eq('id', input.sendId);
   const { data: sendRow, error } = await sendQ.order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (error || !sendRow) throw badRequest('generate the client document list PDF before sending');
+  const row = sendRow as {
+    id: string;
+    file_asset_id: string;
+    tax_year?: number | null;
+    snapshot_json?: { office_name?: string | null } | null;
+  };
   return {
-    id: String((sendRow as { id: string }).id),
-    file_asset_id: String((sendRow as { file_asset_id: string }).file_asset_id),
+    id: String(row.id),
+    file_asset_id: String(row.file_asset_id),
+    tax_year: row.tax_year == null ? null : Number(row.tax_year),
+    snapshotOfficeName: String(row.snapshot_json?.office_name ?? '').trim(),
   };
 }
 
 async function downloadDocumentListPdf(input: {
   orgId: string;
+  clientId: string;
   fileAssetId: string;
 }): Promise<{ fileName: string; mimeType: string; fileBase64: string }> {
   const { data: asset, error: assetError } = await supabaseAdmin
@@ -480,6 +512,12 @@ async function downloadDocumentListPdf(input: {
     file_name: string | null;
     mime_type: string | null;
   };
+  if (
+    !fileAsset.storage_key.startsWith(`${input.orgId}/`) ||
+    !fileAsset.storage_key.includes(`/${input.clientId}/`)
+  ) {
+    throw forbidden('File not found');
+  }
   let fileData: { arrayBuffer: () => Promise<ArrayBuffer> } | null = null;
   for (const candidate of clientDocumentStorageReadOrder(fileAsset.storage_bucket ?? CLIENT_DOCUMENT_STORAGE_BUCKET)) {
     const downloaded = await supabaseAdmin.storage.from(candidate).download(fileAsset.storage_key);
@@ -511,7 +549,11 @@ export async function sendAnnualClientDocumentListViaDocflow(input: {
   const threadId = String(input.threadId ?? '').trim();
   if (!threadId) throw badRequest('thread_id required');
   const sendRow = await loadLatestDocumentListSend(input);
-  const file = await downloadDocumentListPdf({ orgId: input.orgId, fileAssetId: sendRow.file_asset_id });
+  const file = await downloadDocumentListPdf({
+    orgId: input.orgId,
+    clientId: input.clientId,
+    fileAssetId: sendRow.file_asset_id,
+  });
   const fileBase64 = file.fileBase64;
   const fileName = file.fileName;
   const body =
@@ -560,19 +602,38 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   scope: AnnualTabScope;
   sendId?: string | null;
 }): Promise<void> {
-  const sendRow = await loadLatestDocumentListSend(input);
-  const email = await loadClientEmail(input.orgId, input.clientId);
+  const [sendRow, email, sendingDisabled, liveOfficeName] = await Promise.all([
+    loadLatestDocumentListSend(input),
+    loadClientEmail(input.orgId, input.clientId),
+    isOrganizationEmailSendingDisabled(input.orgId),
+    loadOfficeDocumentDisplayName(input.orgId),
+  ]);
   if (!email) throw badRequest('client email is required', 'missing_client_email');
-  if (await isOrganizationEmailSendingDisabled(input.orgId)) {
+  if (sendingDisabled) {
     throw badRequest('email_provider_not_configured', 'email_provider_not_configured');
   }
-  const file = await downloadDocumentListPdf({ orgId: input.orgId, fileAssetId: sendRow.file_asset_id });
-  const english = input.ctx.user.uiLanguage === 'en';
-  const subject = clientDocumentListPdfTitle(input.scope);
-  const text = english ? `A document is attached: ${file.fileName}` : `מצורף מסמך: ${file.fileName}`;
-  const html = english
-    ? `<p>A document is attached: ${file.fileName}</p>`
-    : `<div dir="rtl"><p>מצורף מסמך: ${file.fileName}</p></div>`;
+  const reportingPeriodYear = parseOfficeBrandedReportingYear(sendRow.tax_year);
+  if (reportingPeriodYear == null) {
+    throw badRequest('annual report period is required');
+  }
+  const file = await downloadDocumentListPdf({
+    orgId: input.orgId,
+    clientId: input.clientId,
+    fileAssetId: sendRow.file_asset_id,
+  });
+  let branded;
+  try {
+    branded = buildOfficeBrandedClientEmail({
+      organizationId: input.orgId,
+      documentType: 'annual_client_document_list',
+      reportingPeriodYear,
+      officeDisplayName: liveOfficeName || sendRow.snapshotOfficeName,
+      language: printableReportLang(input.ctx.user.uiLanguage),
+      recipientEmail: email,
+    });
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : 'office_branded_email_failed');
+  }
   const previous = await listAttempts({
     organizationId: input.orgId,
     sourceModule: 'client-operations',
@@ -599,12 +660,17 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     sourceEntityId: sendRow.id,
     channel: 'email',
     recipientEmail: email,
-    senderSnapshotJson: { module: 'client-operations', tab_scope: input.scope },
-    messageSnapshotJson: { subject, text },
+    senderSnapshotJson: {
+      module: 'client-operations',
+      tab_scope: input.scope,
+      from_display_name: branded.fromDisplayName,
+      from_email: branded.fromEmail,
+    },
+    messageSnapshotJson: { subject: branded.subject, text: branded.bodyText },
     attachmentRefsJson: [
       {
         asset_id: sendRow.file_asset_id,
-        filename: file.fileName,
+        filename: branded.attachmentFilename,
         content_type: file.mimeType,
       },
     ],
@@ -615,19 +681,20 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
 
   const envelope = {
     organizationId: input.orgId,
-    to: email,
-    subject,
-    body_text: text,
-    body_html: html,
+    to: branded.to,
+    subject: branded.subject,
+    body_text: branded.bodyText,
+    body_html: branded.bodyHtml,
     attachments: [
       {
-        filename: file.fileName,
+        filename: branded.attachmentFilename,
         content_type: file.mimeType,
         content_base64: file.fileBase64,
       },
     ],
     idempotencyKey: attempt.idempotencyKey,
     credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE,
+    from_display_name: branded.fromDisplayName,
   };
 
   let allowProviderSend = !(attempt.reusedExisting && attempt.result !== 'sent');

@@ -6,6 +6,7 @@ import {
   resolvePlatformProductionResendConfig,
   validateDeliveryEmailEnvelope,
 } from './delivery-email.pure.js';
+import { officeBrandedSenderOverride } from './office-branded-client-email.pure.js';
 import type { DeliveryEmailEnvelope, DeliveryEmailSendResult } from './delivery-email.types.js';
 
 export type DeliveryEmailTransportDeps = {
@@ -38,10 +39,13 @@ async function loadDefaultDeps(): Promise<DeliveryEmailTransportDeps> {
   return defaultDepsPromise;
 }
 
-function envelopeToSendInput(envelope: DeliveryEmailEnvelope): EmailSendInput {
+function envelopeToSendInput(
+  envelope: DeliveryEmailEnvelope,
+  options?: { omitReplyTo?: boolean },
+): EmailSendInput {
   return {
     to: envelope.to.trim(),
-    reply_to: envelope.reply_to?.trim() || null,
+    reply_to: options?.omitReplyTo ? null : envelope.reply_to?.trim() || null,
     subject: envelope.subject.trim(),
     text: envelope.body_text,
     html: envelope.body_html,
@@ -66,9 +70,15 @@ export async function sendEmail(
   const resolvedDeps = deps ?? (await loadDefaultDeps());
 
   const useProductionResend = isPlatformProductionResendRoute(envelope.credentialRoute);
-  const provider = useProductionResend
+  const resolvedProvider = useProductionResend
     ? (resolvedDeps.resolvePlatformProductionResend ?? resolvePlatformProductionResendConfig)()
     : await resolvedDeps.resolveProvider(envelope.organizationId);
+  const brandedSender =
+    useProductionResend && resolvedProvider
+      ? officeBrandedSenderOverride(envelope.from_display_name)
+      : null;
+  const provider =
+    resolvedProvider && brandedSender ? { ...resolvedProvider, ...brandedSender } : resolvedProvider;
   if (!provider?.isConfigured) {
     return {
       status: 'failed',
@@ -79,7 +89,10 @@ export async function sendEmail(
 
   try {
     const adapter = resolvedDeps.createAdapter(provider);
-    const result = await resolvedDeps.sendViaAdapter(adapter, envelopeToSendInput(envelope));
+    const result = await resolvedDeps.sendViaAdapter(
+      adapter,
+      envelopeToSendInput(envelope, { omitReplyTo: Boolean(brandedSender) }),
+    );
     return {
       status: 'sent',
       provider_message_id: result.providerMessageId,

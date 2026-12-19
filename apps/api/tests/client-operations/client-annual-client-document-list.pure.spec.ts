@@ -204,8 +204,26 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE/);
   assert.match(service, /isOrganizationEmailSendingDisabled/);
   assert.match(service, /resolvePlatformProductionResendConfig\(\)/);
+  assert.match(service, /buildOfficeBrandedClientEmail/);
+  assert.match(service, /printableReportLang\(input\.ctx\.user\.uiLanguage\)/);
+  assert.match(service, /from_display_name: branded\.fromDisplayName/);
+  assert.match(service, /parseOfficeBrandedReportingYear\(sendRow\.tax_year\)/);
+  assert.match(service, /resolveOfficeDocumentDisplayName/);
   assert.doesNotMatch(service, /resolveEmailProvider/);
   assert.doesNotMatch(service, /NodexPro/);
+  const emailFn = service.slice(service.indexOf('export async function sendAnnualClientDocumentListViaEmail'));
+  assert.doesNotMatch(emailFn, /clientDocumentListPdfTitle/);
+  assert.doesNotMatch(emailFn, /generateAnnualClientDocumentListPdf/);
+  assert.doesNotMatch(emailFn, /renderIncomeDocumentPdfBufferFromHtml/);
+  assert.doesNotMatch(emailFn, /reply_to/);
+  assert.match(service, /storage_key\.includes\(`\/\$\{input\.clientId\}\/`\)/);
+  assert.match(emailFn, /Promise\.all\(\[/);
+  const webTab = readFileSync(
+    join(dir, '../../../web/src/components/ClientAnnualReportTab.tsx'),
+    'utf8',
+  );
+  assert.match(webTab, /send_client_document_list_via_email',\s*\{\s*send_id: sendId\s*\}/);
+  assert.doesNotMatch(webTab, /from_display_name|credentialRoute|noreply@mailer/);
   assert.match(service, /applyAnnualDocumentClientListSelection/);
   assert.doesNotMatch(service, /received:/);
 });

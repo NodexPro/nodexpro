@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  OFFICE_BRANDED_CLIENT_FROM_EMAIL,
+  buildOfficeBrandedClientEmail,
+  officeBrandedSenderOverride,
+  parseOfficeBrandedReportingYear,
+  resolveOfficeBrandedClientEmailLanguage,
+  resolveOfficeDocumentDisplayName,
+  sanitizeAttachmentFilename,
+  sanitizeEmailDisplayName,
+} from '../../src/domains/delivery/office-branded-client-email.pure.js';
+import { printableReportLang } from '../../src/domains/client-operations/client-operations-printable-reports.pure.js';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+
+test('office document display name matches PDF letterhead fallback', () => {
+  assert.equal(
+    resolveOfficeDocumentDisplayName({
+      displayNameOnDocuments: 'כהן ושות׳',
+      organizationName: 'Cohen Ltd',
+      organizationsName: 'ignored',
+    }),
+    'כהן ושות׳',
+  );
+  assert.equal(
+    resolveOfficeDocumentDisplayName({
+      displayNameOnDocuments: '  ',
+      organizationName: 'Smith Accounting',
+      organizationsName: 'Smith Org',
+    }),
+    'Smith Accounting',
+  );
+  assert.equal(
+    resolveOfficeDocumentDisplayName({
+      displayNameOnDocuments: null,
+      organizationName: null,
+      organizationsName: 'Fallback Org',
+    }),
+    'Fallback Org',
+  );
+});
+
+test('two offices get distinct sanitized From names and never use an office mailbox', () => {
+  const officeA = buildOfficeBrandedClientEmail({
+    organizationId: 'org-a',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2024,
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'client-a@example.com',
+  });
+  const officeB = buildOfficeBrandedClientEmail({
+    organizationId: 'org-b',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2023,
+    officeDisplayName: 'Smith Accounting',
+    language: 'en',
+    recipientEmail: 'client-b@example.com',
+  });
+  assert.equal(officeA.fromEmail, OFFICE_BRANDED_CLIENT_FROM_EMAIL);
+  assert.equal(officeB.fromEmail, OFFICE_BRANDED_CLIENT_FROM_EMAIL);
+  assert.equal(officeA.fromDisplayName, 'כהן ושות׳');
+  assert.equal(officeB.fromDisplayName, 'Smith Accounting');
+  assert.notEqual(officeA.fromDisplayName, officeB.fromDisplayName);
+  assert.equal(officeA.to, 'client-a@example.com');
+  assert.equal(officeB.to, 'client-b@example.com');
+  assert.equal(officeA.replyTo, null);
+  assert.equal(officeB.replyTo, null);
+  assert.match(officeA.subject, /2024/);
+  assert.doesNotMatch(officeA.subject, /2023/);
+  assert.match(officeB.subject, /2023/);
+  assert.doesNotMatch(officeB.subject, /2024/);
+  assert.doesNotMatch(officeA.bodyText, /office@/i);
+  assert.doesNotMatch(officeA.bodyHtml, /reply-to/i);
+});
+
+test('Annual PDF copy is HE / EN / RU with RTL only for Hebrew', () => {
+  const he = buildOfficeBrandedClientEmail({
+    organizationId: 'org-he',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2025,
+    officeDisplayName: 'משרד לוי',
+    language: printableReportLang('he'),
+    recipientEmail: 'he-client@example.com',
+  });
+  const en = buildOfficeBrandedClientEmail({
+    organizationId: 'org-en',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2025,
+    officeDisplayName: 'Levy Office',
+    language: printableReportLang('en'),
+    recipientEmail: 'en-client@example.com',
+  });
+  const ru = buildOfficeBrandedClientEmail({
+    organizationId: 'org-ru',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2025,
+    officeDisplayName: 'Офис Леви',
+    language: printableReportLang('ru'),
+    recipientEmail: 'ru-client@example.com',
+  });
+  assert.equal(he.subject, 'מסמכים לצורך הגשת דוח שנתי לשנת 2025');
+  assert.equal(en.subject, 'Documents required for the 2025 annual tax return');
+  assert.equal(ru.subject, 'Документы для подачи годового налогового отчёта за 2025 год');
+  assert.match(he.bodyText, /שלום רב/);
+  assert.match(he.bodyText, /לשנת 2025/);
+  assert.match(he.bodyText, /משרד לוי/);
+  assert.match(he.bodyText, /אין להשיב/);
+  assert.match(en.bodyText, /Hello,/);
+  assert.match(en.bodyText, /Kind regards/);
+  assert.match(ru.bodyText, /Здравствуйте/);
+  assert.match(ru.bodyText, /С уважением/);
+  assert.equal(he.textDirection, 'rtl');
+  assert.match(he.bodyHtml, /dir="rtl"/);
+  assert.equal(en.textDirection, 'ltr');
+  assert.match(en.bodyHtml, /dir="ltr"/);
+  assert.equal(ru.textDirection, 'ltr');
+  assert.match(he.attachmentFilename, /2025/);
+  assert.match(en.attachmentFilename, /2025/);
+  assert.match(ru.attachmentFilename, /2025/);
+  assert.match(he.attachmentFilename, /מסמכים/);
+  assert.match(en.attachmentFilename, /annual tax return/i);
+  assert.match(ru.attachmentFilename, /отчёт/);
+});
+
+test('client correspondence language reuses printableReportLang HE/EN/RU mapping', () => {
+  assert.equal(resolveOfficeBrandedClientEmailLanguage('he'), printableReportLang('he'));
+  assert.equal(resolveOfficeBrandedClientEmailLanguage('en'), printableReportLang('en'));
+  assert.equal(resolveOfficeBrandedClientEmailLanguage('ru'), printableReportLang('ru'));
+  assert.equal(resolveOfficeBrandedClientEmailLanguage('fr'), printableReportLang('fr'));
+  assert.equal(resolveOfficeBrandedClientEmailLanguage(null), 'he');
+});
+
+test('reporting year is the annual period, never Date.now', () => {
+  assert.equal(parseOfficeBrandedReportingYear(2022), 2022);
+  assert.equal(parseOfficeBrandedReportingYear('2026'), 2026);
+  assert.equal(parseOfficeBrandedReportingYear(1899), null);
+  assert.equal(parseOfficeBrandedReportingYear(2201), null);
+  assert.equal(parseOfficeBrandedReportingYear(null), null);
+  const built = buildOfficeBrandedClientEmail({
+    organizationId: 'org-year',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2019,
+    officeDisplayName: 'Year Office',
+    language: 'en',
+    recipientEmail: 'year@example.com',
+  });
+  assert.equal(built.subject, 'Documents required for the 2019 annual tax return');
+  assert.doesNotMatch(built.subject, new RegExp(String(new Date().getFullYear())));
+  const source = readFileSync(join(dir, '../../src/domains/delivery/office-branded-client-email.pure.ts'), 'utf8');
+  assert.doesNotMatch(source, /Date\.now/);
+});
+
+test('display name sanitizer blocks header injection', () => {
+  assert.equal(sanitizeEmailDisplayName('Office\r\nBcc: stolen@x.com'), 'OfficeBcc: stolen@x.com');
+  assert.doesNotMatch(sanitizeEmailDisplayName('A\nB'), /\n/);
+  assert.doesNotMatch(sanitizeEmailDisplayName('A<admin@x.com>'), /<|>/);
+  assert.equal(sanitizeEmailDisplayName('Name "quoted" \\x'), 'Name quoted x');
+  assert.equal(officeBrandedSenderOverride(undefined), null);
+  assert.deepEqual(officeBrandedSenderOverride('כהן\r\nX'), {
+    fromName: 'כהןX',
+    fromEmail: OFFICE_BRANDED_CLIENT_FROM_EMAIL,
+  });
+  assert.throws(
+    () =>
+      buildOfficeBrandedClientEmail({
+        organizationId: 'org',
+        documentType: 'annual_client_document_list',
+        reportingPeriodYear: 2024,
+        officeDisplayName: '\r\n<>',
+        language: 'he',
+        recipientEmail: 'a@example.com',
+      }),
+    /office_display_name_required/,
+  );
+});
+
+test('HTML escapes office name and filename strips path characters', () => {
+  const built = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2024,
+    officeDisplayName: 'A & B <script>',
+    language: 'en',
+    recipientEmail: 'a@example.com',
+  });
+  assert.match(built.bodyHtml, /A &amp; B script/);
+  assert.doesNotMatch(built.bodyHtml, /<script>/);
+  assert.equal(sanitizeAttachmentFilename('a/../b.pdf'), 'a .. b.pdf');
+});
+
+test('unsupported document types are not silently composed', () => {
+  assert.throws(
+    () =>
+      buildOfficeBrandedClientEmail({
+        organizationId: 'org',
+        documentType: 'income_invoice' as 'annual_client_document_list',
+        reportingPeriodYear: 2024,
+        officeDisplayName: 'Office',
+        language: 'he',
+        recipientEmail: 'a@example.com',
+      }),
+    /office_branded_document_type_unsupported/,
+  );
+});
+
+test('DocFlow, invitations and owner alerts do not import the office-branded builder', () => {
+  const src = join(dir, '../../src');
+  const docflow = readFileSync(join(src, 'domains/docflow/docflow-commands.service.ts'), 'utf8');
+  const invites = readFileSync(join(src, 'shared/email.service.ts'), 'utf8');
+  const alerts = readFileSync(join(src, 'shared/owner-resilience-alert.service.ts'), 'utf8');
+  assert.doesNotMatch(docflow, /office-branded-client-email/);
+  assert.doesNotMatch(invites, /office-branded-client-email/);
+  assert.doesNotMatch(alerts, /office-branded-client-email/);
+  assert.doesNotMatch(docflow, /OFFICE_BRANDED_CLIENT_FROM_EMAIL/);
+});
