@@ -183,9 +183,17 @@ test('Settings V4 hides country-config card and uses safe domain autosave', () =
     identityFields.indexOf('settings.documentIdentity.officeLogo'),
     identityFields.indexOf('settings.documentIdentity.displayLogoOnDocuments'),
     identityFields.indexOf('settings.documentIdentity.displayLogoOnEmails'),
+    identityFields.indexOf('settings.documentIdentity.officeLogoHint'),
   ];
   assert.ok(logoOrder.every((index) => index >= 0));
   assert.deepEqual(logoOrder, [...logoOrder].sort((a, b) => a - b));
+  assert.match(settings, /nx-settings-office-logo__hint/);
+  assert.match(css, /nx-settings-office-logo__hint/);
+  assert.match(he, /גודל מומלץ: 600×200 פיקסלים \| PNG, JPG, WebP \| עד 2MB/);
+  assert.match(en, /Recommended size: 600×200 pixels \| PNG, JPG, WebP \| up to 2MB/);
+  const ru = readFileSync(join(root, 'src/i18n/ru.json'), 'utf8');
+  assert.match(ru, /Рекомендуемый размер: 600×200 пикселей \| PNG, JPG, WebP \| до 2MB/);
+  assert.match(settings, /accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(settings, /orgSettingsUploadOfficeLogoCommand/);
   assert.match(settings, /orgSettingsRemoveOfficeLogoCommand/);
   assert.match(settings, /settings\.profile\.whatsappNumber/);

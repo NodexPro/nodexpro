@@ -484,7 +484,8 @@
       "officeLogoReplace": "החלפה",
       "officeLogoRemove": "הסרה",
       "displayLogoOnDocuments": "הצג לוגו במסמכים",
-      "displayLogoOnEmails": "הצג לוגו במיילים"
+      "displayLogoOnEmails": "הצג לוגו במיילים",
+      "officeLogoHint": "גודל מומלץ: 600×200 פיקסלים | PNG, JPG, WebP | עד 2MB"
     },
     "signature": {
       "section": "חתימה",

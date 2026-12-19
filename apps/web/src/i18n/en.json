@@ -484,7 +484,8 @@
       "officeLogoReplace": "Replace",
       "officeLogoRemove": "Remove",
       "displayLogoOnDocuments": "Show logo on documents",
-      "displayLogoOnEmails": "Show logo in emails"
+      "displayLogoOnEmails": "Show logo in emails",
+      "officeLogoHint": "Recommended size: 600×200 pixels | PNG, JPG, WebP | up to 2MB"
     },
     "signature": {
       "section": "Signature",

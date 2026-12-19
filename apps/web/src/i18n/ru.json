@@ -324,5 +324,10 @@
         }
       }
     }
+  },
+  "settings": {
+    "documentIdentity": {
+      "officeLogoHint": "Рекомендуемый размер: 600×200 пикселей | PNG, JPG, WebP | до 2MB"
+    }
   }
 }

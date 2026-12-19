@@ -358,6 +358,14 @@
   }
 }
 
+.nx-settings-deep-ocean .nx-settings-office-logo__hint {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: rgba(184, 217, 255, 0.72);
+}
+
 .nx-settings-deep-ocean .nx-settings-check input {
   width: 16px;
   height: 16px;

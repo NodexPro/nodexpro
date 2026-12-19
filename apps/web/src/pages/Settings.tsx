@@ -982,6 +982,7 @@ export function Settings() {
                         {t('settings.documentIdentity.displayLogoOnEmails')}
                       </label>
                     </div>
+                    <p className="nx-settings-office-logo__hint">{t('settings.documentIdentity.officeLogoHint')}</p>
                   </div>
                 </div>
               </div>
