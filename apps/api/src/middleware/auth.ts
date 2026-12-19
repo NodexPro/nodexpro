@@ -32,7 +32,12 @@ import { aal1RequestRequiresMfaChallenge, classifyMfaEnrollmentFromListed } from
 // `timedFetch` only adds per-request call accounting for the Server-Timing header (measurement, no behavior).
 const supabaseAuth = createClient(config.supabaseUrl, config.supabaseAnonKey, { global: { fetch: timedFetch } });
 
-export async function authMiddleware(req: Request, _res: Response, next: NextFunction): Promise<void> {
+export async function authMiddleware(req: Request, res: Response, nextFn: NextFunction): Promise<void> {
+  const next: NextFunction = (err?: unknown) => {
+    if (res.headersSent) return;
+    if (typeof err !== 'undefined') nextFn(err as Error);
+    else nextFn();
+  };
   const authHeader = req.headers.authorization;
   const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) {

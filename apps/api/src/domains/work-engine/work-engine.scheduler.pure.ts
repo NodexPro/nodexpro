@@ -14,7 +14,8 @@ export const SCHEDULER_TRIGGER_SOURCES = [
 export type SchedulerTriggerSource = (typeof SCHEDULER_TRIGGER_SOURCES)[number];
 
 export const SCHEDULER_DAILY_HOUR_JERUSALEM = 3;
-export const SCHEDULER_DUE_LOOKAHEAD = '30 days';
+/** Action-time claim only. Not a lookahead window. */
+export const SCHEDULER_DUE_LOOKAHEAD = '0 seconds';
 export const SCHEDULER_JERUSALEM_TZ = 'Asia/Jerusalem';
 
 export type SchedulerRunMode = 'due' | 'daily' | 'auto';

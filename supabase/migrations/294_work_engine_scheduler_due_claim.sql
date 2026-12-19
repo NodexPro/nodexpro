@@ -1,4 +1,8 @@
--- Hybrid Work Engine scheduler: indexed due-claim instead of full active scan.
+-- Hybrid Work Engine scheduler: action-time due-claim (not a 30-day lookahead).
+-- A work item is selected only when a concrete action time has arrived:
+--   due/overdue, due-soon (work-type threshold minutes), reminder cadence
+--   (anchor + offset_minutes, and that step has no candidate yet),
+--   expired snooze, recurring advance_days, send-followup grace.
 -- Does not change SLA policy, reminder cadence, financial truth, or RLS.
 -- service_role execute only. Additive indexes + RPCs.
 
@@ -16,7 +20,7 @@ create index if not exists idx_income_recurring_profiles_org_next_date
 
 create or replace function public.work_engine_scheduler_due_org_ids(
   p_now timestamptz default clock_timestamp(),
-  p_look_ahead interval default interval '30 days'
+  p_look_ahead interval default interval '0 seconds'
 )
 returns uuid[]
 language sql
@@ -30,12 +34,62 @@ as $$
         from public.work_items wi
        where wi.work_state not in ('done', 'archived')
          and wi.due_at is not null
-         and wi.due_at <= p_now + p_look_ahead
+         and wi.due_at <= p_now
       union
       select distinct o.org_id
         from public.work_sla_obligations o
        where o.status in ('active', 'breached')
-         and o.due_at <= p_now + p_look_ahead
+         and o.due_at <= p_now
+      union
+      select distinct o.org_id
+        from public.work_sla_obligations o
+        join public.work_items wi
+          on wi.id = o.work_item_id
+         and wi.org_id = o.org_id
+        left join public.work_engine_work_type_policies pol
+          on pol.org_id = o.org_id
+         and pol.work_type = wi.work_type
+       where o.status = 'active'
+         and o.paused_at is null
+         and o.due_at > p_now
+         and o.due_at <= p_now + make_interval(mins => coalesce(pol.due_soon_threshold_minutes, 60))
+      union
+      select distinct o.org_id
+        from public.work_sla_obligations o
+        join public.organization_country_settings s
+          on s.organization_id = o.org_id
+        join public.country_legal_value_versions v
+          on v.country_pack_ruleset_id = s.active_ruleset_id
+         and v.status = 'active'
+        join public.country_legal_values lv
+          on lv.id = v.legal_value_id
+         and lv.category = 'Operational Communication Policies'
+        cross join lateral jsonb_array_elements(coalesce(v.value_payload_json -> 'workflows', '[]'::jsonb)) wf
+        cross join lateral jsonb_array_elements(coalesce(wf -> 'cadence_steps', '[]'::jsonb)) step
+       where o.status in ('active', 'breached')
+         and o.paused_at is null
+         and coalesce((wf ->> 'enabled')::boolean, true)
+         and (
+           case coalesce(wf ->> 'anchor', 'obligation_starts_at')
+             when 'obligation_due_at' then o.due_at
+             else o.starts_at
+           end
+           + make_interval(mins => greatest(coalesce((step ->> 'offset_minutes')::integer, 0), 0))
+         ) <= p_now
+         and not exists (
+           select 1
+             from public.work_reminder_candidates c
+            where c.org_id = o.org_id
+              and c.work_item_id = o.work_item_id
+              and c.workflow_type = wf ->> 'workflow_type'
+              and c.step_key = step ->> 'step_key'
+         )
+      union
+      select distinct c.org_id
+        from public.work_reminder_candidates c
+       where c.status = 'snoozed'
+         and c.snoozed_until is not null
+         and c.snoozed_until <= p_now
       union
       select distinct we.org_id
         from public.work_events we
@@ -45,12 +99,6 @@ as $$
            'unknown_event_mapping',
            'missing_period_key'
          )
-      union
-      select distinct c.org_id
-        from public.work_reminder_candidates c
-       where c.status = 'snoozed'
-         and c.snoozed_until is not null
-         and c.snoozed_until <= p_now
       union
       select distinct p.organization_id
         from public.income_recurring_document_profiles p
@@ -71,7 +119,7 @@ $$;
 create or replace function public.work_engine_scheduler_due_work_item_ids(
   p_org_id uuid,
   p_now timestamptz default clock_timestamp(),
-  p_look_ahead interval default interval '30 days',
+  p_look_ahead interval default interval '0 seconds',
   p_limit integer default 50
 )
 returns uuid[]
@@ -87,14 +135,61 @@ as $$
        where wi.org_id = p_org_id
          and wi.work_state not in ('done', 'archived')
          and (
-           (wi.due_at is not null and wi.due_at <= p_now + p_look_ahead)
+           (wi.due_at is not null and wi.due_at <= p_now)
            or exists (
              select 1
                from public.work_sla_obligations o
               where o.org_id = p_org_id
                 and o.work_item_id = wi.id
                 and o.status in ('active', 'breached')
-                and o.due_at <= p_now + p_look_ahead
+                and o.due_at <= p_now
+           )
+           or exists (
+             select 1
+               from public.work_sla_obligations o
+               left join public.work_engine_work_type_policies pol
+                 on pol.org_id = p_org_id
+                and pol.work_type = wi.work_type
+              where o.org_id = p_org_id
+                and o.work_item_id = wi.id
+                and o.status = 'active'
+                and o.paused_at is null
+                and o.due_at > p_now
+                and o.due_at <= p_now + make_interval(mins => coalesce(pol.due_soon_threshold_minutes, 60))
+           )
+           or exists (
+             select 1
+               from public.work_sla_obligations o
+               join public.organization_country_settings s
+                 on s.organization_id = p_org_id
+               join public.country_legal_value_versions v
+                 on v.country_pack_ruleset_id = s.active_ruleset_id
+                and v.status = 'active'
+               join public.country_legal_values lv
+                 on lv.id = v.legal_value_id
+                and lv.category = 'Operational Communication Policies'
+               cross join lateral jsonb_array_elements(coalesce(v.value_payload_json -> 'workflows', '[]'::jsonb)) wf
+               cross join lateral jsonb_array_elements(coalesce(wf -> 'cadence_steps', '[]'::jsonb)) step
+              where o.org_id = p_org_id
+                and o.work_item_id = wi.id
+                and o.status in ('active', 'breached')
+                and o.paused_at is null
+                and coalesce((wf ->> 'enabled')::boolean, true)
+                and (
+                  case coalesce(wf ->> 'anchor', 'obligation_starts_at')
+                    when 'obligation_due_at' then o.due_at
+                    else o.starts_at
+                  end
+                  + make_interval(mins => greatest(coalesce((step ->> 'offset_minutes')::integer, 0), 0))
+                ) <= p_now
+                and not exists (
+                  select 1
+                    from public.work_reminder_candidates c
+                   where c.org_id = p_org_id
+                     and c.work_item_id = wi.id
+                     and c.workflow_type = wf ->> 'workflow_type'
+                     and c.step_key = step ->> 'step_key'
+                )
            )
            or exists (
              select 1

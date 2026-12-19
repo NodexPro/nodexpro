@@ -45,7 +45,7 @@ import {
   deadlineMsForUrl,
   type ResilienceDeadlineClass,
 } from './resilience-deadlines.pure.js';
-import { CircuitOpenError, fetchWithDeadline } from './fetch-deadline.js';
+import { CircuitOpenError, DeadlineExceededError, fetchWithDeadline, mergeAbortSignals } from './fetch-deadline.js';
 import {
   assertCircuitAllowsTraffic,
   recordDependencyFailure,
@@ -74,6 +74,8 @@ type TimingStore = {
   write?: boolean;
   deadlineClass?: ResilienceDeadlineClass;
   writeStarted?: boolean;
+  abort?: AbortController;
+  deadlineAt?: number;
 };
 
 export function mergeServerTiming(existing: string | undefined, measured: string): string {
@@ -134,7 +136,14 @@ export const timedFetch: typeof fetch = async (input, init) => {
   const store = storage.getStore();
   const url = requestUrl(input);
   const deadlineClass = store?.deadlineClass ?? 'interactive_get';
-  const deadlineMs = deadlineMsForUrl(url, deadlineClass);
+  let deadlineMs = deadlineMsForUrl(url, deadlineClass);
+  if (store?.deadlineAt != null) {
+    const remaining = store.deadlineAt - now();
+    if (remaining <= 0 || store.abort?.signal.aborted) {
+      throw new DeadlineExceededError(deadlineMs, url);
+    }
+    deadlineMs = Math.min(deadlineMs, remaining);
+  }
   if (store?.write) store.writeStarted = true;
   const t0 = now();
   if (store) {
@@ -150,7 +159,11 @@ export const timedFetch: typeof fetch = async (input, init) => {
   }
   try {
     assertCircuitAllowsTraffic();
-    const response = await fetchWithDeadline(input, init, deadlineMs);
+    const response = await fetchWithDeadline(
+      input,
+      { ...init, signal: mergeAbortSignals([init?.signal, store?.abort?.signal]) },
+      deadlineMs,
+    );
     if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
       recordDependencySuccess();
     } else if (response.status >= 500 || response.status === 429) {
@@ -335,6 +348,18 @@ export function requestWriteStarted(): boolean {
   return storage.getStore()?.writeStarted === true;
 }
 
+export function armRequestWallClock(deadlineMs: number): AbortSignal | null {
+  const store = storage.getStore();
+  if (!store) return null;
+  if (!store.abort) store.abort = new AbortController();
+  store.deadlineAt = store.startedAt + Math.max(1, deadlineMs);
+  return store.abort.signal;
+}
+
+export function abortRequestWallClock(): void {
+  storage.getStore()?.abort?.abort();
+}
+
 export function requestDeadlineClass(): ResilienceDeadlineClass {
   return storage.getStore()?.deadlineClass ?? 'interactive_get';
 }
@@ -367,10 +392,12 @@ export function requestTimingMiddleware(req: Request, res: Response, next: NextF
   } as typeof res.writeHead;
   if (typeof res.on === 'function') {
     res.on('finish', () => {
+      store.abort?.abort();
       noteActiveRequest(-1);
       publishSample(req, res, store);
     });
     res.on('close', () => {
+      store.abort?.abort();
       if (!res.writableEnded) noteActiveRequest(-1);
     });
   }

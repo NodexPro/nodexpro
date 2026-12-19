@@ -6,6 +6,7 @@ import {
   publicCommandTimeoutPayload,
 } from '../shared/command-outcome.pure.js';
 import { AUTH_SESSION_REQUEST_DEADLINE_MS, isFinancialCommandPath } from '../shared/resilience-deadlines.pure.js';
+import { abortRequestWallClock, armRequestWallClock } from '../shared/request-timing.js';
 import {
   acquireRequestSlot,
   isCircuitOpen,
@@ -86,7 +87,9 @@ export function authSessionRequestDeadlineMiddleware(req: Request, res: Response
     next();
     return;
   }
+  armRequestWallClock(AUTH_SESSION_REQUEST_DEADLINE_MS);
   const timer = setTimeout(() => {
+    abortRequestWallClock();
     if (res.headersSent) return;
     res.status(503).json({
       code: 'AUTH_UNAVAILABLE',
