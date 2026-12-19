@@ -195,6 +195,59 @@ test('HTML escapes office name and filename strips path characters', () => {
   assert.equal(sanitizeAttachmentFilename('a/../b.pdf'), 'a .. b.pdf');
 });
 
+test('capital declaration mail has no reporting year and a distinct DocFlow intent', () => {
+  const he = buildOfficeBrandedClientEmail({
+    organizationId: 'org-cap',
+    documentType: 'capital_client_document_list',
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'cap@example.com',
+  });
+  const en = buildOfficeBrandedClientEmail({
+    organizationId: 'org-cap',
+    documentType: 'capital_client_document_list',
+    officeDisplayName: 'Cohen Office',
+    language: 'en',
+    recipientEmail: 'cap@example.com',
+  });
+  const ru = buildOfficeBrandedClientEmail({
+    organizationId: 'org-cap',
+    documentType: 'capital_client_document_list',
+    officeDisplayName: 'Офис Коэн',
+    language: 'ru',
+    recipientEmail: 'cap@example.com',
+  });
+  assert.equal(he.subject, 'רשימת מסמכים לצורך הכנת הצהרת הון');
+  assert.match(he.bodyText, /לקראת הכנת הצהרת ההון/);
+  assert.doesNotMatch(he.subject, /\d{4}/);
+  assert.doesNotMatch(he.bodyText, /\d{4}/);
+  assert.doesNotMatch(he.attachmentFilename, /\d{4}/);
+  assert.doesNotMatch(en.subject, /\d{4}/);
+  assert.doesNotMatch(en.bodyText, /\d{4}/);
+  assert.doesNotMatch(ru.subject, /\d{4}/);
+  assert.doesNotMatch(ru.bodyText, /\d{4}/);
+  assert.match(he.bodyHtml, /Powered by NodexPro/);
+  assert.equal(he.fromEmail, OFFICE_BRANDED_CLIENT_FROM_EMAIL);
+  const withChannel = buildOfficeBrandedClientEmail({
+    organizationId: 'org-cap',
+    documentType: 'capital_client_document_list',
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'cap@example.com',
+    channels: [
+      {
+        id: 'docflow',
+        href: 'https://app.example.com/client-portal/docflow?intent=capital_declaration',
+        title: 'DocFlow',
+        subtitle: 'העלאה מאובטחת',
+        highlight: true,
+      },
+    ],
+  });
+  assert.match(withChannel.bodyHtml, /intent=capital_declaration/);
+  assert.doesNotMatch(withChannel.bodyHtml, /annual_documents/);
+});
+
 test('unsupported document types are not silently composed', () => {
   assert.throws(
     () =>

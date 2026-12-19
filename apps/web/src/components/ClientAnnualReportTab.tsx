@@ -880,13 +880,33 @@ export function ClientAnnualReportTab({
               onChange={(iso) => void assignCapitalDueDate(iso)}
             />
             {annualTab.visibility.show_working_status && annualTab.status.label_key ? (
-              <div className="nx-annual-dash-status-row" data-testid="annual-tab-capital-status">
-                <span className={`nx-annual-status-chip nx-annual-status-chip--${annualTab.status.color}`}>
-                  {localizeSystemLabel(t, annualTab.status.label_key, annualTab.status.label_he)}
-                </span>
+              <div className="nx-annual-dash-status-row nx-capital-status-deadline-row" data-testid="annual-tab-capital-status">
+                <p className="nx-annual-readiness">
+                  <span
+                    className={`nx-annual-dash-dot nx-annual-dash-dot--${annualTab.status.color}`}
+                    aria-hidden
+                  />
+                  <span>{localizeSystemLabel(t, annualTab.status.label_key, annualTab.status.label_he)}</span>
+                </p>
+                {showDeadline ? (
+                  <>
+                    <span className="nx-annual-status-sep" aria-hidden>
+                      |
+                    </span>
+                    <div className="nx-annual-dash-deadline">
+                      <IconCalendarSmall />
+                      <span>
+                        {annualTab.deadline_info.is_overdue
+                          ? t('clientOperations.annual.late')
+                          : fillI18n(t('clientOperations.annual.daysLeftToFile'), {
+                              n: annualTab.deadline_info.days_left,
+                            })}
+                      </span>
+                    </div>
+                  </>
+                ) : null}
               </div>
-            ) : null}
-            {showDeadline ? (
+            ) : showDeadline ? (
               <div className="nx-annual-dash-deadline">
                 <IconCalendarSmall />
                 <span>

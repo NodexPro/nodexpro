@@ -36,7 +36,7 @@ export type ClientFacingDocumentListItem = {
 
 export const ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE =
   'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה';
-export const CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE = 'רשימת מסמכים להצהרת הון';
+export const CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE = 'רשימת מסמכים לצורך הכנת הצהרת הון';
 
 export type ClientDocumentListPdfSnapshot = {
   version: 1;

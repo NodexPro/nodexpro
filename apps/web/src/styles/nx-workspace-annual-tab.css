@@ -374,9 +374,31 @@
   color: #3730a3;
 }
 
-.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-status-chip--yellow {
-  background: #fffbeb;
-  color: #92400e;
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-capital-status-deadline-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-capital-status-deadline-row .nx-annual-readiness {
+  margin: 0;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-status-sep {
+  color: rgba(238, 246, 255, 0.72);
+  font-weight: 600;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-capital-status-deadline-row .nx-annual-dash-deadline {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-capital-status-deadline-row {
+    flex-wrap: wrap;
+  }
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-status-chip--red {
@@ -394,9 +416,15 @@
   color: #0e7490;
 }
 
-.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-status-missing-alert {
-  background: #fef2f2;
-  color: #991b1b;
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-status-missing,
+.nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='annual_report'] .nx-annual-status-missing {
+  background: #f3f4f6;
+  color: #6b7280;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-annual[data-tab-key='capital_declaration'] .nx-annual-received-check {

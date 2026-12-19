@@ -92,7 +92,13 @@ export function ClientPortalDocflow() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('intent') !== 'annual_documents') return;
+    const intent = params.get('intent');
+    if (intent === 'capital_declaration') {
+      setComposer((prev) => prev || 'מסמכים להצהרת הון');
+      setShowEmptyDraftComposer(true);
+      return;
+    }
+    if (intent !== 'annual_documents') return;
     const year = Number(params.get('year'));
     if (!Number.isInteger(year) || year < 1990 || year > 2200) return;
     setComposer((prev) => prev || `מסמכים לדוח שנתי לשנת ${year}`);

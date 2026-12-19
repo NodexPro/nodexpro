@@ -28,6 +28,7 @@ import {
   applyAnnualDocumentClientListSelection,
   asDocumentListInput,
   buildAnnualClientDocumentListSection,
+  emptyAnnualClientDocumentListSection,
   generateAnnualClientDocumentListPdf,
   loadClientEmail,
   loadDocflowThreads,
@@ -1304,6 +1305,10 @@ function buildCapitalFallbackReadModel(
     year_folders: [],
     capital_folders: folders,
     capital_workspace: buildCapitalWorkspacePanels({ control, folders, canEdit }),
+    client_document_list: emptyAnnualClientDocumentListSection(
+      canEdit,
+      rows as unknown as Array<Record<string, unknown>>,
+    ),
   };
 }
 

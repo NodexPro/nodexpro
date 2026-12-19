@@ -182,6 +182,24 @@ test('capital tab shows pending due date, history submitted_on, and Arial withou
   assert.match(he, /"capitalHistory": "היסטוריה"/);
 });
 
+test('capital PDF button sits next to add-document and collection status shares a row with days left', () => {
+  assert.match(annualSrc, /annualTab\.client_document_list/);
+  assert.match(annualSrc, /data-testid="annual-client-document-list-open"/);
+  const addIdx = annualSrc.indexOf('activeDocuments.add_custom_enabled');
+  const pdfIdx = annualSrc.indexOf('annual-client-document-list-open');
+  assert.ok(addIdx > 0 && pdfIdx > addIdx);
+  assert.match(annualSrc, /nx-capital-status-deadline-row/);
+  assert.match(annualSrc, /nx-annual-status-sep/);
+  assert.match(annualSrc, /annualTab\.deadline_info\.days_left/);
+  assert.match(annualCss, /nx-capital-status-deadline-row/);
+  assert.doesNotMatch(
+    annualCss,
+    /data-tab-key='capital_declaration'[\s\S]*nx-annual-status-chip--yellow[\s\S]*#fffbeb/,
+  );
+  assert.match(annualCss, /data-tab-key='capital_declaration'[\s\S]*nx-annual-status-missing/);
+  assert.match(annualBase, /nx-annual-status-missing \{[\s\S]*#f3f4f6/);
+});
+
 test('capital attach uses this tab version, retries 409 once, and does not treat upload as success', () => {
   assert.match(annualSrc, /expected_version: expectedVersionRef.current/);
   assert.match(annualSrc, /tab_scope: annualTab.tab_key/);

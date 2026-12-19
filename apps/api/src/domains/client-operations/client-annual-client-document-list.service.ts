@@ -16,6 +16,7 @@ import {
   OFFICE_LOGO_CONTENT_ID,
   PLATFORM_PRODUCTION_RESEND_ROUTE,
   annualClientDocumentChannelCopy,
+  capitalClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
   parseOfficeBrandedReportingYear,
   resolveOfficeDocumentDisplayName,
@@ -170,6 +171,30 @@ export async function buildAnnualClientDocumentListSection(input: {
       frozen: true as const,
     })),
     docflow_threads: threads,
+  };
+}
+
+export function emptyAnnualClientDocumentListSection(
+  canEdit: boolean,
+  documentRows: Array<Record<string, unknown>> = [],
+): AnnualClientDocumentListSection {
+  return {
+    title_key: LIST_KEYS.title,
+    generate_label_key: LIST_KEYS.generate,
+    preview_label_key: LIST_KEYS.preview,
+    download_label_key: LIST_KEYS.download,
+    send_label_key: LIST_KEYS.send,
+    email_label_key: LIST_KEYS.email,
+    include_label_key: LIST_KEYS.include,
+    empty_key: LIST_KEYS.empty,
+    can_generate: canEdit,
+    can_send: false,
+    can_send_email: false,
+    recipient_email: null,
+    items: projectClientDocumentListItems(documentRows.map(asDocumentListInput)),
+    preview: { file_asset_id: null, generated_at: null, can_open: false },
+    send_history: [],
+    docflow_threads: [],
   };
 }
 
@@ -668,18 +693,24 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   if (sendingDisabled) {
     throw badRequest('email_provider_not_configured', 'email_provider_not_configured');
   }
-  const reportingPeriodYear = parseOfficeBrandedReportingYear(sendRow.tax_year);
-  if (reportingPeriodYear == null) {
+  const isCapital = input.scope === 'capital_declaration';
+  const reportingPeriodYear = isCapital ? null : parseOfficeBrandedReportingYear(sendRow.tax_year);
+  if (!isCapital && reportingPeriodYear == null) {
     throw badRequest('annual report period is required');
   }
   const language = printableReportLang(input.ctx.user.uiLanguage);
-  const channelCopy = annualClientDocumentChannelCopy(language, reportingPeriodYear);
+  const channelCopy = isCapital
+    ? capitalClientDocumentChannelCopy(language)
+    : annualClientDocumentChannelCopy(language, reportingPeriodYear as number);
   const channels: OfficeBrandedClientEmailChannel[] = [];
   const portalBase = String(appPublicUrl ?? '').replace(/\/+$/, '');
   if (portalAvailable && /^https?:\/\//i.test(portalBase)) {
+    const docflowHref = isCapital
+      ? `${portalBase}/client-portal/docflow?intent=capital_declaration`
+      : `${portalBase}/client-portal/docflow?intent=annual_documents&year=${reportingPeriodYear}`;
     channels.push({
       id: 'docflow',
-      href: `${portalBase}/client-portal/docflow?intent=annual_documents&year=${reportingPeriodYear}`,
+      href: docflowHref,
       title: channelCopy.docflowTitle,
       subtitle: channelCopy.docflowSubtitle,
       highlight: true,
@@ -716,7 +747,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   try {
     branded = buildOfficeBrandedClientEmail({
       organizationId: input.orgId,
-      documentType: 'annual_client_document_list',
+      documentType: isCapital ? 'capital_client_document_list' : 'annual_client_document_list',
       reportingPeriodYear,
       officeDisplayName: branding.officeName || sendRow.snapshotOfficeName,
       language,

@@ -52,6 +52,7 @@ export {
   OFFICE_BRANDED_CLIENT_FROM_EMAIL,
   OFFICE_LOGO_CONTENT_ID,
   annualClientDocumentChannelCopy,
+  capitalClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,

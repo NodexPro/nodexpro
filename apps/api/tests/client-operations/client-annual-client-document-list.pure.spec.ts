@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
+  CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
   buildClientDocumentListPdfHtml,
   buildClientDocumentListPdfSnapshot,
   clientDocumentListPdfContainsForbiddenClientContent,
@@ -25,6 +26,12 @@ test('annual PDF email subject is the canonical Hebrew title', () => {
     'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה',
   );
   assert.equal(clientDocumentListPdfTitle('annual_report'), ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE);
+  assert.equal(
+    CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
+    'רשימת מסמכים לצורך הכנת הצהרת הון',
+  );
+  assert.equal(clientDocumentListPdfTitle('capital_declaration'), CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE);
+  assert.doesNotMatch(CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE, /\d{4}/);
 });
 
 test('custom rows are included by default; annual catalog is opt-in; capital required rows start included', () => {
@@ -229,6 +236,8 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /buildMailtoUrl/);
   assert.match(service, /sanitizeOfficeWhatsappNumber/);
   assert.match(service, /intent=annual_documents/);
+  assert.match(service, /intent=capital_declaration/);
+  assert.match(service, /capital_client_document_list/);
   assert.match(service, /client-portal\/docflow/);
   assert.doesNotMatch(service, /resolveEmailProvider/);
   assert.doesNotMatch(service, /NodexPro/);

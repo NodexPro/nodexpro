@@ -732,7 +732,7 @@ export function annualDocumentRowBadgeClass(input: {
 }): string {
   const capital = input.tab_scope === 'capital_declaration';
   if (capital && input.receipt_mark === 'cyan_check') return 'nx-annual-status-badge nx-annual-status-received';
-  if (capital && input.show_missing_badge) return 'nx-annual-status-badge nx-annual-status-missing-alert';
+  if (capital && input.show_missing_badge) return 'nx-annual-status-badge nx-annual-status-missing';
   if (capital) return '';
   if (input.status === 'completed') return 'nx-annual-status-badge nx-annual-status-done';
   if (input.status === 'missing') return 'nx-annual-status-badge nx-annual-status-missing';

@@ -536,7 +536,7 @@ test('capital document rows keep received confirmation separate from attach', ()
       status: 'missing',
       show_missing_badge: true,
     }),
-    'nx-annual-status-badge nx-annual-status-missing-alert',
+    'nx-annual-status-badge nx-annual-status-missing',
   );
 });
 

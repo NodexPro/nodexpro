@@ -10,7 +10,10 @@ export const NODEXPRO_POWERED_BY_LABEL = 'Powered by NodexPro';
 export const OFFICE_LOGO_CONTENT_ID = 'office-logo';
 const NODEXPRO_CHANNEL_HIGHLIGHT = '#0E8A96';
 
-export const OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES = ['annual_client_document_list'] as const;
+export const OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES = [
+  'annual_client_document_list',
+  'capital_client_document_list',
+] as const;
 export type OfficeBrandedClientDocumentType = (typeof OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES)[number];
 
 export type OfficeBrandedClientEmailLanguage = 'he' | 'en' | 'ru';
@@ -39,7 +42,7 @@ export type OfficeBrandedClientEmailChannel = {
 export type OfficeBrandedClientEmailInput = {
   organizationId: string;
   documentType: OfficeBrandedClientDocumentType;
-  reportingPeriodYear: number;
+  reportingPeriodYear?: number | null;
   officeDisplayName: string;
   language: string | null | undefined;
   recipientEmail: string;
@@ -226,6 +229,53 @@ export function annualClientDocumentChannelCopy(
   return annualCopy(resolveOfficeBrandedClientEmailLanguage(language), parsed);
 }
 
+function capitalCopy(language: OfficeBrandedClientEmailLanguage): ReturnType<typeof annualCopy> {
+  const channels = annualCopy(language, 2000);
+  if (language === 'en') {
+    return {
+      ...channels,
+      subject: 'Document list for preparing a capital declaration',
+      greeting: 'Hello,',
+      intro: 'In preparation for the capital declaration, the list of required documents is attached.',
+      request: 'Please send the documents to our office according to the attached list.',
+      closing: 'Kind regards,',
+      filename: 'Documents for capital declaration.pdf',
+      whatsappPreset: 'Hello, I would like to send documents for preparing a capital declaration.',
+      replySubject: 'Documents for capital declaration',
+    };
+  }
+  if (language === 'ru') {
+    return {
+      ...channels,
+      subject: 'Список документов для подготовки декларации о капитале',
+      greeting: 'Здравствуйте,',
+      intro: 'К подготовке декларации о капитале прилагается список необходимых документов.',
+      request: 'Просим передать в наш офис документы согласно приложенному списку.',
+      closing: 'С уважением,',
+      filename: 'Документы для декларации о капитале.pdf',
+      whatsappPreset: 'Здравствуйте, хочу передать документы для подготовки декларации о капитале.',
+      replySubject: 'Документы для декларации о капитале',
+    };
+  }
+  return {
+    ...channels,
+    subject: 'רשימת מסמכים לצורך הכנת הצהרת הון',
+    greeting: 'שלום רב,',
+    intro: 'לקראת הכנת הצהרת ההון, מצורפת רשימת המסמכים הנדרשים.',
+    request: 'נבקש להעביר למשרדנו את המסמכים בהתאם לרשימה המצורפת.',
+    closing: 'בברכה,',
+    filename: 'רשימת מסמכים הצהרת הון.pdf',
+    whatsappPreset: 'שלום, ברצוני להעביר מסמכים לצורך הכנת הצהרת הון.',
+    replySubject: 'מסמכים להצהרת הון',
+  };
+}
+
+export function capitalClientDocumentChannelCopy(
+  language: string | null | undefined,
+): ReturnType<typeof annualCopy> {
+  return capitalCopy(resolveOfficeBrandedClientEmailLanguage(language));
+}
+
 function safeChannelHref(raw: string): string {
   const href = String(raw ?? '').trim();
   if (!/^(https?:|mailto:)/i.test(href)) return '';
@@ -279,23 +329,31 @@ export function buildOfficeBrandedClientEmail(
   if (!String(input.organizationId ?? '').trim()) {
     throw new Error('organization_id is required');
   }
-  if (input.documentType !== 'annual_client_document_list') {
+  if (
+    input.documentType !== 'annual_client_document_list' &&
+    input.documentType !== 'capital_client_document_list'
+  ) {
     throw new Error('office_branded_document_type_unsupported');
   }
   const to = String(input.recipientEmail ?? '').trim();
   if (!to || !to.includes('@')) {
     throw new Error('recipient_email_required');
   }
-  const year = parseOfficeBrandedReportingYear(input.reportingPeriodYear);
-  if (year == null) {
-    throw new Error('reporting_period_year_required');
-  }
   const language = resolveOfficeBrandedClientEmailLanguage(input.language);
   const fromDisplayName = sanitizeEmailDisplayName(input.officeDisplayName);
   if (!fromDisplayName) {
     throw new Error('office_display_name_required');
   }
-  const copy = annualCopy(language, year);
+  let copy: ReturnType<typeof annualCopy>;
+  if (input.documentType === 'capital_client_document_list') {
+    copy = capitalCopy(language);
+  } else {
+    const year = parseOfficeBrandedReportingYear(input.reportingPeriodYear);
+    if (year == null) {
+      throw new Error('reporting_period_year_required');
+    }
+    copy = annualCopy(language, year);
+  }
   const direction = officeBrandedClientEmailDirection(language);
   const align = direction === 'rtl' ? 'right' : 'left';
   const channels = (input.channels ?? []).filter((channel) => safeChannelHref(channel.href));
