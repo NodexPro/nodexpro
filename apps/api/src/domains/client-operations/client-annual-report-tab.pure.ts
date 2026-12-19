@@ -361,10 +361,17 @@ export function annualDocumentSummaryCounts(
     show_missing_badge?: boolean;
   }>,
   mode: 'annual_report' | 'capital_declaration' = 'annual_report',
-): { total_count: number; received_count: number; missing_count: number } {
+): {
+  total_count: number;
+  received_count: number;
+  unreceived_count: number;
+  missing_count: number;
+} {
+  const received_count = rows.filter((row) => row.received).length;
   return {
     total_count: rows.length,
-    received_count: rows.filter((row) => row.received).length,
+    received_count,
+    unreceived_count: rows.length - received_count,
     missing_count:
       mode === 'capital_declaration'
         ? rows.filter((row) => Boolean(row.show_missing_badge)).length

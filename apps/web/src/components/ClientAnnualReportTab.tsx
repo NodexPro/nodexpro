@@ -1140,17 +1140,28 @@ export function ClientAnnualReportTab({
           {activeDocuments.summary ? (
             <div className="nx-annual-summary-bar" role="status">
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{t('clientOperations.annual.totalDocuments')}</span>
+                <span className="nx-annual-summary-label">{activeDocuments.summary.total_label_he}</span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.total_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{t('clientOperations.annual.receivedCount')}</span>
+                <span className="nx-annual-summary-label">{activeDocuments.summary.received_label_he}</span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.received_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />
+              {typeof activeDocuments.summary.unreceived_count === 'number' ? (
+                <>
+                  <span className="nx-annual-summary-item">
+                    <span className="nx-annual-summary-label">
+                      {activeDocuments.summary.unreceived_label_he ?? t('clientOperations.annual.missingCount')}
+                    </span>
+                    <span className="nx-annual-summary-value">{activeDocuments.summary.unreceived_count}</span>
+                  </span>
+                  <span className="nx-annual-summary-sep" aria-hidden />
+                </>
+              ) : null}
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{t('clientOperations.annual.missingCount')}</span>
+                <span className="nx-annual-summary-label">{activeDocuments.summary.missing_label_he}</span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.missing_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />

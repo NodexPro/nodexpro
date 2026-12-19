@@ -8,8 +8,10 @@ import {
   buildClientDocumentListPdfSnapshot,
   clientDocumentListPdfContainsForbiddenClientContent,
   defaultIncludeInClientList,
+  mergeClientDocumentListCatalogRows,
   overlayClientListSelection,
   projectClientDocumentListItems,
+  remapSelectedClientDocumentListRowIds,
   selectedClientDocumentListItems,
 } from '../../src/domains/client-operations/client-annual-client-document-list.pure.js';
 
@@ -79,6 +81,42 @@ test('client PDF snapshot omits internal codes, statuses and accountant notes', 
   assert.doesNotMatch(html, /wait for client/);
   assert.doesNotMatch(html, /missing/);
   assert.equal(clientDocumentListPdfContainsForbiddenClientContent(html), false);
+});
+
+test('client document list includes optional catalog keys even when they are not persisted', () => {
+  const templates = [
+    { system_key: 'form_106_owner_all_jobs', document_name_he: 'טופס 106', required: true },
+    { system_key: 'donations', document_name_he: 'תרומות', required: false },
+  ];
+  const merged = mergeClientDocumentListCatalogRows({
+    templates,
+    persisted: [
+      {
+        row_id: 'uuid-106',
+        source_type: 'system',
+        system_key: 'form_106_owner_all_jobs',
+        document_name_he: 'טופס 106',
+        description_he: null,
+        include_in_client_list: true,
+        client_facing_name_he: null,
+        client_facing_description_he: null,
+      },
+    ],
+    tabScope: 'annual_report',
+    taxYear: 2025,
+  });
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0]?.row_id, 'uuid-106');
+  assert.equal(merged[1]?.system_key, 'donations');
+  assert.match(String(merged[1]?.row_id), /^catalog:annual:2025:donations$/);
+  const remapped = remapSelectedClientDocumentListRowIds(
+    ['catalog:annual:2025:donations', 'uuid-106'],
+    [
+      { row_id: 'uuid-106', system_key: 'form_106_owner_all_jobs' },
+      { row_id: 'uuid-donations', system_key: 'donations' },
+    ],
+  );
+  assert.deepEqual(remapped, ['uuid-donations', 'uuid-106']);
 });
 
 test('PDF include overlay does not reorder or rename checklist items', () => {

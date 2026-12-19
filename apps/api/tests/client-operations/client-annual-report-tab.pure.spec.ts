@@ -699,5 +699,15 @@ test('annual catalog adds nine optional document keys without duplicating existi
   ]);
   assert.equal(summary.total_count, 24);
   assert.equal(summary.received_count, 0);
+  assert.equal(summary.unreceived_count, 24);
   assert.equal(summary.missing_count, 15);
+});
+
+test('PDF client document list merges optional catalog rows instead of required-only persisted rows', () => {
+  assert.match(serviceSrc, /mergeClientDocumentListCatalogRows/);
+  assert.match(serviceSrc, /remapSelectedClientDocumentListRowIds/);
+  const generateIdx = serviceSrc.indexOf("case 'generate_client_document_list_pdf'");
+  const generateBlock = serviceSrc.slice(generateIdx, generateIdx + 2200);
+  assert.match(generateBlock, /ensureSystemDocumentRows\(/);
+  assert.doesNotMatch(generateBlock, /onlyRequired:\s*true/);
 });

@@ -2,10 +2,22 @@
  * Platform owner — platform health component rows.
  */
 
+import { supabaseAdmin } from '../../db/client.js';
+import { AUDIT_ACTIONS } from '../../shared/audit-events.js';
+import {
+  isDailyReconciliationDue,
+  jerusalemCalendarParts,
+  parseSchedulerCursor,
+  SCHEDULER_DAILY_HOUR_JERUSALEM,
+} from '../work-engine/work-engine.scheduler.pure.js';
 import {
   buildSystemHealthRowId,
+  platformHealthFromQueueFacts,
+  platformHealthFromSchedulerFacts,
   resolveSystemHealthIssue,
   type PlatformHealthRow,
+  type QueueHealthFacts,
+  type SchedulerHealthFacts,
   type SystemHealthRow,
   type SystemHealthSourceNote,
 } from './owner-system-health.pure.js';
@@ -40,11 +52,138 @@ function componentRow(params: {
   };
 }
 
-export function buildSchedulerSourceNote(): SystemHealthSourceNote {
+export function buildSchedulerSourceNote(observed = false): SystemHealthSourceNote {
   return {
     source_key: 'scheduler',
-    status: 'not_included',
-    reason: 'No platform-wide persisted scheduler run/status table exists yet.',
+    status: observed ? 'included' : 'not_included',
+    reason: observed
+      ? 'Work Engine scheduler audit_log and platform_job_leases.'
+      : 'No persisted Work Engine scheduler run in audit_log yet.',
+  };
+}
+
+async function countExact(
+  table: string,
+  apply: (query: any) => any,
+): Promise<number | null> {
+  const { count, error } = await apply(supabaseAdmin.from(table).select('id', { count: 'exact', head: true }));
+  if (error || count == null) return null;
+  return count;
+}
+
+export async function loadSchedulerHealthFacts(lastCheckedAt: string): Promise<SchedulerHealthFacts> {
+  const empty: SchedulerHealthFacts = {
+    observed: false,
+    last_success_at: null,
+    last_failure_at: null,
+    next_expected_at: null,
+    duration_ms: null,
+    claimed: null,
+    processed: null,
+    succeeded: null,
+    failed: null,
+    no_op: null,
+    missed_runs: null,
+    pending: null,
+    oldest_due_age_ms: null,
+    last_check_at: lastCheckedAt,
+  };
+  const [{ data: runs, error: runErr }, { data: lease, error: leaseErr }] = await Promise.all([
+    supabaseAdmin
+      .from('audit_log')
+      .select('created_at, payload_json')
+      .eq('action', AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN)
+      .order('created_at', { ascending: false })
+      .limit(20),
+    supabaseAdmin
+      .from('platform_job_leases')
+      .select('last_cursor, updated_at')
+      .eq('job_key', 'scheduler:work_engine')
+      .maybeSingle(),
+  ]);
+  if (runErr || !Array.isArray(runs) || runs.length === 0) return empty;
+  const latest = runs[0] as { created_at?: string; payload_json?: Record<string, unknown> | null };
+  const payload = (latest.payload_json ?? {}) as Record<string, unknown>;
+  const success = runs.find((row) => (row as { payload_json?: { ok?: unknown } }).payload_json?.ok === true) as
+    | { created_at?: string }
+    | undefined;
+  const failure = runs.find((row) => (row as { payload_json?: { ok?: unknown } }).payload_json?.ok === false) as
+    | { created_at?: string }
+    | undefined;
+  const cursor = parseSchedulerCursor(
+    leaseErr ? null : ((lease as { last_cursor?: string | null } | null)?.last_cursor ?? null),
+  );
+  const now = new Date();
+  const missed = isDailyReconciliationDue({
+    now,
+    lastDailyJerusalemDate: cursor.last_daily_jerusalem_date,
+  });
+  const { date, hour } = jerusalemCalendarParts(now);
+  const nextExpected = missed
+    ? `due now (daily ${String(SCHEDULER_DAILY_HOUR_JERUSALEM).padStart(2, '0')}:00 Asia/Jerusalem catch-up)`
+    : hour < SCHEDULER_DAILY_HOUR_JERUSALEM
+      ? `${date} ${String(SCHEDULER_DAILY_HOUR_JERUSALEM).padStart(2, '0')}:00 Asia/Jerusalem`
+      : `next daily ${String(SCHEDULER_DAILY_HOUR_JERUSALEM).padStart(2, '0')}:00 Asia/Jerusalem`;
+  const num = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return {
+    observed: true,
+    last_success_at: success?.created_at ?? null,
+    last_failure_at: failure?.created_at ?? null,
+    next_expected_at: nextExpected,
+    duration_ms: num(payload.duration_ms),
+    claimed: num(payload.claimed),
+    processed: num(payload.processed),
+    succeeded: num(payload.succeeded),
+    failed: num(payload.failed),
+    no_op: num(payload.no_op),
+    missed_runs: missed,
+    pending: num(payload.pending),
+    oldest_due_age_ms: num(payload.oldest_due_age_ms),
+    last_check_at: String(latest.created_at ?? lastCheckedAt),
+  };
+}
+
+export async function loadQueueHealthFacts(lastCheckedAt: string): Promise<QueueHealthFacts> {
+  const empty: QueueHealthFacts = {
+    observed: false,
+    depth: null,
+    oldest_pending_at: null,
+    failed_tasks: null,
+    retry_backlog: null,
+    saturation: null,
+    last_check_at: lastCheckedAt,
+  };
+  const [depth, failedItems, failedEvents, unmappedEvents, inFlight, oldest] = await Promise.all([
+    countExact('work_items', (q) => q.not('work_state', 'in', '(done,archived)')),
+    countExact('work_items', (q) => q.in('work_state', ['overdue', 'escalated', 'rejected'])),
+    countExact('work_events', (q) => q.eq('processing_status', 'failed')),
+    countExact('work_events', (q) => q.is('work_item_id', null)),
+    countExact('work_items', (q) => q.in('work_state', ['assigned', 'review_pending'])),
+    supabaseAdmin
+      .from('work_items')
+      .select('due_at')
+      .not('work_state', 'in', '(done,archived)')
+      .not('due_at', 'is', null)
+      .order('due_at', { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (depth == null) return empty;
+  const oldestAt = oldest.error
+    ? null
+    : String((oldest.data as { due_at?: string | null } | null)?.due_at ?? '').trim() || null;
+  const retry = failedEvents == null && unmappedEvents == null ? null : (failedEvents ?? 0) + (unmappedEvents ?? 0);
+  const saturation =
+    inFlight == null ? null : depth === 0 ? '0/0' : `${inFlight}/${depth}`;
+  return {
+    observed: true,
+    depth,
+    oldest_pending_at: oldestAt,
+    failed_tasks: failedItems,
+    retry_backlog: retry,
+    saturation,
+    last_check_at: lastCheckedAt,
   };
 }
 
@@ -139,20 +278,24 @@ export async function loadPlatformHealthRows(
     }),
   );
 
-  const schedulerNote = buildSchedulerSourceNote();
+  const [{ deliveryGroups, pdfByOrg, workEventGroups }, schedulerFacts, queueFacts] = await Promise.all([
+    sharedP ?? loadSharedFailureFacts(),
+    loadSchedulerHealthFacts(lastCheckedAt),
+    loadQueueHealthFacts(lastCheckedAt),
+  ]);
+  const schedulerNote = buildSchedulerSourceNote(schedulerFacts.observed);
+  const schedulerHealth = platformHealthFromSchedulerFacts(schedulerFacts);
   rows.push(
     componentRow({
       component_key: 'scheduler',
       component_label: 'Scheduler',
-      status: 'not_monitored',
-      problem: schedulerNote.reason,
-      recommendation: 'Add persisted scheduler status source in a future phase.',
-      last_check_at: lastCheckedAt,
-      severity: 'info',
+      status: schedulerHealth.status,
+      problem: schedulerHealth.problem ?? schedulerNote.reason,
+      recommendation: schedulerHealth.recommendation,
+      last_check_at: schedulerHealth.last_check_at,
+      severity: schedulerHealth.severity,
     }),
   );
-
-  const { deliveryGroups, pdfByOrg, workEventGroups } = await (sharedP ?? loadSharedFailureFacts());
 
   const deliveryCount = deliveryGroups.reduce((sum, g) => sum + g.count, 0);
   const deliveryLastSeen = deliveryGroups.reduce<string | null>((max, g) => {
@@ -248,15 +391,20 @@ export async function loadPlatformHealthRows(
     if (!max || g.last_seen_at > max) return g.last_seen_at;
     return max;
   }, null);
+  const queueHealth = platformHealthFromQueueFacts({
+    ...queueFacts,
+    failed_tasks:
+      queueFacts.failed_tasks == null && eventCount > 0 ? eventCount : queueFacts.failed_tasks,
+  });
   rows.push(
     componentRow({
       component_key: 'queue',
       component_label: 'Queue',
-      status: eventCount > 0 ? 'degraded' : 'not_monitored',
-      problem: eventCount > 0 ? `Failed work events detected (${eventCount})` : 'Queue depth source not included yet.',
-      recommendation: eventCount > 0 ? 'Review event intake failures.' : 'Add queue depth source in a future phase.',
-      last_check_at: eventLastSeen ?? lastCheckedAt,
-      severity: eventCount > 0 ? 'warning' : 'info',
+      status: queueHealth.status,
+      problem: queueHealth.problem,
+      recommendation: queueHealth.recommendation,
+      last_check_at: eventLastSeen ?? queueHealth.last_check_at,
+      severity: queueHealth.severity,
     }),
   );
 
@@ -301,7 +449,9 @@ export async function loadPlatformHealthRows(
 
   overlayIndependentProbe(rows, 'api', 'API', independentSample?.api, lastCheckedAt);
   overlayIndependentProbe(rows, 'auth', 'Auth', independentSample?.auth, lastCheckedAt);
-  overlayIndependentProbe(rows, 'scheduler', 'Scheduler', independentSample?.scheduler, lastCheckedAt);
+  if (!schedulerFacts.observed) {
+    overlayIndependentProbe(rows, 'scheduler', 'Scheduler', independentSample?.scheduler, lastCheckedAt);
+  }
   overlayIndependentProbe(rows, 'storage', 'Storage', independentSample?.storage, lastCheckedAt);
   overlayIndependentProbe(rows, 'background_workers', 'Background workers', independentSample?.workers, lastCheckedAt);
   overlayIndependentProbe(rows, 'backup_engine', 'Backup engine', independentSample?.backup_engine, lastCheckedAt);

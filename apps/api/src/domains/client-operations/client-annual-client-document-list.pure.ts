@@ -5,6 +5,12 @@
  * statuses stay out of the client PDF.
  */
 
+import {
+  buildAnnualCatalogRowId,
+  mergeRequiredCatalogRows,
+  parseAnnualCatalogRowId,
+} from './client-annual-report-tab.pure.js';
+
 export type ClientDocumentListItemInput = {
   row_id: string;
   source_type: 'system' | 'custom';
@@ -64,6 +70,64 @@ export function clientFacingDocumentListDescription(row: ClientDocumentListItemI
   if (explicit) return explicit;
   const fallback = String(row.description_he ?? '').trim();
   return fallback || null;
+}
+
+export function mergeClientDocumentListCatalogRows(input: {
+  templates: ReadonlyArray<{ system_key: string; document_name_he: string; required?: boolean }>;
+  persisted: readonly ClientDocumentListItemInput[];
+  tabScope: 'annual_report' | 'capital_declaration';
+  taxYear: number | null;
+}): ClientDocumentListItemInput[] {
+  return mergeRequiredCatalogRows({
+    templates: input.templates,
+    persisted: input.persisted,
+    projectMissing: (systemKey) => {
+      const template = input.templates.find((row) => row.system_key === systemKey);
+      return {
+        row_id: buildAnnualCatalogRowId({
+          scope: input.tabScope,
+          systemKey,
+          taxYear: input.taxYear,
+        }),
+        source_type: 'system',
+        system_key: systemKey,
+        document_name_he: template?.document_name_he ?? systemKey,
+        description_he: null,
+        include_in_client_list: defaultIncludeInClientList({
+          sourceType: 'system',
+          tabScope: input.tabScope,
+          required: template?.required,
+        }),
+        client_facing_name_he: null,
+        client_facing_description_he: null,
+      };
+    },
+  });
+}
+
+export function remapSelectedClientDocumentListRowIds(
+  selectedRowIds: readonly string[],
+  persisted: ReadonlyArray<{ row_id: string; system_key: string | null }>,
+): string[] {
+  const byId = new Set(persisted.map((row) => row.row_id).filter(Boolean));
+  const byKey = new Map(
+    persisted
+      .filter((row) => row.system_key && row.row_id)
+      .map((row) => [String(row.system_key), row.row_id] as const),
+  );
+  const out: string[] = [];
+  for (const raw of selectedRowIds) {
+    const id = String(raw ?? '').trim();
+    if (!id) continue;
+    if (byId.has(id)) {
+      out.push(id);
+      continue;
+    }
+    const catalog = parseAnnualCatalogRowId(id);
+    const mapped = catalog?.systemKey ? byKey.get(catalog.systemKey) : null;
+    if (mapped && byId.has(mapped)) out.push(mapped);
+  }
+  return [...new Set(out)];
 }
 
 export function projectClientDocumentListItems(

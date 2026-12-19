@@ -69,7 +69,7 @@ export async function supportsAnnualClientListColumns(): Promise<boolean> {
   return clientListColumnCache;
 }
 
-function asDocumentListInput(row: Record<string, unknown>): ClientDocumentListItemInput {
+export function asDocumentListInput(row: Record<string, unknown>): ClientDocumentListItemInput {
   return {
     row_id: String(row.id ?? row.row_id ?? ''),
     source_type: String(row.source_type) === 'custom' ? 'custom' : 'system',

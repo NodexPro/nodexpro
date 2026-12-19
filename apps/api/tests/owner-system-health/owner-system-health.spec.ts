@@ -16,6 +16,8 @@ import {
   buildLastActivityLabel,
   buildMonthlyValueLabel,
   buildSeverityDisplay,
+  platformHealthFromQueueFacts,
+  platformHealthFromSchedulerFacts,
   resolveCustomerContact,
   resolveSystemHealthIssue,
   sanitizeFailureReason,
@@ -553,12 +555,74 @@ test('frontend Customer Health renders backend fields, summary cards, and filter
 
 test('scheduler persisted source is reported as not included', () => {
   assert.match(platformReadSource, /buildSchedulerSourceNote/);
-  assert.match(platformReadSource, /status:\s*'not_included'/);
-  assert.match(platformReadSource, /No platform-wide persisted scheduler/);
+  assert.match(platformReadSource, /loadSchedulerHealthFacts/);
+  assert.match(platformReadSource, /loadQueueHealthFacts/);
+  assert.match(platformReadSource, /work_engine.scheduler_run|WORK_ENGINE_SCHEDULER_RUN/);
+  assert.match(platformReadSource, /platform_job_leases/);
   assert.match(platformReadSource, /overlayIndependentProbe/);
   assert.match(platformReadSource, /independentSample/);
   const readSrc = readFileSync(join(dir, '../../src/domains/owner-system-health/owner-system-health.read.ts'), 'utf8');
   assert.match(readSrc, /getLastIndependentDiagnosticSample/);
+});
+
+test('scheduler and queue stay not_monitored when facts are unobserved and never invent zeros as healthy', () => {
+  const scheduler = platformHealthFromSchedulerFacts({
+    observed: false,
+    last_success_at: null,
+    last_failure_at: null,
+    next_expected_at: null,
+    duration_ms: null,
+    claimed: null,
+    processed: null,
+    succeeded: null,
+    failed: null,
+    no_op: null,
+    missed_runs: null,
+    pending: null,
+    oldest_due_age_ms: null,
+    last_check_at: '2026-12-19T16:57:00.000Z',
+  });
+  assert.equal(scheduler.status, 'not_monitored');
+  const observed = platformHealthFromSchedulerFacts({
+    observed: true,
+    last_success_at: '2026-12-19T16:50:00.000Z',
+    last_failure_at: null,
+    next_expected_at: 'next daily 03:00 Asia/Jerusalem',
+    duration_ms: 1200,
+    claimed: 4,
+    processed: 4,
+    succeeded: 4,
+    failed: 0,
+    no_op: 1,
+    missed_runs: false,
+    pending: 2,
+    oldest_due_age_ms: 45_000,
+    last_check_at: '2026-12-19T16:50:00.000Z',
+  });
+  assert.equal(observed.status, 'healthy');
+  assert.match(String(observed.problem), /Last success/);
+  assert.match(String(observed.problem), /claimed=4/);
+  const missingQueue = platformHealthFromQueueFacts({
+    observed: false,
+    depth: null,
+    oldest_pending_at: null,
+    failed_tasks: null,
+    retry_backlog: null,
+    saturation: null,
+    last_check_at: '2026-12-19T16:57:00.000Z',
+  });
+  assert.equal(missingQueue.status, 'not_monitored');
+  const emptyQueue = platformHealthFromQueueFacts({
+    observed: true,
+    depth: 0,
+    oldest_pending_at: null,
+    failed_tasks: 0,
+    retry_backlog: 0,
+    saturation: '0/0',
+    last_check_at: '2026-12-19T16:57:00.000Z',
+  });
+  assert.equal(emptyQueue.status, 'healthy');
+  assert.match(String(emptyQueue.problem), /Queue depth: 0/);
 });
 
 test('service uses assertPlatformOwner and customer health is organization scoped', () => {

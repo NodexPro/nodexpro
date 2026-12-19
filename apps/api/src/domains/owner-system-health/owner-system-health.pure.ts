@@ -745,3 +745,135 @@ export function buildOwnerSystemHealthAggregate(params: {
     },
   };
 }
+
+export type SchedulerHealthFacts = {
+  observed: boolean;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  next_expected_at: string | null;
+  duration_ms: number | null;
+  claimed: number | null;
+  processed: number | null;
+  succeeded: number | null;
+  failed: number | null;
+  no_op: number | null;
+  missed_runs: boolean | null;
+  pending: number | null;
+  oldest_due_age_ms: number | null;
+  last_check_at: string;
+};
+
+export type QueueHealthFacts = {
+  observed: boolean;
+  depth: number | null;
+  oldest_pending_at: string | null;
+  failed_tasks: number | null;
+  retry_backlog: number | null;
+  saturation: string | null;
+  last_check_at: string;
+};
+
+function metricOrUnavailable(value: number | string | boolean | null | undefined): string {
+  if (value == null) return 'unavailable';
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  return String(value);
+}
+
+export function platformHealthFromSchedulerFacts(facts: SchedulerHealthFacts): {
+  status: PlatformHealthComponentStatus;
+  problem: string | null;
+  recommendation: string | null;
+  severity: PlatformHealthRow['severity'];
+  last_check_at: string;
+} {
+  if (!facts.observed) {
+    return {
+      status: 'not_monitored',
+      problem: 'No persisted Work Engine scheduler run yet.',
+      recommendation: 'Metrics appear after the next scheduler run is written to audit.',
+      severity: 'info',
+      last_check_at: facts.last_check_at,
+    };
+  }
+  const problem = [
+    `Last success: ${metricOrUnavailable(facts.last_success_at)}`,
+    `Last failed: ${metricOrUnavailable(facts.last_failure_at)}`,
+    `Next expected: ${metricOrUnavailable(facts.next_expected_at)}`,
+    `Duration: ${facts.duration_ms == null ? 'unavailable' : `${facts.duration_ms}ms`}`,
+    `claimed=${metricOrUnavailable(facts.claimed)} processed=${metricOrUnavailable(facts.processed)} succeeded=${metricOrUnavailable(facts.succeeded)} failed=${metricOrUnavailable(facts.failed)} no-op=${metricOrUnavailable(facts.no_op)}`,
+    `Missed runs: ${metricOrUnavailable(facts.missed_runs)}`,
+    `Pending work: ${metricOrUnavailable(facts.pending)}`,
+    `Oldest due age: ${facts.oldest_due_age_ms == null ? 'unavailable' : `${facts.oldest_due_age_ms}ms`}`,
+  ].join(' · ');
+  const failedLatest =
+    Boolean(facts.last_failure_at) &&
+    (!facts.last_success_at || facts.last_failure_at! >= facts.last_success_at);
+  if (failedLatest) {
+    return {
+      status: 'degraded',
+      problem,
+      recommendation: 'Inspect the latest Work Engine scheduler audit payload.',
+      severity: 'warning',
+      last_check_at: facts.last_check_at,
+    };
+  }
+  if (facts.missed_runs === true) {
+    return {
+      status: 'degraded',
+      problem,
+      recommendation: 'Daily 03:00 Asia/Jerusalem reconciliation is overdue.',
+      severity: 'warning',
+      last_check_at: facts.last_check_at,
+    };
+  }
+  return {
+    status: 'healthy',
+    problem,
+    recommendation: null,
+    severity: 'none',
+    last_check_at: facts.last_check_at,
+  };
+}
+
+export function platformHealthFromQueueFacts(facts: QueueHealthFacts): {
+  status: PlatformHealthComponentStatus;
+  problem: string | null;
+  recommendation: string | null;
+  severity: PlatformHealthRow['severity'];
+  last_check_at: string;
+} {
+  if (!facts.observed) {
+    return {
+      status: 'not_monitored',
+      problem: 'Queue depth source is unavailable.',
+      recommendation: 'Work Engine queue metrics require a successful work_items read.',
+      severity: 'info',
+      last_check_at: facts.last_check_at,
+    };
+  }
+  const problem = [
+    `Queue depth: ${metricOrUnavailable(facts.depth)}`,
+    `Oldest pending: ${metricOrUnavailable(facts.oldest_pending_at)}`,
+    `Failed tasks: ${metricOrUnavailable(facts.failed_tasks)}`,
+    `Retry backlog: ${metricOrUnavailable(facts.retry_backlog)}`,
+    `Saturation: ${metricOrUnavailable(facts.saturation)}`,
+  ].join(' · ');
+  const failed = Number(facts.failed_tasks ?? 0);
+  const retry = Number(facts.retry_backlog ?? 0);
+  if (failed > 0 || retry > 0) {
+    return {
+      status: 'degraded',
+      problem,
+      recommendation: 'Review failed Work Engine items and event retry backlog.',
+      severity: 'warning',
+      last_check_at: facts.last_check_at,
+    };
+  }
+  return {
+    status: 'healthy',
+    problem,
+    recommendation: null,
+    severity: 'none',
+    last_check_at: facts.last_check_at,
+  };
+}

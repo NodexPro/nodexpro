@@ -19,7 +19,7 @@ export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
       status: 'included',
       reason: 'Database ping included in platform health.',
     },
-    buildSchedulerSourceNote(),
+    buildSchedulerSourceNote(true),
     {
       source_key: 'customer_health',
       status: 'partial',

@@ -168,6 +168,8 @@ export type AnnualTabModel = {
       total_count: number;
       received_label_he: string;
       received_count: number;
+      unreceived_label_he?: string;
+      unreceived_count?: number;
       missing_label_he: string;
       missing_count: number;
       updated_label_he: string;

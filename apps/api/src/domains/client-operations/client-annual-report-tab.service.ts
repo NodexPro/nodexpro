@@ -26,6 +26,7 @@ import {
 } from '../documents/document-direct-upload.pure.js';
 import {
   applyAnnualDocumentClientListSelection,
+  asDocumentListInput,
   buildAnnualClientDocumentListSection,
   generateAnnualClientDocumentListPdf,
   loadClientEmail,
@@ -35,7 +36,11 @@ import {
   supportsAnnualClientListColumns,
   type AnnualClientDocumentListSection,
 } from './client-annual-client-document-list.service.js';
-import { defaultIncludeInClientList } from './client-annual-client-document-list.pure.js';
+import {
+  defaultIncludeInClientList,
+  mergeClientDocumentListCatalogRows,
+  remapSelectedClientDocumentListRowIds,
+} from './client-annual-client-document-list.pure.js';
 import { logClientOperationsTiming } from './client-operations-command-timing.js';
 import { runExclusiveByKey } from './client-operations-registry-incremental.pure.js';
 import {
@@ -456,6 +461,8 @@ export type AnnualTabResponse = {
       total_count: number;
       received_label_he: string;
       received_count: number;
+      unreceived_label_he: string;
+      unreceived_count: number;
       missing_label_he: string;
       missing_count: number;
       updated_label_he: string;
@@ -975,13 +982,14 @@ function buildAnnualDocumentsTable(
     add_custom_label_key: 'clientOperations.annual.addDocument',
     add_custom_enabled: canEdit,
     summary: {
-      total_label_he: 'סה״כ מסמכים',
-      ...annualDocumentSummaryCounts(rows, scope),
-      received_label_he: 'התקבלו',
-      missing_label_he: 'חסרים',
-      updated_label_he: 'עודכן לאחרונה',
-      updated_display_he: updatedDisplayHe,
-    },
+        total_label_he: 'סה״כ מסמכים',
+        ...annualDocumentSummaryCounts(rows, scope),
+        received_label_he: 'התקבלו',
+        unreceived_label_he: 'לא התקבלו',
+        missing_label_he: 'חסרים חובה',
+        updated_label_he: 'עודכן לאחרונה',
+        updated_display_he: updatedDisplayHe,
+      },
     rows,
   };
 }
@@ -1246,7 +1254,8 @@ function buildCapitalFallbackReadModel(
         total_label_he: 'סה״כ מסמכים',
         ...annualDocumentSummaryCounts(rows, 'capital_declaration'),
         received_label_he: 'התקבלו',
-        missing_label_he: 'חסרים',
+        unreceived_label_he: 'לא התקבלו',
+        missing_label_he: 'חסרים חובה',
         updated_label_he: 'עודכן לאחרונה',
         updated_display_he: '—',
       },
@@ -2398,7 +2407,8 @@ export async function getAnnualTabReadModel(
     total_label_he: 'סה״כ מסמכים',
     ...annualDocumentSummaryCounts(documentRows, capitalWorking ? 'capital_declaration' : scope),
     received_label_he: 'התקבלו',
-    missing_label_he: 'חסרים',
+    unreceived_label_he: 'לא התקבלו',
+    missing_label_he: 'חסרים חובה',
     updated_label_he: 'עודכן לאחרונה',
     updated_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
   };
@@ -2518,7 +2528,12 @@ export async function getAnnualTabReadModel(
       clientId,
       scope,
       canEdit,
-      documentRows: workingDocRows as Array<Record<string, unknown>>,
+      documentRows: mergeClientDocumentListCatalogRows({
+        templates: systemTemplatesForScope(scope),
+        persisted: workingDocRows.map((row) => asDocumentListInput(row as Record<string, unknown>)),
+        tabScope: scope,
+        taxYear: scope === 'annual_report' ? workingTaxYear : null,
+      }) as unknown as Array<Record<string, unknown>>,
       clientEmailPromise: options?.share?.clientEmailPromise,
       docflowThreadsPromise: options?.share?.docflowThreadsPromise,
     }),
@@ -3535,6 +3550,10 @@ export async function executeAnnualTabCommand(
       break;
     }
     case 'generate_client_document_list_pdf': {
+      await ensureSystemDocumentRows(orgId, clientId, scope, {
+        workingTaxYear,
+        yearColumnSupported,
+      });
       let listDocQ = supabaseAdmin
         .from('client_annual_document_rows')
         .select('*')
@@ -3550,13 +3569,17 @@ export async function executeAnnualTabCommand(
       const selectedRowIds = Array.isArray(payload.selected_row_ids)
         ? payload.selected_row_ids.map((id) => String(id ?? '').trim()).filter(Boolean)
         : null;
-      const workingIds = (listWorkingRows as Array<{ id?: string }>).map((row) => String(row.id ?? '')).filter(Boolean);
-      if (selectedRowIds) {
+      const persistedListRows = listWorkingRows.map((row) => asDocumentListInput(row as Record<string, unknown>));
+      const remappedSelected = selectedRowIds
+        ? remapSelectedClientDocumentListRowIds(selectedRowIds, persistedListRows)
+        : null;
+      const workingIds = persistedListRows.map((row) => row.row_id).filter(Boolean);
+      if (remappedSelected) {
         await applyAnnualDocumentClientListSelection({
           orgId,
           clientId,
           rowIds: workingIds,
-          selectedRowIds,
+          selectedRowIds: remappedSelected,
         });
       }
       await generateAnnualClientDocumentListPdf({
@@ -3564,10 +3587,10 @@ export async function executeAnnualTabCommand(
         orgId,
         clientId,
         scope,
-        documentRows: listWorkingRows as Array<Record<string, unknown>>,
+        documentRows: persistedListRows as unknown as Array<Record<string, unknown>>,
         workingTaxYear,
         assignedDueDate: scope === 'capital_declaration' ? String(payload.declaration_date ?? '').trim() || null : null,
-        selectedRowIds,
+        selectedRowIds: remappedSelected,
       });
       await auditAnnual(ctx, orgId, clientId, cmd, {
         tab_scope: scope,
