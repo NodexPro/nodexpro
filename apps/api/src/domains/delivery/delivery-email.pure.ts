@@ -59,6 +59,23 @@ export function decidePendingEmailDeliveryAction(input: {
   return 'leave_pending';
 }
 
+export function isUncertainEmailDeliveryFailure(reason: string | null | undefined): boolean {
+  return /timeout|etimedout|esockettimedout|econnreset|socket hang up|network|econnrefused|enotfound|temporarily unavailable/i.test(
+    String(reason ?? ''),
+  );
+}
+
+/** New key only after a proven sent send or a definitive provider rejection. */
+export function shouldMintNewEmailIdempotencyKey(last: {
+  result: string | null | undefined;
+  failureReason?: string | null;
+} | null): boolean {
+  if (!last) return false;
+  if (last.result === 'sent') return true;
+  if (last.result === 'failed' && !isUncertainEmailDeliveryFailure(last.failureReason)) return true;
+  return false;
+}
+
 export function isResendIdempotencyConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /email_send_idempotency:|invalid_idempotent_request|concurrent_idempotent_requests/i.test(

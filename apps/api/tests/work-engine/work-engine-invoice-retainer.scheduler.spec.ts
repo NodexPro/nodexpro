@@ -165,9 +165,11 @@ test('orphan draft reuse: only when cycle points at an active draft', () => {
   assert.match(schedulerSource, /reusableDraftId \?\?/);
 });
 
-test('standalone org scan is due-horizon bounded, not 5000 active-all', () => {
+test('standalone org scan pages due-horizon orgs without a 500-row starvation cap', () => {
   assert.match(schedulerSource, /lte\('next_document_date'/);
-  assert.match(schedulerSource, /\.limit\(500\)/);
+  assert.match(schedulerSource, /\.range\(from, to\)/);
+  assert.match(schedulerSource, /order\('organization_id'/);
+  assert.doesNotMatch(schedulerSource, /\.limit\(500\)/);
   assert.doesNotMatch(schedulerSource, /\.limit\(5000\)/);
 });
 

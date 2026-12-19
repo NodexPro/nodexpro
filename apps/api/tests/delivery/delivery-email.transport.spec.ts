@@ -9,7 +9,9 @@ import type { DeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-
 import type { EmailDeliveryAdapter, EmailSendInput } from '../../src/shared/email-delivery.adapter.js';
 import type { OwnerEmailProviderConfigResolved } from '../../src/shared/owner-email-provider-config.service.js';
 import {
+  isUncertainEmailDeliveryFailure,
   normalizeDeliveryEmailFailureReason,
+  shouldMintNewEmailIdempotencyKey,
   validateDeliveryEmailEnvelope,
 } from '../../src/domains/delivery/delivery-email.pure.js';
 import { randomUUID } from 'node:crypto';
@@ -162,6 +164,23 @@ test('provider failure reasons redact credentials and stay bounded', async () =>
   );
   assert.equal(viaSend.status, 'failed');
   assert.doesNotMatch(String(viaSend.failure_reason), /super-secret-token/);
+});
+
+test('timeout and network failures stay uncertain and do not mint a new idempotency key', () => {
+  assert.equal(isUncertainEmailDeliveryFailure('email_send_failed:Timeout'), true);
+  assert.equal(isUncertainEmailDeliveryFailure('smtp socket hang up'), true);
+  assert.equal(isUncertainEmailDeliveryFailure('email_provider_not_configured'), false);
+  assert.equal(shouldMintNewEmailIdempotencyKey(null), false);
+  assert.equal(shouldMintNewEmailIdempotencyKey({ result: 'pending' }), false);
+  assert.equal(
+    shouldMintNewEmailIdempotencyKey({ result: 'failed', failureReason: 'ETIMEDOUT' }),
+    false,
+  );
+  assert.equal(
+    shouldMintNewEmailIdempotencyKey({ result: 'failed', failureReason: 'email_provider_not_configured' }),
+    true,
+  );
+  assert.equal(shouldMintNewEmailIdempotencyKey({ result: 'sent' }), true);
 });
 
 test('sendEmail forwards idempotencyKey to the adapter', async () => {

@@ -29,6 +29,8 @@ export {
   decidePendingEmailDeliveryAction,
   resendProviderSupportsEmailLookup,
   isResendIdempotencyConflict,
+  isUncertainEmailDeliveryFailure,
+  shouldMintNewEmailIdempotencyKey,
   normalizeDeliveryEmailFailureReason,
   validateDeliveryEmailEnvelope,
 } from './delivery-email.pure.js';

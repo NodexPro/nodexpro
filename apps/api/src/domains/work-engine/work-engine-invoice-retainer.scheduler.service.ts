@@ -112,24 +112,35 @@ function buildSchedulerIssuerScope(
   };
 }
 
+const RETAINER_ORG_PAGE = 500;
+const RETAINER_ORG_MAX_PAGES = 40;
+
 async function listRecurringSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   if (singleOrgId?.trim()) return [singleOrgId.trim()];
 
   const dueHorizon = new Date();
   dueHorizon.setUTCDate(dueHorizon.getUTCDate() + 62);
-  const { data, error } = await supabaseAdmin
-    .from('income_recurring_document_profiles')
-    .select('organization_id')
-    .eq('status', 'active')
-    .not('document_template_snapshot', 'is', null)
-    .lte('next_document_date', dueHorizon.toISOString().slice(0, 10))
-    .limit(500);
-  if (error) throw error;
-
+  const dueHorizonIso = dueHorizon.toISOString().slice(0, 10);
   const seen = new Set<string>();
-  for (const row of data ?? []) {
-    const id = String((row as { organization_id?: string }).organization_id ?? '').trim();
-    if (id) seen.add(id);
+  for (let page = 0; page < RETAINER_ORG_MAX_PAGES; page += 1) {
+    const from = page * RETAINER_ORG_PAGE;
+    const to = from + RETAINER_ORG_PAGE - 1;
+    const { data, error } = await supabaseAdmin
+      .from('income_recurring_document_profiles')
+      .select('organization_id')
+      .eq('status', 'active')
+      .not('document_template_snapshot', 'is', null)
+      .lte('next_document_date', dueHorizonIso)
+      .order('organization_id', { ascending: true })
+      .range(from, to);
+    if (error) throw error;
+    const rows = data ?? [];
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      const id = String((row as { organization_id?: string }).organization_id ?? '').trim();
+      if (id) seen.add(id);
+    }
+    if (rows.length < RETAINER_ORG_PAGE) break;
   }
   return [...seen].sort();
 }

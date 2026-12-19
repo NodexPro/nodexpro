@@ -33,6 +33,7 @@ import {
   formatSchedulerCursor,
   isDailyReconciliationDue,
   jerusalemCalendarParts,
+  mergeUniqueOrgIds,
   parseSchedulerCursor,
   rotateOrgIds,
   schedulerTriggerFromContext,
@@ -119,6 +120,42 @@ async function listDueSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
   const { data, error } = await supabaseAdmin.rpc('work_engine_scheduler_due_org_ids');
   if (error) throw error;
   return asUuidList(data);
+}
+
+const OVERDUE_INVOICE_ORG_PAGE = 500;
+const OVERDUE_INVOICE_ORG_MAX_PAGES = 40;
+
+/**
+ * Orgs with issued tax invoices past due_date. Remaining unpaid is decided by
+ * scanAndEmitIncomeInvoiceOverdueForOrg (INV-4A). Works without migration 295.
+ */
+async function listOverdueInvoiceSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
+  if (singleOrgId?.trim()) return [singleOrgId.trim()];
+  const todayIso = businessYmd(new Date());
+  const seen = new Set<string>();
+  for (let page = 0; page < OVERDUE_INVOICE_ORG_MAX_PAGES; page += 1) {
+    const from = page * OVERDUE_INVOICE_ORG_PAGE;
+    const to = from + OVERDUE_INVOICE_ORG_PAGE - 1;
+    const { data, error } = await supabaseAdmin
+      .from('income_documents')
+      .select('organization_id')
+      .eq('document_status', 'issued')
+      .eq('document_type', 'tax_invoice')
+      .not('represented_client_id', 'is', null)
+      .not('due_date', 'is', null)
+      .lt('due_date', todayIso)
+      .order('organization_id', { ascending: true })
+      .range(from, to);
+    if (error) throw error;
+    const rows = data ?? [];
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      const id = String((row as { organization_id?: string }).organization_id ?? '').trim();
+      if (id) seen.add(id);
+    }
+    if (rows.length < OVERDUE_INVOICE_ORG_PAGE) break;
+  }
+  return [...seen].sort();
 }
 
 async function listDueWorkItemIdsForOrg(orgId: string, limit: number): Promise<string[]> {
@@ -310,8 +347,13 @@ export async function runWorkEngineScheduler(
     summary.daily_reconciliation = dailyDue;
     summary.trigger_source = schedulerTriggerFromContext(runContextKey);
 
-    const dueOrgIds = await listDueSchedulerOrgIds(params?.org_id);
-    const orgIds = rotateOrgIds(dueOrgIds, cursor.last_org);
+    const [dueOrgIds, overdueInvoiceOrgIds] = await Promise.all([
+      listDueSchedulerOrgIds(params?.org_id),
+      listOverdueInvoiceSchedulerOrgIds(params?.org_id),
+    ]);
+    const overdueInvoiceOrgSet = new Set(overdueInvoiceOrgIds);
+    const dueOrgIdsMerged = mergeUniqueOrgIds(dueOrgIds, overdueInvoiceOrgIds);
+    const orgIds = rotateOrgIds(dueOrgIdsMerged, cursor.last_org);
     summary.scanned_orgs = orgIds.length;
     summary.scanned = orgIds.length;
     let lastOrg: string | null = null;
@@ -427,7 +469,7 @@ export async function runWorkEngineScheduler(
           if (actorUserId) {
             const bridgeCtx = buildSchedulerIncomeBridgeContext(orgId, actorUserId);
             const allowNewIncome = await orgAllowsNewIncomeSideEffects(orgId);
-            if (dailyDue && allowNewIncome) {
+            if (allowNewIncome && (dailyDue || overdueInvoiceOrgSet.has(orgId))) {
               await scanAndEmitIncomeInvoiceOverdueForOrg(orgId, bridgeCtx);
             }
 

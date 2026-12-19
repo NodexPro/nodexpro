@@ -10,7 +10,11 @@ import { fileURLToPath } from 'node:url';
 const root = join(fileURLToPath(new URL('..', import.meta.url)));
 const testsRoot = join(root, 'tests');
 
-/** Known red pures as of Package 4 close — do not treat as passing. */
+/**
+ * Known red pures. Verified not touched by 97c3392d..HEAD (Package 4).
+ * Sources of failure predate this package (Zentax OneDrive copy, stale source-locks).
+ * Do not treat as passing.
+ */
 const PREEXISTING_FAILURES = new Set([
   'tests/client-operations/client-operations-annual-capital-operational.pure.spec.ts',
   'tests/client-operations/client-operations-reporting-dashboard.pure.spec.ts',

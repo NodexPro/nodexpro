@@ -5,7 +5,18 @@ import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { badRequest, forbidden } from '../../shared/errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { peekCaseWorkspaceFacts } from './client-operations-case-workspace-als.js';
-import { beginAttempt, finalizeAttempt, listAttempts, sendEmail } from '../delivery/index.js';
+import {
+  beginAttempt,
+  decidePendingEmailDeliveryAction,
+  finalizeAttempt,
+  isResendIdempotencyConflict,
+  isUncertainEmailDeliveryFailure,
+  listAttempts,
+  sendEmail,
+  shouldMintNewEmailIdempotencyKey,
+} from '../delivery/index.js';
+import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
+import { resolveEmailProvider } from '../../shared/owner-email-provider-config.service.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
 import { executeDocflowOfficeCommand } from '../docflow/docflow-commands.service.js';
 import {
@@ -573,9 +584,9 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   const stableKey = `client-document-list-email:${sendRow.id}`;
   const idempotencyKey = pending
     ? pending.idempotencyKey
-    : !last || last.result === 'pending'
-      ? stableKey
-      : `${stableKey}:${randomUUID()}`;
+    : shouldMintNewEmailIdempotencyKey(last ?? null)
+      ? `${stableKey}:${randomUUID()}`
+      : last?.idempotencyKey || stableKey;
   const attempt = await beginAttempt({
     organizationId: input.orgId,
     representedClientId: input.clientId,
@@ -597,10 +608,8 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     sentByUserId: input.ctx.user.id,
   });
   if (attempt.reusedExisting && attempt.result === 'sent') return;
-  if (attempt.reusedExisting && attempt.result === 'pending') {
-    throw badRequest('email_send_in_progress', 'email_send_in_progress');
-  }
-  const sendResult = await sendEmail({
+
+  const envelope = {
     organizationId: input.orgId,
     to: email,
     subject,
@@ -613,8 +622,60 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         content_base64: file.fileBase64,
       },
     ],
-    idempotencyKey,
-  });
+    idempotencyKey: attempt.idempotencyKey,
+  };
+
+  let allowProviderSend = !(attempt.reusedExisting && attempt.result !== 'sent');
+  if (attempt.reusedExisting && (attempt.result === 'pending' || attempt.result === 'failed')) {
+    const provider = await resolveEmailProvider(input.orgId);
+    let pendingAction = decidePendingEmailDeliveryAction({
+      providerType: provider?.providerType ?? null,
+      createdAtIso: attempt.createdAt,
+      nowMs: Date.now(),
+      providerMessageId: attempt.providerMessageId,
+    });
+    if (pendingAction === 'lookup_provider' && provider && attempt.providerMessageId) {
+      const adapter = createEmailDeliveryAdapter(provider);
+      const found = adapter.lookupEmail ? await adapter.lookupEmail(attempt.providerMessageId) : null;
+      if (found) {
+        await finalizeAttempt({
+          attemptId: attempt.id,
+          organizationId: input.orgId,
+          result: 'sent',
+          failureReason: null,
+          providerMessageId: found.id,
+        });
+        return;
+      }
+      pendingAction = decidePendingEmailDeliveryAction({
+        providerType: provider.providerType ?? null,
+        createdAtIso: attempt.createdAt,
+        nowMs: Date.now(),
+        providerMessageId: null,
+      });
+    }
+    if (pendingAction === 'retry_same_key') {
+      allowProviderSend = true;
+    } else {
+      throw badRequest('email_send_in_progress', 'email_send_in_progress');
+    }
+  } else {
+    allowProviderSend = true;
+  }
+
+  if (!allowProviderSend) {
+    throw badRequest('email_send_in_progress', 'email_send_in_progress');
+  }
+
+  const sendResult = await sendEmail(envelope);
+  const canFinalize =
+    sendResult.status === 'sent' ||
+    (sendResult.status === 'failed' &&
+      !isResendIdempotencyConflict(sendResult.failure_reason) &&
+      !isUncertainEmailDeliveryFailure(sendResult.failure_reason));
+  if (!canFinalize) {
+    throw badRequest('email_send_in_progress', 'email_send_in_progress');
+  }
   const finalized = await finalizeAttempt({
     attemptId: attempt.id,
     organizationId: input.orgId,

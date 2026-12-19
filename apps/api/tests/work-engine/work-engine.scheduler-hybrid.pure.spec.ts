@@ -6,6 +6,7 @@ import {
   formatSchedulerCursor,
   isDailyReconciliationDue,
   jerusalemCalendarParts,
+  mergeUniqueOrgIds,
   orgHasRetryableUnmappedEvents,
   parseSchedulerCursor,
   recurringSendFollowupStillDue,
@@ -91,12 +92,17 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /loadReminderCandidateIndex/);
   assert.match(scheduler, /resolveOperationalCommunicationPolicies/);
   assert.match(scheduler, /orgAllowsNewIncomeSideEffects/);
-  assert.match(scheduler, /dailyDue && allowNewIncome/);
+  assert.match(scheduler, /allowNewIncome && \(dailyDue \|\| overdueInvoiceOrgSet.has\(orgId\)\)/);
   assert.match(scheduler, /listDueWorkItemIdsForOrg/);
   assert.match(scheduler, /listDueSchedulerOrgIds/);
+  assert.match(scheduler, /listOverdueInvoiceSchedulerOrgIds/);
+  assert.match(scheduler, /mergeUniqueOrgIds/);
+  assert.match(scheduler, /scanAndEmitIncomeInvoiceOverdueForOrg/);
+  assert.match(scheduler, /overdueInvoiceOrgSet.has\(orgId\)/);
   assert.doesNotMatch(scheduler, /listActiveWorkItemIdsForOrg/);
   assert.doesNotMatch(scheduler, /work_engine_scheduler_org_ids/);
   assert.match(scheduler, /composeSchedulerPublicMetrics/);
+  assert.deepEqual(mergeUniqueOrgIds(['b', 'a'], ['a', 'c']), ['a', 'b', 'c']);
   const metricsIdx = scheduler.indexOf('const publicMetrics = composeSchedulerPublicMetrics');
   const auditIdx = scheduler.indexOf('action: AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN');
   assert.ok(metricsIdx > 0 && auditIdx > metricsIdx);
@@ -140,6 +146,20 @@ test('due-claim SQL is set-based unperformed action-time, not a per-item scalar'
   assert.doesNotMatch(sql, /unknown_event_mapping/);
   assert.doesNotMatch(sql, /missing_period_key/);
   assert.doesNotMatch(sql, /from public\.work_items wi\s+where wi\.work_state not in \('done', 'archived'\)\s+and public\./);
+});
+
+test('migration 295 adds overdue tax-invoice orgs to due_org_ids and is service_role only', () => {
+  const sql = readFileSync(
+    new URL('../../../../supabase/migrations/295_work_engine_scheduler_overdue_invoice_orgs.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(sql, /idx_income_documents_overdue_invoice_org/);
+  assert.match(sql, /document_type = 'tax_invoice'/);
+  assert.match(sql, /due_date < \(\(p_now at time zone 'Asia\/Jerusalem'\)::date\)/);
+  assert.match(sql, /work_engine_scheduler_due_org_ids/);
+  assert.match(sql, /grant execute on function public\.work_engine_scheduler_due_org_ids/);
+  assert.match(sql, /revoke all on function public\.work_engine_scheduler_due_org_ids/);
+  assert.doesNotMatch(sql, /grant execute[^\n]+to authenticated/);
 });
 
 const nowMs = Date.parse('2026-12-19T16:00:00.000Z');

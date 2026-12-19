@@ -50,6 +50,17 @@ export type SchedulerPublicMetrics = {
   oldest_due_age_ms: number | null;
 };
 
+export function mergeUniqueOrgIds(...lists: Array<readonly string[] | string[]>): string[] {
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const id of list) {
+      const trimmed = String(id ?? '').trim();
+      if (trimmed) seen.add(trimmed);
+    }
+  }
+  return [...seen].sort();
+}
+
 export function rotateOrgIds(orgIds: string[], cursor: string | null | undefined): string[] {
   if (!orgIds.length || !cursor) return orgIds;
   const idx = orgIds.indexOf(cursor);

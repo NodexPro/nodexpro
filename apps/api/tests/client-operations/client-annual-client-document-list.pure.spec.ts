@@ -166,8 +166,10 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(sendFn, /idempotency_key: idempotencyKey/);
   assert.match(service, /client-document-list-email:\$\{sendRow\.id\}/);
   assert.match(service, /listAttempts/);
+  assert.match(service, /shouldMintNewEmailIdempotencyKey/);
+  assert.match(service, /decidePendingEmailDeliveryAction/);
+  assert.match(service, /isUncertainEmailDeliveryFailure/);
   assert.match(service, /reusedExisting && attempt.result === 'sent'/);
-  assert.match(service, /reusedExisting && attempt.result === 'pending'/);
   assert.match(service, /randomUUID\(\)/);
   const generateCmd = readFileSync(
     join(dir, '../../src/domains/client-operations/client-annual-report-tab.service.ts'),
