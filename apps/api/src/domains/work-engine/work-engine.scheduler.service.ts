@@ -504,18 +504,6 @@ export async function runWorkEngineScheduler(
       }
     }
 
-    if (!dryRun && orgIds.length > 0) {
-      await writeAudit({
-        organizationId: params?.org_id ?? null,
-        actorUserId: null,
-        moduleCode: 'work_engine',
-        entityType: 'scheduler_run',
-        entityId: runId,
-        action: AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN,
-        payload: { ...summary },
-      });
-    }
-
     summary.completed_at = new Date().toISOString();
     summary.ok = summary.errors.length === 0;
     const timing = getRequestTimingSnapshot();
@@ -550,6 +538,17 @@ export async function runWorkEngineScheduler(
     summary.duration_ms = publicMetrics.duration_ms;
     summary.db_request_count = publicMetrics.db_request_count;
     summary.oldest_due_age_ms = publicMetrics.oldest_due_age_ms;
+    if (!dryRun) {
+      await writeAudit({
+        organizationId: params?.org_id ?? null,
+        actorUserId: null,
+        moduleCode: 'work_engine',
+        entityType: 'scheduler_run',
+        entityId: runId,
+        action: AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN,
+        payload: { ...summary },
+      });
+    }
     console.info('[scheduler][result]', {
       correlation_id: summary.correlation_id,
       run_id: summary.run_id,

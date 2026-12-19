@@ -93,7 +93,11 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /orgAllowsNewIncomeSideEffects/);
   assert.match(scheduler, /dailyDue && allowNewIncome/);
   assert.match(scheduler, /composeSchedulerPublicMetrics/);
-  assert.match(scheduler, /if \(!dryRun && orgIds\.length > 0\)/);
+  const metricsIdx = scheduler.indexOf('const publicMetrics = composeSchedulerPublicMetrics');
+  const auditIdx = scheduler.indexOf('action: AUDIT_ACTIONS.WORK_ENGINE_SCHEDULER_RUN');
+  assert.ok(metricsIdx > 0 && auditIdx > metricsIdx);
+  assert.match(scheduler, /if \(!dryRun\) \{\s*await writeAudit/);
+  assert.doesNotMatch(scheduler, /if \(!dryRun && orgIds\.length > 0\)/);
 });
 
 test('due-claim SQL is set-based unperformed action-time, not a per-item scalar', () => {
