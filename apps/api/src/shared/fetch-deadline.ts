@@ -1,4 +1,7 @@
+import { toAbortSignalTimeoutMs } from './fetch-deadline.pure.js';
 import { AUTH_HTTP_DEADLINE_MS, deadlineMsForUrl, type ResilienceDeadlineClass } from './resilience-deadlines.pure.js';
+
+export { ABORT_SIGNAL_TIMEOUT_MAX_MS, toAbortSignalTimeoutMs } from './fetch-deadline.pure.js';
 
 export class DeadlineExceededError extends Error {
   readonly code = 'DEADLINE_EXCEEDED';
@@ -41,18 +44,25 @@ export async function fetchWithDeadline(
   init: RequestInit | undefined,
   deadlineMs: number,
 ): Promise<Response> {
-  const timeout =
-    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(deadlineMs)
-      : null;
-  const controller = timeout ? null : new AbortController();
-  const timer = controller ? setTimeout(() => controller.abort(), deadlineMs) : null;
   const url =
     typeof input === 'string'
       ? input
       : input instanceof URL
         ? input.toString()
         : String((input as { url?: string }).url ?? '');
+  const timeoutMs = toAbortSignalTimeoutMs(deadlineMs);
+  if (timeoutMs == null) {
+    throw new DeadlineExceededError(
+      typeof deadlineMs === 'number' && Number.isFinite(deadlineMs) ? deadlineMs : 0,
+      url,
+    );
+  }
+  const timeout =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : null;
+  const controller = timeout ? null : new AbortController();
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     return await globalThis.fetch(input, {
       ...init,

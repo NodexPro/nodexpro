@@ -45,7 +45,13 @@ import {
   deadlineMsForUrl,
   type ResilienceDeadlineClass,
 } from './resilience-deadlines.pure.js';
-import { CircuitOpenError, DeadlineExceededError, fetchWithDeadline, mergeAbortSignals } from './fetch-deadline.js';
+import {
+  CircuitOpenError,
+  DeadlineExceededError,
+  fetchWithDeadline,
+  mergeAbortSignals,
+  toAbortSignalTimeoutMs,
+} from './fetch-deadline.js';
 import {
   assertCircuitAllowsTraffic,
   recordDependencyFailure,
@@ -142,7 +148,11 @@ export const timedFetch: typeof fetch = async (input, init) => {
     if (remaining <= 0 || store.abort?.signal.aborted) {
       throw new DeadlineExceededError(deadlineMs, url);
     }
-    deadlineMs = Math.min(deadlineMs, remaining);
+    const remainingTimeout = toAbortSignalTimeoutMs(Math.min(deadlineMs, remaining));
+    if (remainingTimeout == null) {
+      throw new DeadlineExceededError(deadlineMs, url);
+    }
+    deadlineMs = remainingTimeout;
   }
   if (store?.write) store.writeStarted = true;
   const t0 = now();
