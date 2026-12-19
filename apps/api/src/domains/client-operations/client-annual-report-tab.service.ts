@@ -3550,10 +3550,13 @@ export async function executeAnnualTabCommand(
       break;
     }
     case 'generate_client_document_list_pdf': {
+      const ensureMs = Date.now();
       await ensureSystemDocumentRows(orgId, clientId, scope, {
         workingTaxYear,
         yearColumnSupported,
       });
+      mark('ensure_catalog', ensureMs);
+      const listReadMs = Date.now();
       let listDocQ = supabaseAdmin
         .from('client_annual_document_rows')
         .select('*')
@@ -3574,14 +3577,18 @@ export async function executeAnnualTabCommand(
         ? remapSelectedClientDocumentListRowIds(selectedRowIds, persistedListRows)
         : null;
       const workingIds = persistedListRows.map((row) => row.row_id).filter(Boolean);
+      mark('list_read', listReadMs);
       if (remappedSelected) {
+        const applyMs = Date.now();
         await applyAnnualDocumentClientListSelection({
           orgId,
           clientId,
           rowIds: workingIds,
           selectedRowIds: remappedSelected,
         });
+        mark('apply_selection', applyMs);
       }
+      const generateMs = Date.now();
       await generateAnnualClientDocumentListPdf({
         ctx,
         orgId,
@@ -3592,11 +3599,14 @@ export async function executeAnnualTabCommand(
         assignedDueDate: scope === 'capital_declaration' ? String(payload.declaration_date ?? '').trim() || null : null,
         selectedRowIds: remappedSelected,
       });
+      mark('generate_pdf', generateMs);
+      const auditMs = Date.now();
       await auditAnnual(ctx, orgId, clientId, cmd, {
         tab_scope: scope,
         working_tax_year: workingTaxYear,
         selected_count: selectedRowIds?.length ?? null,
       });
+      mark('audit', auditMs);
       break;
     }
     case 'send_client_document_list_via_docflow': {

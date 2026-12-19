@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import '../../styles/nx-clients.css';
 import '../../styles/nx-client-operations-spreadsheet.css';
 
@@ -45,9 +45,13 @@ export function ClientAnnualClientDocumentListModal(props: {
   onSendEmail: (sendId: string | null) => void;
 }) {
   const { list, dir, t, busy } = props;
+  const itemIdSignature = list.items.map((item) => item.row_id).join('\n');
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(list.items.filter((item) => item.include_in_client_list).map((item) => item.row_id)),
   );
+  useEffect(() => {
+    setSelected(new Set(list.items.filter((item) => item.include_in_client_list).map((item) => item.row_id)));
+  }, [itemIdSignature]);
 
   const selectedIds = useMemo(() => list.items.map((item) => item.row_id).filter((id) => selected.has(id)), [list.items, selected]);
   const previewId = list.preview.file_asset_id;

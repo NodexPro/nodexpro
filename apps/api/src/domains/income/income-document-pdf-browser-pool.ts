@@ -30,6 +30,36 @@ type PooledBrowser = {
 
 let pooled: PooledBrowser | null = null;
 let launching: Promise<PuppeteerBrowser> | null = null;
+let activePages = 0;
+const MAX_CONCURRENT_PAGES = 2;
+const PDF_PAGE_WAIT_MS = 20_000;
+const pageWaiters: Array<() => void> = [];
+
+function acquirePdfPageSlot(): Promise<void> {
+  if (activePages < MAX_CONCURRENT_PAGES) {
+    activePages += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const waiter = () => {
+      clearTimeout(timer);
+      activePages += 1;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      const idx = pageWaiters.indexOf(waiter);
+      if (idx >= 0) pageWaiters.splice(idx, 1);
+      reject(new Error('pdf_page_slot_busy'));
+    }, PDF_PAGE_WAIT_MS);
+    pageWaiters.push(waiter);
+  });
+}
+
+function releasePdfPageSlot(): void {
+  activePages = Math.max(0, activePages - 1);
+  const next = pageWaiters.shift();
+  if (next) next();
+}
 
 const LAUNCH_ARGS = [
   '--no-sandbox',
@@ -85,20 +115,37 @@ export async function renderHtmlWithSharedPuppeteer(
 ): Promise<Buffer | null> {
   const started = Date.now();
   let page: PuppeteerPage | null = null;
+  let slotHeld = false;
+  const needsWebFonts = /@font-face|fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(fullHtml);
+  const hadPooled = Boolean(pooled && pooled.executablePath === executablePath && isConnected(pooled.browser));
   try {
+    const slotStarted = Date.now();
+    await acquirePdfPageSlot();
+    slotHeld = true;
+    const slotMs = Date.now() - slotStarted;
+    const browserStarted = Date.now();
     const browser = await getSharedPdfBrowser(executablePath);
+    const browserMs = Date.now() - browserStarted;
     page = await browser.newPage();
+    const contentStarted = Date.now();
     await page.setContent(fullHtml, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(async () => {
-      try {
-        await Promise.race([
-          document.fonts.ready,
-          new Promise((resolve) => setTimeout(resolve, 2_000)),
-        ]);
-      } catch {
-        /* fonts optional for PDF */
-      }
-    });
+    const contentMs = Date.now() - contentStarted;
+    let fontsMs = 0;
+    if (needsWebFonts) {
+      const fontsStarted = Date.now();
+      await page.evaluate(async () => {
+        try {
+          await Promise.race([
+            document.fonts.ready,
+            new Promise((resolve) => setTimeout(resolve, 2_000)),
+          ]);
+        } catch {
+          /* fonts optional for PDF */
+        }
+      });
+      fontsMs = Date.now() - fontsStarted;
+    }
+    const renderStarted = Date.now();
     const pdfBytes = await page.pdf({
       format: 'A4',
       printBackground: true,
@@ -106,9 +153,16 @@ export async function renderHtmlWithSharedPuppeteer(
       scale: 1,
       margin: { top: '0', right: '0', bottom: '0', left: '0' },
     });
+    const renderMs = Date.now() - renderStarted;
     console.info('[income-pdf] shared puppeteer render', {
       ms: Date.now() - started,
-      reused: pooled?.executablePath === executablePath,
+      slot_ms: slotMs,
+      browser_ms: browserMs,
+      content_ms: contentMs,
+      fonts_ms: fontsMs,
+      render_ms: renderMs,
+      reused: hadPooled,
+      web_fonts: needsWebFonts,
     });
     return Buffer.from(pdfBytes);
   } catch (err) {
@@ -128,6 +182,7 @@ export async function renderHtmlWithSharedPuppeteer(
     return null;
   } finally {
     if (page) await page.close().catch(() => undefined);
+    if (slotHeld) releasePdfPageSlot();
   }
 }
 
@@ -135,5 +190,7 @@ export async function resetSharedPdfBrowserForTests(): Promise<void> {
   const current = pooled;
   pooled = null;
   launching = null;
+  activePages = 0;
+  pageWaiters.length = 0;
   if (current) await current.browser.close().catch(() => undefined);
 }

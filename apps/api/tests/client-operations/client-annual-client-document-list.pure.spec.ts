@@ -164,6 +164,9 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /send_office_message_with_attachment/);
   const sendFn = service.slice(service.indexOf('export async function sendAnnualClientDocumentListViaDocflow'));
   assert.match(sendFn, /idempotency_key: idempotencyKey/);
+  assert.match(service, /client-document-list-email:\$\{sendRow\.id\}/);
+  assert.doesNotMatch(service, /client-document-list-email:\$\{sendRow\.id\}:\$\{crypto\.randomUUID\(\)\}/);
+  assert.match(service, /idempotencyKey: `client-document-list-email:\$\{sendRow\.id\}`/);
   assert.match(sendFn, /skipRefreshedAggregate: true/);
   assert.match(sendFn, /\.update\(\{ docflow_message_id: messageId \}\)/);
   assert.doesNotMatch(sendFn, /\.update\([\s\S]*snapshot_json/);

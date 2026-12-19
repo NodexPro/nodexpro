@@ -315,6 +315,8 @@ export async function generateAnnualClientDocumentListPdf(input: {
   assignedDueDate: string | null;
   selectedRowIds?: string[] | null;
 }): Promise<{ file_asset_id: string; snapshot: ClientDocumentListPdfSnapshot }> {
+  const totalStarted = Date.now();
+  const officeStarted = Date.now();
   const [{ data: org }, { data: settings }, { data: client }] = await Promise.all([
     supabaseAdmin.from('organizations').select('name').eq('id', input.orgId).maybeSingle(),
     supabaseAdmin
@@ -331,6 +333,7 @@ export async function generateAnnualClientDocumentListPdf(input: {
       .eq('organization_id', input.orgId)
       .maybeSingle(),
   ]);
+  const officeMs = Date.now() - officeStarted;
   const officeSettings = settings as {
     organization_name?: string | null;
     display_name_on_documents?: string | null;
@@ -375,7 +378,7 @@ export async function generateAnnualClientDocumentListPdf(input: {
   const pdfStarted = Date.now();
   const pdf = await renderIncomeDocumentPdfBufferFromHtml(html);
   const pdfMs = Date.now() - pdfStarted;
-  console.info('[client-document-list-pdf] stages', { htmlMs, pdfMs, items: snapshot.items.length });
+  const uploadStarted = Date.now();
   const fileAssetId = await uploadGeneratedListPdf({
     ctx: input.ctx,
     orgId: input.orgId,
@@ -383,6 +386,8 @@ export async function generateAnnualClientDocumentListPdf(input: {
     scope: input.scope,
     pdf,
   });
+  const uploadMs = Date.now() - uploadStarted;
+  const sendRowStarted = Date.now();
   const { error } = await supabaseAdmin.from('client_annual_document_list_sends').insert({
     organization_id: input.orgId,
     client_id: input.clientId,
@@ -394,6 +399,15 @@ export async function generateAnnualClientDocumentListPdf(input: {
     created_by: input.ctx.user.id,
   });
   if (error) throw badRequest('client document list snapshot storage is not ready');
+  console.info('[client-document-list-pdf] stages', {
+    office_ms: officeMs,
+    html_ms: htmlMs,
+    pdf_ms: pdfMs,
+    upload_ms: uploadMs,
+    send_row_ms: Date.now() - sendRowStarted,
+    total_ms: Date.now() - totalStarted,
+    items: snapshot.items.length,
+  });
   return { file_asset_id: fileAssetId, snapshot };
 }
 
@@ -544,7 +558,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         content_type: file.mimeType,
       },
     ],
-    idempotencyKey: `client-document-list-email:${sendRow.id}:${crypto.randomUUID()}`,
+    idempotencyKey: `client-document-list-email:${sendRow.id}`,
     sentByUserId: input.ctx.user.id,
   });
   const sendResult = await sendEmail({
@@ -560,6 +574,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         content_base64: file.fileBase64,
       },
     ],
+    idempotencyKey: `client-document-list-email:${sendRow.id}`,
   });
   const finalized = await finalizeAttempt({
     attemptId: attempt.id,
@@ -569,6 +584,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     providerMessageId: sendResult.provider_message_id,
   });
   if (finalized.result !== 'sent') {
-    throw badRequest(finalized.failureReason || 'email send failed');
+    const reason = String(finalized.failureReason || 'email_send_failed').slice(0, 180);
+    throw badRequest(reason, reason);
   }
 }

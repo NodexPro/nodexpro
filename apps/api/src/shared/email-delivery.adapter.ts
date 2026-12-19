@@ -151,21 +151,28 @@ class SmtpAdapter implements EmailDeliveryAdapter {
       host: this.cfg.smtp.host,
       port: this.cfg.smtp.port,
       secure: this.cfg.smtp.port === 465,
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 15_000,
       auth: {
         user: this.cfg.smtp.user,
         pass: this.cfg.smtp.password,
       },
     });
-    const info = await transporter.sendMail({
-      from: `${this.cfg.fromName} <${this.cfg.fromEmail}>`,
-      to: input.to,
-      replyTo: input.reply_to?.trim() || undefined,
-      subject: input.subject,
-      text: input.text,
-      html: input.html,
-      attachments: smtpAttachments(input),
-    });
-    return { providerMessageId: info.messageId ?? null };
+    try {
+      const info = await transporter.sendMail({
+        from: `${this.cfg.fromName} <${this.cfg.fromEmail}>`,
+        to: input.to,
+        replyTo: input.reply_to?.trim() || undefined,
+        subject: input.subject,
+        text: input.text,
+        html: input.html,
+        attachments: smtpAttachments(input),
+      });
+      return { providerMessageId: info.messageId ?? null };
+    } finally {
+      transporter.close();
+    }
   }
 }
 

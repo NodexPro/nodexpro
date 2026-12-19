@@ -124,3 +124,23 @@ test('shared email adapter is re-exported by docflow without logic duplication',
   );
   assert.match(docflowAdapter, /shared\/email-delivery\.adapter/);
 });
+
+test('SMTP adapter bounds connect/socket wait and closes the transport', () => {
+  const adapter = readFileSync(join(dir, '../../src/shared/email-delivery.adapter.ts'), 'utf8');
+  assert.match(adapter, /connectionTimeout: 8_000/);
+  assert.match(adapter, /greetingTimeout: 8_000/);
+  assert.match(adapter, /socketTimeout: 15_000/);
+  assert.match(adapter, /transporter\.close\(\)/);
+});
+
+test('sendEmail forwards idempotencyKey to the adapter', async () => {
+  const captured: EmailSendInput[] = [];
+  await sendEmail(
+    baseEnvelope({ idempotencyKey: 'client-document-list-email:send-1' }),
+    mockDeps(async (input) => {
+      captured.push(input);
+      return { providerMessageId: 'msg-idemp' };
+    }),
+  );
+  assert.equal(captured[0]?.idempotencyKey, 'client-document-list-email:send-1');
+});

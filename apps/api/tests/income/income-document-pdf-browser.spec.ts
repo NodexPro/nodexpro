@@ -111,6 +111,10 @@ test('shared Chromium: one browser, per-PDF page closed in finally, recreate on 
   assert.match(poolSource, /if \(page\) await page\.close\(\)/);
   assert.match(poolSource, /event: 'disconnected'/);
   assert.match(poolSource, /if \(pooled\?\.browser === browser\) pooled = null/);
+  assert.match(poolSource, /MAX_CONCURRENT_PAGES = 2/);
+  assert.match(poolSource, /PDF_PAGE_WAIT_MS = 20_000/);
+  assert.match(poolSource, /needsWebFonts/);
+  assert.match(poolSource, /pdf_page_slot_busy/);
   assert.doesNotMatch(poolSource, /pooled = null;\s*console\.error/);
 });
 

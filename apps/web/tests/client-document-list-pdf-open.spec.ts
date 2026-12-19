@@ -15,7 +15,9 @@ test('opening the client document list dialog does not generate a PDF', () => {
   assert.ok(openIdx >= 0);
   assert.ok(generateIdx > openIdx);
   assert.match(modal, /onClick=\{\(\) => props\.onGenerate\(selectedIds\)\}/);
-  assert.doesNotMatch(modal, /useEffect\([\s\S]*onGenerate/);
+  assert.doesNotMatch(modal, /useEffect\([\s\S]{0,400}props\.onGenerate/);
+  assert.match(modal, /itemIdSignature/);
+  assert.match(modal, /useEffect\(\(\) => \{\s*setSelected\(/);
   assert.doesNotMatch(tab, /setPdfListOpen\(true\)[\s\S]{0,200}generate_client_document_list_pdf/);
 });
 
