@@ -1244,7 +1244,7 @@ function buildCapitalFallbackReadModel(
       add_custom_enabled: canEdit,
       summary: {
         total_label_he: 'סה״כ מסמכים',
-        ...annualDocumentSummaryCounts(rows, scope),
+        ...annualDocumentSummaryCounts(rows, 'capital_declaration'),
         received_label_he: 'התקבלו',
         missing_label_he: 'חסרים',
         updated_label_he: 'עודכן לאחרונה',
