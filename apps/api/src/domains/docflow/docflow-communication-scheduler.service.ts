@@ -165,6 +165,16 @@ export async function runDocflowCommunicationDailyScheduler(params?: {
         }
 
         if (!dryRun) {
+          const { data: sendRenewed, error: sendRenewError } = await supabaseAdmin.rpc('platform_job_renew_lease', {
+            p_job_key: 'scheduler:docflow',
+            p_holder: runId,
+            p_ttl_seconds: 900,
+          });
+          if (sendRenewError) throw sendRenewError;
+          if (shouldAbortSchedulerAfterLeaseRenew(sendRenewed as { renewed?: boolean } | null)) {
+            result.errors.push({ org_id: orgId, error: 'lease_lost' });
+            break;
+          }
           await runCommunicationRuleCore({
             orgId,
             valueKey,

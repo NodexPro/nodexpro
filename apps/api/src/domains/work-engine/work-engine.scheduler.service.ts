@@ -314,6 +314,19 @@ export async function runWorkEngineScheduler(
         summary.snoozed_woken += wake.woken;
 
         if (!dryRun) {
+          const { data: sideEffectRenewed, error: sideEffectRenewError } = await supabaseAdmin.rpc(
+            'platform_job_renew_lease',
+            {
+              p_job_key: 'scheduler:work_engine',
+              p_holder: leaseHolder,
+              p_ttl_seconds: 900,
+            },
+          );
+          if (sideEffectRenewError) throw sideEffectRenewError;
+          if (shouldAbortSchedulerAfterLeaseRenew(sideEffectRenewed as { renewed?: boolean } | null)) {
+            summary.errors.push({ error: 'lease_lost' });
+            break;
+          }
           const actorUserId = await pickSchedulerActorUserId(orgId);
           if (actorUserId) {
             const bridgeCtx = buildSchedulerIncomeBridgeContext(orgId, actorUserId);

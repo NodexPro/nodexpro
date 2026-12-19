@@ -88,26 +88,27 @@ export async function searchClients(
   const norm = normalizeSearchText(query);
   if (!norm) return [];
 
-  let q = supabaseAdmin
+  const { data } = await supabaseAdmin
     .from('entity_search_index')
     .select('entity_id')
     .eq('organization_id', organizationId)
     .eq('entity_type', ENTITY_TYPE_CLIENT)
-    .ilike('normalized_search_text', `%${norm}%`);
+    .ilike('normalized_search_text', `%${norm}%`)
+    .limit(50);
 
-  if (!options.includeArchived) {
-    const { data: clientIds } = await supabaseAdmin
-      .from('clients')
-      .select('id')
-      .eq('organization_id', organizationId)
-      .eq('is_archived', false);
-    const ids = (clientIds ?? []).map((c: { id: string }) => c.id);
-    if (ids.length === 0) return [];
-    q = q.in('entity_id', ids);
-  }
+  const hits = (data ?? [])
+    .map((r: { entity_id: string }) => String(r.entity_id ?? '').trim())
+    .filter(Boolean);
+  if (hits.length === 0) return [];
+  if (options.includeArchived) return hits.map((entityId) => ({ entityId }));
 
-  const { data } = await q.limit(50);
-  return (data ?? []).map((r: { entity_id: string }) => ({ entityId: r.entity_id }));
+  const { data: live } = await supabaseAdmin
+    .from('clients')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('is_archived', false)
+    .in('id', hits);
+  return (live ?? []).map((c: { id: string }) => ({ entityId: c.id }));
 }
 
 /**

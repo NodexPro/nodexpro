@@ -273,6 +273,30 @@ test('unavailable metrics stay unavailable and owner alerts are rate limited', (
   );
   assert.equal(resolveDiagnosticsWebUrl({}), null);
   assert.deepEqual(ownerInternalDownReasons({ postgres: 'down', auth: 'ok' }), ['postgres']);
+  assert.deepEqual(
+    ownerInternalDownReasons({
+      postgres: 'ok',
+      auth: 'ok',
+      api: 'down',
+      storage: 'down',
+      scheduler: 'ok',
+      workers: 'down',
+      backup_engine: 'ok',
+    }),
+    ['api', 'storage', 'workers'],
+  );
+  assert.equal(
+    shouldAlertOwner({
+      postgres: 'ok',
+      auth: 'ok',
+      api: 'ok',
+      storage: 'down',
+      previousAlertAt: null,
+      now: 1,
+      cooldownMs: 15 * 60_000,
+    }),
+    true,
+  );
   assert.deepEqual(classifyStorageGateway(200), { status: 'ok', detail: 'ok' });
   assert.deepEqual(classifyStorageGateway(0), { status: 'down', detail: 'gateway_unreachable' });
   assert.deepEqual(classifyStorageGateway(503), { status: 'down', detail: 'gateway_503' });
@@ -428,6 +452,10 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(diagnostics, /resolveDiagnosticsWebUrl/);
   assert.match(diagnostics, /storage\/v1\/bucket/);
   assert.match(diagnostics, /classifyStorageGateway/);
+  assert.match(diagnostics, /circuit\.state !== 'open'/);
+  assert.match(diagnostics, /backupLastOk/);
+  assert.doesNotMatch(diagnostics, /backupLastAt != null/);
+  assert.doesNotMatch(diagnostics, /ok: true, latencyMs: 0, detail: 'process_up'/);
   assert.match(diagnostics, /DIAGNOSTIC_PROBE_DEADLINE_MS/);
   assert.match(diagnostics, /recoveryAlertReasons/);
   assert.doesNotMatch(diagnostics, /listBuckets/);

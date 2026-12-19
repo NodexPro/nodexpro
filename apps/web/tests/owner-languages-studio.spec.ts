@@ -79,7 +79,12 @@ test('Owner Languages page shows module completeness, search, status filters and
 
 test('I18nProvider overlays published Owner catalog onto bundled JSON', () => {
   assert.match(provider, /public\/i18n\//);
+  assert.match(provider, /cache: overlayEpoch === 0 \? 'default' : 'reload'/);
+  assert.doesNotMatch(provider, /cache: 'no-store'/);
   assert.match(provider, /overlayValueAllowedForLocale/);
+  const catalogFn = service.slice(service.indexOf('export async function loadPublishedTranslationCatalog'));
+  assert.match(catalogFn, /loadLatestPublishedSnapshot/);
+  assert.match(catalogFn, /Object\.keys\(snapshot\)\.length > 0/);
   assert.match(provider, /invalidatePublishedTranslationOverlay/);
   assert.match(provider, /peekPublishedTranslationOverlay/);
   assert.match(provider, /import ru from '\.\/ru\.json'/);

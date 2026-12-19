@@ -196,6 +196,17 @@ export type OwnerSystemHealthAggregate = {
     deploy_marker: string;
     db: 'ok' | 'unavailable';
     pdf_engine: 'ok' | 'unavailable';
+    topology?: {
+      web_edge: string;
+      api_host: string;
+      api_compute_region: string;
+      supabase_pooler: string;
+      object_storage: string;
+      backup_cron: string;
+      monthly_budget_usd: number;
+      target_cloud: string;
+      latency_cause: string;
+    };
   };
 };
 
@@ -658,6 +669,7 @@ export function buildOwnerSystemHealthAggregate(params: {
     deploy_marker: string;
     db: 'ok' | 'unavailable';
     pdf_engine: 'ok' | 'unavailable';
+    topology?: OwnerSystemHealthAggregate['runtime_diagnostics']['topology'];
   } | null;
 }): OwnerSystemHealthAggregate {
   const degradedPlatform = params.platformHealthRows.filter(

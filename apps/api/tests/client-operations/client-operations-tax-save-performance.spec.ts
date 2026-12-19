@@ -154,6 +154,9 @@ test('phase 2: notes still rebuilds full case; GET tabs do not insert; tax reads
   assert.match(caseFn, /getFeesTabReadModel\(ctx, clientId, chartView, \{ readOnly: true \}\)/);
   assert.match(caseFn, /firstDbP/);
   assert.match(caseFn, /Promise\.all\(\[\s*firstDbP/);
+  const beforeWorkspace = caseFn.slice(0, caseFn.indexOf('const workspaceFacts = await workspaceFactsP'));
+  assert.match(beforeWorkspace, /taxSettingsP/);
+  assert.match(beforeWorkspace, /getClientTaxSettings/);
 
   assert.match(fees, /options\?\.readOnly \? emptyFeeAgreement/);
   assert.match(fees, /emptyFeeAgreement/);

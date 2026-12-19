@@ -88,10 +88,20 @@ export function resolveDiagnosticsWebUrl(env: {
 export function ownerInternalDownReasons(input: {
   postgres: ProbeStatus;
   auth: ProbeStatus;
+  api?: ProbeStatus;
+  storage?: ProbeStatus;
+  scheduler?: ProbeStatus;
+  workers?: ProbeStatus;
+  backup_engine?: ProbeStatus;
 }): string[] {
   const reasons: string[] = [];
   if (input.postgres === 'down') reasons.push('postgres');
   if (input.auth === 'down') reasons.push('auth');
+  if (input.api === 'down') reasons.push('api');
+  if (input.storage === 'down') reasons.push('storage');
+  if (input.scheduler === 'down') reasons.push('scheduler');
+  if (input.workers === 'down') reasons.push('workers');
+  if (input.backup_engine === 'down') reasons.push('backup_engine');
   return reasons;
 }
 
@@ -155,6 +165,10 @@ export function shouldAlertOwner(input: {
   auth: ProbeStatus;
   api: ProbeStatus;
   web?: ProbeStatus;
+  storage?: ProbeStatus;
+  scheduler?: ProbeStatus;
+  workers?: ProbeStatus;
+  backup_engine?: ProbeStatus;
   previousAlertAt: number | null;
   now: number;
   cooldownMs: number;
@@ -163,7 +177,11 @@ export function shouldAlertOwner(input: {
     input.postgres === 'down' ||
     input.auth === 'down' ||
     input.api === 'down' ||
-    input.web === 'down';
+    input.web === 'down' ||
+    input.storage === 'down' ||
+    input.scheduler === 'down' ||
+    input.workers === 'down' ||
+    input.backup_engine === 'down';
   if (!down) return false;
   if (input.previousAlertAt == null) return true;
   return input.now - input.previousAlertAt >= input.cooldownMs;

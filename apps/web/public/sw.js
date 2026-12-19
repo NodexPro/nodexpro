@@ -2,7 +2,7 @@
  * - Caches same-origin GET requests opportunistically.
  * - Does not implement complex offline flows (DocFlow data is token/api driven).
  */
-const CACHE_NAME = 'docflow-pwa-v6';
+const CACHE_NAME = 'docflow-pwa-v7';
 
 self.addEventListener('install', (event) => {
   // Activate immediately.
@@ -32,12 +32,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache API responses. API is always network-truth and may contain auth-sensitive data.
-  // Also avoids caching frontend fallbacks for misrouted API requests.
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(req));
-    return;
-  }
+  // Do not intercept API. Passthrough via respondWith serializes same-origin /api GET
+  // on the SW thread. Let the browser talk to the network directly.
+  if (url.pathname.startsWith('/api/')) return;
 
   // For documents (HTML navigations), always try network first so users
   // don't get stuck on stale index.html that points to old hashed bundles.

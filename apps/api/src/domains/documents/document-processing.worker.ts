@@ -19,6 +19,7 @@ import {
 } from './document-processing-idle.pure.js';
 import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
 import { noteWorkerActivity } from '../../shared/independent-diagnostics-counters.js';
+import { leaseOwnershipHeld } from './document-processing-lease.pure.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -124,7 +125,7 @@ async function touchSessionLease(session: ProcessingSession, lease: string | nul
     p_lease: lease,
   });
   if (touched.error) {
-    if (isMissingRpc(touched.error)) return true;
+    if (isMissingRpc(touched.error)) return false;
     return false;
   }
   return touched.data === true;
@@ -211,6 +212,9 @@ async function processOne(
     session.processing_lease_token = await readSessionLease(session);
   }
   const lease = await readSessionLease(session);
+  if (!leaseOwnershipHeld({ callerLease: session.processing_lease_token ?? lease, rowLease: lease })) {
+    return 'skipped';
+  }
   if (!(await touchSessionLease(session, lease))) return 'skipped';
 
   const publishedKey =

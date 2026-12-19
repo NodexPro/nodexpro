@@ -8,7 +8,8 @@ import { createR2Client, putAndVerify } from '../src/r2.mjs';
 import { withRetry } from '../src/retry.mjs';
 import { tryAcquireBackupLock } from '../src/lock.mjs';
 import { decideAutomaticBackupCycle, decideRenderCronTrigger, isBackupMissed, isDailyWindowOpen } from '../src/schedule.mjs';
-import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar } from '../src/dump.mjs';
+import { createLogicalArchive, createDrKitArchive, inspectNxb1Tar, engineStatusFrom } from '../src/dump.mjs';
+import { isolatedRestoreGate, isolatedPlatformRestoreReady } from '../src/restore-isolated.mjs';
 import { verifyNxHmac } from '../src/nxb1.mjs';
 
 test('Render Trigger Run is never selected while a cron run is active', () => {
@@ -80,6 +81,24 @@ test('mutex skips the second acquirer', async () => {
   assert.equal(third.held, true);
   await third.release();
   await rm(dir, { recursive: true, force: true });
+});
+
+test('postgres-only archive is not an isolated platform restore', () => {
+  assert.equal(
+    isolatedRestoreGate({
+      postgres: true,
+      auth: false,
+      storage_schema: false,
+      storage_files: false,
+      git_bundle: false,
+      secrets_envelope: false,
+      logical_archive_verified: false,
+      r2_verified: false,
+    }).allowed,
+    false,
+  );
+  assert.equal(engineStatusFrom({ postgres: true }), 'PARTIAL');
+  assert.equal(isolatedPlatformRestoreReady({}), false);
 });
 
 test('dry logical+kit NXB1 uploads to fs R2 and verifies HMAC of the stored object', async () => {

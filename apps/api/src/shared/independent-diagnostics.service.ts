@@ -197,7 +197,11 @@ export async function collectIndependentDiagnosticSample(opts?: {
       detail: webUrl ? (webOk ? 'ok' : 'down') : 'unavailable',
       skipped: !webUrl,
     }),
-    api: componentProbe('api', { ok: true, latencyMs: 0, detail: 'process_up' }),
+    api: componentProbe('api', {
+      ok: circuit.state !== 'open',
+      latencyMs: 0,
+      detail: circuit.state === 'open' ? 'circuit_open' : 'process_up',
+    }),
     postgres: componentProbe('postgres', {
       ok: postgresOk,
       latencyMs: postgresMs,
@@ -227,7 +231,7 @@ export async function collectIndependentDiagnosticSample(opts?: {
     workers: componentProbe('workers', activity(counters.workerLastAt, counters.workerLastOk, 10 * 60_000)),
     backup_engine: componentProbe(
       'backup_engine',
-      activity(counters.backupLastAt, counters.backupLastAt != null, 36 * 60 * 60_000),
+      activity(counters.backupLastAt, counters.backupLastOk, 36 * 60 * 60_000),
     ),
     circuit_state: circuit.state,
   };
@@ -252,6 +256,11 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
     const internalReasons = ownerInternalDownReasons({
       postgres: sample.postgres.status,
       auth: sample.auth.status,
+      api: sample.api.status,
+      storage: sample.storage.status,
+      scheduler: sample.scheduler.status,
+      workers: sample.workers.status,
+      backup_engine: sample.backup_engine.status,
     });
     const internalDown = internalReasons.length > 0;
     if (internalDown) lastDownReasons = internalReasons;

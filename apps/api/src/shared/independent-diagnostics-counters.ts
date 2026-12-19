@@ -6,6 +6,7 @@ let schedulerLastOk: boolean | null = null;
 let workerLastAt: number | null = null;
 let workerLastOk: boolean | null = null;
 let backupLastAt: number | null = null;
+let backupLastOk: boolean | null = null;
 
 export function noteCommandDbCalls(count: number): void {
   if (Number.isFinite(count) && count >= 0) lastCommandDbCalls = count;
@@ -31,6 +32,7 @@ export function noteWorkerActivity(ok: boolean): void {
 
 export function noteBackupActivity(ok: boolean): void {
   backupLastAt = Date.now();
+  backupLastOk = ok;
 }
 
 export function readDiagnosticCounters(): {
@@ -42,6 +44,7 @@ export function readDiagnosticCounters(): {
   workerLastAt: number | null;
   workerLastOk: boolean | null;
   backupLastAt: number | null;
+  backupLastOk: boolean | null;
 } {
   return {
     lastCommandDbCalls,
@@ -52,5 +55,6 @@ export function readDiagnosticCounters(): {
     workerLastAt,
     workerLastOk,
     backupLastAt,
+    backupLastOk,
   };
 }

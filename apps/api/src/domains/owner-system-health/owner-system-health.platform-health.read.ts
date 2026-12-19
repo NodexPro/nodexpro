@@ -52,7 +52,7 @@ function overlayIndependentProbe(
   rows: PlatformHealthRow[],
   componentKey: string,
   componentLabel: string,
-  probe: IndependentDiagnosticSample['scheduler'] | IndependentDiagnosticSample['storage'] | undefined,
+  probe: IndependentDiagnosticSample['scheduler'] | IndependentDiagnosticSample['storage'] | IndependentDiagnosticSample['api'] | undefined,
   lastCheckedAt: string,
 ): void {
   const mapped = platformHealthFromIndependentProbe(probe);
@@ -299,6 +299,8 @@ export async function loadPlatformHealthRows(
     });
   }
 
+  overlayIndependentProbe(rows, 'api', 'API', independentSample?.api, lastCheckedAt);
+  overlayIndependentProbe(rows, 'auth', 'Auth', independentSample?.auth, lastCheckedAt);
   overlayIndependentProbe(rows, 'scheduler', 'Scheduler', independentSample?.scheduler, lastCheckedAt);
   overlayIndependentProbe(rows, 'storage', 'Storage', independentSample?.storage, lastCheckedAt);
   overlayIndependentProbe(rows, 'background_workers', 'Background workers', independentSample?.workers, lastCheckedAt);

@@ -1052,19 +1052,6 @@ export async function listClientOperationsRegistry(
       outstandingPaymentPeriods: materialization.reporting_outstanding_payment_periods,
       snapshotAt: liveForMutation?.as_of ?? null,
     });
-    const nextRow = materialization.built_rows.find((row) => row.client_id === mutatedClientId) ?? null;
-    const nextGap = (materialization.clients_needing_setup ?? []).find(
-      (client) => client.client_id === mutatedClientId,
-    );
-    await upsertClientOperationsRegistryLiveRow({
-      organizationId: orgId,
-      periodKey: selectedPeriodKey,
-      workspaceKey: workspaceLiveKey,
-      clientId: mutatedClientId,
-      row: nextRow,
-      setupGap: nextGap ?? null,
-      observedAt: liveForMutation?.as_of ?? null,
-    });
   }
 
   // Request-scoped search / sort / business filters on canonical pre-search rows.
@@ -3111,7 +3098,27 @@ export async function getClientOperationsCase(
   const handlersEligibleP = timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId));
   const auxFactsP = timed('case_aux_facts', loadCaseAuxFactsRpc(orgId, clientId));
   const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
-  const workspaceFacts = await timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
+  const workspaceFactsP = timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
+  const taxSettingsP = timed('tab_tax_settings', getClientTaxSettings(ctx, clientId));
+  const businessProfileP = timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId));
+  const accountingP = timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true }));
+  const feesP = timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true }));
+  const payrollP = timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true }));
+  const annualP = timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true }));
+  const capitalP = timed(
+    'tab_capital',
+    getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true }),
+  );
+  const documentsP = timed(
+    'tab_documents',
+    getClientDocumentsTabReadModel(ctx, clientId, {
+      readOnly: true,
+      skipEnsureDefaultFolders: true,
+    }),
+  );
+  const obligationsP = timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId));
+  const tasksP = timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId));
+  const workspaceFacts = await workspaceFactsP;
   if (workspaceFacts === null) throw forbidden('Client not found');
   return runCaseWorkspaceFacts(orgId, clientId, workspaceFacts, async () => {
   type CaseClientRow = {
@@ -3180,25 +3187,19 @@ export async function getClientOperationsCase(
     handlerNamesP,
     handlersEligibleP,
     Promise.all([
-      timed('tab_tax_settings', getClientTaxSettings(ctx, clientId)),
-      timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId)),
-      timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true })),
-      timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true })),
-      timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true })),
-      timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true })),
-      timed('tab_capital', getAnnualTabReadModel(ctx, clientId, 'capital_declaration', { readOnly: true, skipClientCheck: true })),
-      timed(
-        'tab_documents',
-        getClientDocumentsTabReadModel(ctx, clientId, {
-          readOnly: true,
-          skipEnsureDefaultFolders: true,
-        }),
-      ),
+      taxSettingsP,
+      businessProfileP,
+      accountingP,
+      feesP,
+      payrollP,
+      annualP,
+      capitalP,
+      documentsP,
       historyP,
       docflowP,
     ]),
-    timed('tab_obligations', getClientObligationsTabReadModel(ctx, clientId)),
-    timed('tab_tasks', getClientTasksTabReadModel(ctx, clientId)),
+    obligationsP,
+    tasksP,
   ]);
 
   if (clientErr) {

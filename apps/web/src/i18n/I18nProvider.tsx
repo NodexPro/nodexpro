@@ -108,7 +108,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     void fetch(`${apiBase()}/public/i18n/${encodeURIComponent(lang)}`, {
       signal: controller.signal,
-      cache: 'no-store',
+      cache: overlayEpoch === 0 ? 'default' : 'reload',
     })
       .then((res) => (res.ok ? res.text().then((text) => (text.trim() ? JSON.parse(text) : null)) : null))
       .then((data: { messages?: unknown } | null) => {

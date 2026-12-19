@@ -62,6 +62,17 @@ type SystemHealthAggregate = {
     deploy_marker?: string;
     db?: string;
     pdf_engine?: string;
+    topology?: {
+      web_edge?: string;
+      api_host?: string;
+      api_compute_region?: string;
+      supabase_pooler?: string;
+      object_storage?: string;
+      backup_cron?: string;
+      monthly_budget_usd?: number;
+      target_cloud?: string;
+      latency_cause?: string;
+    };
   };
 };
 
@@ -172,6 +183,11 @@ export function OwnerSystemHealthSection() {
           <p className="nx-owner-modules__subtitle">
             API {measured(runtimeDiagnostics.deploy_marker)} · DB {measured(runtimeDiagnostics.db)} · PDF{' '}
             {measured(runtimeDiagnostics.pdf_engine)}
+            {runtimeDiagnostics.topology
+              ? ` · Web ${measured(runtimeDiagnostics.topology.web_edge)} · Pooler ${measured(
+                  runtimeDiagnostics.topology.supabase_pooler,
+                )} · API region ${measured(runtimeDiagnostics.topology.api_compute_region)}`
+              : ''}
           </p>
         ) : null}
         <table className="nx-owner-sheet">

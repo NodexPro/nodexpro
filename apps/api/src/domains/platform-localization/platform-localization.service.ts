@@ -607,25 +607,29 @@ export async function buildOwnerLanguagesAggregate(ctx: RequestContext, localeRa
 export async function loadPublishedTranslationCatalog(locale: string): Promise<Record<string, string>> {
   if (!isLocaleCode(locale)) return {};
   const bundled = bundledSourceForLocale(locale);
-  const { data: language } = await supabaseAdmin
-    .from('platform_languages')
-    .select('locale_code, status')
-    .eq('locale_code', locale)
-    .maybeSingle();
+  const [languageResult, snapshot] = await Promise.all([
+    supabaseAdmin
+      .from('platform_languages')
+      .select('locale_code, status')
+      .eq('locale_code', locale)
+      .maybeSingle(),
+    loadLatestPublishedSnapshot(locale),
+  ]);
+  const language = languageResult.data;
   if (!language || language.status !== 'published') {
     return { ...bundled };
   }
-  const [data, snapshot] = await Promise.all([
-    selectAllRows<{ key: string; value: string; status: string }>(() =>
-      supabaseAdmin
-        .from('platform_translation_values')
-        .select('key, value, status')
-        .eq('locale_code', locale)
-        .eq('status', 'published')
-        .order('key'),
-    ),
-    loadLatestPublishedSnapshot(locale),
-  ]);
+  if (snapshot && Object.keys(snapshot).length > 0) {
+    return mergePublishedCatalog({ bundled, snapshot, livePublished: {} });
+  }
+  const data = await selectAllRows<{ key: string; value: string; status: string }>(() =>
+    supabaseAdmin
+      .from('platform_translation_values')
+      .select('key, value, status')
+      .eq('locale_code', locale)
+      .eq('status', 'published')
+      .order('key'),
+  );
   const livePublished: Record<string, string> = {};
   for (const row of data) {
     if (typeof row.key === 'string' && typeof row.value === 'string' && row.value.trim()) {

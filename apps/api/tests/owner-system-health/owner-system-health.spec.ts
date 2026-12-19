@@ -272,6 +272,8 @@ test('owner runtime diagnostics carry deploy SHA, db, and pdf engine', () => {
   });
   assert.match(serviceSource, /resolveApiDeployMarker/);
   assert.match(serviceSource, /runtimeDiagnostics/);
+  assert.match(serviceSource, /PLATFORM_TOPOLOGY/);
+  assert.match(webSectionSource, /runtimeDiagnostics.topology/);
   assert.match(webSectionSource, /runtime_diagnostics/);
   assert.match(webSectionSource, /runtimeDiagnostics.deploy_marker/);
   assert.doesNotMatch(webSectionSource, /browser_path/);
