@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  NODEXPRO_POWERED_BY_LABEL,
   OFFICE_BRANDED_CLIENT_FROM_EMAIL,
+  OFFICE_LOGO_CONTENT_ID,
   buildOfficeBrandedClientEmail,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
@@ -103,9 +105,9 @@ test('Annual PDF copy is HE / EN / RU with RTL only for Hebrew', () => {
     language: printableReportLang('ru'),
     recipientEmail: 'ru-client@example.com',
   });
-  assert.equal(he.subject, 'מסמכים לצורך הגשת דוח שנתי לשנת 2025');
-  assert.equal(en.subject, 'Documents required for the 2025 annual tax return');
-  assert.equal(ru.subject, 'Документы для подачи годового налогового отчёта за 2025 год');
+  assert.equal(he.subject, 'רשימת מסמכים להגשת דוח שנתי לשנת 2025');
+  assert.equal(en.subject, 'Document list for filing the 2025 annual tax return');
+  assert.equal(ru.subject, 'Список документов для подачи годового налогового отчёта за 2025 год');
   assert.match(he.bodyText, /שלום רב/);
   assert.match(he.bodyText, /לשנת 2025/);
   assert.match(he.bodyText, /משרד לוי/);
@@ -149,7 +151,7 @@ test('reporting year is the annual period, never Date.now', () => {
     language: 'en',
     recipientEmail: 'year@example.com',
   });
-  assert.equal(built.subject, 'Documents required for the 2019 annual tax return');
+  assert.equal(built.subject, 'Document list for filing the 2019 annual tax return');
   assert.doesNotMatch(built.subject, new RegExp(String(new Date().getFullYear())));
   const source = readFileSync(join(dir, '../../src/domains/delivery/office-branded-client-email.pure.ts'), 'utf8');
   assert.doesNotMatch(source, /Date\.now/);
@@ -205,6 +207,81 @@ test('unsupported document types are not silently composed', () => {
         recipientEmail: 'a@example.com',
       }),
     /office_branded_document_type_unsupported/,
+  );
+});
+
+test('professional template always has Powered by NodexPro and omits empty logo slots', () => {
+  const withoutLogo = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2024,
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'a@example.com',
+  });
+  assert.match(withoutLogo.bodyHtml, /Powered by NodexPro/);
+  assert.match(withoutLogo.bodyHtml, /https:\/\/www\.nodexpro\.com/);
+  assert.match(withoutLogo.bodyText, new RegExp(NODEXPRO_POWERED_BY_LABEL));
+  assert.match(withoutLogo.bodyText, /https:\/\/www\.nodexpro\.com/);
+  assert.doesNotMatch(withoutLogo.bodyHtml, /<img /);
+  assert.match(withoutLogo.bodyHtml, /כהן ושות׳/);
+  assert.match(withoutLogo.bodyHtml, /אין להשיב להודעה זו/);
+  const withLogo = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2024,
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'a@example.com',
+    includeOfficeLogo: true,
+    officeLogoContentId: OFFICE_LOGO_CONTENT_ID,
+  });
+  assert.match(withLogo.bodyHtml, /cid:office-logo/);
+  assert.doesNotMatch(withLogo.bodyHtml, /https:\/\/.*supabase/i);
+});
+
+test('delivery channels render only provided links and hide empty slots', () => {
+  const both = buildOfficeBrandedClientEmail({
+    organizationId: 'org-a',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2022,
+    officeDisplayName: 'Office A',
+    language: 'he',
+    recipientEmail: 'a@example.com',
+    channels: [
+      {
+        id: 'docflow',
+        href: 'https://app.example.com/client-portal/docflow?intent=annual_documents&year=2022',
+        title: 'DocFlow',
+        subtitle: 'העלאה מאובטחת',
+        highlight: true,
+      },
+      {
+        id: 'whatsapp',
+        href: 'https://wa.me/972501111111?text=hello',
+        title: 'WhatsApp',
+        subtitle: 'שליחת מסמכים',
+        highlight: false,
+      },
+    ],
+  });
+  assert.match(both.bodyHtml, /בחרו כיצד להעביר אלינו את המסמכים/);
+  assert.match(both.bodyHtml, /DocFlow/);
+  assert.match(both.bodyHtml, /wa\.me\/972501111111/);
+  assert.doesNotMatch(both.bodyHtml, /mailto:/);
+  const none = buildOfficeBrandedClientEmail({
+    organizationId: 'org-b',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2021,
+    officeDisplayName: 'Office B',
+    language: 'en',
+    recipientEmail: 'b@example.com',
+    channels: [],
+  });
+  assert.doesNotMatch(none.bodyHtml, /Choose how to send/);
+  assert.doesNotMatch(
+    both.bodyHtml,
+    /javascript:/i,
   );
 });
 

@@ -6,6 +6,8 @@ export type DeliveryEmailAttachment = {
   filename: string;
   content_type?: string | null;
   content_base64?: string | null;
+  /** CID for inline images. Never a signed URL. */
+  content_id?: string | null;
 };
 
 export const PLATFORM_PRODUCTION_RESEND_ROUTE = 'platform_production_resend' as const;

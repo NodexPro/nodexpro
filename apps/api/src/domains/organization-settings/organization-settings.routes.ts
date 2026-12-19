@@ -108,4 +108,28 @@ router.post('/:id/settings/commands/update_organization_settings', ...withSettin
   }
 });
 
+router.post('/:id/settings/commands/upload_office_logo', ...withSettingsWrite, async (req, res, next) => {
+  try {
+    if (req.params.id !== req.context!.organizationId) {
+      return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+    }
+    const settings = await settingsService.uploadOfficeLogo(req.context!, req.params.id, req.body ?? {});
+    return res.json(settings);
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post('/:id/settings/commands/remove_office_logo', ...withSettingsWrite, async (req, res, next) => {
+  try {
+    if (req.params.id !== req.context!.organizationId) {
+      return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
+    }
+    const settings = await settingsService.removeOfficeLogo(req.context!, req.params.id);
+    return res.json(settings);
+  } catch (e) {
+    next(e);
+  }
+});
+
 export const organizationSettingsRoutes = router;

@@ -3556,7 +3556,7 @@ export async function executeAnnualTabCommand(
         supabaseAdmin
           .from('organization_settings')
           .select(
-            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
+            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents, logo_file_asset_id, display_logo_on_documents, display_logo_on_emails, whatsapp_number',
           )
           .eq('organization_id', orgId)
           .maybeSingle(),

@@ -47,7 +47,11 @@ export type {
 } from './delivery-email.types.js';
 export { PLATFORM_PRODUCTION_RESEND_ROUTE } from './delivery-email.types.js';
 export {
+  NODEXPRO_POWERED_BY_LABEL,
+  NODEXPRO_POWERED_BY_URL,
   OFFICE_BRANDED_CLIENT_FROM_EMAIL,
+  OFFICE_LOGO_CONTENT_ID,
+  annualClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
@@ -58,6 +62,7 @@ export {
 export type {
   OfficeBrandedClientDocumentType,
   OfficeBrandedClientEmailBuilt,
+  OfficeBrandedClientEmailChannel,
   OfficeBrandedClientEmailInput,
   OfficeBrandedClientEmailLanguage,
 } from './office-branded-client-email.pure.js';

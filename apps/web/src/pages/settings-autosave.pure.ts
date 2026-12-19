@@ -20,6 +20,7 @@ export const PROFILE_KEYS = [
   'country',
   'phone',
   'email',
+  'whatsappNumber',
   'website',
 ] as const;
 
@@ -30,6 +31,8 @@ export const DOCUMENT_KEYS = [
   'displayWebsiteOnDocuments',
   'displayAddressOnDocuments',
   'documentFooterNote',
+  'displayLogoOnDocuments',
+  'displayLogoOnEmails',
 ] as const;
 
 export const BANK_KEYS = [
@@ -76,6 +79,14 @@ export function isOfficeEmailReadyToPersist(value: string, phase: 'debounce' | '
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+export function isOfficeWhatsappReadyToPersist(value: string, phase: 'debounce' | 'blur'): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (phase === 'blur') return true;
+  const digits = trimmed.replace(/\D/g, '');
+  return /^[1-9]\d{7,14}$/.test(digits);
+}
+
 export function profilePatchFromForm(
   form: Record<string, unknown>,
   options: {
@@ -84,6 +95,7 @@ export function profilePatchFromForm(
     persistWebsite: boolean;
     websitePhase: 'debounce' | 'blur';
     persistEmail?: boolean;
+    persistWhatsapp?: boolean;
   },
 ): Record<string, unknown> | null {
   const payload: Record<string, unknown> = {
@@ -103,6 +115,9 @@ export function profilePatchFromForm(
   if (options.persistEmail !== false) {
     payload.email = String(form.email ?? '') || null;
   }
+  if (options.persistWhatsapp !== false) {
+    payload.whatsappNumber = String(form.whatsappNumber ?? '') || null;
+  }
   if (options.persistWebsite) {
     if (!isWebsiteReadyToPersist(String(form.website ?? ''), options.websitePhase)) return null;
     payload.website = String(form.website ?? '') || null;
@@ -118,6 +133,8 @@ export function documentPatchFromForm(form: Record<string, unknown>): Record<str
     displayWebsiteOnDocuments: !!form.displayWebsiteOnDocuments,
     displayAddressOnDocuments: !!form.displayAddressOnDocuments,
     documentFooterNote: String(form.documentFooterNote ?? '') || null,
+    displayLogoOnDocuments: !!form.displayLogoOnDocuments,
+    displayLogoOnEmails: !!form.displayLogoOnEmails,
   };
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiJson } from '../api/client';
-import { AUTH, orgSettings } from '../api/endpoints';
+import { AUTH, orgSettings, orgSettingsRemoveOfficeLogoCommand, orgSettingsUploadOfficeLogoCommand } from '../api/endpoints';
 import { AccountRequiredMark } from '../components/glass/AccountRequiredMark';
 import { useI18n } from '../i18n/I18nProvider';
 import '../styles/nx-glass-surface.css';
@@ -46,6 +46,7 @@ interface SettingsData {
     email: string | null;
     website: string | null;
     logoFileAssetId: string | null;
+    whatsappNumber: string | null;
   };
   country_configuration?: {
     status: 'configured' | 'not_configured';
@@ -59,6 +60,10 @@ interface SettingsData {
     displayWebsiteOnDocuments: boolean;
     displayAddressOnDocuments: boolean;
     documentFooterNote: string | null;
+    logoFileAssetId: string | null;
+    logoPreviewUrl: string | null;
+    displayLogoOnDocuments: boolean;
+    displayLogoOnEmails: boolean;
   };
   signature?: {
     signatureText: string | null;
@@ -88,12 +93,15 @@ function formFromSettings(d: SettingsData): Record<string, unknown> {
     phone: d.profile?.phone ?? '',
     email: d.profile?.email ?? '',
     website: d.profile?.website ?? '',
+    whatsappNumber: d.profile?.whatsappNumber ?? '',
     displayNameOnDocuments: d.documentIdentity?.displayNameOnDocuments ?? '',
     displayPhoneOnDocuments: d.documentIdentity?.displayPhoneOnDocuments,
     displayEmailOnDocuments: d.documentIdentity?.displayEmailOnDocuments,
     displayWebsiteOnDocuments: d.documentIdentity?.displayWebsiteOnDocuments,
     displayAddressOnDocuments: d.documentIdentity?.displayAddressOnDocuments,
     documentFooterNote: d.documentIdentity?.documentFooterNote ?? '',
+    displayLogoOnDocuments: d.documentIdentity?.displayLogoOnDocuments,
+    displayLogoOnEmails: d.documentIdentity?.displayLogoOnEmails,
     signatureText: d.signature?.signatureText ?? '',
     bankAccountHolder: d.bankDetails?.bankAccountHolder ?? '',
     bankName: d.bankDetails?.bankName ?? '',
@@ -151,6 +159,7 @@ export function Settings() {
   const [additionalEmail, setAdditionalEmail] = useState('');
   const [securityBusy, setSecurityBusy] = useState(false);
   const [passwordResetSent, setPasswordResetSent] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
   const [locForm, setLocForm] = useState({
     language_code: 'en',
     timezone: 'Asia/Jerusalem',
@@ -247,6 +256,49 @@ export function Settings() {
   const countryFieldWarning =
     data?.profile?.countryWarning ||
     (data?.country_configuration?.status === 'not_configured' ? t('settings.profile.countryIncomplete') : null);
+
+  const applySettingsAggregate = (updated: SettingsData) => {
+    setData(updated);
+    autosave.applyLoadedForm(formFromSettings(updated));
+  };
+
+  const onOfficeLogoSelected = async (file: File | null) => {
+    if (!file || !orgId || !capabilities.canEditSettings) return;
+    setLogoBusy(true);
+    setError('');
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
+      const updated = await apiJson<SettingsData>(orgSettingsUploadOfficeLogoCommand(orgId), {
+        method: 'POST',
+        body: JSON.stringify({
+          file_name: file.name,
+          mime_type: file.type || 'image/png',
+          file_base64: btoa(binary),
+        }),
+      });
+      applySettingsAggregate(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('settings.errors.saveFailed'));
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const onOfficeLogoRemove = async () => {
+    if (!orgId || !capabilities.canEditSettings) return;
+    setLogoBusy(true);
+    setError('');
+    try {
+      const updated = await apiJson<SettingsData>(orgSettingsRemoveOfficeLogoCommand(orgId), { method: 'POST' });
+      applySettingsAggregate(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('settings.errors.saveFailed'));
+    } finally {
+      setLogoBusy(false);
+    }
+  };
 
   const runSecurityCommand = async (path: string, body: Record<string, unknown>) => {
     setSecurityBusy(true);
@@ -701,6 +753,18 @@ export function Settings() {
                 />
               </label>
               <label className="nx-glass-label">
+                {t('settings.profile.whatsappNumber')}
+                <input
+                  type="tel"
+                  value={(form.whatsappNumber as string) ?? ''}
+                  onChange={(e) => autosave.changeField('whatsappNumber', e.target.value, 'text')}
+                  onBlur={() => autosave.blurField('whatsappNumber')}
+                  className="nx-glass-input"
+                  placeholder="+972..."
+                  readOnly={!capabilities.canEditSettings}
+                />
+              </label>
+              <label className="nx-glass-label">
                 {t('settings.profile.website')}
                 <input
                   type="url"
@@ -857,6 +921,68 @@ export function Settings() {
                       readOnly={!capabilities.canEditSettings}
                     />
                   </label>
+                  <div className="nx-settings-office-logo">
+                    <div className="nx-glass-label">{t('settings.documentIdentity.officeLogo')}</div>
+                    <div className="nx-settings-office-logo__row">
+                      <div className="nx-settings-office-logo__thumb" aria-hidden={data?.documentIdentity?.logoPreviewUrl ? undefined : true}>
+                        {data?.documentIdentity?.logoPreviewUrl ? (
+                          <img src={data.documentIdentity.logoPreviewUrl} alt="" />
+                        ) : (
+                          <span>{t('settings.documentIdentity.officeLogoEmpty')}</span>
+                        )}
+                      </div>
+                      <div className="nx-settings-office-logo__actions">
+                        {capabilities.canEditSettings ? (
+                          <label className="nx-btn nx-btn-taxes-compact">
+                            {data?.documentIdentity?.logoFileAssetId
+                              ? t('settings.documentIdentity.officeLogoReplace')
+                              : t('settings.documentIdentity.officeLogoUpload')}
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              hidden
+                              disabled={logoBusy}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                e.target.value = '';
+                                void onOfficeLogoSelected(file);
+                              }}
+                            />
+                          </label>
+                        ) : null}
+                        {capabilities.canEditSettings && data?.documentIdentity?.logoFileAssetId ? (
+                          <button
+                            type="button"
+                            className="nx-btn nx-btn-taxes-compact"
+                            disabled={logoBusy}
+                            onClick={() => void onOfficeLogoRemove()}
+                          >
+                            {t('settings.documentIdentity.officeLogoRemove')}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="nx-settings-logo-flags">
+                      <label className="nx-settings-check">
+                        <input
+                          type="checkbox"
+                          checked={!!form.displayLogoOnDocuments}
+                          onChange={(e) => autosave.changeField('displayLogoOnDocuments', e.target.checked, 'checkbox')}
+                          disabled={!capabilities.canEditSettings}
+                        />
+                        {t('settings.documentIdentity.displayLogoOnDocuments')}
+                      </label>
+                      <label className="nx-settings-check">
+                        <input
+                          type="checkbox"
+                          checked={!!form.displayLogoOnEmails}
+                          onChange={(e) => autosave.changeField('displayLogoOnEmails', e.target.checked, 'checkbox')}
+                          disabled={!capabilities.canEditSettings}
+                        />
+                        {t('settings.documentIdentity.displayLogoOnEmails')}
+                      </label>
+                    </div>
+                  </div>
                 </div>
               </div>
 

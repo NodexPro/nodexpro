@@ -53,6 +53,7 @@ function envelopeToSendInput(
       filename: attachment.filename,
       content_type: attachment.content_type ?? null,
       content_base64: attachment.content_base64 ?? null,
+      content_id: attachment.content_id ?? null,
     })),
     idempotencyKey: envelope.idempotencyKey?.trim() || null,
   };

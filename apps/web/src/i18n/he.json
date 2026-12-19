@@ -445,6 +445,7 @@
       "country": "מדינה",
       "phone": "טלפון",
       "email": "אימייל המשרד",
+      "whatsappNumber": "מספר WhatsApp של המשרד",
       "website": "אתר",
       "countryStatus": "הגדרת מדינה",
       "countryConfigured": "המדינה מוגדרת ומוכנה",
@@ -476,7 +477,14 @@
       "displayAddressOnDocuments": "הצג כתובת במסמכים",
       "documentFooterNote": "הערת תחתית",
       "footerNotePlaceholder": "למשל: עסק זה פועל באמצעות NodexPro.",
-      "footerNoteDefault": "עסק זה פועל באמצעות NodexPro."
+      "footerNoteDefault": "עסק זה פועל באמצעות NodexPro.",
+      "officeLogo": "לוגו המשרד",
+      "officeLogoEmpty": "אין לוגו",
+      "officeLogoUpload": "העלאה",
+      "officeLogoReplace": "החלפה",
+      "officeLogoRemove": "הסרה",
+      "displayLogoOnDocuments": "הצג לוגו במסמכים",
+      "displayLogoOnEmails": "הצג לוגו במיילים"
     },
     "signature": {
       "section": "חתימה",

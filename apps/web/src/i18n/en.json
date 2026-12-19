@@ -445,6 +445,7 @@
       "country": "Country",
       "phone": "Phone",
       "email": "Office email",
+      "whatsappNumber": "Office WhatsApp number",
       "website": "Website",
       "countryStatus": "Country configuration",
       "countryConfigured": "Country is configured and ready",
@@ -476,7 +477,14 @@
       "displayAddressOnDocuments": "Show address on documents",
       "documentFooterNote": "Footer note",
       "footerNotePlaceholder": "e.g. This business operates through NodexPro.",
-      "footerNoteDefault": "This business operates through NodexPro."
+      "footerNoteDefault": "This business operates through NodexPro.",
+      "officeLogo": "Office logo",
+      "officeLogoEmpty": "No logo",
+      "officeLogoUpload": "Upload",
+      "officeLogoReplace": "Replace",
+      "officeLogoRemove": "Remove",
+      "displayLogoOnDocuments": "Show logo on documents",
+      "displayLogoOnEmails": "Show logo in emails"
     },
     "signature": {
       "section": "Signature",

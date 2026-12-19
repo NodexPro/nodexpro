@@ -90,6 +90,16 @@ export function ClientPortalDocflow() {
   }, [loadAggregate]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('intent') !== 'annual_documents') return;
+    const year = Number(params.get('year'));
+    if (!Number.isInteger(year) || year < 1990 || year > 2200) return;
+    setComposer((prev) => prev || `מסמכים לדוח שנתי לשנת ${year}`);
+    setShowEmptyDraftComposer(true);
+  }, []);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia('(max-width: 900px)');
     const apply = () => setIsNarrowLayout(media.matches);

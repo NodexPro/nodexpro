@@ -5,6 +5,10 @@
  */
 
 export const OFFICE_BRANDED_CLIENT_FROM_EMAIL = 'noreply@mailer.nodexpro.com';
+export const NODEXPRO_POWERED_BY_URL = 'https://www.nodexpro.com';
+export const NODEXPRO_POWERED_BY_LABEL = 'Powered by NodexPro';
+export const OFFICE_LOGO_CONTENT_ID = 'office-logo';
+const NODEXPRO_CHANNEL_HIGHLIGHT = '#0E8A96';
 
 export const OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES = ['annual_client_document_list'] as const;
 export type OfficeBrandedClientDocumentType = (typeof OFFICE_BRANDED_CLIENT_DOCUMENT_TYPES)[number];
@@ -22,6 +26,16 @@ export type OfficeDocumentDisplayNameInput = {
   organizationsName?: string | null;
 };
 
+export type OfficeBrandedClientEmailChannelId = 'docflow' | 'whatsapp' | 'email';
+
+export type OfficeBrandedClientEmailChannel = {
+  id: OfficeBrandedClientEmailChannelId;
+  href: string;
+  title: string;
+  subtitle: string;
+  highlight: boolean;
+};
+
 export type OfficeBrandedClientEmailInput = {
   organizationId: string;
   documentType: OfficeBrandedClientDocumentType;
@@ -29,6 +43,9 @@ export type OfficeBrandedClientEmailInput = {
   officeDisplayName: string;
   language: string | null | undefined;
   recipientEmail: string;
+  includeOfficeLogo?: boolean;
+  officeLogoContentId?: string | null;
+  channels?: readonly OfficeBrandedClientEmailChannel[] | null;
 };
 
 export type OfficeBrandedClientEmailBuilt = {
@@ -42,6 +59,8 @@ export type OfficeBrandedClientEmailBuilt = {
   attachmentFilename: string;
   language: OfficeBrandedClientEmailLanguage;
   textDirection: OfficeBrandedClientEmailDirection;
+  includeOfficeLogo: boolean;
+  officeLogoContentId: string | null;
 };
 
 /** Same office letterhead chain as Annual PDF: documents display name → org settings name → organizations.name. */
@@ -120,35 +139,138 @@ function escapeHtml(value: string): string {
 function annualCopy(
   language: OfficeBrandedClientEmailLanguage,
   year: number,
-): { subject: string; greeting: string; body: string; closing: string; footer: string; filename: string } {
+): {
+  subject: string;
+  greeting: string;
+  intro: string;
+  request: string;
+  closing: string;
+  footer: string;
+  filename: string;
+  channelsHeading: string;
+  docflowTitle: string;
+  docflowSubtitle: string;
+  whatsappTitle: string;
+  whatsappSubtitle: string;
+  emailTitle: string;
+  emailSubtitle: string;
+  whatsappPreset: string;
+  replySubject: string;
+} {
   if (language === 'en') {
     return {
-      subject: `Documents required for the ${year} annual tax return`,
+      subject: `Document list for filing the ${year} annual tax return`,
       greeting: 'Hello,',
-      body: `Attached is the list of documents required for the ${year} annual tax return.`,
+      intro: `In preparation for the ${year} annual tax return, the list of required documents is attached.`,
+      request: 'Please send the documents to our office according to the attached list.',
       closing: 'Kind regards,',
-      footer: 'This message was sent automatically. Please do not reply to this email.',
+      footer: 'This message was sent automatically. Please do not reply to this message.',
       filename: `Documents for ${year} annual tax return.pdf`,
+      channelsHeading: 'Choose how to send us the documents',
+      docflowTitle: 'DocFlow',
+      docflowSubtitle: 'Secure upload',
+      whatsappTitle: 'WhatsApp',
+      whatsappSubtitle: 'Send documents',
+      emailTitle: 'Email',
+      emailSubtitle: 'Send documents',
+      whatsappPreset: `Hello, I would like to send documents for the ${year} annual tax return.`,
+      replySubject: `Documents for the ${year} annual tax return`,
     };
   }
   if (language === 'ru') {
     return {
-      subject: `Документы для подачи годового налогового отчёта за ${year} год`,
+      subject: `Список документов для подачи годового налогового отчёта за ${year} год`,
       greeting: 'Здравствуйте,',
-      body: `Во вложении список документов, необходимых для подачи годового налогового отчёта за ${year} год.`,
+      intro: `К подготовке годового налогового отчёта за ${year} год прилагается список необходимых документов.`,
+      request: 'Просим передать в наш офис документы согласно приложенному списку.',
       closing: 'С уважением,',
-      footer: 'Это сообщение отправлено автоматически. Пожалуйста, не отвечайте на это письмо.',
+      footer: 'Это сообщение отправлено автоматически. Пожалуйста, не отвечайте на это сообщение.',
       filename: `Документы для годового отчёта ${year}.pdf`,
+      channelsHeading: 'Выберите, как передать нам документы',
+      docflowTitle: 'DocFlow',
+      docflowSubtitle: 'Защищённая загрузка',
+      whatsappTitle: 'WhatsApp',
+      whatsappSubtitle: 'Отправка документов',
+      emailTitle: 'Email',
+      emailSubtitle: 'Отправка документов',
+      whatsappPreset: `Здравствуйте, хочу передать документы для подготовки годового отчёта за ${year} год.`,
+      replySubject: `Документы для годового отчёта за ${year} год`,
     };
   }
   return {
-    subject: `מסמכים לצורך הגשת דוח שנתי לשנת ${year}`,
+    subject: `רשימת מסמכים להגשת דוח שנתי לשנת ${year}`,
     greeting: 'שלום רב,',
-    body: `מצורפת רשימת המסמכים הנדרשים לצורך הגשת הדוח השנתי לשנת ${year}.`,
+    intro: `לקראת הכנת הדוח השנתי לשנת ${year}, מצורפת רשימת המסמכים הנדרשים.`,
+    request: 'נבקש להעביר למשרדנו את המסמכים בהתאם לרשימה המצורפת.',
     closing: 'בברכה,',
-    footer: 'הודעה זו נשלחה באופן אוטומטי. אין להשיב למייל זה.',
+    footer: 'הודעה זו נשלחה באופן אוטומטי. אין להשיב להודעה זו.',
     filename: `רשימת מסמכים דוח שנתי ${year}.pdf`,
+    channelsHeading: 'בחרו כיצד להעביר אלינו את המסמכים',
+    docflowTitle: 'DocFlow',
+    docflowSubtitle: 'העלאה מאובטחת',
+    whatsappTitle: 'WhatsApp',
+    whatsappSubtitle: 'שליחת מסמכים',
+    emailTitle: 'Email',
+    emailSubtitle: 'שליחת מסמכים',
+    whatsappPreset: `שלום, ברצוני להעביר מסמכים לצורך הכנת הדוח השנתי לשנת ${year}.`,
+    replySubject: `מסמכים לדוח שנתי לשנת ${year}`,
   };
+}
+
+export function annualClientDocumentChannelCopy(
+  language: string | null | undefined,
+  year: number,
+): ReturnType<typeof annualCopy> {
+  const parsed = parseOfficeBrandedReportingYear(year);
+  if (parsed == null) throw new Error('reporting_period_year_required');
+  return annualCopy(resolveOfficeBrandedClientEmailLanguage(language), parsed);
+}
+
+function safeChannelHref(raw: string): string {
+  const href = String(raw ?? '').trim();
+  if (!/^(https?:|mailto:)/i.test(href)) return '';
+  if (/[\u0000-\u001F\u007F]/.test(href)) return '';
+  return href;
+}
+
+function renderChannelsHtml(
+  channels: readonly OfficeBrandedClientEmailChannel[],
+  heading: string,
+  align: 'right' | 'left',
+): string {
+  if (!channels.length) return '';
+  const cells = channels
+    .map((channel) => {
+      const href = safeChannelHref(channel.href);
+      if (!href) return '';
+      const bg = channel.highlight ? NODEXPRO_CHANNEL_HIGHLIGHT : '#F4F7F8';
+      const color = channel.highlight ? '#FFFFFF' : '#16323A';
+      const subColor = channel.highlight ? '#E7F7F8' : '#5A6B70';
+      return `<td style="padding:0 6px;width:33%;vertical-align:top;">
+        <a href="${escapeHtml(href)}" style="display:block;text-decoration:none;background:${bg};color:${color};border-radius:8px;padding:12px 10px;text-align:center;">
+          <span style="display:block;font-size:14px;font-weight:700;line-height:1.2;">${escapeHtml(channel.title)}</span>
+          <span style="display:block;margin-top:4px;font-size:12px;font-weight:500;color:${subColor};">${escapeHtml(channel.subtitle)}</span>
+        </a>
+      </td>`;
+    })
+    .join('');
+  const textLinks = channels
+    .map((channel) => {
+      const href = safeChannelHref(channel.href);
+      if (!href) return '';
+      return `<a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(channel.title)} — ${escapeHtml(channel.subtitle)}</a>`;
+    })
+    .filter(Boolean)
+    .join(' · ');
+  return `<p style="margin:20px 0 10px;font-size:15px;font-weight:700;text-align:${align};">${escapeHtml(heading)}</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 8px;"><tr>${cells}</tr></table>
+    <p style="margin:0 0 18px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};">${textLinks}</p>`;
+}
+
+function renderChannelsText(channels: readonly OfficeBrandedClientEmailChannel[], heading: string): string {
+  if (!channels.length) return '';
+  const lines = channels.map((channel) => `${channel.title} — ${channel.subtitle}: ${channel.href}`);
+  return [heading, ...lines, ''].join('\n');
 }
 
 export function buildOfficeBrandedClientEmail(
@@ -175,16 +297,63 @@ export function buildOfficeBrandedClientEmail(
   }
   const copy = annualCopy(language, year);
   const direction = officeBrandedClientEmailDirection(language);
-  const bodyText = [copy.greeting, '', copy.body, '', `${copy.closing}`, fromDisplayName, '', copy.footer].join('\n');
-  const bodyHtml = [
-    `<!DOCTYPE html><html lang="${language}" dir="${direction}"><head><meta charset="utf-8"></head>`,
-    `<body style="margin:0;padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#111111;background:#ffffff;">`,
-    `<p>${escapeHtml(copy.greeting)}</p>`,
-    `<p>${escapeHtml(copy.body)}</p>`,
-    `<p>${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>`,
-    `<p style="margin-top:24px;font-size:13px;color:#555555;">${escapeHtml(copy.footer)}</p>`,
-    `</body></html>`,
-  ].join('');
+  const align = direction === 'rtl' ? 'right' : 'left';
+  const channels = (input.channels ?? []).filter((channel) => safeChannelHref(channel.href));
+  const includeOfficeLogo = Boolean(input.includeOfficeLogo);
+  const logoCid = includeOfficeLogo
+    ? String(input.officeLogoContentId ?? OFFICE_LOGO_CONTENT_ID).trim() || OFFICE_LOGO_CONTENT_ID
+    : null;
+  const logoHtml = logoCid
+    ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="120" style="display:block;border:0;outline:none;text-decoration:none;max-width:120px;height:auto;margin:0 0 10px;" />`
+    : '';
+  const headerHtml = `<td style="padding:20px 24px 12px;text-align:${align};">
+      ${logoHtml}
+      <p style="margin:0;font-size:18px;line-height:1.3;font-weight:700;color:#12262B;">${escapeHtml(fromDisplayName)}</p>
+    </td>`;
+  const channelsHtml = renderChannelsHtml(channels, copy.channelsHeading, align);
+  const bodyText = [
+    copy.greeting,
+    '',
+    copy.intro,
+    '',
+    copy.request,
+    '',
+    renderChannelsText(channels, copy.channelsHeading).trimEnd(),
+    copy.closing,
+    fromDisplayName,
+    '',
+    copy.footer,
+    '',
+    `${NODEXPRO_POWERED_BY_LABEL} ${NODEXPRO_POWERED_BY_URL}`,
+  ]
+    .filter((line, index, all) => !(line === '' && all[index - 1] === ''))
+    .join('\n');
+  const bodyHtml = `<!DOCTYPE html>
+<html lang="${language}" dir="${direction}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#ffffff;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff;">
+    <tr><td align="center" style="padding:16px 8px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#12262B;font-size:16px;line-height:1.6;">
+        <tr>${headerHtml}</tr>
+        <tr><td style="padding:8px 24px 8px;text-align:${align};">
+          <p style="margin:0 0 12px;">${escapeHtml(copy.greeting)}</p>
+          <p style="margin:0 0 12px;">${escapeHtml(copy.intro)}</p>
+          <p style="margin:0 0 8px;">${escapeHtml(copy.request)}</p>
+          ${channelsHtml}
+          <p style="margin:18px 0 0;">${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>
+          <p style="margin:20px 0 0;font-size:13px;color:#5A6B70;">${escapeHtml(copy.footer)}</p>
+        </td></tr>
+        <tr><td style="padding:16px 24px 24px;text-align:${align};border-top:1px solid #E6EEEF;">
+          <p style="margin:0;font-size:12px;color:#7A8A8E;">
+            <a href="${NODEXPRO_POWERED_BY_URL}" style="color:#7A8A8E;text-decoration:none;">${NODEXPRO_POWERED_BY_LABEL}</a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
   return {
     fromEmail: OFFICE_BRANDED_CLIENT_FROM_EMAIL,
     fromDisplayName,
@@ -196,5 +365,7 @@ export function buildOfficeBrandedClientEmail(
     attachmentFilename: sanitizeAttachmentFilename(copy.filename),
     language,
     textDirection: direction,
+    includeOfficeLogo,
+    officeLogoContentId: logoCid,
   };
 }

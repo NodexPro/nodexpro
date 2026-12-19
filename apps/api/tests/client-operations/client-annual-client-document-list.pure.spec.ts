@@ -91,6 +91,20 @@ test('client PDF snapshot omits internal codes, statuses and accountant notes', 
   assert.doesNotMatch(html, /wait for client/);
   assert.doesNotMatch(html, /missing/);
   assert.equal(clientDocumentListPdfContainsForbiddenClientContent(html), false);
+  assert.doesNotMatch(html, /class="logo"/);
+  const withLogo = buildClientDocumentListPdfHtml(snapshot, {
+    officeLogoDataUrl:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  });
+  assert.match(withLogo, /class="logo"/);
+  assert.doesNotMatch(
+    buildClientDocumentListPdfHtml(snapshot, { officeLogoDataUrl: 'javascript:alert(1)' }),
+    /class="logo"/,
+  );
+  assert.doesNotMatch(
+    buildClientDocumentListPdfHtml(snapshot, { officeLogoDataUrl: 'data:image/svg+xml;base64,AAAA' }),
+    /class="logo"/,
+  );
 });
 
 test('client document list includes optional catalog keys even when they are not persisted', () => {
@@ -209,8 +223,17 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /from_display_name: branded\.fromDisplayName/);
   assert.match(service, /parseOfficeBrandedReportingYear\(sendRow\.tax_year\)/);
   assert.match(service, /resolveOfficeDocumentDisplayName/);
+  assert.match(service, /content_id: branded\.officeLogoContentId/);
+  assert.match(service, /client_portal_users/);
+  assert.match(service, /whatsapp_number/);
+  assert.match(service, /buildMailtoUrl/);
+  assert.match(service, /sanitizeOfficeWhatsappNumber/);
+  assert.match(service, /intent=annual_documents/);
+  assert.match(service, /client-portal\/docflow/);
   assert.doesNotMatch(service, /resolveEmailProvider/);
   assert.doesNotMatch(service, /NodexPro/);
+  assert.doesNotMatch(service, /income_document_branding/);
+  assert.doesNotMatch(service, /client_logo/);
   const emailFn = service.slice(service.indexOf('export async function sendAnnualClientDocumentListViaEmail'));
   assert.doesNotMatch(emailFn, /clientDocumentListPdfTitle/);
   assert.doesNotMatch(emailFn, /generateAnnualClientDocumentListPdf/);

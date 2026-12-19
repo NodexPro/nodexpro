@@ -12,6 +12,7 @@ import {
   isKnownCountryCode,
   isStaleAutosaveGeneration,
   isOfficeEmailReadyToPersist,
+  isOfficeWhatsappReadyToPersist,
   isWebsiteReadyToPersist,
   localizationCommandFromForm,
   mergeFormKeepingDirty,
@@ -50,9 +51,29 @@ test('autosave debounce is 800ms and country must be known before persist', () =
       phone: null,
       email: null,
       website: null,
+      whatsappNumber: null,
       country: 'IL',
     },
   );
+});
+
+test('incomplete WhatsApp is omitted on debounce and empty number is allowed', () => {
+  assert.equal(isOfficeWhatsappReadyToPersist('', 'debounce'), true);
+  assert.equal(isOfficeWhatsappReadyToPersist('972', 'debounce'), false);
+  assert.equal(isOfficeWhatsappReadyToPersist('+972 50-111-1111', 'debounce'), true);
+  assert.equal(isOfficeWhatsappReadyToPersist('972', 'blur'), true);
+  const omitted = profilePatchFromForm(
+    { organizationName: 'Acme', whatsappNumber: '972' },
+    {
+      countryOptions: COUNTRIES,
+      includeCountry: false,
+      persistWebsite: false,
+      websitePhase: 'debounce',
+      persistEmail: false,
+      persistWhatsapp: false,
+    },
+  );
+  assert.equal(omitted && Object.prototype.hasOwnProperty.call(omitted, 'whatsappNumber'), false);
 });
 
 test('incomplete office email is omitted on debounce and empty email is allowed', () => {
@@ -136,6 +157,8 @@ test('domain payloads stay scoped and localization rejects empty codes', () => {
     displayWebsiteOnDocuments: false,
     displayAddressOnDocuments: false,
     documentFooterNote: null,
+    displayLogoOnDocuments: false,
+    displayLogoOnEmails: false,
   });
   assert.equal(bankPatchFromForm({ bankName: 'Leumi' }).bankName, 'Leumi');
   assert.equal(signaturePatchFromForm({ signatureText: 'Regards' }).signatureText, 'Regards');

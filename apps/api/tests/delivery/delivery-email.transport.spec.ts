@@ -201,13 +201,22 @@ test('timeout and network failures stay uncertain and do not mint a new idempote
 test('Resend wire attachments are base64 strings, not Buffer JSON', () => {
   const pdf = Buffer.from('%PDF-hello').toString('base64');
   const wire = buildResendApiAttachments([
+    {
+      filename: 'office-logo.png',
+      content_type: 'image/png',
+      content_base64: pdf,
+      content_id: 'office-logo',
+    },
     { filename: 'client-document-list.pdf', content_type: 'application/pdf', content_base64: pdf },
   ]);
   const serialized = JSON.stringify({ attachments: wire });
   assert.equal(JSON.parse(serialized).attachments[0]?.content, pdf);
+  assert.equal(JSON.parse(serialized).attachments[0]?.content_id, 'office-logo');
+  assert.equal(JSON.parse(serialized).attachments[1]?.content_id, undefined);
   assert.equal(typeof JSON.parse(serialized).attachments[0]?.content, 'string');
   assert.doesNotMatch(serialized, /"type":"Buffer"/);
   assert.equal(Buffer.isBuffer(wire?.[0]?.content), false);
+  assert.match(readFileSync(join(dir, '../../src/shared/email-delivery.adapter.ts'), 'utf8'), /cid: contentId/);
 });
 
 test('Resend adapter matches working owner-config send: base64 content and Idempotency-Key header', () => {

@@ -212,8 +212,20 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSnapshot): string {
+function isSafeOfficeLogoDataUrl(raw: string): boolean {
+  return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(raw.replace(/\s/g, ''));
+}
+
+export function buildClientDocumentListPdfHtml(
+  snapshot: ClientDocumentListPdfSnapshot,
+  options?: { officeLogoDataUrl?: string | null },
+): string {
   const title = snapshot.title || clientDocumentListPdfTitle(snapshot.tab_scope);
+  const logoDataUrl = String(options?.officeLogoDataUrl ?? '').trim();
+  const logoHtml =
+    logoDataUrl && isSafeOfficeLogoDataUrl(logoDataUrl)
+      ? `<div class="logo"><img src="${logoDataUrl}" alt=""/></div>`
+      : '';
   const itemsHtml = snapshot.items.length
     ? snapshot.items
         .map((item) => {
@@ -251,6 +263,8 @@ export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSn
     margin: 0;
     padding: 8px 4px;
   }
+  .logo { margin: 0 0 14px; }
+  .logo img { max-width: 140px; max-height: 64px; object-fit: contain; }
   h1 { font-size: 20px; margin: 0 0 12px; }
   .meta { font-size: 14px; margin: 0 0 6px; }
   ol { padding: 0 22px 0 0; margin: 18px 0 24px; }
@@ -267,6 +281,7 @@ export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSn
 </style>
 </head>
 <body>
+  ${logoHtml}
   <h1>${escapeHtml(title)}</h1>
   ${officeMeta}
   <p class="meta">לקוח: ${escapeHtml(snapshot.client_name)}</p>

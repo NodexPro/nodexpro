@@ -6,6 +6,7 @@ export type EmailAttachmentInput = {
   filename: string;
   content_type?: string | null;
   content_base64?: string | null;
+  content_id?: string | null;
 };
 
 export type EmailSendInput = {
@@ -36,25 +37,38 @@ export function requireAttachmentBase64(attachment: EmailAttachmentInput): strin
 
 export function buildResendApiAttachments(
   attachments: EmailAttachmentInput[] | undefined,
-): Array<{ filename: string; content: string }> | undefined {
+): Array<{ filename: string; content: string; content_id?: string }> | undefined {
   if (!attachments?.length) return undefined;
-  return attachments.map((attachment) => ({
-    filename: attachment.filename,
-    content: requireAttachmentBase64(attachment),
-  }));
+  return attachments.map((attachment) => {
+    const contentId = String(attachment.content_id ?? '').trim();
+    return {
+      filename: attachment.filename,
+      content: requireAttachmentBase64(attachment),
+      ...(contentId ? { content_id: contentId } : {}),
+    };
+  });
 }
 
 function resendAttachments(input: EmailSendInput): Array<{ filename: string; content: string }> | undefined {
   return buildResendApiAttachments(input.attachments);
 }
 
-function smtpAttachments(input: EmailSendInput): Array<{ filename: string; content: Buffer; contentType?: string }> | undefined {
+function smtpAttachments(input: EmailSendInput): Array<{
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+  cid?: string;
+}> | undefined {
   if (!input.attachments?.length) return undefined;
-  return input.attachments.map((attachment) => ({
-    filename: attachment.filename,
-    content: attachmentContentBuffer(attachment),
-    contentType: attachment.content_type ?? undefined,
-  }));
+  return input.attachments.map((attachment) => {
+    const contentId = String(attachment.content_id ?? '').trim();
+    return {
+      filename: attachment.filename,
+      content: attachmentContentBuffer(attachment),
+      contentType: attachment.content_type ?? undefined,
+      ...(contentId ? { cid: contentId } : {}),
+    };
+  });
 }
 
 function sendGridAttachments(input: EmailSendInput):

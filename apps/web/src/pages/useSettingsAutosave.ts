@@ -9,7 +9,8 @@ import {
   fieldDomain,
   hasPendingAutosaveWork,
   isStaleAutosaveGeneration,
-  isOfficeEmailReadyToPersist,
+    isOfficeEmailReadyToPersist,
+    isOfficeWhatsappReadyToPersist,
   isWebsiteReadyToPersist,
   localizationCommandFromForm,
   mergeFormKeepingDirty,
@@ -118,12 +119,16 @@ export function useSettingsAutosave<TSettings>(options: {
     const persistWebsite = !websiteDirty || isWebsiteReadyToPersist(String(formRef.current.website ?? ''), phase);
     const emailDirty = dirtyRef.current.has('email');
     const persistEmail = !emailDirty || isOfficeEmailReadyToPersist(String(formRef.current.email ?? ''), phase);
+    const whatsappDirty = dirtyRef.current.has('whatsappNumber');
+    const persistWhatsapp =
+      !whatsappDirty || isOfficeWhatsappReadyToPersist(String(formRef.current.whatsappNumber ?? ''), phase);
     return profilePatchFromForm(formRef.current, {
       countryOptions: countryOptionsRef.current,
       includeCountry: dirtyRef.current.has('country'),
       persistWebsite,
       websitePhase: phase,
       persistEmail,
+      persistWhatsapp,
     });
   }, []);
 

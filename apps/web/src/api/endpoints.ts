@@ -86,6 +86,10 @@ export const orgBillingClientProcessing = (id: string) => `/organizations/${id}/
 export const orgBillingCommand = (id: string, command: string) =>
   `/organizations/${id}/commands/${encodeURIComponent(command)}`;
 export const orgSettingsUpdateCommand = (id: string) => `/organizations/${id}/settings/commands/update_organization_settings`;
+export const orgSettingsUploadOfficeLogoCommand = (id: string) =>
+  `/organizations/${id}/settings/commands/upload_office_logo`;
+export const orgSettingsRemoveOfficeLogoCommand = (id: string) =>
+  `/organizations/${id}/settings/commands/remove_office_logo`;
 export const orgCountrySettings = (id: string) => `/organizations/${id}/country-settings`;
 export const orgSettingsFileOpen = (orgId: string, fileAssetId: string) =>
   `/organizations/${orgId}/settings/files/${fileAssetId}/open`;

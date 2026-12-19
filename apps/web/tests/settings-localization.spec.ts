@@ -174,6 +174,22 @@ test('Settings V4 hides country-config card and uses safe domain autosave', () =
   assert.equal((settings.match(/settings\.profile\.country(?![A-Za-z])/g) ?? []).length, 2);
   assert.match(settings, /useSettingsAutosave/);
   assert.match(settings, /changeField\('displayPhoneOnDocuments'/);
+  const identityFields = settings.slice(
+    settings.indexOf('settings.documentIdentity.section'),
+    settings.indexOf('settings.signature.section'),
+  );
+  const logoOrder = [
+    identityFields.indexOf('settings.documentIdentity.documentFooterNote'),
+    identityFields.indexOf('settings.documentIdentity.officeLogo'),
+    identityFields.indexOf('settings.documentIdentity.displayLogoOnDocuments'),
+    identityFields.indexOf('settings.documentIdentity.displayLogoOnEmails'),
+  ];
+  assert.ok(logoOrder.every((index) => index >= 0));
+  assert.deepEqual(logoOrder, [...logoOrder].sort((a, b) => a - b));
+  assert.match(settings, /orgSettingsUploadOfficeLogoCommand/);
+  assert.match(settings, /orgSettingsRemoveOfficeLogoCommand/);
+  assert.match(settings, /settings\.profile\.whatsappNumber/);
+  assert.match(css, /nx-settings-logo-flags/);
   assert.match(settings, /changeLoc\('language_code'/);
   assert.match(hook, /SETTINGS_AUTOSAVE_DEBOUNCE_MS/);
   assert.match(hook, /orgSettingsUpdateCommand/);

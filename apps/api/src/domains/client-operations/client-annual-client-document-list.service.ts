@@ -13,15 +13,25 @@ import {
   isResendIdempotencyConflict,
   isUncertainEmailDeliveryFailure,
   listAttempts,
+  OFFICE_LOGO_CONTENT_ID,
   PLATFORM_PRODUCTION_RESEND_ROUTE,
+  annualClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
   parseOfficeBrandedReportingYear,
   resolveOfficeDocumentDisplayName,
   resolvePlatformProductionResendConfig,
   sendEmail,
   shouldMintNewEmailIdempotencyKey,
+  type OfficeBrandedClientEmailChannel,
 } from '../delivery/index.js';
 import { printableReportLang } from './client-operations-printable-reports.pure.js';
+import { loadLinkedOfficeLogoBytes } from '../organization-settings/organization-settings.service.js';
+import { getPlatformPublicUrlForInvite } from '../../shared/owner-email-provider-config.service.js';
+import {
+  buildMailtoUrl,
+  buildWhatsappMeUrl,
+  sanitizeOfficeWhatsappNumber,
+} from '../../shared/office-logo-image.pure.js';
 import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
 import { isOrganizationEmailSendingDisabled } from '../../shared/owner-email-provider-config.service.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
@@ -357,7 +367,7 @@ export async function generateAnnualClientDocumentListPdf(input: {
         supabaseAdmin
           .from('organization_settings')
           .select(
-            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
+            'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents, logo_file_asset_id, display_logo_on_documents, display_logo_on_emails, whatsapp_number',
           )
           .eq('organization_id', input.orgId)
           .maybeSingle(),
@@ -376,6 +386,8 @@ export async function generateAnnualClientDocumentListPdf(input: {
     display_phone_on_documents?: boolean | null;
     email?: string | null;
     display_email_on_documents?: boolean | null;
+    logo_file_asset_id?: string | null;
+    display_logo_on_documents?: boolean | null;
   } | null;
   const officeName = resolveOfficeDocumentDisplayName({
     displayNameOnDocuments: officeSettings?.display_name_on_documents,
@@ -407,7 +419,13 @@ export async function generateAnnualClientDocumentListPdf(input: {
   });
   if (!snapshot.items.length) throw badRequest('no client documents selected');
   const htmlStarted = Date.now();
-  const html = buildClientDocumentListPdfHtml(snapshot);
+  const includeLogoOnDocuments = officeSettings?.display_logo_on_documents !== false;
+  const logoBytes =
+    includeLogoOnDocuments && officeSettings?.logo_file_asset_id
+      ? await loadLinkedOfficeLogoBytes(input.orgId, officeSettings.logo_file_asset_id)
+      : null;
+  const officeLogoDataUrl = logoBytes ? `data:${logoBytes.mime};base64,${logoBytes.base64}` : null;
+  const html = buildClientDocumentListPdfHtml(snapshot, { officeLogoDataUrl });
   const htmlMs = Date.now() - htmlStarted;
   const pdfStarted = Date.now();
   const pdf = await renderIncomeDocumentPdfBufferFromHtml(html);
@@ -445,24 +463,60 @@ export async function generateAnnualClientDocumentListPdf(input: {
   return { file_asset_id: fileAssetId, snapshot };
 }
 
-async function loadOfficeDocumentDisplayName(orgId: string): Promise<string> {
+async function loadOfficeClientMailBranding(orgId: string): Promise<{
+  officeName: string;
+  logoFileAssetId: string | null;
+  displayLogoOnEmails: boolean;
+  officeEmail: string | null;
+  whatsappNumber: string | null;
+}> {
   const [{ data: org }, { data: settings }] = await Promise.all([
     supabaseAdmin.from('organizations').select('name').eq('id', orgId).maybeSingle(),
     supabaseAdmin
       .from('organization_settings')
-      .select('organization_name, display_name_on_documents')
+      .select(
+        'organization_name, display_name_on_documents, logo_file_asset_id, display_logo_on_emails, email, whatsapp_number',
+      )
       .eq('organization_id', orgId)
       .maybeSingle(),
   ]);
   const officeSettings = settings as {
     organization_name?: string | null;
     display_name_on_documents?: string | null;
+    logo_file_asset_id?: string | null;
+    display_logo_on_emails?: boolean | null;
+    email?: string | null;
+    whatsapp_number?: string | null;
   } | null;
-  return resolveOfficeDocumentDisplayName({
-    displayNameOnDocuments: officeSettings?.display_name_on_documents,
-    organizationName: officeSettings?.organization_name,
-    organizationsName: (org as { name?: string | null } | null)?.name,
-  });
+  return {
+    officeName: resolveOfficeDocumentDisplayName({
+      displayNameOnDocuments: officeSettings?.display_name_on_documents,
+      organizationName: officeSettings?.organization_name,
+      organizationsName: (org as { name?: string | null } | null)?.name,
+    }),
+    logoFileAssetId: officeSettings?.logo_file_asset_id ? String(officeSettings.logo_file_asset_id) : null,
+    displayLogoOnEmails: officeSettings?.display_logo_on_emails !== false,
+    officeEmail: String(officeSettings?.email ?? '').trim() || null,
+    whatsappNumber: (() => {
+      try {
+        return sanitizeOfficeWhatsappNumber(officeSettings?.whatsapp_number);
+      } catch {
+        return null;
+      }
+    })(),
+  };
+}
+
+async function loadDocflowPortalAvailable(orgId: string, clientId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin
+    .from('client_portal_users')
+    .select('id')
+    .eq('org_id', orgId)
+    .eq('client_id', clientId)
+    .eq('status', 'active')
+    .limit(1)
+    .maybeSingle();
+  return Boolean(data);
 }
 
 async function loadLatestDocumentListSend(input: {
@@ -602,11 +656,13 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   scope: AnnualTabScope;
   sendId?: string | null;
 }): Promise<void> {
-  const [sendRow, email, sendingDisabled, liveOfficeName] = await Promise.all([
+  const [sendRow, email, sendingDisabled, branding, portalAvailable, appPublicUrl] = await Promise.all([
     loadLatestDocumentListSend(input),
     loadClientEmail(input.orgId, input.clientId),
     isOrganizationEmailSendingDisabled(input.orgId),
-    loadOfficeDocumentDisplayName(input.orgId),
+    loadOfficeClientMailBranding(input.orgId),
+    loadDocflowPortalAvailable(input.orgId, input.clientId),
+    getPlatformPublicUrlForInvite(),
   ]);
   if (!email) throw badRequest('client email is required', 'missing_client_email');
   if (sendingDisabled) {
@@ -616,20 +672,58 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   if (reportingPeriodYear == null) {
     throw badRequest('annual report period is required');
   }
-  const file = await downloadDocumentListPdf({
-    orgId: input.orgId,
-    clientId: input.clientId,
-    fileAssetId: sendRow.file_asset_id,
-  });
+  const language = printableReportLang(input.ctx.user.uiLanguage);
+  const channelCopy = annualClientDocumentChannelCopy(language, reportingPeriodYear);
+  const channels: OfficeBrandedClientEmailChannel[] = [];
+  const portalBase = String(appPublicUrl ?? '').replace(/\/+$/, '');
+  if (portalAvailable && /^https?:\/\//i.test(portalBase)) {
+    channels.push({
+      id: 'docflow',
+      href: `${portalBase}/client-portal/docflow?intent=annual_documents&year=${reportingPeriodYear}`,
+      title: channelCopy.docflowTitle,
+      subtitle: channelCopy.docflowSubtitle,
+      highlight: true,
+    });
+  }
+  if (branding.whatsappNumber) {
+    channels.push({
+      id: 'whatsapp',
+      href: buildWhatsappMeUrl(branding.whatsappNumber, channelCopy.whatsappPreset),
+      title: channelCopy.whatsappTitle,
+      subtitle: channelCopy.whatsappSubtitle,
+      highlight: false,
+    });
+  }
+  if (branding.officeEmail) {
+    channels.push({
+      id: 'email',
+      href: buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
+      title: channelCopy.emailTitle,
+      subtitle: channelCopy.emailSubtitle,
+      highlight: false,
+    });
+  }
+  const includeOfficeLogo = branding.displayLogoOnEmails && Boolean(branding.logoFileAssetId);
+  const [file, logo] = await Promise.all([
+    downloadDocumentListPdf({
+      orgId: input.orgId,
+      clientId: input.clientId,
+      fileAssetId: sendRow.file_asset_id,
+    }),
+    includeOfficeLogo ? loadLinkedOfficeLogoBytes(input.orgId, branding.logoFileAssetId) : Promise.resolve(null),
+  ]);
   let branded;
   try {
     branded = buildOfficeBrandedClientEmail({
       organizationId: input.orgId,
       documentType: 'annual_client_document_list',
       reportingPeriodYear,
-      officeDisplayName: liveOfficeName || sendRow.snapshotOfficeName,
-      language: printableReportLang(input.ctx.user.uiLanguage),
+      officeDisplayName: branding.officeName || sendRow.snapshotOfficeName,
+      language,
       recipientEmail: email,
+      includeOfficeLogo: Boolean(logo),
+      officeLogoContentId: logo ? OFFICE_LOGO_CONTENT_ID : null,
+      channels,
     });
   } catch (error) {
     throw badRequest(error instanceof Error ? error.message : 'office_branded_email_failed');
@@ -686,6 +780,16 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     body_text: branded.bodyText,
     body_html: branded.bodyHtml,
     attachments: [
+      ...(logo && branded.officeLogoContentId
+        ? [
+            {
+              filename: logo.filename,
+              content_type: logo.mime,
+              content_base64: logo.base64,
+              content_id: branded.officeLogoContentId,
+            },
+          ]
+        : []),
       {
         filename: branded.attachmentFilename,
         content_type: file.mimeType,

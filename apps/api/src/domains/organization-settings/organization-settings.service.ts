@@ -13,6 +13,12 @@ import * as trialService from '../trial/trial.service.js';
 import * as fileAccess from '../file-access/file-access.service.js';
 import { resolveActiveRulesetByDate } from '../country-pack/ruleset.service.js';
 import { syncIncomeIssuerProfileFromOrganization } from '../income/income-issuer-profile-sync.service.js';
+import { requireGuardedUpload, IMAGE_UPLOAD_KINDS } from '../../shared/file-content-guard.js';
+import {
+  OFFICE_LOGO_MAX_BYTES,
+  sanitizeOfficeLogoBuffer,
+  sanitizeOfficeWhatsappNumber,
+} from '../../shared/office-logo-image.pure.js';
 
 const LEGAL_ENTITY_TYPES = ['exempt_dealer', 'registered_dealer', 'company', 'other_corporation', 'other'] as const;
 
@@ -68,6 +74,7 @@ export interface OrganizationSettingsDto {
     email: string | null;
     website: string | null;
     logoFileAssetId: string | null;
+    whatsappNumber: string | null;
   };
   documentIdentity?: {
     displayNameOnDocuments: string | null;
@@ -76,6 +83,10 @@ export interface OrganizationSettingsDto {
     displayWebsiteOnDocuments: boolean;
     displayAddressOnDocuments: boolean;
     documentFooterNote: string | null;
+    logoFileAssetId: string | null;
+    logoPreviewUrl: string | null;
+    displayLogoOnDocuments: boolean;
+    displayLogoOnEmails: boolean;
   };
   signature?: {
     signatureText: string | null;
@@ -324,7 +335,19 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
     email: (s?.email as string) ?? null,
     website: (s?.website as string) ?? null,
     logoFileAssetId: (s?.logo_file_asset_id as string) ?? null,
+    whatsappNumber: (s?.whatsapp_number as string) ?? null,
   };
+
+  const logoFileAssetId = (s?.logo_file_asset_id as string) ?? null;
+  let logoPreviewUrl: string | null = null;
+  if (logoFileAssetId) {
+    try {
+      const opened = await fileAccess.getSecureOpenUrlForOrgFile(ctx, orgId, logoFileAssetId, 'settings');
+      logoPreviewUrl = opened.url;
+    } catch {
+      logoPreviewUrl = null;
+    }
+  }
 
   result.documentIdentity = {
     displayNameOnDocuments: (s?.display_name_on_documents as string) ?? null,
@@ -333,6 +356,10 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
     displayWebsiteOnDocuments: s?.display_website_on_documents === false ? false : true,
     displayAddressOnDocuments: s?.display_address_on_documents === false ? false : true,
     documentFooterNote: (s?.document_footer_note as string)?.trim() || null,
+    logoFileAssetId,
+    logoPreviewUrl,
+    displayLogoOnDocuments: s?.display_logo_on_documents === false ? false : true,
+    displayLogoOnEmails: s?.display_logo_on_emails === false ? false : true,
   };
 
   result.signature = {
@@ -393,11 +420,14 @@ export interface PatchOrganizationSettingsBody {
   email?: string | null;
   website?: string | null;
   logoFileAssetId?: string | null;
+  whatsappNumber?: string | null;
   displayNameOnDocuments?: string | null;
   displayPhoneOnDocuments?: boolean;
   displayEmailOnDocuments?: boolean;
   displayWebsiteOnDocuments?: boolean;
   displayAddressOnDocuments?: boolean;
+  displayLogoOnDocuments?: boolean;
+  displayLogoOnEmails?: boolean;
   documentFooterNote?: string | null;
   signatureText?: string | null;
   signatureImageFileAssetId?: string | null;
@@ -530,12 +560,21 @@ export async function patchOrganizationSettings(
   if (body.phone !== undefined) base.phone = sanitizePhone(body.phone);
   if (body.email !== undefined) base.email = sanitizeOfficeEmail(body.email);
   if (body.website !== undefined) base.website = sanitizeWebsite(body.website);
+  if (body.whatsappNumber !== undefined) {
+    try {
+      base.whatsapp_number = sanitizeOfficeWhatsappNumber(body.whatsappNumber);
+    } catch {
+      throw badRequest('Invalid WhatsApp number.', 'INVALID_OFFICE_WHATSAPP');
+    }
+  }
   if (body.logoFileAssetId !== undefined) base.logo_file_asset_id = body.logoFileAssetId || null;
   if (body.displayNameOnDocuments !== undefined) base.display_name_on_documents = body.displayNameOnDocuments?.trim() || null;
   if (body.displayPhoneOnDocuments !== undefined) base.display_phone_on_documents = body.displayPhoneOnDocuments;
   if (body.displayEmailOnDocuments !== undefined) base.display_email_on_documents = body.displayEmailOnDocuments;
   if (body.displayWebsiteOnDocuments !== undefined) base.display_website_on_documents = body.displayWebsiteOnDocuments;
   if (body.displayAddressOnDocuments !== undefined) base.display_address_on_documents = body.displayAddressOnDocuments;
+  if (body.displayLogoOnDocuments !== undefined) base.display_logo_on_documents = body.displayLogoOnDocuments;
+  if (body.displayLogoOnEmails !== undefined) base.display_logo_on_emails = body.displayLogoOnEmails;
   if (body.documentFooterNote !== undefined) base.document_footer_note = body.documentFooterNote?.trim() || null;
   if (body.signatureText !== undefined) base.signature_text = body.signatureText?.trim() || null;
   if (body.signatureImageFileAssetId !== undefined) base.signature_image_file_asset_id = body.signatureImageFileAssetId || null;
@@ -593,4 +632,127 @@ export async function patchOrganizationSettings(
   }
 
   return getOrganizationSettings(ctx, orgId);
+}
+
+const BUCKET_ORG_ASSETS = 'organization-assets';
+let officeLogoBucketEnsured = false;
+async function ensureOfficeLogoBucket(): Promise<void> {
+  if (officeLogoBucketEnsured) return;
+  const { error } = await supabaseAdmin.storage.createBucket(BUCKET_ORG_ASSETS, { public: false });
+  if (error && error.message !== 'Bucket already exists' && !error.message?.includes('already exists')) {
+    console.error('[office-logo] bucket ensure failed:', error.message);
+  }
+  officeLogoBucketEnsured = true;
+}
+
+async function assertSettingsOwner(ctx: RequestContext, orgId: string): Promise<void> {
+  if (ctx.organizationId !== orgId) throw forbidden('Organization context required');
+  const { data: org } = await supabaseAdmin.from('organizations').select('owner_user_id').eq('id', orgId).single();
+  if (!org) throw notFound('Organization not found');
+  if ((org as { owner_user_id: string | null }).owner_user_id !== ctx.user.id) {
+    throw forbidden('Only the organization owner can edit settings');
+  }
+}
+
+export async function loadLinkedOfficeLogoBytes(
+  orgId: string,
+  fileAssetId: string | null | undefined,
+): Promise<{ filename: string; mime: string; base64: string } | null> {
+  const id = String(fileAssetId ?? '').trim();
+  if (!id) return null;
+  const [{ data: settings }, { data: asset }] = await Promise.all([
+    supabaseAdmin
+      .from('organization_settings')
+      .select('logo_file_asset_id')
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('file_assets')
+      .select('id, organization_id, storage_bucket, storage_key, file_name, mime_type, archived_at')
+      .eq('id', id)
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+  ]);
+  if ((settings as { logo_file_asset_id?: string | null } | null)?.logo_file_asset_id !== id) return null;
+  const file = asset as {
+    storage_bucket?: string | null;
+    storage_key?: string;
+    file_name?: string | null;
+    mime_type?: string | null;
+    archived_at?: string | null;
+  } | null;
+  if (!file?.storage_key || file.archived_at) return null;
+  const bucket = file.storage_bucket ?? BUCKET_ORG_ASSETS;
+  if (bucket === BUCKET_ORG_ASSETS) await ensureOfficeLogoBucket();
+  const { data: blob, error } = await supabaseAdmin.storage.from(bucket).download(file.storage_key);
+  if (error || !blob) return null;
+  const buf = Buffer.from(await blob.arrayBuffer());
+  const mime = String(file.mime_type ?? 'image/png').split(';')[0].trim() || 'image/png';
+  if (!/^image\/(png|jpeg|jpg|webp)$/i.test(mime)) return null;
+  return {
+    filename: String(file.file_name ?? '').trim() || 'office-logo.png',
+    mime,
+    base64: buf.toString('base64'),
+  };
+}
+
+export async function uploadOfficeLogo(
+  ctx: RequestContext,
+  orgId: string,
+  body: Record<string, unknown>,
+): Promise<OrganizationSettingsDto> {
+  await assertSettingsOwner(ctx, orgId);
+  const fileName = String(body.file_name ?? '').trim();
+  const fileBase64 = String(body.file_base64 ?? '').trim();
+  if (!fileName) throw badRequest('file_name is required');
+  if (!fileBase64) throw badRequest('file_base64 is required');
+  const raw = Buffer.from(fileBase64, 'base64');
+  const guarded = await requireGuardedUpload({
+    buf: raw,
+    fileName,
+    claimedMime: typeof body.mime_type === 'string' ? body.mime_type : null,
+    maxBytes: OFFICE_LOGO_MAX_BYTES,
+    allowedKinds: IMAGE_UPLOAD_KINDS.filter((kind) => kind !== 'gif'),
+    actorUserId: ctx.user.id,
+    organizationId: orgId,
+  });
+  let sanitized;
+  try {
+    sanitized = sanitizeOfficeLogoBuffer(raw);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : 'office_logo_invalid', 'INVALID_OFFICE_LOGO');
+  }
+  await ensureOfficeLogoBucket();
+  const storageKey = `${orgId}/office-logo/${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET_ORG_ASSETS).upload(storageKey, sanitized.buffer, {
+    contentType: sanitized.mime,
+    upsert: false,
+  });
+  if (uploadError) throw badRequest(uploadError.message ?? 'Upload failed', 'OFFICE_LOGO_UPLOAD_FAILED');
+  const { data: fileAsset, error: fileErr } = await supabaseAdmin
+    .from('file_assets')
+    .insert({
+      organization_id: orgId,
+      storage_provider: 'supabase',
+      storage_bucket: BUCKET_ORG_ASSETS,
+      storage_key: storageKey,
+      file_name: guarded.fileName,
+      mime_type: sanitized.mime,
+      file_size: sanitized.buffer.length,
+      uploaded_by: ctx.user.id,
+      access_level: 'organization',
+      scan_status: guarded.scanStatus,
+    })
+    .select('id')
+    .single();
+  if (fileErr || !fileAsset) throw badRequest('office logo file record failed');
+  const fileId = String((fileAsset as { id: string }).id);
+  const fileRow = await fileAccess.validateOrgFileOwnership(ctx, orgId, fileId);
+  fileAccess.assertFileAllowedForSettingsImage(fileRow);
+  return patchOrganizationSettings(ctx, orgId, { logoFileAssetId: fileId });
+}
+
+export async function removeOfficeLogo(ctx: RequestContext, orgId: string): Promise<OrganizationSettingsDto> {
+  await assertSettingsOwner(ctx, orgId);
+  return patchOrganizationSettings(ctx, orgId, { logoFileAssetId: null });
 }

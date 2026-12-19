@@ -302,6 +302,62 @@
   color: #ffffff;
 }
 
+.nx-settings-deep-ocean .nx-settings-office-logo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__thumb {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 45, 73, 0.45);
+  border: 1px solid rgba(210, 238, 255, 0.35);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 11px;
+  text-align: center;
+  padding: 4px;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nx-settings-deep-ocean .nx-settings-logo-flags {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .nx-settings-deep-ocean .nx-settings-logo-flags {
+    flex-wrap: wrap;
+  }
+}
+
 .nx-settings-deep-ocean .nx-settings-check input {
   width: 16px;
   height: 16px;
