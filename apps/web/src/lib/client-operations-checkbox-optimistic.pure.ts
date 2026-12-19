@@ -14,8 +14,11 @@ export function checkboxOptimisticMarkKey(
   clientId: string,
   kind: string,
   periodKey: string,
+  scope?: { userId?: string | null; organizationId?: string | null },
 ): string {
-  return `${String(clientId ?? '').trim()}:${String(kind ?? '').trim()}:${String(periodKey ?? '').trim()}`;
+  const core = `${String(clientId ?? '').trim()}:${String(kind ?? '').trim()}:${String(periodKey ?? '').trim()}`;
+  if (!scope) return core;
+  return `${String(scope.userId ?? '').trim()}|${String(scope.organizationId ?? '').trim()}|${core}`;
 }
 
 export function resolveOptimisticCheckboxChecked(input: {

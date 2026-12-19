@@ -514,14 +514,27 @@
 
 .nx-co-pdf-list-modal.nx-co-ni-modal.nx-clients-modal,
 .nx-co-ni-overlay .nx-co-pdf-list-modal.nx-co-ni-modal.nx-clients-modal.nx-glass-card {
-  width: min(760px, calc(100vw - 24px));
+  width: min(860px, calc(100vw - 24px));
   max-width: 100%;
   height: auto;
-  max-height: min(88vh, 720px);
+  max-height: min(92vh, 820px);
 }
 
 .nx-co-pdf-list-modal__body {
   flex: 0 1 auto;
+}
+
+.nx-co-pdf-list-modal__subject {
+  margin: 0 0 12px;
+  color: #eef6ff;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .nx-co-pdf-list-modal__grid {

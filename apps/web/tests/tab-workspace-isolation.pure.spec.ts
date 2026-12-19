@@ -126,6 +126,7 @@ test('AuthContext and apiJson drop stale workspace payloads after identity or of
   assert.match(auth, /isStaleRequestGeneration/);
   assert.match(auth, /isStaleWorkspaceError/);
   assert.match(auth, /dropAuthenticatedWorkspace/);
+  assert.match(auth, /clearClientOperationsOptimisticStores/);
   assert.match(auth, /clearTabWorkspace/);
   assert.match(auth, /shouldApplyOfficeSwitchAggregate/);
   assert.match(auth, /drainOfficeSwitch/);

@@ -1,3 +1,17 @@
+/** Classify via helper body so `/commands/` in the registry still counts as a named command. */
+export function resolveEndpointForMatch(endpointExpr, endpointText, endpointKey, endpointMap) {
+  if (endpointKey && endpointMap.has(endpointKey)) {
+    return `${endpointKey} => ${endpointMap.get(endpointKey)}`;
+  }
+  return endpointText;
+}
+
+/** Call-site text for `apiJson(fn(args))`; helper bodies must not enter signatures (HEAD baseline hashes). */
+export function resolveEndpointSummary(endpointExpr, endpointText, endpointKey, endpointMap) {
+  if (endpointExpr?.type === 'CallExpression') return endpointText;
+  return resolveEndpointForMatch(endpointExpr, endpointText, endpointKey, endpointMap);
+}
+
 export default {
   workspaceRoot: '.',
   baselineFile: 'architecture-baseline.json',

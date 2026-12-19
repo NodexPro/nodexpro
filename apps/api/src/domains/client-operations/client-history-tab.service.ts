@@ -633,18 +633,28 @@ async function loadActorLabels(orgId: string, userIds: string[]): Promise<Map<st
 }
 
 async function fetchClientAuditRows(orgId: string, clientId: string, cutoffIso: string): Promise<AuditRow[]> {
-  const orFilter = `entity_id.eq.${clientId},payload_json->>client_id.eq.${clientId}`;
-  const { data, error } = await supabaseAdmin
-    .from('audit_log')
-    .select('id, action, entity_type, entity_id, actor_user_id, payload_json, created_at')
-    .eq('organization_id', orgId)
-    .eq('module_code', MODULE_CODE)
-    .gte('created_at', cutoffIso)
-    .or(orFilter)
-    .order('created_at', { ascending: false })
-    .limit(4000);
-  if (error) throw new AppError(500, error.message ?? 'audit query failed', 'SUPABASE_ERROR');
-  return (data ?? []) as AuditRow[];
+  const select =
+    'id, action, entity_type, entity_id, actor_user_id, payload_json, created_at' as const;
+  const scoped = () =>
+    supabaseAdmin
+      .from('audit_log')
+      .select(select)
+      .eq('organization_id', orgId)
+      .eq('module_code', MODULE_CODE)
+      .gte('created_at', cutoffIso)
+      .order('created_at', { ascending: false })
+      .limit(4000);
+  const [byEntity, byPayload] = await Promise.all([
+    scoped().eq('entity_id', clientId),
+    scoped().eq('payload_json->>client_id', clientId),
+  ]);
+  if (byEntity.error) throw new AppError(500, byEntity.error.message ?? 'audit query failed', 'SUPABASE_ERROR');
+  if (byPayload.error) throw new AppError(500, byPayload.error.message ?? 'audit query failed', 'SUPABASE_ERROR');
+  const byId = new Map<string, AuditRow>();
+  for (const row of [...(byEntity.data ?? []), ...(byPayload.data ?? [])] as AuditRow[]) {
+    if (row?.id) byId.set(String(row.id), row);
+  }
+  return [...byId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 4000);
 }
 
 function rowToEnvelope(

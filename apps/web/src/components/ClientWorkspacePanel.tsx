@@ -405,6 +405,7 @@ export function ClientWorkspacePanel({
   profileFlushRef,
   initialTab,
   registryQuery,
+  onUnknownCommandReconcile,
 }: {
   workspace: ClientOperationsCaseResponse;
   showClose?: boolean;
@@ -424,6 +425,8 @@ export function ClientWorkspacePanel({
   hydrationError?: string;
   /** Lets the parent overlay flush pending edits before dismissing the workspace. */
   profileFlushRef?: MutableRefObject<(() => Promise<boolean>) | null>;
+  /** Canonical case GET owned by the case/registry shell — unknown command outcome only. */
+  onUnknownCommandReconcile?: () => Promise<ClientOperationsCaseResponse>;
 }) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<WorkspaceTabKey>(
@@ -1208,6 +1211,7 @@ export function ClientWorkspacePanel({
             clientId={localWorkspace.client.id}
             annualTab={localWorkspace.annual_tab}
             onCaseUpdated={(next) => setLocalWorkspace(next)}
+            onUnknownCommandReconcile={onUnknownCommandReconcile}
           />
         ) : activeTab === 'annual' && !localWorkspace.annual_tab ? (
           <div className="client-profile-card">
@@ -1220,6 +1224,7 @@ export function ClientWorkspacePanel({
             clientId={localWorkspace.client.id}
             annualTab={localWorkspace.capital_declaration_tab}
             onCaseUpdated={(next) => setLocalWorkspace(next)}
+            onUnknownCommandReconcile={onUnknownCommandReconcile}
           />
         ) : activeTab === 'equity' && !localWorkspace.capital_declaration_tab ? (
           <div className="client-profile-card">
@@ -1350,6 +1355,7 @@ export function ClientWorkspaceModal({
   onClientProfileSaved,
   onTaxSettingsSaved,
   registryQuery,
+  onUnknownCommandReconcile,
 }: {
   open: boolean;
   workspace: ClientOperationsCaseResponse | null;
@@ -1361,6 +1367,7 @@ export function ClientWorkspaceModal({
   /** After מיסים save — apply the registry aggregate returned by the tax command (no extra GET). */
   onTaxSettingsSaved?: (registry?: unknown) => void;
   registryQuery?: Record<string, unknown> | null;
+  onUnknownCommandReconcile?: () => Promise<ClientOperationsCaseResponse>;
 }) {
   const { t, lang } = useI18n();
   const profileFlushRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -1400,6 +1407,7 @@ export function ClientWorkspaceModal({
             caseHydrating={loading}
             hydrationError={!loading ? error : ''}
             profileFlushRef={profileFlushRef}
+            onUnknownCommandReconcile={onUnknownCommandReconcile}
           />
         ) : (
           <WorkspaceModalShell onClose={onClose} tabState={loading ? 'loading' : 'idle'}>
@@ -1432,17 +1440,25 @@ export function ClientWorkspacePage({
   loading,
   error,
   initialTab,
+  onUnknownCommandReconcile,
 }: {
   workspace: ClientOperationsCaseResponse | null;
   loading: boolean;
   error: string;
   initialTab?: string;
+  onUnknownCommandReconcile?: () => Promise<ClientOperationsCaseResponse>;
 }) {
   const { t } = useI18n();
   if (loading) return <p style={{ color: '#6b7280', padding: 24 }}>{t('clientOperations.loading')}</p>;
   if (error) return <p style={{ color: '#eef6ff', padding: 24 }}>{error}</p>;
   if (!workspace) return <p style={{ color: '#6b7280', padding: 24 }}>{t('clientOperations.noData')}</p>;
 
-  return <ClientWorkspacePanel workspace={workspace} initialTab={initialTab} />;
+  return (
+    <ClientWorkspacePanel
+      workspace={workspace}
+      initialTab={initialTab}
+      onUnknownCommandReconcile={onUnknownCommandReconcile}
+    />
+  );
 }
 

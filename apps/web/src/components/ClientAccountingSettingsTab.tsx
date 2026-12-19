@@ -13,7 +13,6 @@ import {
   moduleClientOperationsAccountingCommands,
   moduleClientOperationsAccountingVehicleFleetFileOpen,
   moduleClientOperationsAccountingVehicleFleetUpload,
-  moduleClientOperationsAccountingSettingsBlockModal,
   moduleClientOperationsAccountingSettingsBlockNormalizeDraft,
   moduleClientOperationsAccountingSettingsModalVisibility,
   moduleClientOperationsAccountingRevealSoftwareSecret,
@@ -461,11 +460,10 @@ export function ClientAccountingSettingsTab({
 
   const [vehiclesYesNoBusy, setVehiclesYesNoBusy] = useState(false);
 
-  /** Modal payloads loaded on demand (עריכה); cache avoids refetch for same block version. */
+  /** Ready-to-render editors from the case aggregate (`block_modals`). */
   const modalCacheRef = useRef<Partial<Record<BlockKey, AccountingBlockModalResponse>>>(
     seededExpenseModal ? { expense_management: seededExpenseModal } : {},
   );
-  const modalInflightRef = useRef<Partial<Record<BlockKey, Promise<AccountingBlockModalResponse>>>>({});
   /** מסך הוספת רכב — טופס מלא כשגרסת כרטיס רכבים תואמת (ללא המתנה ל-HTTP בפתיחה). */
   const vehicleFleetAddModalCacheRef = useRef<{ version: number; payload: VehicleFleetItemModalResponse } | null>(null);
   /** עריכת רכב לפי vehicle_id — מול אותה גרסת vehicles_version כמו בכרטיס. */
@@ -476,28 +474,6 @@ export function ClientAccountingSettingsTab({
   const vehicleDeleteInFlightRef = useRef(false);
   const [vehicleDeleteBusy, setVehicleDeleteBusy] = useState(false);
   const [vehicleFileUploadKey, setVehicleFileUploadKey] = useState<string | null>(null);
-
-  const loadBlockModal = useCallback(
-    async (blockKey: BlockKey): Promise<AccountingBlockModalResponse> => {
-      const inflight = modalInflightRef.current[blockKey];
-      if (inflight) return inflight;
-
-      const p = apiJson<AccountingBlockModalResponse>(
-        moduleClientOperationsAccountingSettingsBlockModal(clientId, blockKey)
-      )
-        .then((out) => {
-          modalCacheRef.current[blockKey] = out;
-          return out;
-        })
-        .finally(() => {
-          delete modalInflightRef.current[blockKey];
-        });
-
-      modalInflightRef.current[blockKey] = p;
-      return p;
-    },
-    [clientId]
-  );
 
   /** Edit-layer schema for the vehicle modal only. Card/list truth stays `accounting_settings_tab` from the client case aggregate. */
   const fetchVehicleItemModal = useCallback(
@@ -746,7 +722,6 @@ export function ClientAccountingSettingsTab({
 
   useEffect(() => {
     modalCacheRef.current = {};
-    modalInflightRef.current = {};
     vehicleFleetAddModalCacheRef.current = null;
     vehicleFleetEditModalCacheRef.current.clear();
   }, [clientId]);
@@ -805,15 +780,9 @@ export function ClientAccountingSettingsTab({
       return;
     }
 
-    setModalLoading(true);
     setModal(null);
-    try {
-      const out = await loadBlockModal(block.block_key);
-      applyBlockModal(out);
-    } catch (e) {
-      setModalError(userFacingApiMessage(e));
-      setModalLoading(false);
-    }
+    setModalLoading(false);
+    setModalError(t('clientOperations.saveOutcomeUnknown'));
   };
 
   const saveModal = async () => {
@@ -901,7 +870,7 @@ export function ClientAccountingSettingsTab({
         applyBlockModal(refreshed);
       } else {
         delete modalCacheRef.current[blockKey];
-        applyBlockModal(await loadBlockModal(blockKey));
+        setModalError(t('clientOperations.saveOutcomeUnknown'));
       }
     } catch (e) {
       setModalError(userFacingApiMessage(e));
@@ -958,7 +927,7 @@ export function ClientAccountingSettingsTab({
         applyBlockModal(refreshed);
       } else {
         delete modalCacheRef.current[addBlockKey];
-        applyBlockModal(await loadBlockModal(addBlockKey));
+        setEmAddFieldError(t('clientOperations.saveOutcomeUnknown'));
       }
       setEmAddFieldOpen(false);
       setEmAddLabel('');

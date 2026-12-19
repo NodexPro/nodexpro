@@ -10,6 +10,7 @@ import {
   buildClientDocumentListPdfHtml,
   buildClientDocumentListPdfSnapshot,
   defaultIncludeInClientList,
+  clientDocumentListPdfTitle,
   overlayClientListSelection,
   projectClientDocumentListItems,
   type ClientDocumentListItemInput,
@@ -312,8 +313,15 @@ export async function generateAnnualClientDocumentListPdf(input: {
   assignedDueDate: string | null;
   selectedRowIds?: string[] | null;
 }): Promise<{ file_asset_id: string; snapshot: ClientDocumentListPdfSnapshot }> {
-  const [{ data: org }, { data: client }] = await Promise.all([
+  const [{ data: org }, { data: settings }, { data: client }] = await Promise.all([
     supabaseAdmin.from('organizations').select('name').eq('id', input.orgId).maybeSingle(),
+    supabaseAdmin
+      .from('organization_settings')
+      .select(
+        'organization_name, display_name_on_documents, phone, display_phone_on_documents, email, display_email_on_documents',
+      )
+      .eq('organization_id', input.orgId)
+      .maybeSingle(),
     supabaseAdmin
       .from('clients')
       .select('display_name')
@@ -321,7 +329,28 @@ export async function generateAnnualClientDocumentListPdf(input: {
       .eq('organization_id', input.orgId)
       .maybeSingle(),
   ]);
-  const officeName = String((org as { name?: string | null } | null)?.name ?? '').trim() || 'NodexPro';
+  const officeSettings = settings as {
+    organization_name?: string | null;
+    display_name_on_documents?: string | null;
+    phone?: string | null;
+    display_phone_on_documents?: boolean | null;
+    email?: string | null;
+    display_email_on_documents?: boolean | null;
+  } | null;
+  const officeName = String(
+    officeSettings?.display_name_on_documents ||
+      officeSettings?.organization_name ||
+      (org as { name?: string | null } | null)?.name ||
+      '',
+  ).trim();
+  const officePhone =
+    officeSettings?.display_phone_on_documents === false
+      ? null
+      : String(officeSettings?.phone ?? '').trim() || null;
+  const officeEmail =
+    officeSettings?.display_email_on_documents === false
+      ? null
+      : String(officeSettings?.email ?? '').trim() || null;
   const clientName =
     String((client as { display_name?: string | null } | null)?.display_name ?? '').trim() || input.clientId;
   const projected = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput));
@@ -330,6 +359,8 @@ export async function generateAnnualClientDocumentListPdf(input: {
   const snapshot = buildClientDocumentListPdfSnapshot({
     tabScope: input.scope,
     officeName,
+    officePhone,
+    officeEmail,
     clientName,
     periodLabel: periodLabel(input.scope, input.workingTaxYear, input.assignedDueDate),
     generatedAt: new Date().toISOString(),
@@ -437,7 +468,9 @@ export async function sendAnnualClientDocumentListViaDocflow(input: {
   const fileBase64 = file.fileBase64;
   const fileName = file.fileName;
   const body =
-    input.ctx.user.uiLanguage === 'en' ? 'Client document list' : 'רשימת מסמכים ללקוח';
+    input.ctx.user.uiLanguage === 'en'
+      ? 'Document list for filing the annual income-tax return'
+      : clientDocumentListPdfTitle(input.scope);
   const sendId = String((sendRow as { id: string }).id);
   const idempotencyKey = `client-document-list:${sendId}:${threadId}`;
   await executeDocflowOfficeCommand(input.ctx, 'send_office_message_with_attachment', {
@@ -480,7 +513,9 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   if (!email) throw badRequest('client email is required', 'missing_client_email');
   const file = await downloadDocumentListPdf({ orgId: input.orgId, fileAssetId: sendRow.file_asset_id });
   const english = input.ctx.user.uiLanguage === 'en';
-  const subject = english ? 'Client document list' : 'רשימת מסמכים ללקוח';
+  const subject = english
+    ? 'Document list for filing the annual income-tax return'
+    : clientDocumentListPdfTitle(input.scope);
   const text = english ? `A document is attached: ${file.fileName}` : `מצורף מסמך: ${file.fileName}`;
   const html = english
     ? `<p>A document is attached: ${file.fileName}</p>`

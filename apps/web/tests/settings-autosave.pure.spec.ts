@@ -45,6 +45,7 @@ test('autosave debounce is 800ms and country must be known before persist', () =
       city: null,
       postalCode: null,
       phone: null,
+      email: null,
       website: null,
       country: 'IL',
     },
@@ -95,6 +96,7 @@ test('domain payloads stay scoped and localization rejects empty codes', () => {
   assert.deepEqual(documentPatchFromForm({ displayPhoneOnDocuments: true }), {
     displayNameOnDocuments: null,
     displayPhoneOnDocuments: true,
+    displayEmailOnDocuments: false,
     displayWebsiteOnDocuments: false,
     displayAddressOnDocuments: false,
     documentFooterNote: null,

@@ -129,6 +129,18 @@ export function ClientOperationsClientCase() {
     );
   }
 
-  return <ClientWorkspacePage workspace={data} loading={loading} error={error} initialTab={initialTab} />;
+  return (
+    <ClientWorkspacePage
+      workspace={data}
+      loading={loading}
+      error={error}
+      initialTab={initialTab}
+      onUnknownCommandReconcile={
+        clientId
+          ? () => apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId))
+          : undefined
+      }
+    />
+  );
 }
 

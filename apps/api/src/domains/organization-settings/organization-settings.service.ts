@@ -65,12 +65,14 @@ export interface OrganizationSettingsDto {
     /** Set when `countries` registry is non-empty and this code is missing (GET only; PATCH rejects unknown codes). */
     countryWarning?: string | null;
     phone: string | null;
+    email: string | null;
     website: string | null;
     logoFileAssetId: string | null;
   };
   documentIdentity?: {
     displayNameOnDocuments: string | null;
     displayPhoneOnDocuments: boolean;
+    displayEmailOnDocuments: boolean;
     displayWebsiteOnDocuments: boolean;
     displayAddressOnDocuments: boolean;
     documentFooterNote: string | null;
@@ -322,6 +324,7 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
     country: profileCountry,
     countryWarning,
     phone: (s?.phone as string) ?? null,
+    email: (s?.email as string) ?? null,
     website: (s?.website as string) ?? null,
     logoFileAssetId: (s?.logo_file_asset_id as string) ?? null,
   };
@@ -329,6 +332,7 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
   result.documentIdentity = {
     displayNameOnDocuments: (s?.display_name_on_documents as string) ?? null,
     displayPhoneOnDocuments: s?.display_phone_on_documents === false ? false : true,
+    displayEmailOnDocuments: s?.display_email_on_documents === false ? false : true,
     displayWebsiteOnDocuments: s?.display_website_on_documents === false ? false : true,
     displayAddressOnDocuments: s?.display_address_on_documents === false ? false : true,
     documentFooterNote: (s?.document_footer_note as string)?.trim() || null,
@@ -389,10 +393,12 @@ export interface PatchOrganizationSettingsBody {
   postalCode?: string | null;
   country?: string | null;
   phone?: string | null;
+  email?: string | null;
   website?: string | null;
   logoFileAssetId?: string | null;
   displayNameOnDocuments?: string | null;
   displayPhoneOnDocuments?: boolean;
+  displayEmailOnDocuments?: boolean;
   displayWebsiteOnDocuments?: boolean;
   displayAddressOnDocuments?: boolean;
   documentFooterNote?: string | null;
@@ -419,6 +425,17 @@ function sanitizePhone(phone: string | null | undefined): string | null {
   if (phone == null || typeof phone !== 'string') return null;
   const t = phone.trim();
   return t || null;
+}
+
+function sanitizeOfficeEmail(email: string | null | undefined): string | null {
+  if (email == null || typeof email !== 'string') return null;
+  const t = email.trim();
+  if (!t) return null;
+  if (t.length > 254) throw badRequest('Office email is too long.', 'INVALID_OFFICE_EMAIL');
+  if (/\s/.test(t) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) {
+    throw badRequest('Invalid office email.', 'INVALID_OFFICE_EMAIL');
+  }
+  return t;
 }
 
 export async function patchOrganizationSettings(
@@ -514,10 +531,12 @@ export async function patchOrganizationSettings(
   if (body.city !== undefined) base.city = body.city?.trim() || null;
   if (body.postalCode !== undefined) base.postal_code = body.postalCode?.trim() || null;
   if (body.phone !== undefined) base.phone = sanitizePhone(body.phone);
+  if (body.email !== undefined) base.email = sanitizeOfficeEmail(body.email);
   if (body.website !== undefined) base.website = sanitizeWebsite(body.website);
   if (body.logoFileAssetId !== undefined) base.logo_file_asset_id = body.logoFileAssetId || null;
   if (body.displayNameOnDocuments !== undefined) base.display_name_on_documents = body.displayNameOnDocuments?.trim() || null;
   if (body.displayPhoneOnDocuments !== undefined) base.display_phone_on_documents = body.displayPhoneOnDocuments;
+  if (body.displayEmailOnDocuments !== undefined) base.display_email_on_documents = body.displayEmailOnDocuments;
   if (body.displayWebsiteOnDocuments !== undefined) base.display_website_on_documents = body.displayWebsiteOnDocuments;
   if (body.displayAddressOnDocuments !== undefined) base.display_address_on_documents = body.displayAddressOnDocuments;
   if (body.documentFooterNote !== undefined) base.document_footer_note = body.documentFooterNote?.trim() || null;

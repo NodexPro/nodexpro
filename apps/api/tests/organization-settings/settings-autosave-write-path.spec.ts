@@ -27,3 +27,11 @@ test('settings PATCH still returns the full refreshed settings aggregate', () =>
   assert.match(service, /return getOrganizationSettings\(ctx, orgId\)/);
   assert.match(service, /Promise\.all\(\[[\s\S]*owner_user_id[\s\S]*organization_settings/);
 });
+
+test('office email is a named organization_settings field and is not issuer-synced', () => {
+  assert.match(service, /sanitizeOfficeEmail/);
+  assert.match(service, /if \(body\.email !== undefined\) base\.email = sanitizeOfficeEmail\(body\.email\)/);
+  assert.match(service, /email: \(s\?\.email as string\) \?\? null/);
+  assert.match(service, /displayEmailOnDocuments/);
+  assert.doesNotMatch(service, /shouldSyncIssuerProfile[\s\S]{0,200}body\.email/);
+});

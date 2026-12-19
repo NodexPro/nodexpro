@@ -105,7 +105,12 @@ const MAX_B64 = 12_000_000;
 const MAX_FILE = 8_000_000;
 
 /** שורות מערכת — מקור יחיד בשרת; לא מוצגות כרשימה בלקוח */
-export const ANNUAL_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{ system_key: string; document_name_he: string; sort_order: number }> = [
+export const ANNUAL_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{
+  system_key: string;
+  document_name_he: string;
+  sort_order: number;
+  required?: boolean;
+}> = [
   { system_key: 'form_106_owner_all_jobs', document_name_he: 'טופס 106 בעל מכל מקומות עבודה', sort_order: 10 },
   { system_key: 'form_106_spouse_all_jobs', document_name_he: 'טופס 106 אישה מכל מקומות עבודה', sort_order: 20 },
   {
@@ -141,6 +146,55 @@ export const ANNUAL_SYSTEM_DOCUMENT_TEMPLATES: ReadonlyArray<{ system_key: strin
   },
   { system_key: 'income_tax_137', document_name_he: 'מס הכנסה 137', sort_order: 140 },
   { system_key: 'esna_report', document_name_he: 'דוח ESNA', sort_order: 150 },
+  {
+    system_key: 'income_expense_receipts_copies',
+    document_name_he: 'תיק עם העתקי קבלות/חשבוניות מס בגין הכנסות והעתקי חשבוניות מס בגין הוצאות',
+    sort_order: 160,
+    required: false,
+  },
+  {
+    system_key: 'form_161_severance_retiree',
+    document_name_he: 'לפורש/ת מעבודה – טופס 161 בדבר פיצויים',
+    sort_order: 170,
+    required: false,
+  },
+  {
+    system_key: 'employee_income_certs_il_abroad',
+    document_name_he: 'אישורים בגין הכנסות שכירים מהארץ ומחו״ל',
+    sort_order: 180,
+    required: false,
+  },
+  {
+    system_key: 'mortgage_life_insurance_cert',
+    document_name_he: 'אישור ביטוח חיים למשכנתא',
+    sort_order: 190,
+    required: false,
+  },
+  { system_key: 'donations', document_name_he: 'תרומות', sort_order: 200, required: false },
+  {
+    system_key: 'vehicle_insurance_and_license',
+    document_name_he: 'ביטוח רכב: מקיף וחובה, רישיון רכב',
+    sort_order: 210,
+    required: false,
+  },
+  {
+    system_key: 'frontier_development_residence_cert',
+    document_name_he: 'לתושבי יישוב ספר/אזור פיתוח – אישור תקופת המגורים',
+    sort_order: 220,
+    required: false,
+  },
+  {
+    system_key: 'personal_status_change_notice',
+    document_name_he: 'עדכון על כל שינוי במצבכם האישי: ילד חדש, נישואין/גירושין/פרידה',
+    sort_order: 230,
+    required: false,
+  },
+  {
+    system_key: 'oleh_disability_alimony_first_degree_family_incapacity',
+    document_name_he: 'עולה חדש, נכות, תשלום מזונות, זכאות לתואר ראשון אקדמאי, בני משפחה נטולי יכולת',
+    sort_order: 240,
+    required: false,
+  },
 ];
 
 export type AnnualTabScope = 'annual_report' | 'capital_declaration';
@@ -564,6 +618,12 @@ function stripLegacyScopeMarker(note: string | null | undefined): string | null 
   return note ?? null;
 }
 
+function assertExpectedVersionLoaded(current: number, expected: number): void {
+  if (!Number.isFinite(expected) || expected !== current) {
+    throw conflict('הנתונים עודכנו; רענן ונסה שוב');
+  }
+}
+
 function attachLegacyScopeMarker(note: string | null, scope: AnnualTabScope, scoped: boolean): string | null {
   if (scoped) return note;
   const payload = note == null || note === '' ? '' : ` ${note}`;
@@ -644,7 +704,7 @@ function systemTemplatesForScope(
     document_name_he: t.document_name_he,
     description_he: null,
     sort_order: t.sort_order,
-    required: true,
+    required: t.required !== false,
   }));
 }
 
@@ -1023,9 +1083,10 @@ function buildAnnualControlState(
   risk_indicator: { label_he: string; label_key?: string };
   missing_documents_section_title_he: string;
 } {
-  const total_required = rows.length;
-  const completed_count = rows.filter((r) => r.status === 'completed').length;
-  const missing_documents = rows.filter((r) => r.status !== 'completed').map((r) => r.document_name_he);
+  const requiredRows = rows.filter((r) => r.required !== false);
+  const total_required = requiredRows.length;
+  const completed_count = requiredRows.filter((r) => r.status === 'completed').length;
+  const missing_documents = requiredRows.filter((r) => r.status !== 'completed').map((r) => r.document_name_he);
   const readiness = annualReadinessFromCounts({ total: total_required, completed: completed_count });
   const completion_percent = readiness.completion_percent;
 
@@ -1405,6 +1466,21 @@ export type AnnualTabReadShare = {
   }>;
   capitalFoldersPromise?: Promise<CapitalRequirementFolder[]>;
 };
+
+/** Start share queries that are not in 245 bags so they overlap case_workspace_facts. */
+export function primeAnnualCapitalShare(orgId: string, clientId: string, share: AnnualTabReadShare): void {
+  if (!share.submissionLinkedFilesPromise) {
+    share.submissionLinkedFilesPromise = fetchSubmissionLinkedFiles({
+      orgId,
+      clientId,
+      submissionIds: null,
+      fileMetaById: new Map(),
+    });
+  }
+  if (!share.capitalFoldersPromise) {
+    share.capitalFoldersPromise = loadCapitalRequirementFoldersForClient({ orgId, clientId });
+  }
+}
 
 function fileMetaByIdFromAssets(
   assets: Array<{ id: string; file_name: string | null; mime_type?: string | null; created_at?: string | null }> | null | undefined,
@@ -3064,12 +3140,6 @@ export async function executeAnnualTabCommand(
   ]);
   if (!canEditAnnualTab(ctx)) throw forbidden('Insufficient permission');
   await ensureClientInOrg(orgId, clientId);
-  const profile = await ensureProfile(orgId, clientId, scope, yearColumnSupported);
-  const currentTaxYear = resolveCurrentAnnualTaxYear();
-  const workingTaxYear = resolveWorkingTaxYear({
-    profileWorkingTaxYear: yearColumnSupported ? profile.working_tax_year : null,
-    currentTaxYear,
-  });
   mark('pre_command_db', bootMs);
 
   if (body == null || typeof body.type !== 'string') throw badRequest('פקודה לא תקינה');
@@ -3077,6 +3147,16 @@ export async function executeAnnualTabCommand(
   if (!Number.isFinite(expected)) throw badRequest('גרסה לא תקינה');
   const payload = asObj(body.payload);
   const cmd = body.type as AnnualAnnualCommandType;
+
+  return runExclusiveByKey(`annual-tab-cmd:${orgId}:${clientId}:${scope}`, async () => {
+  const profileMs = Date.now();
+  const profile = await ensureProfile(orgId, clientId, scope, yearColumnSupported);
+  const currentTaxYear = resolveCurrentAnnualTaxYear();
+  const workingTaxYear = resolveWorkingTaxYear({
+    profileWorkingTaxYear: yearColumnSupported ? profile.working_tax_year : null,
+    currentTaxYear,
+  });
+  mark('ensure_profile', profileMs);
   const resolveRowId = (rowId: string) =>
     resolveWritableAnnualDocumentRowId({
       orgId,
@@ -3086,15 +3166,13 @@ export async function executeAnnualTabCommand(
       workingTaxYear,
       yearColumnSupported,
     });
-
-  return runExclusiveByKey(`annual-tab-cmd:${orgId}:${clientId}:${scope}`, async () => {
   let skipVersionBump = cmd === 'begin_annual_document_direct_upload';
   let skipWorkEngine = skipVersionBump;
   let mutation: AnnualDocumentCommandMutation | null = null;
   let directUploadBegin: AnnualDirectUploadBeginResponse | undefined;
   if (!skipVersionBump) {
     const versionMs = Date.now();
-    await assertExpectedVersion(orgId, clientId, expected, scope);
+    assertExpectedVersionLoaded(profile.read_model_version, expected);
     mark('assert_expected_version', versionMs);
   }
 
@@ -3265,8 +3343,6 @@ export async function executeAnnualTabCommand(
       });
       mark('direct_upload_complete_storage', completeMs);
       if (asset.rowId) {
-        const row = await fetchDocumentRow(orgId, clientId, asset.rowId, scope);
-        if (!row) throw badRequest('שורה לא נמצאה');
         mutation = {
           kind: 'update_document_row',
           row_id: asset.rowId,

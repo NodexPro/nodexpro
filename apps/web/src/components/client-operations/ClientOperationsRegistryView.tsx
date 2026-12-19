@@ -7630,6 +7630,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             closeQuickProfile();
           }}
           registryQuery={query ?? null}
+          onUnknownCommandReconcile={
+            modalData?.client?.id
+              ? () => apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(modalData.client.id))
+              : undefined
+          }
         />
       )}
 

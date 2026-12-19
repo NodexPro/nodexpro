@@ -35,6 +35,7 @@ import {
 import { getPayrollTabReadModel, type PayrollTabResponse } from './client-payroll-tab.service.js';
 import {
   getAnnualTabReadModel,
+  primeAnnualCapitalShare,
   type AnnualTabReadShare,
   type AnnualTabResponse,
 } from './client-annual-report-tab.service.js';
@@ -3100,6 +3101,8 @@ export async function getClientOperationsCase(
   const handlersEligibleP = timed('handlers_eligible', listActiveHandlerEligibleMembers(orgId));
   const auxFactsP = timed('case_aux_facts', loadCaseAuxFactsRpc(orgId, clientId));
   const docflowP = timed('module_docflow', orgHasActiveModule(orgId, 'docflow'));
+  const annualShare: AnnualTabReadShare = {};
+  primeAnnualCapitalShare(orgId, clientId, annualShare);
   const workspaceFactsP = timed('case_workspace_facts', loadCaseWorkspaceFactsRpc(orgId, clientId));
   const workspaceFacts = await workspaceFactsP;
   if (workspaceFacts === null) throw forbidden('Client not found');
@@ -3111,7 +3114,6 @@ export async function getClientOperationsCase(
   const accountingP = timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true }));
   const feesP = timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true }));
   const payrollP = timed('tab_payroll', getPayrollTabReadModel(ctx, clientId, { readOnly: true }));
-  const annualShare: AnnualTabReadShare = {};
   const annualP = timed('tab_annual', getAnnualTabReadModel(ctx, clientId, undefined, { readOnly: true, skipClientCheck: true, share: annualShare }));
   const capitalP = timed(
     'tab_capital',

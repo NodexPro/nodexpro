@@ -644,3 +644,27 @@ test('annual document commands keep expected_version, unlink without storage del
   assert.ok(completeIdx > 0 && removeOrphanIdx > completeIdx);
   assert.match(serviceSrc, /if \(!registered\) \{/);
 });
+
+test('annual catalog adds nine optional document keys without duplicating existing system rows', () => {
+  const keys = [
+    'income_expense_receipts_copies',
+    'form_161_severance_retiree',
+    'employee_income_certs_il_abroad',
+    'mortgage_life_insurance_cert',
+    'donations',
+    'vehicle_insurance_and_license',
+    'frontier_development_residence_cert',
+    'personal_status_change_notice',
+    'oleh_disability_alimony_first_degree_family_incapacity',
+  ];
+  for (const key of keys) {
+    assert.match(serviceSrc, new RegExp(`system_key: '${key}'`));
+    assert.match(serviceSrc, new RegExp(`system_key: '${key}'[\\s\\S]{0,400}required: false`));
+  }
+  assert.match(serviceSrc, /תיק עם העתקי קבלות\/חשבוניות מס בגין הכנסות והעתקי חשבוניות מס בגין הוצאות/);
+  assert.match(serviceSrc, /לפורש\/ת מעבודה – טופס 161 בדבר פיצויים/);
+  assert.match(serviceSrc, /עולה חדש, נכות, תשלום מזונות, זכאות לתואר ראשון אקדמאי, בני משפחה נטולי יכולת/);
+  assert.match(serviceSrc, /requiredRows = rows\.filter\(\(r\) => r\.required !== false\)/);
+  assert.match(serviceSrc, /assertExpectedVersionLoaded/);
+  assert.match(serviceSrc, /t\.required !== false/);
+});

@@ -155,7 +155,9 @@ test('startup / health observe pdf engine without launching Chrome on health', (
     indexSource.indexOf("app.use('/api/v1/public'"),
   );
   assert.match(indexSource, /logPdfEngineStartupProbe/);
+  assert.doesNotMatch(indexSource, /warmupSharedPdfBrowser/);
   assert.doesNotMatch(healthSlice, /pdf_engine/);
+  assert.doesNotMatch(healthSlice, /getSharedPdfBrowser/);
   assert.match(ownerSystemHealthServiceSource, /pdf_engine:/);
   assert.match(ownerSystemHealthServiceSource, /never launches Chrome/);
   assert.match(browserServiceSource, /pdf_engine_available/);

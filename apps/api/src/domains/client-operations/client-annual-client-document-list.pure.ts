@@ -28,10 +28,17 @@ export type ClientFacingDocumentListItem = {
   source_type: 'system' | 'custom';
 };
 
+export const ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE =
+  'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה';
+export const CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE = 'רשימת מסמכים להצהרת הון';
+
 export type ClientDocumentListPdfSnapshot = {
   version: 1;
   tab_scope: 'annual_report' | 'capital_declaration';
+  title: string;
   office_name: string;
+  office_phone: string | null;
+  office_email: string | null;
   client_name: string;
   period_label: string;
   generated_at: string;
@@ -100,9 +107,17 @@ export function defaultIncludeInClientList(input: {
   return false;
 }
 
+export function clientDocumentListPdfTitle(tabScope: 'annual_report' | 'capital_declaration'): string {
+  return tabScope === 'capital_declaration'
+    ? CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE
+    : ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE;
+}
+
 export function buildClientDocumentListPdfSnapshot(input: {
   tabScope: 'annual_report' | 'capital_declaration';
   officeName: string;
+  officePhone?: string | null;
+  officeEmail?: string | null;
   clientName: string;
   periodLabel: string;
   generatedAt: string;
@@ -111,7 +126,10 @@ export function buildClientDocumentListPdfSnapshot(input: {
   return {
     version: 1,
     tab_scope: input.tabScope,
+    title: clientDocumentListPdfTitle(input.tabScope),
     office_name: input.officeName,
+    office_phone: String(input.officePhone ?? '').trim() || null,
+    office_email: String(input.officeEmail ?? '').trim() || null,
     client_name: input.clientName,
     period_label: input.periodLabel,
     generated_at: input.generatedAt,
@@ -131,7 +149,7 @@ function escapeHtml(value: string): string {
 }
 
 export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSnapshot): string {
-  const title = 'רשימת מסמכים ללקוח';
+  const title = snapshot.title || clientDocumentListPdfTitle(snapshot.tab_scope);
   const itemsHtml = snapshot.items.length
     ? snapshot.items
         .map((item) => {
@@ -142,6 +160,19 @@ export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSn
         })
         .join('')
     : '<li>אין מסמכים שנבחרו לרשימת הלקוח</li>';
+  const officeName = String(snapshot.office_name ?? '').trim();
+  const officePhone = String(snapshot.office_phone ?? '').trim();
+  const officeEmail = String(snapshot.office_email ?? '').trim();
+  const officeMeta = officeName ? `<p class="meta">משרד: ${escapeHtml(officeName)}</p>` : '';
+  const signatureLines = [
+    'בכבוד רב',
+    officeName,
+    officePhone,
+    officeEmail,
+  ]
+    .filter((line) => line.length > 0)
+    .map((line) => `<p>${escapeHtml(line)}</p>`)
+    .join('');
   return `<!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -158,18 +189,26 @@ export function buildClientDocumentListPdfHtml(snapshot: ClientDocumentListPdfSn
   }
   h1 { font-size: 20px; margin: 0 0 12px; }
   .meta { font-size: 14px; margin: 0 0 6px; }
-  ol { padding: 0 22px 0 0; margin: 18px 0 0; }
+  ol { padding: 0 22px 0 0; margin: 18px 0 24px; }
   li { margin: 0 0 12px; }
   .name { font-size: 15px; font-weight: 700; }
   .desc { font-size: 13px; font-weight: 400; margin-top: 4px; }
+  .signature {
+    margin-top: 32px;
+    text-align: right;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .signature p { margin: 0 0 6px; font-size: 14px; }
 </style>
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <p class="meta">משרד: ${escapeHtml(snapshot.office_name)}</p>
+  ${officeMeta}
   <p class="meta">לקוח: ${escapeHtml(snapshot.client_name)}</p>
   <p class="meta">${escapeHtml(snapshot.period_label)}</p>
   <ol>${itemsHtml}</ol>
+  <div class="signature">${signatureLines}</div>
 </body>
 </html>`;
 }

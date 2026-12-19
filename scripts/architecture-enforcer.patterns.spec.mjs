@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import config from '../architecture-enforcer.config.mjs';
+import config, { resolveEndpointForMatch, resolveEndpointSummary } from '../architecture-enforcer.config.mjs';
 
 function isCommand(text) {
   return config.allowedCommandEndpointPatterns.some((r) => r.test(text));
@@ -66,4 +66,31 @@ test('detector: signed file blob / annual file open is operational read (positiv
   assert.equal(isOperationalRead('fetchSignedFileBlob(url)'), true);
   assert.equal(isOperationalRead('moduleClientOperationsAnnualFileOpen'), true);
   assert.equal(isOperationalRead('moduleClientOperationsCase(clientId)'), false);
+});
+
+test('detector: CallExpression summaries stay as call-site text, not helper bodies', () => {
+  const endpointMap = new Map([
+    [
+      'moduleClientOperationsUpdateClientProfile',
+      '(clientId) => `/m/client-operations/clients/${clientId}/profile/commands/update_profile`',
+    ],
+    [
+      'moduleClientOperationsVehicleFleetItemModal',
+      '(clientId: string, vehicleId?: string | null) => { return "/item-modal"; }',
+    ],
+  ]);
+  const callSite = 'moduleClientOperationsVehicleFleetItemModal(clientId, vehicleId ?? undefined)';
+  const commandCall = 'moduleClientOperationsUpdateClientProfile(requestClientId)';
+  assert.equal(
+    resolveEndpointSummary({ type: 'CallExpression' }, callSite, 'moduleClientOperationsVehicleFleetItemModal', endpointMap),
+    callSite,
+  );
+  const commandMatch = resolveEndpointForMatch(
+    { type: 'CallExpression' },
+    commandCall,
+    'moduleClientOperationsUpdateClientProfile',
+    endpointMap,
+  );
+  assert.match(commandMatch, /\/commands\//);
+  assert.equal(config.allowedCommandEndpointPatterns.some((r) => r.test(commandMatch)), true);
 });

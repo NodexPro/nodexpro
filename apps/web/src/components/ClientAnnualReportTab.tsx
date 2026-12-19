@@ -17,12 +17,24 @@ import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nProvider';
 import { fillI18n, localizeSystemLabel } from '../lib/co-display-label.pure';
 import {
+  annualReceivedPeriodKey,
   createSerialAsyncQueue,
   isAnnualDocumentRowBusy,
+  isConfirmedAnnualCommandFailure,
   nextMonotonicAnnualVersion,
-  shouldApplyAnnualCommandCase,
+  shouldApplyAnnualReturnedCase,
   shouldSkipUnchangedReceivedToggle,
 } from '../lib/client-operations-annual-command-queue.pure';
+import {
+  beginOptimisticCheckbox,
+  canStartOptimisticCheckboxCommand,
+  checkboxOptimisticMarkKey,
+  dropOptimisticCheckboxesForOtherPeriod,
+  resolveOptimisticCheckboxChecked,
+  revertOptimisticCheckbox,
+  shouldClearOptimisticCheckboxAfterSuccess,
+} from '../lib/client-operations-checkbox-optimistic.pure';
+import { annualReceivedPendingEntries } from '../lib/client-operations-checkbox-pending-store';
 import {
   annualTabVersionFromCase,
   getAnnualYearSnapshot,
@@ -120,6 +132,7 @@ type UploadTarget = { kind: 'document'; id: string } | { kind: 'submission'; id:
 
 type RowFileOp =
   | { kind: 'upload'; progress: number }
+  | { kind: 'saving' }
   | { kind: 'remove' }
   | { kind: 'error'; message: string; retry: File; storageKey?: string; uploadSessionId?: string };
 
@@ -127,15 +140,18 @@ export function ClientAnnualReportTab({
   clientId,
   annualTab,
   onCaseUpdated,
+  onUnknownCommandReconcile,
 }: {
   clientId: string;
   annualTab: AnnualTabModel;
   onCaseUpdated: (next: ClientOperationsCaseResponse) => void;
+  onUnknownCommandReconcile?: () => Promise<ClientOperationsCaseResponse>;
 }) {
   const { t, lang } = useI18n();
   const dir = lang === 'he' ? 'rtl' : 'ltr';
   const auth = useAuth();
   const organizationId = auth.status === 'authenticated' ? auth.me.activeOrganizationId : null;
+  const userId = auth.status === 'authenticated' ? auth.me.user.id : null;
   const boardYears = annualTab.filing_years ?? [];
   const olderYears = annualTab.older_tax_years ?? [];
   const extraYears = olderYears.map((year) => year.tax_year);
@@ -168,6 +184,8 @@ export function ClientAnnualReportTab({
     { kind: 'delete-row'; rowId: string } | { kind: 'delete-submission'; submissionId: string } | null
   >(null);
   const [rowFileOps, setRowFileOps] = useState<Record<string, RowFileOp>>({});
+  const [receivedPendingTick, setReceivedPendingTick] = useState(0);
+  const pendingReceivedKeysRef = useRef(new Set<string>());
   const enqueueAnnualWrite = useRef(createSerialAsyncQueue()).current;
   const capitalDateGenRef = useRef(0);
   const [yearPersistPending, setYearPersistPending] = useState(false);
@@ -194,6 +212,15 @@ export function ClientAnnualReportTab({
   useEffect(() => {
     workingYearRef.current = annualTab.working_tax_year ?? null;
     expectedVersionRef.current = annualTab.read_model_version;
+    const nextPeriodKey = annualReceivedPeriodKey({
+      clientId,
+      tabKey: annualTab.tab_key,
+      taxYear: annualTab.working_tax_year ?? null,
+    });
+    if (dropOptimisticCheckboxesForOtherPeriod(annualReceivedPendingEntries(), nextPeriodKey)) {
+      pendingReceivedKeysRef.current.clear();
+      setReceivedPendingTick(Date.now());
+    }
     setPendingDueDate(null);
     setHistoryOpenKey(null);
     setPdfListOpen(false);
@@ -248,6 +275,12 @@ export function ClientAnnualReportTab({
     extraYears,
   });
   selectedYearRef.current = displayedYear;
+  void receivedPendingTick;
+  const receivedPeriodKey = annualReceivedPeriodKey({
+    clientId,
+    tabKey: annualTab.tab_key,
+    taxYear: displayedYear,
+  });
   const isAnnualBoard = annualTab.tab_key === 'annual_report';
   const yearView =
     yearViews.find((view) => view.tax_year === displayedYear) ??
@@ -277,7 +310,9 @@ export function ClientAnnualReportTab({
   const applyReturnedCase = (out: ClientOperationsCaseResponse) => {
     const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
     if (
-      !shouldApplyAnnualCommandCase({
+      !shouldApplyAnnualReturnedCase({
+        returnedClientId: out.client?.id,
+        viewedClientId: clientId,
         returnedVersion: nextVersion,
         currentVersion: expectedVersionRef.current,
       })
@@ -342,18 +377,69 @@ export function ClientAnnualReportTab({
 
   const toggleReceived = async (rowId: string, currentReceived: boolean, nextReceived: boolean) => {
     if (shouldSkipUnchangedReceivedToggle(currentReceived, nextReceived)) return;
-    setBusy(true);
+    const periodKey = annualReceivedPeriodKey({
+      clientId,
+      tabKey: annualTab.tab_key,
+      taxYear: selectedYearRef.current,
+    });
+    const markKey = checkboxOptimisticMarkKey(clientId, `annual-doc:${rowId}`, periodKey, {
+      userId,
+      organizationId,
+    });
+    if (!canStartOptimisticCheckboxCommand(pendingReceivedKeysRef.current, markKey)) return;
+    const entry = beginOptimisticCheckbox(annualReceivedPendingEntries(), {
+      markKey,
+      periodKey,
+      value: nextReceived,
+    });
+    if (!entry) return;
+    const startedForClientId = clientId;
+    pendingReceivedKeysRef.current.add(markKey);
+    setReceivedPendingTick(Date.now());
     setErr('');
     try {
       const out = await postAnnualCommand('toggle_annual_document_received', {
         row_id: rowId,
         received: nextReceived,
       });
+      if (
+        shouldClearOptimisticCheckboxAfterSuccess({
+          entry: annualReceivedPendingEntries().get(markKey),
+          seq: entry.seq,
+        })
+      ) {
+        annualReceivedPendingEntries().delete(markKey);
+      }
+      pendingReceivedKeysRef.current.delete(markKey);
+      setReceivedPendingTick(Date.now());
+      if (startedForClientId !== clientId) return;
       applyReturnedCase(out);
     } catch (e) {
-      setErr(userFacingApiMessage(e));
-    } finally {
-      setBusy(false);
+      pendingReceivedKeysRef.current.delete(markKey);
+      if (isConfirmedAnnualCommandFailure(e)) {
+        revertOptimisticCheckbox(annualReceivedPendingEntries(), markKey, entry.seq);
+        setReceivedPendingTick(Date.now());
+        setErr(userFacingApiMessage(e));
+        return;
+      }
+      try {
+        if (!onUnknownCommandReconcile) throw new Error('missing_case_reconcile');
+        const refreshed = await onUnknownCommandReconcile();
+        if (
+          shouldClearOptimisticCheckboxAfterSuccess({
+            entry: annualReceivedPendingEntries().get(markKey),
+            seq: entry.seq,
+          })
+        ) {
+          annualReceivedPendingEntries().delete(markKey);
+        }
+        setReceivedPendingTick(Date.now());
+        if (startedForClientId === clientId) applyReturnedCase(refreshed);
+      } catch {
+        revertOptimisticCheckbox(annualReceivedPendingEntries(), markKey, entry.seq);
+        setReceivedPendingTick(Date.now());
+      }
+      setErr(t('clientOperations.saveOutcomeUnknown'));
     }
   };
 
@@ -544,7 +630,7 @@ export function ClientAnnualReportTab({
         }),
       },
     );
-    setRowFileOp(rowKey, { kind: 'upload', progress: 0.85 });
+    setRowFileOp(rowKey, { kind: 'saving' });
     const commandType =
       target.kind === 'document' ? 'attach_annual_document_file' : 'attach_annual_submission_file';
     const payload =
@@ -614,7 +700,7 @@ export function ClientAnnualReportTab({
           throw beginErr;
         }
       }
-      setRowFileOp(rowKey, { kind: 'upload', progress: 0.95 });
+      setRowFileOp(rowKey, { kind: 'saving' });
       await completeDirectUpload(target, file, storageKey, uploadSessionId);
       setRowFileOp(rowKey, null);
       });
@@ -1106,23 +1192,35 @@ export function ClientAnnualReportTab({
                     </td>
                   </tr>
                 ) : (
-                  activeDocuments.rows.map((row) => (
+                  activeDocuments.rows.map((row) => {
+                    const markKey = checkboxOptimisticMarkKey(
+                      clientId,
+                      `annual-doc:${row.row_id}`,
+                      receivedPeriodKey,
+                      { userId, organizationId },
+                    );
+                    const overlayChecked = resolveOptimisticCheckboxChecked({
+                      aggregateChecked: row.received,
+                      entry: annualReceivedPendingEntries().get(markKey),
+                      viewedPeriodKey: receivedPeriodKey,
+                    });
+                    const togglePending = pendingReceivedKeysRef.current.has(markKey);
+                    return (
                     <DocumentRow
                       key={row.row_id}
                       row={row}
+                      overlayChecked={overlayChecked}
                       capital={!isAnnualBoard}
                       busy={isAnnualDocumentRowBusy({
-                        uploadPending: rowFileOps[row.row_id]?.kind === 'upload',
+                        uploadPending:
+                          rowFileOps[row.row_id]?.kind === 'upload' ||
+                          rowFileOps[row.row_id]?.kind === 'saving',
                         removePending: rowFileOps[row.row_id]?.kind === 'remove',
                       })}
                       fileOp={rowFileOps[row.row_id] ?? null}
-                      togglePending={false}
+                      togglePending={togglePending}
                       onToggle={() =>
-                        void toggleReceived(
-                          row.row_id,
-                          row.received,
-                          !row.received,
-                        )
+                        void toggleReceived(row.row_id, overlayChecked, !overlayChecked)
                       }
                       onPickFile={() => pickFileForRow(row.row_id)}
                       onOpenFile={() => row.file.file_asset_id && void openFile(row.file.file_asset_id)}
@@ -1138,7 +1236,8 @@ export function ClientAnnualReportTab({
                         setNamePrompt({ kind: 'rename', rowId: row.row_id, name: row.document_name_he })
                       }
                     />
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1436,6 +1535,7 @@ export function ClientAnnualReportTab({
 
 function DocumentRow({
   row,
+  overlayChecked,
   capital,
   busy,
   fileOp,
@@ -1450,6 +1550,7 @@ function DocumentRow({
   onRename,
 }: {
   row: AnnualDocumentRowDto;
+  overlayChecked: boolean;
   capital: boolean;
   busy: boolean;
   fileOp?: RowFileOp | null;
@@ -1474,6 +1575,7 @@ function DocumentRow({
       ? `nx-annual-doc-row nx-annual-doc-row--success nx-annual-doc-row--completed`
       : `nx-annual-doc-row nx-annual-doc-row--${row.row_style}`;
   const uploading = fileOp?.kind === 'upload';
+  const savingFile = fileOp?.kind === 'saving';
   const uploadError = fileOp?.kind === 'error';
   const progressPct = fileOp?.kind === 'upload' ? Math.max(2, Math.round(fileOp.progress * 100)) : 0;
 
@@ -1488,11 +1590,14 @@ function DocumentRow({
           ) : null}
           <input
             type="checkbox"
-            checked={row.received}
-            disabled={!row.actions.can_toggle_received || busy}
+            checked={overlayChecked}
+            disabled={!row.actions.can_toggle_received || togglePending}
             aria-busy={togglePending ? true : undefined}
             onChange={onToggle}
           />
+          {togglePending ? (
+            <span className="nx-annual-received-saving" aria-hidden />
+          ) : null}
         </span>
       </td>
       <td className="nx-annual-td nx-annual-td--doc-name">
@@ -1532,7 +1637,7 @@ function DocumentRow({
         </div>
       </td>
       <td className="nx-annual-td nx-annual-td--file">
-        {row.file.state === 'attached' && row.file.file_asset_id && !uploading ? (
+        {row.file.state === 'attached' && row.file.file_asset_id && !uploading && !savingFile ? (
           <div className="nx-annual-file-cell">
             <span className="nx-annual-file-cell-icon" aria-hidden>
               <IconDocument />
@@ -1560,6 +1665,11 @@ function DocumentRow({
             <span className="nx-annual-file-progress" aria-hidden>
               <span className="nx-annual-file-progress-bar" style={{ width: `${progressPct}%` }} />
             </span>
+          </div>
+        ) : savingFile ? (
+          <div className="nx-annual-file-cell nx-annual-file-cell--progress" aria-busy="true">
+            <span className="nx-annual-file-upload-status">{t('clientOperations.saving')}</span>
+            <span className="nx-annual-received-saving" aria-hidden />
           </div>
         ) : uploadError ? (
           <div className="nx-annual-file-cell nx-annual-file-cell--error">

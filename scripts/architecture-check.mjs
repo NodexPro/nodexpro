@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 import crypto from 'node:crypto';
-import config from '../architecture-enforcer.config.mjs';
+import config, { resolveEndpointForMatch, resolveEndpointSummary } from '../architecture-enforcer.config.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -295,7 +295,8 @@ async function run() {
           const opts = n.arguments?.[1];
           const method = methodFromObjectExpression(opts) || (calleeText.includes('fetch') ? 'GET' : 'GET');
           const endpointKey = endpointLookupKey(endpointExpr);
-          const endpointResolved = endpointKey && endpointMap.has(endpointKey) ? `${endpointKey} => ${endpointMap.get(endpointKey)}` : endpointText;
+          const endpointResolved = resolveEndpointForMatch(endpointExpr, endpointText, endpointKey, endpointMap);
+          const endpointSummary = resolveEndpointSummary(endpointExpr, endpointText, endpointKey, endpointMap);
 
           const operationalRead = regexAnyMatch(endpointResolved, config.allowedOperationalReadEndpoints);
           const operationalWrite = regexAnyMatch(endpointResolved, config.allowedOperationalWriteEndpoints);
@@ -312,7 +313,7 @@ async function run() {
                 severity: 'error',
                 file: rel,
                 line: n.loc?.start?.line ?? 1,
-                summary: `${method} ${endpointResolved || calleeText}`,
+                summary: `${method} ${endpointSummary || calleeText}`,
                 reason: info.reason,
                 fix: info.fix,
               });
@@ -329,7 +330,7 @@ async function run() {
                 severity: 'error',
                 file: rel,
                 line: n.loc?.start?.line ?? 1,
-                summary: `GET ${endpointResolved || calleeText}`,
+                summary: `GET ${endpointSummary || calleeText}`,
                 reason: info.reason,
                 fix: info.fix,
               });
@@ -350,7 +351,7 @@ async function run() {
                 severity: 'error',
                 file: rel,
                 line: n.loc?.start?.line ?? 1,
-                summary: `${method} ${endpointResolved || calleeText}`,
+                summary: `${method} ${endpointSummary || calleeText}`,
                 reason: info.reason,
                 fix: info.fix,
               });
@@ -362,7 +363,7 @@ async function run() {
                 severity: 'warn',
                 file: rel,
                 line: n.loc?.start?.line ?? 1,
-                summary: `Deprecated endpoint used: ${endpointResolved}`,
+                summary: `Deprecated endpoint used: ${endpointSummary}`,
                 reason: info.reason,
                 fix: info.fix,
               });

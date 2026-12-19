@@ -18,3 +18,14 @@ test('opening the client document list dialog does not generate a PDF', () => {
   assert.doesNotMatch(modal, /useEffect\([\s\S]*onGenerate/);
   assert.doesNotMatch(tab, /setPdfListOpen\(true\)[\s\S]{0,200}generate_client_document_list_pdf/);
 });
+
+test('PDF list modal shows the full document subject without clipping', () => {
+  const modal = read('../src/components/client-operations/ClientAnnualClientDocumentListModal.tsx');
+  const css = read('../src/styles/nx-workspace-annual-tab.css');
+  assert.match(modal, /nx-co-pdf-list-modal__subject/);
+  assert.match(modal, /t\(list\.title_key\)/);
+  assert.match(css, /nx-co-pdf-list-modal__subject/);
+  assert.match(css, /white-space:\s*normal/);
+  assert.match(css, /overflow:\s*visible/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+});

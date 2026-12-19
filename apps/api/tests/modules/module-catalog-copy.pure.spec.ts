@@ -57,6 +57,7 @@ test('PDF renderer reuses a shared Chromium instead of launching per request', (
   const pool = read('../../src/domains/income/income-document-pdf-browser-pool.ts');
   const tab = read('../../../web/src/components/ClientAnnualReportTab.tsx');
   assert.match(pool, /getSharedPdfBrowser/);
+  assert.doesNotMatch(pool, /warmupSharedPdfBrowser/);
   assert.match(renderer, /renderHtmlWithSharedPuppeteer/);
   assert.doesNotMatch(tab, /setPdfListOpen\(true\)[\s\S]{0,180}generate_client_document_list_pdf/);
 });

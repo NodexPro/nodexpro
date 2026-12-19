@@ -29,6 +29,7 @@ import {
   noteLocalPasswordSwitchIdentity,
 } from '../lib/login-identity-switch.pure';
 import { isStaleWorkspaceError } from '../lib/session-auth-failure.pure';
+import { clearClientOperationsOptimisticStores } from '../lib/client-operations-checkbox-pending-store';
 import {
   clearTabWorkspace,
   decideSessionWorkspaceApply,
@@ -191,11 +192,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIdentityEpoch((value) => value + 1);
     setBackendActiveOrganizationId(null);
     clearTabWorkspace(tabStorage());
+    clearClientOperationsOptimisticStores();
   }, [bumpGeneration]);
 
   const drainOfficeSwitch = useCallback(async (): Promise<MeData | null> => {
     let lastApplied: MeData | null = null;
     while (orgSwitchLatestRef.current) {
+      clearClientOperationsOptimisticStores();
       const target = orgSwitchLatestRef.current;
       const started = generationRef.current;
       try {

@@ -53,6 +53,8 @@ test('client PDF snapshot omits internal codes, statuses and accountant notes', 
   const snapshot = buildClientDocumentListPdfSnapshot({
     tabScope: 'annual_report',
     officeName: 'Office Name',
+    officePhone: '03-1234567',
+    officeEmail: 'office@example.com',
     clientName: 'Client Name',
     periodLabel: 'שנת מס 2025',
     generatedAt: '2026-11-20T00:00:00.000Z',
@@ -61,9 +63,16 @@ test('client PDF snapshot omits internal codes, statuses and accountant notes', 
   const html = buildClientDocumentListPdfHtml(snapshot);
   assert.match(html, /dir="rtl"/);
   assert.match(html, /font-family: Arial/);
+  assert.match(html, /רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה/);
   assert.match(html, /Office Name/);
   assert.match(html, /Client Name/);
   assert.match(html, /שנת מס 2025/);
+  assert.match(html, /בכבוד רב/);
+  assert.match(html, /Office Name/);
+  assert.match(html, /03-1234567/);
+  assert.match(html, /office@example.com/);
+  assert.match(html, /class="signature"/);
+  assert.match(html, /page-break-inside: avoid/);
   assert.match(html, /טופס 106/);
   assert.match(html, /נא לצרף טופס 106 מכל מקומות העבודה/);
   assert.doesNotMatch(html, /form_106_owner_all_jobs/);
@@ -123,6 +132,10 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(migration, /snapshot_json is distinct from old\.snapshot_json/);
   assert.match(migration, /file_asset_id is distinct from old\.file_asset_id/);
   assert.match(service, /sendAnnualClientDocumentListViaEmail/);
+  assert.match(service, /organization_settings/);
+  assert.match(service, /display_name_on_documents/);
+  assert.match(service, /clientDocumentListPdfTitle/);
+  assert.doesNotMatch(service, /NodexPro/);
   assert.match(service, /applyAnnualDocumentClientListSelection/);
   assert.doesNotMatch(service, /received:/);
 });

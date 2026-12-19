@@ -132,6 +132,7 @@ test('Account & Security matches Company Identity rows and profile fields follow
     profileBlock.indexOf('settings.profile.addressLine2'),
     profileBlock.indexOf('settings.profile.postalCode'),
     profileBlock.indexOf('settings.profile.phone'),
+    profileBlock.indexOf('settings.profile.email'),
     profileBlock.indexOf('settings.profile.website'),
     profileBlock.indexOf('settings.localization.language'),
     profileBlock.indexOf('settings.localization.timezone'),

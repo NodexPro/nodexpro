@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  api-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+
+      - name: Clean tree has no tracked node_modules or dist
+        run: |
+          tracked="$(git ls-files '**/node_modules/**' '**/dist/**' || true)"
+          if [ -n "$tracked" ]; then
+            echo "Tracked install/build artifacts are not allowed:"
+            echo "$tracked"
+            exit 1
+          fi
+
+      - name: API npm ci
+        working-directory: apps/api
+        env:
+          NODEXPRO_ALLOW_MISSING_PDF_BROWSER: '1'
+        run: npm ci
+
+      - name: Web npm ci
+        working-directory: apps/web
+        run: npm ci
+
+      - name: API production build
+        working-directory: apps/api
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Web production build
+        working-directory: apps/web
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: npm audit gate (API, production deps)
+        working-directory: apps/api
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: npm audit gate (Web, production deps)
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: SBOM (npm cyclonedx, if supported)
+        run: |
+          mkdir -p artifacts/sbom
+          if npm sbom --help >/dev/null 2>&1; then
+            (cd apps/api && npm sbom --omit=dev > ../../artifacts/sbom/api.cdx.json)
+            (cd apps/web && npm sbom --omit=dev > ../../artifacts/sbom/web.cdx.json)
+          else
+            echo "npm sbom is not supported on this npm version; skipping SBOM generation"
+            echo '{"skipped":true,"reason":"npm sbom unavailable"}' > artifacts/sbom/skipped.json
+          fi
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-sbom
+          path: artifacts/sbom
+          if-no-files-found: ignore

@@ -43,6 +43,7 @@ interface SettingsData {
     country: string | null;
     countryWarning?: string | null;
     phone: string | null;
+    email: string | null;
     website: string | null;
     logoFileAssetId: string | null;
   };
@@ -54,6 +55,7 @@ interface SettingsData {
   documentIdentity?: {
     displayNameOnDocuments: string | null;
     displayPhoneOnDocuments: boolean;
+    displayEmailOnDocuments: boolean;
     displayWebsiteOnDocuments: boolean;
     displayAddressOnDocuments: boolean;
     documentFooterNote: string | null;
@@ -84,9 +86,11 @@ function formFromSettings(d: SettingsData): Record<string, unknown> {
     postalCode: d.profile?.postalCode ?? '',
     country: (d.profile?.country ?? '').toUpperCase(),
     phone: d.profile?.phone ?? '',
+    email: d.profile?.email ?? '',
     website: d.profile?.website ?? '',
     displayNameOnDocuments: d.documentIdentity?.displayNameOnDocuments ?? '',
     displayPhoneOnDocuments: d.documentIdentity?.displayPhoneOnDocuments,
+    displayEmailOnDocuments: d.documentIdentity?.displayEmailOnDocuments,
     displayWebsiteOnDocuments: d.documentIdentity?.displayWebsiteOnDocuments,
     displayAddressOnDocuments: d.documentIdentity?.displayAddressOnDocuments,
     documentFooterNote: d.documentIdentity?.documentFooterNote ?? '',
@@ -696,6 +700,18 @@ export function Settings() {
                 />
               </label>
               <label className="nx-glass-label">
+                {t('settings.profile.email')}
+                <input
+                  type="email"
+                  value={(form.email as string) ?? ''}
+                  onChange={(e) => autosave.changeField('email', e.target.value, 'text')}
+                  onBlur={() => autosave.blurField('email')}
+                  className="nx-glass-input"
+                  autoComplete="organization"
+                  readOnly={!capabilities.canEditSettings}
+                />
+              </label>
+              <label className="nx-glass-label">
                 {t('settings.profile.website')}
                 <input
                   type="url"
@@ -812,6 +828,15 @@ export function Settings() {
                       disabled={!capabilities.canEditSettings}
                     />
                     {t('settings.documentIdentity.displayPhoneOnDocuments')}
+                  </label>
+                  <label className="nx-settings-check">
+                    <input
+                      type="checkbox"
+                      checked={!!form.displayEmailOnDocuments}
+                      onChange={(e) => autosave.changeField('displayEmailOnDocuments', e.target.checked, 'checkbox')}
+                      disabled={!capabilities.canEditSettings}
+                    />
+                    {t('settings.documentIdentity.displayEmailOnDocuments')}
                   </label>
                   <label className="nx-settings-check">
                     <input
@@ -1002,6 +1027,8 @@ export function Settings() {
             <dd>{data.profile?.postalCode ?? '—'}</dd>
             <dt>{t('settings.profile.phone')}</dt>
             <dd>{data.profile?.phone ?? '—'}</dd>
+            <dt>{t('settings.profile.email')}</dt>
+            <dd>{data.profile?.email ?? '—'}</dd>
             <dt>{t('settings.profile.website')}</dt>
             <dd>{data.profile?.website ?? '—'}</dd>
           </dl>

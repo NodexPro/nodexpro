@@ -531,6 +531,22 @@
   line-height: 1;
 }
 
+.nx-annual-received-saving {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1.5px solid rgba(19, 191, 208, 0.28);
+  border-top-color: #13bfd0;
+  animation: nx-annual-received-spin 0.7s linear infinite;
+}
+
+@keyframes nx-annual-received-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .nx-annual-status-chip {
   display: inline-flex;
   align-items: center;

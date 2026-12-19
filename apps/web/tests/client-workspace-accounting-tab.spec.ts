@@ -163,6 +163,7 @@ test('Accounting Settings premium skin is scoped to the workspace modal Accounti
 test('Income and expense editors open from tab.block_modals and use compact NodexPro fields', () => {
   assert.match(accountingSrc, /prefetchKeys:\s*BlockKey\[\]\s*=\s*\['income',\s*'expense_management',\s*'expenses',\s*'vehicles',\s*'documents'\]/);
   assert.match(accountingSrc, /tab\.block_modals/);
+  assert.doesNotMatch(accountingSrc, /moduleClientOperationsAccountingSettingsBlockModal/);
   assert.match(accountingSrc, /fromTab && fromTab\.version === block\.version/);
   assert.match(accountingSrc, /setModalOpen\(true\)/);
   assert.match(accountingSrc, /cached && cached\.version === block\.version/);

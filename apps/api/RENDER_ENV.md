@@ -4,7 +4,7 @@
 
 Typical commands:
 
-- **Build:** `npm install && npm run build`
+- **Build:** `npm ci && npm run build`
 - **Start:** `npm start` (`node dist/index.js`)
 
 `postinstall` runs `scripts/ensure-puppeteer-chrome.mjs`, which installs Chrome into

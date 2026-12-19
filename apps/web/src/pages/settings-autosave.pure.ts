@@ -20,12 +20,14 @@ export const PROFILE_KEYS = [
   'postalCode',
   'country',
   'phone',
+  'email',
   'website',
 ] as const;
 
 export const DOCUMENT_KEYS = [
   'displayNameOnDocuments',
   'displayPhoneOnDocuments',
+  'displayEmailOnDocuments',
   'displayWebsiteOnDocuments',
   'displayAddressOnDocuments',
   'documentFooterNote',
@@ -84,6 +86,7 @@ export function profilePatchFromForm(
     city: String(form.city ?? '') || null,
     postalCode: String(form.postalCode ?? '') || null,
     phone: String(form.phone ?? '') || null,
+    email: String(form.email ?? '') || null,
   };
   if (options.includeCountry) {
     const country = String(form.country ?? '').trim().toUpperCase();
@@ -101,6 +104,7 @@ export function documentPatchFromForm(form: Record<string, unknown>): Record<str
   return {
     displayNameOnDocuments: String(form.displayNameOnDocuments ?? '') || null,
     displayPhoneOnDocuments: !!form.displayPhoneOnDocuments,
+    displayEmailOnDocuments: !!form.displayEmailOnDocuments,
     displayWebsiteOnDocuments: !!form.displayWebsiteOnDocuments,
     displayAddressOnDocuments: !!form.displayAddressOnDocuments,
     documentFooterNote: String(form.documentFooterNote ?? '') || null,

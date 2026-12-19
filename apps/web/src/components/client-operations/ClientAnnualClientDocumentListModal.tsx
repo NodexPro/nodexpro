@@ -93,6 +93,9 @@ export function ClientAnnualClientDocumentListModal(props: {
         </div>
         <div className="nx-clients-form">
           <div className="nx-clients-form__body nx-co-ni-modal__body nx-co-pdf-list-modal__body">
+            <p className="nx-co-pdf-list-modal__subject" data-testid="annual-client-document-list-subject">
+              {t(list.title_key)}
+            </p>
             {list.items.length === 0 ? (
               <p className="nx-co-pdf-list-modal__empty">{t(list.empty_key)}</p>
             ) : (
