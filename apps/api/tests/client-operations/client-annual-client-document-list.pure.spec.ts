@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
   buildClientDocumentListPdfHtml,
   buildClientDocumentListPdfSnapshot,
   clientDocumentListPdfContainsForbiddenClientContent,
+  clientDocumentListPdfTitle,
   defaultIncludeInClientList,
   mergeClientDocumentListCatalogRows,
   overlayClientListSelection,
@@ -16,6 +18,14 @@ import {
 } from '../../src/domains/client-operations/client-annual-client-document-list.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
+
+test('annual PDF email subject is the canonical Hebrew title', () => {
+  assert.equal(
+    ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
+    'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה',
+  );
+  assert.equal(clientDocumentListPdfTitle('annual_report'), ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE);
+});
 
 test('custom rows are included by default; annual catalog is opt-in; capital required rows start included', () => {
   assert.equal(defaultIncludeInClientList({ sourceType: 'custom' }), true);
@@ -191,6 +201,10 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /organization_settings/);
   assert.match(service, /display_name_on_documents/);
   assert.match(service, /clientDocumentListPdfTitle/);
+  assert.match(service, /credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE/);
+  assert.match(service, /isOrganizationEmailSendingDisabled/);
+  assert.match(service, /resolvePlatformProductionResendConfig\(\)/);
+  assert.doesNotMatch(service, /resolveEmailProvider/);
   assert.doesNotMatch(service, /NodexPro/);
   assert.match(service, /applyAnnualDocumentClientListSelection/);
   assert.doesNotMatch(service, /received:/);

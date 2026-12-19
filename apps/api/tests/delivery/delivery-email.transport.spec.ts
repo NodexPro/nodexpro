@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { sendEmail } from '../../src/domains/delivery/delivery-email.transport.js';
 import type { DeliveryEmailTransportDeps } from '../../src/domains/delivery/delivery-email.transport.js';
-import type { DeliveryEmailEnvelope } from '../../src/domains/delivery/delivery-email.types.js';
+import {
+  PLATFORM_PRODUCTION_RESEND_ROUTE,
+  type DeliveryEmailEnvelope,
+} from '../../src/domains/delivery/delivery-email.types.js';
+import { resolvePlatformProductionResendConfig } from '../../src/domains/delivery/delivery-email.pure.js';
 import {
   buildResendApiAttachments,
   type EmailDeliveryAdapter,
@@ -236,6 +240,87 @@ test('Resend adapter matches working owner-config send: base64 content and Idemp
   assert.match(annualEmail, /sendEmail\(envelope\)/);
   assert.match(annualEmail, /content_base64: file\.fileBase64/);
   assert.match(annualEmail, /idempotencyKey: attempt\.idempotencyKey/);
+});
+
+test('platform production Resend reads RESEND_API_KEY and client-mail from address, not owner-alert from', () => {
+  const resolved = resolvePlatformProductionResendConfig({
+    RESEND_API_KEY: 're_prod_probe_key',
+    EMAIL_FROM: 'NodexPro <noreply@mailer.example.com>',
+    RESILIENCE_ALERT_FROM: 'alerts@example.com',
+  });
+  assert.equal(resolved?.isConfigured, true);
+  assert.equal(resolved?.providerType, 'resend');
+  assert.equal(resolved?.apiKey, 're_prod_probe_key');
+  assert.equal(resolved?.fromEmail, 'noreply@mailer.example.com');
+  assert.equal(resolved?.fromName, 'NodexPro');
+  assert.equal(
+    resolvePlatformProductionResendConfig({
+      EMAIL_FROM: 'noreply@mailer.example.com',
+    }),
+    null,
+  );
+});
+
+test('platform_production_resend does not call organization provider and does not fall back to it', async () => {
+  let orgResolves = 0;
+  const captured: EmailSendInput[] = [];
+  const production = mockProviderConfig();
+  production.apiKey = 're_prod_probe_key';
+  production.fromName = 'NodexPro';
+  const result = await sendEmail(
+    baseEnvelope({ credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE }),
+    {
+      resolveProvider: async () => {
+        orgResolves += 1;
+        return mockProviderConfig();
+      },
+      resolvePlatformProductionResend: () => production,
+      createAdapter: () =>
+        ({
+          sendEmail: async (input) => {
+            captured.push(input);
+            return { providerMessageId: 'prod-1' };
+          },
+        }) as EmailDeliveryAdapter,
+      sendViaAdapter: (adapter, input) => adapter.sendEmail(input),
+    },
+  );
+  assert.equal(result.status, 'sent');
+  assert.equal(orgResolves, 0);
+  assert.equal(captured.length, 1);
+
+  let orgOnMissing = 0;
+  const missing = await sendEmail(
+    baseEnvelope({ credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE }),
+    {
+      resolveProvider: async () => {
+        orgOnMissing += 1;
+        return mockProviderConfig();
+      },
+      resolvePlatformProductionResend: () => null,
+      createAdapter: () =>
+        ({
+          sendEmail: async () => ({ providerMessageId: 'should-not-send' }),
+        }) as EmailDeliveryAdapter,
+      sendViaAdapter: (adapter, input) => adapter.sendEmail(input),
+    },
+  );
+  assert.equal(missing.status, 'failed');
+  assert.equal(missing.failure_reason, 'email_provider_not_configured');
+  assert.equal(orgOnMissing, 0);
+});
+
+test('DocFlow invite and owner alerts do not use the Annual Production Resend route', () => {
+  const docflowInvite = readFileSync(
+    join(dir, '../../src/domains/docflow/docflow-commands.service.ts'),
+    'utf8',
+  );
+  const ownerAlert = readFileSync(join(dir, '../../src/shared/owner-resilience-alert.service.ts'), 'utf8');
+  const invites = readFileSync(join(dir, '../../src/shared/email.service.ts'), 'utf8');
+  assert.doesNotMatch(docflowInvite, /PLATFORM_PRODUCTION_RESEND_ROUTE/);
+  assert.doesNotMatch(ownerAlert, /PLATFORM_PRODUCTION_RESEND_ROUTE/);
+  assert.doesNotMatch(invites, /PLATFORM_PRODUCTION_RESEND_ROUTE/);
+  assert.match(invites, /RESEND_API_KEY/);
 });
 
 test('sendEmail forwards idempotencyKey to the adapter', async () => {

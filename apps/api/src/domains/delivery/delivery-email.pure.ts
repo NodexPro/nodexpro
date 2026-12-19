@@ -1,5 +1,55 @@
 import { badRequest } from '../../shared/errors.js';
-import type { DeliveryEmailEnvelope } from './delivery-email.types.js';
+import type { OwnerEmailProviderConfigResolved } from '../../shared/owner-email-provider-config.service.js';
+import {
+  PLATFORM_PRODUCTION_RESEND_ROUTE,
+  type DeliveryEmailEnvelope,
+} from './delivery-email.types.js';
+
+const EMPTY_CUSTOM_API: OwnerEmailProviderConfigResolved['customApi'] = {
+  apiEndpointUrl: null,
+  httpMethod: 'POST',
+  authType: null,
+  authHeaderName: null,
+  recipientField: null,
+  subjectField: null,
+  htmlBodyField: null,
+  textBodyField: null,
+  staticHeaders: {},
+  staticPayload: {},
+  successResponsePath: null,
+  errorResponsePath: null,
+};
+
+function parseFromEmail(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('<')) {
+    return (trimmed.match(/<([^>]+)>/)?.[1] ?? '').trim();
+  }
+  return trimmed;
+}
+
+/** Working Production Resend used by invitation/client mail env. Not owner-alert from-address. */
+export function resolvePlatformProductionResendConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): OwnerEmailProviderConfigResolved | null {
+  const apiKey = String(env.RESEND_API_KEY ?? '').trim();
+  const fromEmail = parseFromEmail(String(env.EMAIL_FROM ?? env.INVITE_FROM_EMAIL ?? ''));
+  if (!apiKey || !fromEmail.includes('@')) return null;
+  return {
+    providerType: 'resend',
+    providerDisplayName: 'Resend',
+    fromEmail,
+    fromName: 'NodexPro',
+    apiKey,
+    smtp: { host: null, port: null, user: null, password: null },
+    customApi: { ...EMPTY_CUSTOM_API, staticHeaders: {}, staticPayload: {} },
+    isConfigured: true,
+  };
+}
+
+export function isPlatformProductionResendRoute(route: string | null | undefined): boolean {
+  return String(route ?? '').trim() === PLATFORM_PRODUCTION_RESEND_ROUTE;
+}
 
 export function validateDeliveryEmailEnvelope(envelope: DeliveryEmailEnvelope): void {
   if (!String(envelope.organizationId ?? '').trim()) {

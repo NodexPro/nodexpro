@@ -13,11 +13,13 @@ import {
   isResendIdempotencyConflict,
   isUncertainEmailDeliveryFailure,
   listAttempts,
+  PLATFORM_PRODUCTION_RESEND_ROUTE,
+  resolvePlatformProductionResendConfig,
   sendEmail,
   shouldMintNewEmailIdempotencyKey,
 } from '../delivery/index.js';
 import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
-import { resolveEmailProvider } from '../../shared/owner-email-provider-config.service.js';
+import { isOrganizationEmailSendingDisabled } from '../../shared/owner-email-provider-config.service.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
 import { executeDocflowOfficeCommand } from '../docflow/docflow-commands.service.js';
 import {
@@ -561,11 +563,12 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   const sendRow = await loadLatestDocumentListSend(input);
   const email = await loadClientEmail(input.orgId, input.clientId);
   if (!email) throw badRequest('client email is required', 'missing_client_email');
+  if (await isOrganizationEmailSendingDisabled(input.orgId)) {
+    throw badRequest('email_provider_not_configured', 'email_provider_not_configured');
+  }
   const file = await downloadDocumentListPdf({ orgId: input.orgId, fileAssetId: sendRow.file_asset_id });
   const english = input.ctx.user.uiLanguage === 'en';
-  const subject = english
-    ? 'Document list for filing the annual income-tax return'
-    : clientDocumentListPdfTitle(input.scope);
+  const subject = clientDocumentListPdfTitle(input.scope);
   const text = english ? `A document is attached: ${file.fileName}` : `מצורף מסמך: ${file.fileName}`;
   const html = english
     ? `<p>A document is attached: ${file.fileName}</p>`
@@ -624,11 +627,12 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
       },
     ],
     idempotencyKey: attempt.idempotencyKey,
+    credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE,
   };
 
   let allowProviderSend = !(attempt.reusedExisting && attempt.result !== 'sent');
   if (attempt.reusedExisting && (attempt.result === 'pending' || attempt.result === 'failed')) {
-    const provider = await resolveEmailProvider(input.orgId);
+    const provider = resolvePlatformProductionResendConfig();
     let pendingAction = decidePendingEmailDeliveryAction({
       providerType: provider?.providerType ?? null,
       createdAtIso: attempt.createdAt,

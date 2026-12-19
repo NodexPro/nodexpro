@@ -30,15 +30,19 @@ export {
   SMTP_UNCERTAIN_PENDING_RELEASE_MS,
   decidePendingEmailDeliveryAction,
   resendProviderSupportsEmailLookup,
+  isPlatformProductionResendRoute,
   isResendIdempotencyConflict,
   isUncertainEmailDeliveryFailure,
   shouldMintNewEmailIdempotencyKey,
   normalizeDeliveryEmailFailureReason,
+  resolvePlatformProductionResendConfig,
   validateDeliveryEmailEnvelope,
 } from './delivery-email.pure.js';
 export type {
   DeliveryEmailAttachment,
+  DeliveryEmailCredentialRoute,
   DeliveryEmailEnvelope,
   DeliveryEmailSendResult,
   DeliveryEmailSendStatus,
 } from './delivery-email.types.js';
+export { PLATFORM_PRODUCTION_RESEND_ROUTE } from './delivery-email.types.js';

@@ -1,10 +1,16 @@
 import type { EmailDeliveryAdapter, EmailSendInput } from '../../shared/email-delivery.adapter.js';
 import type { OwnerEmailProviderConfigResolved } from '../../shared/owner-email-provider-config.service.js';
-import { normalizeDeliveryEmailFailureReason, validateDeliveryEmailEnvelope } from './delivery-email.pure.js';
+import {
+  isPlatformProductionResendRoute,
+  normalizeDeliveryEmailFailureReason,
+  resolvePlatformProductionResendConfig,
+  validateDeliveryEmailEnvelope,
+} from './delivery-email.pure.js';
 import type { DeliveryEmailEnvelope, DeliveryEmailSendResult } from './delivery-email.types.js';
 
 export type DeliveryEmailTransportDeps = {
   resolveProvider: (organizationId: string) => Promise<OwnerEmailProviderConfigResolved | null>;
+  resolvePlatformProductionResend?: () => OwnerEmailProviderConfigResolved | null;
   createAdapter: (config: OwnerEmailProviderConfigResolved) => EmailDeliveryAdapter;
   sendViaAdapter: (
     adapter: EmailDeliveryAdapter,
@@ -23,6 +29,7 @@ async function loadDefaultDeps(): Promise<DeliveryEmailTransportDeps> {
       ]);
       return {
         resolveProvider: resolveEmailProvider,
+        resolvePlatformProductionResend: () => resolvePlatformProductionResendConfig(),
         createAdapter: createEmailDeliveryAdapter,
         sendViaAdapter: (adapter, input) => adapter.sendEmail(input),
       };
@@ -58,7 +65,10 @@ export async function sendEmail(
   validateDeliveryEmailEnvelope(envelope);
   const resolvedDeps = deps ?? (await loadDefaultDeps());
 
-  const provider = await resolvedDeps.resolveProvider(envelope.organizationId);
+  const useProductionResend = isPlatformProductionResendRoute(envelope.credentialRoute);
+  const provider = useProductionResend
+    ? (resolvedDeps.resolvePlatformProductionResend ?? resolvePlatformProductionResendConfig)()
+    : await resolvedDeps.resolveProvider(envelope.organizationId);
   if (!provider?.isConfigured) {
     return {
       status: 'failed',

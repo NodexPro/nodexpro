@@ -8,6 +8,10 @@ export type DeliveryEmailAttachment = {
   content_base64?: string | null;
 };
 
+export const PLATFORM_PRODUCTION_RESEND_ROUTE = 'platform_production_resend' as const;
+
+export type DeliveryEmailCredentialRoute = typeof PLATFORM_PRODUCTION_RESEND_ROUTE;
+
 export type DeliveryEmailEnvelope = {
   organizationId: string;
   to: string;
@@ -17,6 +21,8 @@ export type DeliveryEmailEnvelope = {
   body_html: string;
   attachments?: DeliveryEmailAttachment[];
   idempotencyKey?: string | null;
+  /** Explicit Production Resend (`RESEND_API_KEY`). Default is organization provider config. */
+  credentialRoute?: DeliveryEmailCredentialRoute | null;
 };
 
 export type DeliveryEmailSendStatus = 'sent' | 'failed';

@@ -288,6 +288,18 @@ export async function resolveEmailProvider(orgId: string): Promise<OwnerEmailPro
   return getOwnerEmailProviderConfigGlobal();
 }
 
+/** Org opted out of email: override row exists and is_configured is not true. No key is read. */
+export async function isOrganizationEmailSendingDisabled(orgId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('owner_email_provider_configs')
+    .select('is_configured')
+    .eq('org_id', orgId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return false;
+  return data.is_configured !== true;
+}
+
 export function encryptOptionalSecret(value: string | null | undefined): string | null {
   const clean = typeof value === 'string' ? value.trim() : '';
   if (!clean) return null;
