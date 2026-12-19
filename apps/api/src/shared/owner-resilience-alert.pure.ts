@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 
-export type OwnerAlertKind = 'accident' | 'recovery' | 'none';
+export type OwnerAlertKind = 'accident' | 'recovery' | 'digest' | 'none';
 
 export type OwnerAlertTransitionInput = {
   down: boolean;
@@ -186,11 +186,18 @@ export function ownerAlertEmailPayload(input: {
 }): { from: string; to: string[]; subject: string; text: string } {
   const reasons = input.reasons.filter(Boolean).join(', ') || 'unspecified';
   const accident = input.kind === 'accident';
+  const digest = input.kind === 'digest';
   const subject = accident
     ? `[NodexPro] Accident: ${reasons}`
-    : `[NodexPro] Recovered: ${reasons}`;
+    : digest
+      ? `[NodexPro] Daily availability digest`
+      : `[NodexPro] Recovered: ${reasons}`;
   const lines = [
-    accident ? 'NodexPro availability accident.' : 'NodexPro availability recovered.',
+    accident
+      ? 'NodexPro availability accident.'
+      : digest
+        ? 'NodexPro daily availability digest for non-critical deviations.'
+        : 'NodexPro availability recovered.',
     '',
     `Time: ${input.recordedAt}`,
     `Components: ${reasons}`,

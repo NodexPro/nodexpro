@@ -174,6 +174,7 @@ export type OwnerSystemHealthAggregate = {
       total_components: number;
       degraded_count: number;
       critical_count: number;
+      availability_cards?: Array<{ key: string; label: string; value: string }>;
     };
   };
   customer_health: {
@@ -671,6 +672,7 @@ export function buildOwnerSystemHealthAggregate(params: {
     pdf_engine: 'ok' | 'unavailable';
     topology?: OwnerSystemHealthAggregate['runtime_diagnostics']['topology'];
   } | null;
+  availabilityCards?: Array<{ key: string; label: string; value: string }> | null;
 }): OwnerSystemHealthAggregate {
   const degradedPlatform = params.platformHealthRows.filter(
     (row) => row.status === 'degraded' || row.status === 'critical',
@@ -712,6 +714,7 @@ export function buildOwnerSystemHealthAggregate(params: {
         total_components: params.platformHealthRows.length,
         degraded_count: degradedPlatform.length,
         critical_count: params.platformHealthRows.filter((row) => row.status === 'critical').length,
+        availability_cards: params.availabilityCards ?? [],
       },
     },
     customer_health: {

@@ -23,12 +23,25 @@ import { scanCollectionReminderCandidatesForOrg } from './work-engine-collection
 import type { RequestContext } from '../../shared/context.js';
 import { wakeExpiredSnoozedReminderCandidates } from './work-engine.reminder-review.service.js';
 import { recomputeWorkItemsSlaStatusBatch } from './work-engine.sla.service.js';
+import { loadReminderCandidateIndex } from './work-engine.reminder.service.js';
 import { resolveApiDeployMarker } from '../income/income-issue-diagnostic.js';
 import { resolveCorrelationId } from '../../shared/observability.js';
 import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
 import { noteSchedulerActivity } from '../../shared/independent-diagnostics-counters.js';
-import { rotateOrgIds } from './work-engine.scheduler.pure.js';
+import {
+  composeSchedulerPublicMetrics,
+  formatSchedulerCursor,
+  isDailyReconciliationDue,
+  jerusalemCalendarParts,
+  parseSchedulerCursor,
+  rotateOrgIds,
+  schedulerTriggerFromContext,
+  type SchedulerRunMode,
+} from './work-engine.scheduler.pure.js';
 import { shouldAbortSchedulerAfterLeaseRenew } from '../../shared/platform-job-lease.pure.js';
+import { resolveOperationalCommunicationPolicies } from '../country-pack/operational-communication-policy.service.js';
+import { getRequestTimingSnapshot } from '../../shared/request-timing.js';
+import { businessYmd } from '../../shared/business-time.js';
 
 const DEFAULT_BATCH_SIZE = 100;
 const DEFAULT_MAX_WORK_ITEMS_PER_RUN = 500;
@@ -42,6 +55,8 @@ export type WorkEngineSchedulerRunParams = {
   max_pending_events_per_org?: number;
   run_context_key?: string;
   dry_run?: boolean;
+  /** due = indexed due-set; daily = catch-up; auto = due plus Jerusalem daily if overdue. */
+  run_mode?: SchedulerRunMode;
   /** P11.5 — request correlation from HTTP layer. */
   correlation_id?: string;
 };
@@ -71,6 +86,19 @@ export type WorkEngineSchedulerRunSummary = {
   recurring_send_followups_emitted: number;
   collection_reminder_items_scanned: number;
   collection_reminders_created: number;
+  scanned: number;
+  claimed: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  no_op: number;
+  pending: number;
+  duration_ms: number;
+  db_request_count: number | null;
+  oldest_due_age_ms: number | null;
+  run_mode: SchedulerRunMode;
+  daily_reconciliation: boolean;
+  trigger_source: ReturnType<typeof schedulerTriggerFromContext>;
   errors: Array<{ org_id?: string; work_item_id?: string; work_event_id?: string; error: string }>;
 };
 
@@ -90,6 +118,43 @@ async function listSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
     return data.map((id) => String(id ?? '').trim()).filter(Boolean);
   }
   return [];
+}
+
+function asUuidList(data: unknown): string[] {
+  if (!Array.isArray(data)) return [];
+  return data.map((id) => String(id ?? '').trim()).filter(Boolean);
+}
+
+async function listDueSchedulerOrgIds(singleOrgId?: string): Promise<string[]> {
+  if (singleOrgId?.trim()) return [singleOrgId.trim()];
+  const { data, error } = await supabaseAdmin.rpc('work_engine_scheduler_due_org_ids');
+  if (error) throw error;
+  return asUuidList(data);
+}
+
+async function listDueWorkItemIdsForOrg(orgId: string, limit: number): Promise<string[]> {
+  const { data, error } = await supabaseAdmin.rpc('work_engine_scheduler_due_work_item_ids', {
+    p_org_id: orgId,
+    p_limit: limit,
+  });
+  if (error) throw error;
+  return asUuidList(data);
+}
+
+async function orgAllowsNewIncomeSideEffects(orgId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('organization_modules')
+    .select('id, modules!inner(code, is_active)')
+    .eq('organization_id', orgId)
+    .eq('status', 'active');
+  if (error) throw error;
+  return (data ?? []).some((row) => {
+    const joined = (row as { modules?: { code?: string; is_active?: boolean } | Array<{ code?: string; is_active?: boolean }> })
+      .modules;
+    const mod = Array.isArray(joined) ? joined[0] : joined;
+    const code = String(mod?.code ?? '');
+    return mod?.is_active !== false && (code === 'income' || code === 'invoice' || code === 'work_engine');
+  });
 }
 
 async function pickSchedulerActorUserId(orgId: string): Promise<string | null> {
@@ -241,16 +306,46 @@ export async function runWorkEngineScheduler(
     recurring_send_followups_emitted: 0,
     collection_reminder_items_scanned: 0,
     collection_reminders_created: 0,
+    scanned: 0,
+    claimed: 0,
+    processed: 0,
+    succeeded: 0,
+    failed: 0,
+    no_op: 0,
+    pending: 0,
+    duration_ms: 0,
+    db_request_count: null,
+    oldest_due_age_ms: null,
+    run_mode: 'auto',
+    daily_reconciliation: false,
+    trigger_source: schedulerTriggerFromContext(runContextKey),
     errors: [],
   };
 
   try {
-    const orgIds = rotateOrgIds(
-      await listSchedulerOrgIds(params?.org_id),
+    const cursor = parseSchedulerCursor(
       String((lease as { last_cursor?: string | null } | null)?.last_cursor ?? '').trim() || null,
     );
+    const requestedMode: SchedulerRunMode =
+      params?.run_mode === 'due' || params?.run_mode === 'daily' ? params.run_mode : 'auto';
+    const dailyDue =
+      requestedMode === 'daily' ||
+      (requestedMode === 'auto' &&
+        isDailyReconciliationDue({ now: new Date(), lastDailyJerusalemDate: cursor.last_daily_jerusalem_date }));
+    summary.run_mode = requestedMode;
+    summary.daily_reconciliation = dailyDue;
+    summary.trigger_source = schedulerTriggerFromContext(runContextKey);
+
+    const dueOrgIds = dailyDue
+      ? await listSchedulerOrgIds(params?.org_id)
+      : await listDueSchedulerOrgIds(params?.org_id);
+    const orgIds = rotateOrgIds(dueOrgIds, cursor.last_org);
     summary.scanned_orgs = orgIds.length;
+    summary.scanned = orgIds.length;
     let lastOrg: string | null = null;
+    let oldestDueAt: string | null = null;
+    let claimedItems = 0;
+    let noOpItems = 0;
 
     let remainingWorkItemBudget = maxWorkItems;
 
@@ -285,25 +380,56 @@ export async function runWorkEngineScheduler(
         }
 
         const orgWorkItemLimit = Math.min(batchSize, remainingWorkItemBudget);
-        const workItemIds = await listActiveWorkItemIdsForOrg(orgId, orgWorkItemLimit);
+        const workItemIds = dailyDue
+          ? await listActiveWorkItemIdsForOrg(orgId, orgWorkItemLimit)
+          : await listDueWorkItemIdsForOrg(orgId, orgWorkItemLimit);
         summary.scanned_work_items += workItemIds.length;
+        claimedItems += workItemIds.length;
         remainingWorkItemBudget -= workItemIds.length;
+
+        if (workItemIds.length) {
+          const { data: dueRows } = await supabaseAdmin
+            .from('work_items')
+            .select('due_at')
+            .eq('org_id', orgId)
+            .in('id', workItemIds)
+            .not('due_at', 'is', null)
+            .order('due_at', { ascending: true })
+            .limit(1);
+          const dueAt = (dueRows?.[0] as { due_at?: string } | undefined)?.due_at;
+          if (dueAt && (!oldestDueAt || String(dueAt) < oldestDueAt)) oldestDueAt = String(dueAt);
+        }
 
         if (!dryRun && workItemIds.length) {
           try {
+            const reminderPolicies = await resolveOperationalCommunicationPolicies(
+              orgId,
+              businessYmd(new Date()),
+            );
+            const reminderCandidateIndex = await loadReminderCandidateIndex(orgId, workItemIds);
             const outcomes = await recomputeWorkItemsSlaStatusBatch(orgId, workItemIds, {
               actorUserId: null,
               auditOnStatusChange: true,
+              reminderPolicies,
+              reminderCandidateIndex,
             });
             summary.recomputed_sla += outcomes.length;
             for (const outcome of outcomes) {
               summary.reminders_created += outcome.reminders.created_candidate_ids.length;
               if (outcome.escalation.created) summary.escalations_created += 1;
+              if (
+                outcome.reminders.created_candidate_ids.length === 0 &&
+                !outcome.escalation.created
+              ) {
+                noOpItems += 1;
+              }
             }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e ?? 'unknown_error');
             summary.errors.push({ org_id: orgId, error: msg });
           }
+        } else if (workItemIds.length === 0) {
+          noOpItems += 1;
         }
 
         const wake = await wakeExpiredSnoozedReminderCandidates({
@@ -330,10 +456,12 @@ export async function runWorkEngineScheduler(
           const actorUserId = await pickSchedulerActorUserId(orgId);
           if (actorUserId) {
             const bridgeCtx = buildSchedulerIncomeBridgeContext(orgId, actorUserId);
-            await scanAndEmitIncomeInvoiceOverdueForOrg(orgId, bridgeCtx);
+            const allowNewIncome = await orgAllowsNewIncomeSideEffects(orgId);
+            if (dailyDue && allowNewIncome) {
+              await scanAndEmitIncomeInvoiceOverdueForOrg(orgId, bridgeCtx);
+            }
 
-            // INV-4B — after intake, evaluate collection follow-up reminder candidates
-            // with batched Accounting Base debt truth (no send).
+            // Existing collection work items still evaluate (recovery), no client send.
             const collectionReminders = await scanCollectionReminderCandidatesForOrg({
               orgId,
               actorUserId,
@@ -349,16 +477,18 @@ export async function runWorkEngineScheduler(
               });
             }
 
-            const recurring = await runWorkEngineRecurringDocumentScheduler({
-              org_id: orgId,
-              batch_size: batchSize,
-              dry_run: false,
-              scheduler_ctx: bridgeCtx,
-            });
-            summary.recurring_profiles_scanned += recurring.recurring_profiles_scanned;
-            summary.recurring_profiles_due += recurring.recurring_profiles_due;
-            summary.recurring_drafts_created += recurring.recurring_drafts_created;
-            summary.recurring_failures += recurring.recurring_failures;
+            if (allowNewIncome) {
+              const recurring = await runWorkEngineRecurringDocumentScheduler({
+                org_id: orgId,
+                batch_size: batchSize,
+                dry_run: false,
+                scheduler_ctx: bridgeCtx,
+              });
+              summary.recurring_profiles_scanned += recurring.recurring_profiles_scanned;
+              summary.recurring_profiles_due += recurring.recurring_profiles_due;
+              summary.recurring_drafts_created += recurring.recurring_drafts_created;
+              summary.recurring_failures += recurring.recurring_failures;
+            }
 
             const sendFollowup = await scanRecurringDocumentSendFollowupsForOrg({
               orgId,
@@ -374,7 +504,7 @@ export async function runWorkEngineScheduler(
       }
     }
 
-    if (!dryRun) {
+    if (!dryRun && orgIds.length > 0) {
       await writeAudit({
         organizationId: params?.org_id ?? null,
         actorUserId: null,
@@ -388,25 +518,71 @@ export async function runWorkEngineScheduler(
 
     summary.completed_at = new Date().toISOString();
     summary.ok = summary.errors.length === 0;
+    const timing = getRequestTimingSnapshot();
+    const publicMetrics = composeSchedulerPublicMetrics({
+      scanned: summary.scanned_orgs + summary.scanned_work_items,
+      claimed: claimedItems,
+      succeeded:
+        summary.reminders_created +
+        summary.escalations_created +
+        summary.snoozed_woken +
+        summary.recurring_drafts_created +
+        summary.collection_reminders_created +
+        summary.recurring_send_followups_emitted +
+        summary.work_events_resolved,
+      failed: summary.recurring_failures + summary.errors.length,
+      noOp: noOpItems,
+      skipped: summary.skipped,
+      pending: Math.max(0, summary.work_events_reprocessed - summary.work_events_resolved),
+      startedAtMs: Date.parse(startedAtIso),
+      completedAtMs: Date.parse(summary.completed_at),
+      dbRequestCount: timing?.calls ?? null,
+      oldestDueAtIso: oldestDueAt,
+      nowMs: Date.now(),
+    });
+    summary.scanned = publicMetrics.scanned;
+    summary.claimed = publicMetrics.claimed;
+    summary.processed = publicMetrics.processed;
+    summary.succeeded = publicMetrics.succeeded;
+    summary.failed = publicMetrics.failed;
+    summary.no_op = publicMetrics.no_op;
+    summary.pending = publicMetrics.pending;
+    summary.duration_ms = publicMetrics.duration_ms;
+    summary.db_request_count = publicMetrics.db_request_count;
+    summary.oldest_due_age_ms = publicMetrics.oldest_due_age_ms;
     console.info('[scheduler][result]', {
       correlation_id: summary.correlation_id,
       run_id: summary.run_id,
       started_at: summary.started_at,
       completed_at: summary.completed_at,
-      processed: summary.scanned_work_items + summary.recurring_profiles_scanned,
-      succeeded: summary.recurring_drafts_created,
-      failed: summary.recurring_failures + summary.errors.length,
+      scanned: summary.scanned,
+      claimed: summary.claimed,
+      processed: summary.processed,
+      succeeded: summary.succeeded,
+      failed: summary.failed,
+      no_op: summary.no_op,
       skipped: summary.skipped,
+      pending: summary.pending,
+      duration_ms: summary.duration_ms,
+      db_request_count: summary.db_request_count,
+      oldest_due_age: summary.oldest_due_age_ms,
+      run_mode: summary.run_mode,
+      daily_reconciliation: summary.daily_reconciliation,
+      trigger_source: summary.trigger_source,
       deploy_marker: resolveApiDeployMarker(),
     });
 
-    if (lastOrg) {
-      await supabaseAdmin.rpc('platform_job_set_cursor', {
-        p_job_key: 'scheduler:work_engine',
-        p_holder: leaseHolder,
-        p_last_cursor: lastOrg,
-      });
-    }
+    const nextDaily = dailyDue
+      ? jerusalemCalendarParts(new Date()).date
+      : cursor.last_daily_jerusalem_date;
+    await supabaseAdmin.rpc('platform_job_set_cursor', {
+      p_job_key: 'scheduler:work_engine',
+      p_holder: leaseHolder,
+      p_last_cursor: formatSchedulerCursor({
+        last_org: lastOrg ?? cursor.last_org,
+        last_daily_jerusalem_date: nextDaily,
+      }),
+    });
     noteSchedulerActivity(summary.ok && summary.errors.length === 0);
     return summary;
   } finally {
@@ -451,6 +627,19 @@ function emptySummary(opts: {
     recurring_send_followups_emitted: 0,
     collection_reminder_items_scanned: 0,
     collection_reminders_created: 0,
+    scanned: 0,
+    claimed: 0,
+    processed: 0,
+    succeeded: 0,
+    failed: 0,
+    no_op: 0,
+    pending: 0,
+    duration_ms: 0,
+    db_request_count: null,
+    oldest_due_age_ms: null,
+    run_mode: 'auto',
+    daily_reconciliation: false,
+    trigger_source: schedulerTriggerFromContext(opts.run_context_key),
     errors: [],
   };
 }

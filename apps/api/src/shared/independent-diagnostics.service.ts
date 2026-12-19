@@ -29,10 +29,22 @@ import {
   type OwnerAlertKind,
   type OwnerAlertPendingKind,
 } from './owner-resilience-alert.pure.js';
+import {
+  availabilityWindowsFromHourly,
+  classifyAvailability,
+  formatAvailabilityCards,
+  jerusalemDate,
+  nextIncidentState,
+  parseIncidentState,
+  shouldSendDailyDigest,
+  shouldSendImmediateOwnerAlert,
+  type AvailabilityClass,
+  type IncidentStateV1,
+} from './availability-state.pure.js';
 import { sendOwnerResilienceAlertEmail } from './owner-resilience-alert.service.js';
 import { readDiagnosticCounters } from './independent-diagnostics-counters.js';
 import { peekCachedRuntimePgMetrics } from './performance-observability.js';
-import { parseDiagnosticsR2Config, putDiagnosticsObject } from './diagnostics-r2.js';
+import { parseDiagnosticsR2Config, putDiagnosticsObject, getDiagnosticsObject } from './diagnostics-r2.js';
 
 const eventLoop = monitorEventLoopDelay({ resolution: 20 });
 eventLoop.enable();
@@ -48,7 +60,13 @@ let pendingAttempts = 0;
 let previousInternalDown: boolean | null = null;
 let lastDownReasons: string[] = [];
 let lastSample: IndependentDiagnosticSample | null = null;
+let confirmedOutageTicks = 0;
+let lastAvailabilityClass: AvailabilityClass | null = null;
 let persistWarned = false;
+let incidentState: IncidentStateV1 | null = null;
+let incidentLoaded = false;
+
+const INCIDENT_STATE_KEY = 'incident-state.json';
 
 export {
   noteAuthFailure,
@@ -76,6 +94,57 @@ async function probeHttp(
   const started = performance.now();
   const response = await fetchWithDeadline(url, { method: 'GET', headers }, DIAGNOSTIC_PROBE_DEADLINE_MS);
   return { ok: response.ok, status: response.status, latencyMs: Math.round(performance.now() - started) };
+}
+
+export function getAvailabilityOwnerSnapshot(): {
+  availability: AvailabilityClass | null;
+  incident_id: string | null;
+  cards: Array<{ key: string; label: string; value: string }>;
+} {
+  const windows = incidentState
+    ? availabilityWindowsFromHourly(incidentState.hourly, Date.now())
+    : null;
+  return {
+    availability: lastAvailabilityClass ?? incidentState?.availability ?? null,
+    incident_id: incidentState?.incident_id ?? null,
+    cards: formatAvailabilityCards({
+      availability: lastAvailabilityClass ?? incidentState?.availability ?? null,
+      incidentId: incidentState?.incident_id ?? null,
+      windows,
+    }),
+  };
+}
+
+async function loadIncidentState(): Promise<IncidentStateV1 | null> {
+  if (incidentLoaded) return incidentState;
+  incidentLoaded = true;
+  const cfg = parseDiagnosticsR2Config(process.env);
+  if ('unavailable' in cfg) return incidentState;
+  try {
+    const raw = await getDiagnosticsObject(cfg, INCIDENT_STATE_KEY);
+    if (!raw) return incidentState;
+    incidentState = parseIncidentState(JSON.parse(raw));
+    if (incidentState) {
+      lastAvailabilityClass = incidentState.availability;
+      previousInternalDown = incidentState.down;
+      lastAlertKind = incidentState.last_kind === 'accident' || incidentState.last_kind === 'recovery'
+        ? incidentState.last_kind
+        : lastAlertKind;
+      lastAlertAt = incidentState.last_at;
+    }
+  } catch (error) {
+    console.error(
+      '[resilience] incident state load failed',
+      error instanceof Error ? error.message.replace(/AKIA[A-Z0-9]+|Bearer\s+\S+/g, '[redacted]') : 'load_failed',
+    );
+  }
+  return incidentState;
+}
+
+async function persistIncidentState(state: IncidentStateV1): Promise<void> {
+  const cfg = parseDiagnosticsR2Config(process.env);
+  if ('unavailable' in cfg) return;
+  await putDiagnosticsObject(cfg, INCIDENT_STATE_KEY, JSON.stringify(state));
 }
 
 async function persistSample(sample: IndependentDiagnosticSample): Promise<void> {
@@ -250,12 +319,14 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
   if (inFlight) return;
   inFlight = true;
   try {
+    await loadIncidentState();
     const sample = await collectIndependentDiagnosticSample({ pingDatabase });
     await persistSample(sample).catch((error) => {
       const message = error instanceof Error ? error.message : 'put_failed';
       console.error('[resilience] diagnostic history persist failed', message.replace(/AKIA[A-Z0-9]+|Bearer\s+\S+/g, '[redacted]'));
     });
     const now = Date.now();
+    const nowIso = new Date(now).toISOString();
     const internalReasons = ownerInternalDownReasons({
       postgres: sample.postgres.status,
       auth: sample.auth.status,
@@ -265,17 +336,36 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
       workers: sample.workers.status,
       backup_engine: sample.backup_engine.status,
     });
-    const internalDown = internalReasons.length > 0;
-    if (internalDown) lastDownReasons = internalReasons;
+    const anyDown = internalReasons.length > 0;
+    if (anyDown) lastDownReasons = internalReasons;
+    const uptimeMs = Math.round(process.uptime() * 1000);
+    const postgresTimedOut = sample.postgres.status === 'down' && (sample.postgres.latency_ms === 'unavailable' || Number(sample.postgres.latency_ms) >= 2_500);
+    const availability = classifyAvailability({
+      kind: anyDown ? (postgresTimedOut || uptimeMs < 120_000 ? 'timeout' : 'http_5xx') : 'ok',
+      processUptimeMs: uptimeMs,
+      confirmedFailures: anyDown ? confirmedOutageTicks + 1 : 0,
+      previousClass: lastAvailabilityClass,
+    });
+    lastAvailabilityClass = availability;
+    if (availability === 'OUTAGE') confirmedOutageTicks += 1;
+    else confirmedOutageTicks = 0;
+    incidentState = nextIncidentState({
+      previous: incidentState,
+      availability,
+      components: anyDown ? internalReasons : incidentState?.components ?? [],
+      nowIso,
+      nowMs: now,
+    });
+    const outageDown = availability === 'OUTAGE';
     const kind = decideOwnerAlertTransition({
-      down: internalDown,
+      down: outageDown,
       previousDown: previousInternalDown,
       lastKind: lastAlertKind,
       lastAt: lastAlertAt,
       now,
       minIntervalMs: OWNER_DEGRADATION_ALERT_COOLDOWN_MS,
     });
-    previousInternalDown = internalDown;
+    previousInternalDown = outageDown;
     const plan = planOwnerAlertSend({
       kind,
       pendingKind: pendingUnsentKind,
@@ -309,6 +399,50 @@ export async function runIndependentDiagnosticTick(pingDatabase?: () => Promise<
       pendingAttempts = next.pendingAttempts;
       lastAlertKind = next.lastKind;
       lastAlertAt = next.lastAt;
+      if (incidentState) {
+        incidentState = {
+          ...incidentState,
+          last_kind: next.lastKind,
+          last_at: next.lastAt,
+        };
+      }
+    }
+    const todayJerusalem = jerusalemDate(new Date(now));
+    if (
+      shouldSendDailyDigest({
+        nowJerusalemDate: todayJerusalem,
+        lastDigestJerusalemDate: incidentState?.last_digest_jerusalem_date ?? null,
+        digestEventsSince: incidentState?.digest_events_since ?? 0,
+      }) &&
+      !shouldSendImmediateOwnerAlert({ availability, security: false })
+    ) {
+      try {
+        const digestSent = await notifyOwnerEmail({
+          kind: 'digest',
+          reasons: lastDownReasons.length ? lastDownReasons : ['cold_start_or_degraded'],
+          sample,
+        });
+        if (digestSent.sent && incidentState) {
+          incidentState = {
+            ...incidentState,
+            last_kind: 'digest',
+            last_at: now,
+            last_digest_jerusalem_date: todayJerusalem,
+            digest_events_since: 0,
+          };
+        }
+      } catch (error) {
+        console.error('[resilience] owner digest failed', error instanceof Error ? error.message : error);
+      }
+    }
+    if (incidentState) {
+      await persistIncidentState(incidentState).catch((error) => {
+        const message = error instanceof Error ? error.message : 'put_failed';
+        console.error(
+          '[resilience] incident state persist failed',
+          message.replace(/AKIA[A-Z0-9]+|Bearer\s+\S+/g, '[redacted]'),
+        );
+      });
     }
   } finally {
     inFlight = false;
@@ -334,4 +468,8 @@ export function stopIndependentDiagnosticsForTests(): void {
   pendingAttempts = 0;
   previousInternalDown = null;
   lastDownReasons = [];
+  confirmedOutageTicks = 0;
+  lastAvailabilityClass = null;
+  incidentState = null;
+  incidentLoaded = false;
 }

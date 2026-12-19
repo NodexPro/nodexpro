@@ -16,6 +16,7 @@ import {
   type CustomerHealthFilters,
 } from './owner-system-health.pure.js';
 import { loadOwnerSystemHealthData } from './owner-system-health.read.js';
+import { getAvailabilityOwnerSnapshot } from '../../shared/independent-diagnostics.service.js';
 import { PLATFORM_TOPOLOGY } from '../../shared/platform-topology.pure.js';
 
 export async function buildOwnerSystemHealthAggregate(
@@ -52,5 +53,6 @@ export async function buildOwnerSystemHealthAggregate(
       pdf_engine,
       topology: PLATFORM_TOPOLOGY,
     },
+    availabilityCards: getAvailabilityOwnerSnapshot().cards,
   });
 }

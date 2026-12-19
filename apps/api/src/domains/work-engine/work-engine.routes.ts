@@ -116,6 +116,10 @@ router.post('/internal/scheduler/run', async (req: Request, res: Response, next:
           run_context_key:
             typeof body.run_context_key === 'string' ? body.run_context_key.trim() : undefined,
           dry_run: body.dry_run === true,
+          run_mode:
+            body.run_mode === 'due' || body.run_mode === 'daily' || body.run_mode === 'auto'
+              ? body.run_mode
+              : undefined,
           correlation_id,
         }),
     );
@@ -123,6 +127,17 @@ router.post('/internal/scheduler/run', async (req: Request, res: Response, next:
       ok: summary.ok,
       skipped: summary.skipped,
       scanned_work_items: summary.scanned_work_items,
+      scanned: summary.scanned,
+      claimed: summary.claimed,
+      processed: summary.processed,
+      succeeded: summary.succeeded,
+      failed: summary.failed,
+      no_op: summary.no_op,
+      pending: summary.pending,
+      duration_ms: summary.duration_ms,
+      db_request_count: summary.db_request_count,
+      oldest_due_age_ms: summary.oldest_due_age_ms,
+      run_mode: summary.run_mode,
       recomputed_sla: summary.recomputed_sla,
       reminders_created: summary.reminders_created,
       escalations_created: summary.escalations_created,

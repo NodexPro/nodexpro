@@ -5,7 +5,7 @@ import {
   classifyCommandTimeout,
   publicCommandTimeoutPayload,
 } from '../shared/command-outcome.pure.js';
-import { isFinancialCommandPath } from '../shared/resilience-deadlines.pure.js';
+import { AUTH_SESSION_REQUEST_DEADLINE_MS, isFinancialCommandPath } from '../shared/resilience-deadlines.pure.js';
 import {
   acquireRequestSlot,
   isCircuitOpen,
@@ -73,4 +73,28 @@ export function mapResilienceError(error: unknown, req: Request): AppError | nul
 
 export function skipBackgroundWhenCircuitOpen(): boolean {
   return isCircuitOpen();
+}
+
+/** Fail-closed wall clock for session assembly. Does not skip MFA checks. */
+export function authSessionRequestDeadlineMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const method = String(req.method ?? 'GET').toUpperCase();
+  const path = String(req.originalUrl ?? req.path ?? '').split('?')[0] ?? '';
+  const sessionGet =
+    method === 'GET' &&
+    (path.includes('/auth/session') || path.endsWith('/auth/me') || path.includes('/auth/me'));
+  if (!sessionGet) {
+    next();
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (res.headersSent) return;
+    res.status(503).json({
+      code: 'AUTH_UNAVAILABLE',
+      message: 'Authentication service did not respond in time',
+    });
+  }, AUTH_SESSION_REQUEST_DEADLINE_MS);
+  const clear = () => clearTimeout(timer);
+  res.on('finish', clear);
+  res.on('close', clear);
+  next();
 }

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AUTH_HTTP_DEADLINE_MS,
+  AUTH_SESSION_REQUEST_DEADLINE_MS,
   HEALTH_PROBE_DEADLINE_MS,
   INTERACTIVE_GET_DEADLINE_MS,
   RESILIENCE_DEADLINE_SOURCE,
@@ -58,6 +59,7 @@ const repoRoot = join(dir, '../../../..');
 test('deadlines cite RESILIENCE-00 measurements and stay above measured origin health p95', () => {
   assert.match(RESILIENCE_DEADLINE_SOURCE, /360–982ms/);
   assert.equal(AUTH_HTTP_DEADLINE_MS >= 982 * 4, true);
+  assert.equal(AUTH_SESSION_REQUEST_DEADLINE_MS, 8_000);
   assert.equal(HEALTH_PROBE_DEADLINE_MS >= 982 * 2, true);
   assert.equal(INTERACTIVE_GET_DEADLINE_MS >= 3510, true);
   assert.equal(deadlineClassForRequest({ method: 'GET', path: '/api/v1/health' }), 'health_probe');
@@ -314,6 +316,10 @@ test('unavailable metrics stay unavailable and owner alerts are rate limited', (
     recoveryAlertReasons({ kind: 'recovery', current: [], lastDown: ['auth'] }),
     ['auth'],
   );
+  assert.deepEqual(
+    recoveryAlertReasons({ kind: 'recovery', current: [], lastDown: [] }),
+    [],
+  );
   assert.equal(platformHealthFromIndependentProbe({ name: 'scheduler', status: 'down', latency_ms: 1, detail: 'stale' }).status, 'critical');
   assert.equal(platformHealthFromIndependentProbe({ name: 'storage', status: 'ok', latency_ms: 1, detail: 'ok' }).status, 'healthy');
   assert.equal(
@@ -512,6 +518,17 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.doesNotMatch(availability, /mail_exit=/);
   assert.doesNotMatch(availability, /--retry [1-9]/);
   assert.doesNotMatch(availability, /SECURITY_ALERT_WEBHOOK_URL/);
+  assert.match(availability, /COLD_START/);
+  assert.match(availability, /for delay in 8 20 35/);
+  assert.match(availability, /lastReasons/);
+  assert.match(availability, /incidentId/);
+  assert.match(availability, /classification="OUTAGE"/);
+  const resilienceHttp = readFileSync(join(repoRoot, 'apps/api/src/middleware/resilience-http.ts'), 'utf8');
+  assert.match(resilienceHttp, /authSessionRequestDeadlineMiddleware/);
+  assert.match(resilienceHttp, /AUTH_UNAVAILABLE/);
+  assert.match(resilienceHttp, /AUTH_SESSION_REQUEST_DEADLINE_MS/);
+  const apiIndex = readFileSync(join(repoRoot, 'apps/api/src/index.ts'), 'utf8');
+  assert.match(apiIndex, /authSessionRequestDeadlineMiddleware/);
   assert.doesNotMatch(availability, /from '\.\/email\.service/);
   const resendTest = readFileSync(join(repoRoot, '.github/workflows/resilience-resend-test.yml'), 'utf8');
   assert.match(resendTest, /workflow_dispatch/);

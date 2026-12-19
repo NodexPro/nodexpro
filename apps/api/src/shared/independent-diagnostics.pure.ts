@@ -129,11 +129,11 @@ export function heartbeatActivity(input: {
 }
 
 export function recoveryAlertReasons(input: {
-  kind: 'accident' | 'recovery' | 'none';
+  kind: 'accident' | 'recovery' | 'digest' | 'none';
   current: string[];
   lastDown: string[];
 }): string[] {
-  if (input.kind === 'recovery') return input.lastDown.length ? input.lastDown : ['postgres', 'auth'];
+  if (input.kind === 'recovery') return input.lastDown.length ? input.lastDown : [];
   return input.current;
 }
 

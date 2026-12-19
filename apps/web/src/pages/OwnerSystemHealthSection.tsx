@@ -214,6 +214,16 @@ export function OwnerSystemHealthSection() {
             ))}
           </tbody>
         </table>
+        {asRows<SummaryCard>(asRecord(aggregate?.platform_health?.summary)?.availability_cards).length ? (
+          <div style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
+            {asRows<SummaryCard>(asRecord(aggregate?.platform_health?.summary)?.availability_cards).map((card) => (
+              <div key={card.key ?? card.label} className="nx-owner-modules">
+                <div>{card.label}</div>
+                <strong>{card.value}</strong>
+              </div>
+            ))}
+          </div>
+        ) : null}
         </>
       ) : null}
 

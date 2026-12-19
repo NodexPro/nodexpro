@@ -1193,6 +1193,21 @@ export async function reprocessPendingWorkEventsForOrg(params: {
   const rows = (data ?? []) as PendingWorkEventRow[];
   result.scanned = rows.length;
 
+  const activeByKey = new Map<string, WorkItemRow>();
+  if (rows.length > 0) {
+    const { data: existingItems, error: existingErr } = await supabaseAdmin
+      .from('work_items')
+      .select('*')
+      .eq('org_id', params.orgId)
+      .not('work_state', 'in', '(done,archived)')
+      .limit(2000);
+    if (existingErr) throw existingErr;
+    for (const item of (existingItems ?? []) as WorkItemRow[]) {
+      const key = `${item.client_id}|${item.module_key}|${item.work_type}|${item.period_key}`;
+      if (!activeByKey.has(key)) activeByKey.set(key, item);
+    }
+  }
+
   for (const row of rows) {
     try {
       if (!row.client_id || !isUuid(row.client_id)) {
@@ -1210,13 +1225,17 @@ export async function reprocessPendingWorkEventsForOrg(params: {
       }
 
       const periodKey = row.period_key as string;
-      const active = await findActiveWorkItem(
-        row.org_id,
-        row.client_id,
-        mapping.module_key,
-        mapping.work_type,
-        periodKey,
-      );
+      const activeKey = `${row.client_id}|${mapping.module_key}|${mapping.work_type}|${periodKey}`;
+      const active =
+        activeByKey.get(activeKey) ??
+        (await findActiveWorkItem(
+          row.org_id,
+          row.client_id,
+          mapping.module_key,
+          mapping.work_type,
+          periodKey,
+        ));
+      if (active) activeByKey.set(activeKey, active);
 
       if (params.dryRun) {
         result.resolved += 1;

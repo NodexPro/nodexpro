@@ -118,7 +118,12 @@ export function parseDiagnosticsR2Config(env: NodeJS.ProcessEnv): DiagnosticsR2C
   return { accessKeyId, secretAccessKey, endpoint, bucket, prefix };
 }
 
-function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Uint8Array<ArrayBuffer>) {
+function signRequest(
+  cfg: DiagnosticsR2Config,
+  method: 'PUT' | 'GET',
+  target: { url: string; host: string; canonicalUri: string },
+  payload: Uint8Array<ArrayBuffer>,
+) {
   const region = 'auto';
   const service = 's3';
   const now = new Date();
@@ -128,7 +133,7 @@ function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; 
   const payloadHash = sha256Hex(payload);
   const canonicalHeaders = `host:${target.host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amz}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-  const canonical = `PUT\n${target.canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+  const canonical = `${method}\n${target.canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
   const credentialScope = `${date}/${region}/${service}/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amz}\n${credentialScope}\n${sha256Hex(canonical)}`;
   const kDate = hmac(`AWS4${cfg.secretAccessKey}`, date);
@@ -145,7 +150,7 @@ function signPut(cfg: DiagnosticsR2Config, target: { url: string; host: string; 
 }
 
 async function putOnce(cfg: DiagnosticsR2Config, target: { url: string; host: string; canonicalUri: string }, payload: Uint8Array<ArrayBuffer>): Promise<{ ok: boolean; status: number; body: string }> {
-  const signed = signPut(cfg, target, payload);
+  const signed = signRequest(cfg, 'PUT', target, payload);
   const res = await fetchWithDeadline(
     target.url,
     {
@@ -188,4 +193,44 @@ export async function putDiagnosticsObject(
   }
   const publicFail = publicDiagnosticsR2Failure({ status: attempt.status, body: attempt.body });
   throw new Error(`diagnostics R2 PUT failed: ${publicFail.status} ${publicFail.reason}`);
+}
+
+export async function getDiagnosticsObject(cfg: DiagnosticsR2Config, key: string): Promise<string | null> {
+  const empty = new Uint8Array();
+  const first = diagnosticsR2PutUrl(cfg, key);
+  const signed = signRequest(cfg, 'GET', first, empty);
+  const res = await fetchWithDeadline(
+    first.url,
+    {
+      method: 'GET',
+      headers: {
+        'x-amz-content-sha256': signed.payloadHash,
+        'x-amz-date': signed.amz,
+        Authorization: signed.authorization,
+      },
+    },
+    DIAGNOSTIC_PROBE_DEADLINE_MS,
+  );
+  if (res.status === 404) return null;
+  if (res.ok) return res.text();
+  if (isR2JurisdictionMismatch(res.status, await res.clone().text().catch(() => ''))) {
+    const euCfg = { ...cfg, endpoint: rewriteDiagnosticsR2EndpointToEu(cfg.endpoint) };
+    const second = diagnosticsR2PutUrl(euCfg, key);
+    const retrySigned = signRequest(euCfg, 'GET', second, empty);
+    const retry = await fetchWithDeadline(
+      second.url,
+      {
+        method: 'GET',
+        headers: {
+          'x-amz-content-sha256': retrySigned.payloadHash,
+          'x-amz-date': retrySigned.amz,
+          Authorization: retrySigned.authorization,
+        },
+      },
+      DIAGNOSTIC_PROBE_DEADLINE_MS,
+    );
+    if (retry.status === 404) return null;
+    if (retry.ok) return retry.text();
+  }
+  return null;
 }

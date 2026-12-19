@@ -50,12 +50,56 @@ export {
   selectTemplateVersion,
 } from './work-engine.reminder.logic.js';
 
+export type ReminderCandidateIndex = Map<
+  string,
+  { activeId: string | null; terminalCount: number; latestTerminalId: string | null }
+>;
+
+export function reminderCandidateIndexKey(workItemId: string, workflowType: string, stepKey: string): string {
+  return `${workItemId}|${workflowType}|${stepKey.trim()}`;
+}
+
+export async function loadReminderCandidateIndex(
+  orgId: string,
+  workItemIds: string[],
+): Promise<ReminderCandidateIndex> {
+  const index: ReminderCandidateIndex = new Map();
+  const ids = [...new Set(workItemIds.map((id) => String(id).trim()).filter(Boolean))];
+  if (ids.length === 0) return index;
+  const { data, error } = await supabaseAdmin
+    .from('work_reminder_candidates')
+    .select('id, work_item_id, workflow_type, step_key, status')
+    .eq('org_id', orgId)
+    .in('work_item_id', ids);
+  if (error) throw error;
+  for (const row of data ?? []) {
+    const workItemId = String((row as { work_item_id: string }).work_item_id);
+    const workflowType = String((row as { workflow_type: string }).workflow_type);
+    const stepKey = String((row as { step_key: string }).step_key);
+    const status = String((row as { status: string }).status);
+    const id = String((row as { id: string }).id);
+    const key = reminderCandidateIndexKey(workItemId, workflowType, stepKey);
+    const prev = index.get(key) ?? { activeId: null, terminalCount: 0, latestTerminalId: null };
+    if ((ACTIVE_REMINDER_CANDIDATE_STATUSES as readonly string[]).includes(status)) {
+      prev.activeId = id;
+    }
+    if ((TERMINAL_REMINDER_CANDIDATE_STATUSES as readonly string[]).includes(status)) {
+      prev.terminalCount += 1;
+      prev.latestTerminalId = id;
+    }
+    index.set(key, prev);
+  }
+  return index;
+}
+
 export type GenerateReminderCandidateParams = {
   orgId: string;
   workItem: WorkItemRow;
   workflowType: ReminderWorkflowType;
   stepKey: string;
   triggerType?: string;
+  reminderPolicies?: import('../country-pack/operational-communication-policy.service.js').ResolvedOperationalCommunicationPolicies;
+  reminderCandidateIndex?: ReminderCandidateIndex;
 };
 
 export type GenerateReminderCandidateResult = {
@@ -281,7 +325,8 @@ export async function generateReminderCandidate(
   if (!stepKey) throw badRequest('step_key is required');
 
   const asOfDate = businessYmd(new Date());
-  const resolved = await resolveOperationalCommunicationPolicies(params.orgId, asOfDate);
+  const resolved =
+    params.reminderPolicies ?? (await resolveOperationalCommunicationPolicies(params.orgId, asOfDate));
   assertResolvedReminderPolicy(resolved);
 
   const policy = resolved.active_reminder_policy;
@@ -307,17 +352,28 @@ export async function generateReminderCandidate(
     stepKey,
   };
 
-  const active = await findActiveCandidateByTuple(tuple);
+  const indexed = params.reminderCandidateIndex?.get(
+    reminderCandidateIndexKey(params.workItem.id, workflowType, stepKey),
+  );
+  const active = indexed
+    ? indexed.activeId
+      ? { id: indexed.activeId }
+      : null
+    : await findActiveCandidateByTuple(tuple);
   if (active) {
     return { candidateId: active.id, created: false, dedupHit: true };
   }
 
   const triggerType = (params.triggerType ?? 'manual_command').trim() || 'manual_command';
-  const terminalCount = await countTerminalCandidatesByTuple(tuple);
+  const terminalCount = indexed ? indexed.terminalCount : await countTerminalCandidatesByTuple(tuple);
   const manualTest = isManualReminderTriggerType(triggerType);
 
   if (terminalCount > 0 && !manualTest) {
-    const latest = await findLatestTerminalCandidateByTuple(tuple);
+    const latest = indexed
+      ? indexed.latestTerminalId
+        ? { id: indexed.latestTerminalId }
+        : null
+      : await findLatestTerminalCandidateByTuple(tuple);
     if (latest) {
       return { candidateId: latest.id, created: false, dedupHit: true };
     }
@@ -442,6 +498,8 @@ export async function evaluateRemindersForWorkItem(params: {
   collectionDebtPrechecked?: boolean;
   workItem?: WorkItemRow;
   obligations?: WorkSlaObligationRow[];
+  reminderPolicies?: import('../country-pack/operational-communication-policy.service.js').ResolvedOperationalCommunicationPolicies;
+  reminderCandidateIndex?: ReminderCandidateIndex;
 }): Promise<EvaluateRemindersForWorkItemResult> {
   const result: EvaluateRemindersForWorkItemResult = {
     evaluated_steps: 0,
@@ -470,7 +528,8 @@ export async function evaluateRemindersForWorkItem(params: {
 
   let resolved: Awaited<ReturnType<typeof resolveOperationalCommunicationPolicies>>;
   try {
-    resolved = await resolveOperationalCommunicationPolicies(params.orgId, asOfDate);
+    resolved =
+      params.reminderPolicies ?? (await resolveOperationalCommunicationPolicies(params.orgId, asOfDate));
     assertResolvedReminderPolicy(resolved);
   } catch {
     return result;
@@ -514,6 +573,8 @@ export async function evaluateRemindersForWorkItem(params: {
         workflowType,
         stepKey: step.step_key,
         triggerType: 'system_rule',
+        reminderPolicies: resolved,
+        reminderCandidateIndex: params.reminderCandidateIndex,
       });
 
       if (outcome.created) {

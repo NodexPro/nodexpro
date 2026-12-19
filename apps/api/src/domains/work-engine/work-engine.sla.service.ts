@@ -438,6 +438,8 @@ type WorkItemSlaRecomputeOpts = {
   actorUserId?: string | null;
   auditOnStatusChange?: boolean;
   collectionDebtPrechecked?: boolean;
+  reminderPolicies?: import('../country-pack/operational-communication-policy.service.js').ResolvedOperationalCommunicationPolicies;
+  reminderCandidateIndex?: import('./work-engine.reminder.service.js').ReminderCandidateIndex;
 };
 
 async function finishWorkItemSlaRecompute(
@@ -508,6 +510,8 @@ async function finishWorkItemSlaRecompute(
     collectionDebtPrechecked: opts?.collectionDebtPrechecked === true,
     workItem: workItemForSideEffects,
     obligations: obligations.filter((row) => row.status === 'active'),
+    reminderPolicies: opts?.reminderPolicies,
+    reminderCandidateIndex: opts?.reminderCandidateIndex,
   });
 
   const escalation = await evaluateEscalationsForWorkItem({

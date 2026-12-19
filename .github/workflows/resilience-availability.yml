@@ -73,16 +73,44 @@ jobs:
           ready_code="$(printf '%s' "$ready_row" | awk '{print $1}')"
           ready_exit="$(printf '%s' "$ready_row" | awk '{print $2}')"
 
+          # Render Free cold start: retry API health 8s / 20s / 35s. Do not treat spin-up as Supabase outage.
+          health_attempts_ok=0
+          health_attempts_fail=0
+          if [ "$health_exit" -eq 0 ] && [ "$health_code" = "200" ]; then
+            health_attempts_ok=1
+          else
+            health_attempts_fail=1
+            for delay in 8 20 35; do
+              echo "API health not ready — retrying in ${delay}s (COLD_START budget)" >&2
+              sleep "$delay"
+              health_row="$(probe HEALTH "$HEALTH_URL" 8)"
+              health_code="$(printf '%s' "$health_row" | awk '{print $1}')"
+              health_exit="$(printf '%s' "$health_row" | awk '{print $2}')"
+              if [ "$health_exit" -eq 0 ] && [ "$health_code" = "200" ]; then
+                health_attempts_ok=1
+                break
+              fi
+              health_attempts_fail=$((health_attempts_fail + 1))
+            done
+          fi
+
+          classification="OPERATIONAL"
           reasons=()
           if [ "$web_exit" -ne 0 ] || [ "$web_code" -lt 200 ] || [ "$web_code" -ge 400 ]; then
             reasons+=("web")
+            classification="OUTAGE"
           fi
-          if [ "$health_exit" -ne 0 ] || [ "$health_code" != "200" ]; then
+          if [ "$health_attempts_ok" -eq 1 ] && [ "$health_attempts_fail" -gt 0 ]; then
+            if [ "$classification" != "OUTAGE" ]; then
+              classification="COLD_START"
+            fi
+          elif [ "$health_attempts_ok" -ne 1 ]; then
             reasons+=("api_health")
+            classification="OUTAGE"
           fi
 
           down=0
-          if [ "${#reasons[@]}" -gt 0 ]; then
+          if [ "$classification" = "OUTAGE" ]; then
             down=1
           fi
 
@@ -91,12 +119,19 @@ jobs:
           last_at=""
           pending_kind=""
           pending_attempts="0"
+          last_reasons=""
+          incident_id=""
           if [ -f "$STATE_FILE" ]; then
             prev_down="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("1" if d.get("down") else "0")' "$STATE_FILE" 2>/dev/null || true)"
             last_kind="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("lastKind") or "")' "$STATE_FILE" 2>/dev/null || true)"
             last_at="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("lastAt") or "")' "$STATE_FILE" 2>/dev/null || true)"
             pending_kind="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("pendingKind") or "")' "$STATE_FILE" 2>/dev/null || true)"
             pending_attempts="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(int(d.get("pendingAttempts") or 0))' "$STATE_FILE" 2>/dev/null || true)"
+            last_reasons="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("lastReasons") or "")' "$STATE_FILE" 2>/dev/null || true)"
+            incident_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("incidentId") or "")' "$STATE_FILE" 2>/dev/null || true)"
+          fi
+          if [ -z "$prev_down" ] && [ -n "$incident_id" ] && [ "$down" -eq 1 ]; then
+            prev_down="1"
           fi
 
           now_ms="$(python3 -c 'import time; print(int(time.time()*1000))')"
@@ -119,8 +154,17 @@ jobs:
           fi
 
           reason_text="$(IFS=,; printf '%s' "${reasons[*]}")"
+          if [ "$kind" = "recovery" ] && [ -n "$last_reasons" ]; then
+            reason_text="$last_reasons"
+          fi
           if [ -z "$reason_text" ]; then
-            reason_text="web, api_health"
+            reason_text="unspecified"
+          fi
+          if [ "$down" -eq 1 ] && [ -z "$incident_id" ]; then
+            incident_id="inc_${now_ms}"
+          fi
+          if [ "$down" -eq 0 ] && [ "$kind" != "recovery" ]; then
+            incident_id=""
           fi
           recorded_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           details="web_http=${web_code} health_http=${health_code} ready_http=${ready_code}"
@@ -308,10 +352,14 @@ jobs:
           needed_send="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("1" if d.get("needed_send") else "0")' "$send_json")"
           mail_sent="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("1" if d.get("mail_sent") else "0")' "$send_json")"
 
-          python3 -c 'import json,sys; json.dump({"down": sys.argv[1]=="1", "lastKind": sys.argv[2] or None, "lastAt": int(sys.argv[3]) if sys.argv[3] else None, "pendingKind": sys.argv[4] or None, "pendingAttempts": int(sys.argv[5]), "updatedAt": sys.argv[6]}, open(sys.argv[7],"w"))' \
-            "$down" "${last_kind:-}" "${last_at:-}" "${pending_kind:-}" "${pending_attempts:-0}" "$recorded_at" "$STATE_FILE"
+          persist_reasons="$reason_text"
+          if [ "$down" -eq 0 ] && [ -n "$last_reasons" ]; then
+            persist_reasons="$last_reasons"
+          fi
+          python3 -c 'import json,sys; json.dump({"down": sys.argv[1]=="1", "lastKind": sys.argv[2] or None, "lastAt": int(sys.argv[3]) if sys.argv[3] else None, "pendingKind": sys.argv[4] or None, "pendingAttempts": int(sys.argv[5]), "updatedAt": sys.argv[6], "lastReasons": sys.argv[8] or None, "incidentId": sys.argv[9] or None, "classification": sys.argv[10] or None}, open(sys.argv[7],"w"))' \
+            "$down" "${last_kind:-}" "${last_at:-}" "${pending_kind:-}" "${pending_attempts:-0}" "$recorded_at" "$STATE_FILE" "$persist_reasons" "${incident_id:-}" "${classification:-}"
 
-          echo "down=${down} kind=${kind} ready_http=${ready_code} prev_down=${prev_down:-unset} mail_sent=${mail_sent} pending_kind=${pending_kind:-none} pending_attempts=${pending_attempts}"
+          echo "down=${down} kind=${kind} classification=${classification} incident_id=${incident_id:-none} ready_http=${ready_code} prev_down=${prev_down:-unset} mail_sent=${mail_sent} pending_kind=${pending_kind:-none} pending_attempts=${pending_attempts}"
           if [ "$ready_exit" -ne 0 ] || [ "$ready_code" != "200" ]; then
             echo "Ready probe failed (API process may still be up). Owner email for postgres is sent by the API, not duplicated here."
           fi

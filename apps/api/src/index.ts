@@ -57,7 +57,11 @@ import {
   recordDependencyFailure,
   recordDependencySuccess,
 } from './shared/resilience-circuit.service.js';
-import { mapResilienceError, resilienceBulkheadMiddleware } from './middleware/resilience-http.js';
+import {
+  authSessionRequestDeadlineMiddleware,
+  mapResilienceError,
+  resilienceBulkheadMiddleware,
+} from './middleware/resilience-http.js';
 import { startIndependentDiagnostics } from './shared/independent-diagnostics.service.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
 import { requestTimingMiddleware } from './shared/request-timing.js';
@@ -110,6 +114,7 @@ app.use(
 app.use(correlationMiddleware);
 // Measurement only: `Server-Timing` response header (API time + Supabase call count/avg/max). No behavior.
 app.use(requestTimingMiddleware);
+app.use(authSessionRequestDeadlineMiddleware);
 // Privacy-safe usage counters for seven legacy PATCH/PUT routes. Does not authorize or mutate.
 app.use(legacyHttpObserveMiddleware());
 app.use(securityContainmentMiddleware());
