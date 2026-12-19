@@ -667,17 +667,6 @@ export function Settings() {
                 />
               </label>
               <label className="nx-glass-label">
-                {t('settings.profile.addressLine2')}
-                <input
-                  type="text"
-                  value={(form.addressLine2 as string) ?? ''}
-                  onChange={(e) => autosave.changeField('addressLine2', e.target.value, 'text')}
-                  onBlur={() => autosave.blurField('addressLine2')}
-                  className="nx-glass-input"
-                  readOnly={!capabilities.canEditSettings}
-                />
-              </label>
-              <label className="nx-glass-label">
                 {t('settings.profile.postalCode')}
                 <input
                   type="text"
@@ -1021,8 +1010,6 @@ export function Settings() {
             <dd>{data.profile?.addressLine1 ?? '—'}</dd>
             <dt>{t('settings.profile.city')}</dt>
             <dd>{data.profile?.city ?? '—'}</dd>
-            <dt>{t('settings.profile.addressLine2')}</dt>
-            <dd>{data.profile?.addressLine2 ?? '—'}</dd>
             <dt>{t('settings.profile.postalCode')}</dt>
             <dd>{data.profile?.postalCode ?? '—'}</dd>
             <dt>{t('settings.profile.phone')}</dt>

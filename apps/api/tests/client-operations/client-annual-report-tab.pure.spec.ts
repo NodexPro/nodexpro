@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  annualCatalogRowRequired,
+  annualDocumentSummaryCounts,
   annualReadinessFromCounts,
+  OPTIONAL_ANNUAL_SYSTEM_KEYS,
   annualTabViewTaxYears,
   buildAnnualCatalogRowId,
   buildAnnualFilingYearBoard,
@@ -342,6 +345,11 @@ test('empty checklist is missing documents, never 100% ready; catalog projects w
   );
   assert.match(serviceSrc, /mergeScopeCatalogRows/);
   assert.match(serviceSrc, /GET is read-only: catalog rows are projected, never inserted/);
+  const getFn = serviceSrc.slice(
+    serviceSrc.indexOf('export async function getAnnualTabReadModel'),
+    serviceSrc.indexOf('async function fetchDocumentRow'),
+  );
+  assert.doesNotMatch(getFn, /ensureSystemDocumentRows\(/);
   assert.doesNotMatch(serviceSrc, /total_required === 0 \? 100/);
   assert.match(serviceSrc, /resolveWritableAnnualDocumentRowId/);
 });
@@ -667,4 +675,29 @@ test('annual catalog adds nine optional document keys without duplicating existi
   assert.match(serviceSrc, /requiredRows = rows\.filter\(\(r\) => r\.required !== false\)/);
   assert.match(serviceSrc, /assertExpectedVersionLoaded/);
   assert.match(serviceSrc, /t\.required !== false/);
+  assert.match(serviceSrc, /annualDocumentSummaryCounts/);
+  assert.match(serviceSrc, /annualCatalogRowRequired/);
+  assert.match(serviceSrc, /onlyRequired: true/);
+  assert.match(serviceSrc, /onlySystemKey: catalog\.systemKey/);
+  assert.equal(OPTIONAL_ANNUAL_SYSTEM_KEYS.length, 9);
+  for (const key of keys) {
+    assert.equal(annualCatalogRowRequired({ source_type: 'system', system_key: key, persisted_required: true }), false);
+  }
+  const summary = annualDocumentSummaryCounts([
+    ...Array.from({ length: 15 }, (_, i) => ({
+      required: true,
+      received: false,
+      status: 'missing',
+      system_key: `required_${i}`,
+    })),
+    ...keys.map((system_key) => ({
+      required: annualCatalogRowRequired({ source_type: 'system', system_key, persisted_required: true }),
+      received: false,
+      status: 'missing',
+      system_key,
+    })),
+  ]);
+  assert.equal(summary.total_count, 24);
+  assert.equal(summary.received_count, 0);
+  assert.equal(summary.missing_count, 15);
 });

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SETTINGS_AUTOSAVE_DEBOUNCE_MS,
   bankPatchFromForm,
@@ -8,6 +11,7 @@ import {
   hasPendingAutosaveWork,
   isKnownCountryCode,
   isStaleAutosaveGeneration,
+  isOfficeEmailReadyToPersist,
   isWebsiteReadyToPersist,
   localizationCommandFromForm,
   mergeFormKeepingDirty,
@@ -41,7 +45,6 @@ test('autosave debounce is 800ms and country must be known before persist', () =
       legalEntityType: null,
       legalIdNumber: null,
       addressLine1: null,
-      addressLine2: null,
       city: null,
       postalCode: null,
       phone: null,
@@ -50,6 +53,39 @@ test('autosave debounce is 800ms and country must be known before persist', () =
       country: 'IL',
     },
   );
+});
+
+test('incomplete office email is omitted on debounce and empty email is allowed', () => {
+  assert.equal(isOfficeEmailReadyToPersist('', 'debounce'), true);
+  assert.equal(isOfficeEmailReadyToPersist('o', 'debounce'), false);
+  assert.equal(isOfficeEmailReadyToPersist('of@', 'debounce'), false);
+  assert.equal(isOfficeEmailReadyToPersist('office@firm', 'debounce'), false);
+  assert.equal(isOfficeEmailReadyToPersist('office@firm.co.il', 'debounce'), true);
+  assert.equal(isOfficeEmailReadyToPersist('of@', 'blur'), true);
+  const withoutIncomplete = profilePatchFromForm(
+    { organizationName: 'Acme', email: 'of@' },
+    {
+      countryOptions: COUNTRIES,
+      includeCountry: false,
+      persistWebsite: false,
+      websitePhase: 'debounce',
+      persistEmail: false,
+    },
+  );
+  assert.equal(withoutIncomplete && Object.prototype.hasOwnProperty.call(withoutIncomplete, 'email'), false);
+  assert.equal(withoutIncomplete?.organizationName, 'Acme');
+  const withComplete = profilePatchFromForm(
+    { organizationName: 'Acme', email: 'office@firm.co.il' },
+    {
+      countryOptions: COUNTRIES,
+      includeCountry: false,
+      persistWebsite: false,
+      websitePhase: 'debounce',
+      persistEmail: true,
+    },
+  );
+  assert.equal(withComplete?.email, 'office@firm.co.il');
+  assert.equal(Object.prototype.hasOwnProperty.call(withComplete ?? {}, 'addressLine2'), false);
 });
 
 test('incomplete website is not persisted on debounce and empty website is allowed', () => {
@@ -117,4 +153,12 @@ test('pending autosave includes dirty, in-flight, and failed states', () => {
   assert.equal(hasPendingAutosaveWork({ statuses: { profile: 'saving' }, dirtyCount: 0 }), true);
   assert.equal(hasPendingAutosaveWork({ statuses: { localization: 'error' }, dirtyCount: 0 }), true);
   assert.equal(hasPendingAutosaveWork({ statuses: { profile: 'saved' }, dirtyCount: 1 }), true);
+});
+
+test('office email debounce is gated and failed saves never mark Saved', () => {
+  const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/pages/useSettingsAutosave.ts'), 'utf8');
+  assert.match(hook, /isOfficeEmailReadyToPersist/);
+  assert.match(hook, /persistEmail/);
+  assert.match(hook, /setStatus\(domain, 'error'\)/);
+  assert.doesNotMatch(hook, /catch \{[\s\S]*setStatus\(domain, 'saved'\)/);
 });

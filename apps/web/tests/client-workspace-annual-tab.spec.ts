@@ -39,6 +39,9 @@ test('Annual and capital-declaration tabs still render aggregate sections and na
   assert.match(annualSrc, /annualTab\.client_document_list/);
   assert.match(annualSrc, /generate_client_document_list_pdf/);
   assert.match(annualSrc, /send_client_document_list_via_docflow/);
+  assert.match(annualSrc, /activeDocuments\.summary\.missing_count/);
+  assert.doesNotMatch(annualSrc, /rows\.filter\(\(r\) => r\.status === 'missing'\)/);
+  assert.doesNotMatch(annualSrc, /missing_count:\s*rows\.length/);
 });
 
 test('Annual premium skin is scoped to the workspace modal and reused for הצהרת הון', () => {

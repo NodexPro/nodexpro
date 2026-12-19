@@ -28,6 +28,8 @@ import {
   applyAnnualDocumentClientListSelection,
   buildAnnualClientDocumentListSection,
   generateAnnualClientDocumentListPdf,
+  loadClientEmail,
+  loadDocflowThreads,
   sendAnnualClientDocumentListViaDocflow,
   sendAnnualClientDocumentListViaEmail,
   supportsAnnualClientListColumns,
@@ -45,6 +47,8 @@ import {
   ANNUAL_TAB_TITLE_KEY,
 } from './client-operations-ui-labels.pure.js';
 import {
+  annualCatalogRowRequired,
+  annualDocumentSummaryCounts,
   annualFilingSubmittedOnByYear,
   annualReadinessFromCounts,
   annualTabViewTaxYears,
@@ -824,7 +828,11 @@ function toAnnualDocumentRowDto(
     label_he: String(raw.document_name_he ?? ''),
     description_he: raw.description_he ?? null,
     description_key: raw.system_key ? ANNUAL_DOCUMENT_DESCRIPTION_KEY[String(raw.system_key)] : undefined,
-    required: Boolean(raw.required ?? raw.source_type !== 'custom'),
+    required: annualCatalogRowRequired({
+      source_type: raw.source_type === 'custom' ? 'custom' : 'system',
+      system_key: raw.system_key,
+      persisted_required: raw.required,
+    }),
     document_name_he: String(raw.document_name_he ?? ''),
     document_name_key: annualDocumentNameKey(raw.source_type === 'custom' ? 'custom' : 'system', raw.system_key),
     received: Boolean(raw.received),
@@ -968,11 +976,9 @@ function buildAnnualDocumentsTable(
     add_custom_enabled: canEdit,
     summary: {
       total_label_he: 'סה״כ מסמכים',
-      total_count: rows.length,
+      ...annualDocumentSummaryCounts(rows, scope),
       received_label_he: 'התקבלו',
-      received_count: rows.filter((r) => r.received).length,
       missing_label_he: 'חסרים',
-      missing_count: rows.filter((r) => r.status === 'missing').length,
       updated_label_he: 'עודכן לאחרונה',
       updated_display_he: updatedDisplayHe,
     },
@@ -1238,11 +1244,9 @@ function buildCapitalFallbackReadModel(
       add_custom_enabled: canEdit,
       summary: {
         total_label_he: 'סה״כ מסמכים',
-        total_count: rows.length,
+        ...annualDocumentSummaryCounts(rows, scope),
         received_label_he: 'התקבלו',
-        received_count: 0,
         missing_label_he: 'חסרים',
-        missing_count: rows.filter((row) => row.show_missing_badge).length,
         updated_label_he: 'עודכן לאחרונה',
         updated_display_he: '—',
       },
@@ -1465,6 +1469,8 @@ export type AnnualTabReadShare = {
     extraMeta: Map<string, AnnualFileAssetMeta>;
   }>;
   capitalFoldersPromise?: Promise<CapitalRequirementFolder[]>;
+  clientEmailPromise?: Promise<string | null>;
+  docflowThreadsPromise?: Promise<Array<{ thread_id: string; label: string }>>;
 };
 
 /** Start share queries that are not in 245 bags so they overlap case_workspace_facts. */
@@ -1479,6 +1485,12 @@ export function primeAnnualCapitalShare(orgId: string, clientId: string, share: 
   }
   if (!share.capitalFoldersPromise) {
     share.capitalFoldersPromise = loadCapitalRequirementFoldersForClient({ orgId, clientId });
+  }
+  if (!share.clientEmailPromise) {
+    share.clientEmailPromise = loadClientEmail(orgId, clientId);
+  }
+  if (!share.docflowThreadsPromise) {
+    share.docflowThreadsPromise = loadDocflowThreads(orgId, clientId);
   }
 }
 
@@ -1850,12 +1862,21 @@ async function ensureSystemDocumentRows(
   orgId: string,
   clientId: string,
   scope: AnnualTabScope,
-  options?: { workingTaxYear?: number; yearColumnSupported?: boolean },
+  options?: {
+    workingTaxYear?: number;
+    yearColumnSupported?: boolean;
+    onlyRequired?: boolean;
+    onlySystemKey?: string;
+  },
 ): Promise<void> {
   const scoped = await supportsAnnualScopeColumns();
   const yearColumnSupported = options?.yearColumnSupported ?? (await supportsAnnualDocumentTaxYearColumns());
   const yearScoped = Boolean(yearColumnSupported && scope === 'annual_report' && Number.isInteger(options?.workingTaxYear));
-  const templates = systemTemplatesForScope(scope);
+  const templates = systemTemplatesForScope(scope).filter((t) => {
+    if (options?.onlySystemKey) return t.system_key === options.onlySystemKey;
+    if (options?.onlyRequired) return t.required !== false;
+    return true;
+  });
   let existingQ = supabaseAdmin
     .from('client_annual_document_rows')
     .select('system_key')
@@ -1997,14 +2018,6 @@ export async function getAnnualTabReadModel(
   let prof: { id: string; read_model_version: number; working_tax_year: number | null } | null = null;
   if (!options?.readOnly) {
     prof = await ensureProfile(orgId, clientId, scope, yearColumnSupported);
-    const seedWorkingTaxYear = resolveWorkingTaxYear({
-      profileWorkingTaxYear: prof.working_tax_year,
-      currentTaxYear,
-    });
-    await ensureSystemDocumentRows(orgId, clientId, scope, {
-      workingTaxYear: seedWorkingTaxYear,
-      yearColumnSupported,
-    });
   }
 
   const matchesScope = (row: Record<string, unknown>): boolean => {
@@ -2383,13 +2396,9 @@ export async function getAnnualTabReadModel(
 
   const summary = {
     total_label_he: 'סה״כ מסמכים',
-    total_count: documentRows.length,
+    ...annualDocumentSummaryCounts(documentRows, capitalWorking ? 'capital_declaration' : scope),
     received_label_he: 'התקבלו',
-    received_count: documentRows.filter((r) => r.received).length,
     missing_label_he: 'חסרים',
-    missing_count: documentRows.filter((r) =>
-      capitalWorking ? Boolean(r.show_missing_badge) : r.status === 'missing',
-    ).length,
     updated_label_he: 'עודכן לאחרונה',
     updated_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
   };
@@ -2510,6 +2519,8 @@ export async function getAnnualTabReadModel(
       scope,
       canEdit,
       documentRows: workingDocRows as Array<Record<string, unknown>>,
+      clientEmailPromise: options?.share?.clientEmailPromise,
+      docflowThreadsPromise: options?.share?.docflowThreadsPromise,
     }),
   };
 }
@@ -2563,6 +2574,7 @@ async function resolveWritableAnnualDocumentRowId(input: {
   await ensureSystemDocumentRows(input.orgId, input.clientId, input.scope, {
     workingTaxYear: taxYear,
     yearColumnSupported: input.yearColumnSupported,
+    onlySystemKey: catalog.systemKey,
   });
   const seededId = await lookup();
   if (!seededId) throw badRequest('שורה לא נמצאה');
@@ -3184,7 +3196,11 @@ export async function executeAnnualTabCommand(
       const payloadYear = parseAnnualWorkingTaxYear(payload.tax_year);
       const rowTaxYear = payloadYear ?? workingTaxYear;
       if (payloadYear != null) {
-        await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: payloadYear, yearColumnSupported });
+        await ensureSystemDocumentRows(orgId, clientId, scope, {
+          workingTaxYear: payloadYear,
+          yearColumnSupported,
+          onlyRequired: true,
+        });
       }
       mutation = {
         kind: 'insert_document_row',
@@ -3591,7 +3607,11 @@ export async function executeAnnualTabCommand(
         await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: false });
         break;
       }
-      await ensureSystemDocumentRows(orgId, clientId, scope, { workingTaxYear: taxYear, yearColumnSupported });
+      await ensureSystemDocumentRows(orgId, clientId, scope, {
+        workingTaxYear: taxYear,
+        yearColumnSupported,
+        onlyRequired: true,
+      });
       mutation = { kind: 'update_profile', set: { working_tax_year: taxYear } };
       await auditAnnual(ctx, orgId, clientId, cmd, { tax_year: taxYear, persisted: true });
       break;

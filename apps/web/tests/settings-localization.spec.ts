@@ -129,7 +129,6 @@ test('Account & Security matches Company Identity rows and profile fields follow
     profileBlock.indexOf('settings.profile.country'),
     profileBlock.indexOf('settings.profile.addressLine1'),
     profileBlock.indexOf('settings.profile.city'),
-    profileBlock.indexOf('settings.profile.addressLine2'),
     profileBlock.indexOf('settings.profile.postalCode'),
     profileBlock.indexOf('settings.profile.phone'),
     profileBlock.indexOf('settings.profile.email'),
@@ -141,7 +140,8 @@ test('Account & Security matches Company Identity rows and profile fields follow
   ];
   assert.ok(profileOrder.every((index) => index >= 0));
   assert.deepEqual(profileOrder, [...profileOrder].sort((a, b) => a - b));
-  assert.match(profileBlock, /addressLine2 \(optional\)|settings\.profile\.addressLine2/);
+  assert.equal(profileOrder.length, 14);
+  assert.doesNotMatch(profileBlock, /settings\.profile\.addressLine2/);
 });
 
 test('Settings loads one organization settings aggregate and shows a shell while it loads', () => {

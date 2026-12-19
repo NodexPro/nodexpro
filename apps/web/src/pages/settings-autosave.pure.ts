@@ -15,7 +15,6 @@ export const PROFILE_KEYS = [
   'legalEntityType',
   'legalIdNumber',
   'addressLine1',
-  'addressLine2',
   'city',
   'postalCode',
   'country',
@@ -68,6 +67,15 @@ export function isWebsiteReadyToPersist(value: string, phase: 'debounce' | 'blur
   return true;
 }
 
+/** Debounce must not POST incomplete office email (HTTP 400). Empty is a valid clear. Blur still sends so backend validates. */
+export function isOfficeEmailReadyToPersist(value: string, phase: 'debounce' | 'blur'): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (phase === 'blur') return true;
+  if (trimmed.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
 export function profilePatchFromForm(
   form: Record<string, unknown>,
   options: {
@@ -75,6 +83,7 @@ export function profilePatchFromForm(
     includeCountry: boolean;
     persistWebsite: boolean;
     websitePhase: 'debounce' | 'blur';
+    persistEmail?: boolean;
   },
 ): Record<string, unknown> | null {
   const payload: Record<string, unknown> = {
@@ -82,16 +91,17 @@ export function profilePatchFromForm(
     legalEntityType: String(form.legalEntityType ?? '') || null,
     legalIdNumber: String(form.legalIdNumber ?? '') || null,
     addressLine1: String(form.addressLine1 ?? '') || null,
-    addressLine2: String(form.addressLine2 ?? '') || null,
     city: String(form.city ?? '') || null,
     postalCode: String(form.postalCode ?? '') || null,
     phone: String(form.phone ?? '') || null,
-    email: String(form.email ?? '') || null,
   };
   if (options.includeCountry) {
     const country = String(form.country ?? '').trim().toUpperCase();
     if (!isKnownCountryCode(country, options.countryOptions)) return null;
     payload.country = country;
+  }
+  if (options.persistEmail !== false) {
+    payload.email = String(form.email ?? '') || null;
   }
   if (options.persistWebsite) {
     if (!isWebsiteReadyToPersist(String(form.website ?? ''), options.websitePhase)) return null;

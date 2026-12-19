@@ -96,14 +96,22 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /if \(!dryRun && orgIds\.length > 0\)/);
 });
 
-test('due-claim SQL is unperformed action-time, not a 30-day lookahead', () => {
+test('due-claim SQL is set-based unperformed action-time, not a per-item scalar', () => {
   const sql = readFileSync(
     new URL('../../../../supabase/migrations/294_work_engine_scheduler_due_claim.sql', import.meta.url),
     'utf8',
   );
   assert.match(sql, /work_engine_scheduler_due_org_ids/);
   assert.match(sql, /work_engine_scheduler_due_work_item_ids/);
-  assert.match(sql, /work_engine_scheduler_item_has_unperformed_action/);
+  assert.match(sql, /work_engine_scheduler_due_item_rows/);
+  assert.match(sql, /drop function if exists public\.work_engine_scheduler_item_has_unperformed_action/);
+  assert.doesNotMatch(sql, /create or replace function public\.work_engine_scheduler_item_has_unperformed_action/);
+  assert.doesNotMatch(sql, /has_unperformed_action\(wi/);
+  assert.match(sql, /from public\.work_sla_obligations o/);
+  assert.match(sql, /from public\.organization_country_settings s/);
+  assert.match(sql, /from public\.work_reminder_candidates c/);
+  assert.match(sql, /idx_work_items_org_open_sla/);
+  assert.match(sql, /idx_work_items_org_breached_open/);
   assert.match(sql, /wi\.sla_status not in \('overdue', 'breached'\)/);
   assert.match(sql, /wi\.sla_status not in \('due_soon', 'overdue', 'breached'\)/);
   assert.match(sql, /wi\.work_state not in \('escalated', 'done', 'archived'\)/);
@@ -114,7 +122,7 @@ test('due-claim SQL is unperformed action-time, not a 30-day lookahead', () => {
   assert.match(sql, /wf ->> 'workflow_type' = 'response_sla' and o\.kind = 'response'/);
   assert.match(sql, /processing_outcome = 'accepted_pending_mapping'/);
   assert.match(sql, /recurring_document_send_followup/);
-  assert.match(sql, /case when wi\.sla_status in \('overdue', 'breached'\) then 1 else 0 end/);
+  assert.match(sql, /stale_priority/);
   assert.match(sql, /snoozed_until <= p_now/);
   assert.match(sql, /advance_days/);
   assert.match(sql, /idx_work_items_due_at_active/);
@@ -123,7 +131,7 @@ test('due-claim SQL is unperformed action-time, not a 30-day lookahead', () => {
   assert.doesNotMatch(sql, /due_at <= p_now \+ p_look_ahead/);
   assert.doesNotMatch(sql, /unknown_event_mapping/);
   assert.doesNotMatch(sql, /missing_period_key/);
-  assert.doesNotMatch(sql, /work_state not in \('done', 'archived'\)\s+union/);
+  assert.doesNotMatch(sql, /from public\.work_items wi\s+where wi\.work_state not in \('done', 'archived'\)\s+and public\./);
 });
 
 const nowMs = Date.parse('2026-12-19T16:00:00.000Z');
@@ -245,6 +253,33 @@ test('new due task is claimed while completed overdue items stay out of the batc
     limit: 50,
   });
   assert.deepEqual(selected, ['item-new-due']);
+});
+
+test('large idle active set with no arrived actions yields an empty due batch', () => {
+  const idle: DueClaimWorkItem[] = Array.from({ length: 400 }, (_, i) => ({
+    id: `idle-${String(i).padStart(3, '0')}`,
+    work_state: 'assigned',
+    sla_status: 'on_track',
+    due_at: '2026-12-21T10:00:00.000Z',
+  }));
+  const idleObligations: DueClaimObligation[] = idle.map((item) => ({
+    work_item_id: item.id,
+    kind: 'response',
+    status: 'active',
+    paused_at: null,
+    starts_at: '2026-12-19T10:00:00.000Z',
+    due_at: '2026-12-21T10:00:00.000Z',
+  }));
+  const selected = selectDueWorkItemIds({
+    nowMs,
+    items: idle,
+    obligations: idleObligations,
+    reminderPolicyEffective: false,
+    reminderWorkflows: [],
+    reminderCandidates: [],
+    limit: 50,
+  });
+  assert.deepEqual(selected, []);
 });
 
 test('inapplicable Country Pack workflow does not keep claiming a work item', () => {

@@ -237,24 +237,14 @@ function getTrialStatusDisplay(
   return { labelKey, value: null };
 }
 
-async function isOwner(ctx: RequestContext, orgId: string): Promise<boolean> {
-  const { data: org } = await supabaseAdmin
-    .from('organizations')
-    .select('owner_user_id')
-    .eq('id', orgId)
-    .single();
-  return (org as { owner_user_id: string | null } | null)?.owner_user_id === ctx.user.id;
-}
-
 export async function getOrganizationSettings(ctx: RequestContext, orgId: string): Promise<OrganizationSettingsDto> {
   if (ctx.organizationId !== orgId) throw forbidden('Organization context required');
 
   const perms = ctx.membership?.permissions ?? [];
-  const [owner, ownerIdentity, trial, orgRes, settingsRes, ocsRes] = await Promise.all([
-    isOwner(ctx, orgId),
+  const [ownerIdentity, trial, orgRes, settingsRes, ocsRes] = await Promise.all([
     legalIdentityService.getOwnerIdentityForSettings(orgId),
     trialService.getTrialState(orgId),
-    supabaseAdmin.from('organizations').select('name, legal_name, country_code').eq('id', orgId).single(),
+    supabaseAdmin.from('organizations').select('name, legal_name, country_code, owner_user_id').eq('id', orgId).single(),
     supabaseAdmin.from('organization_settings').select('*').eq('organization_id', orgId).maybeSingle(),
     supabaseAdmin
       .from('organization_country_settings')
@@ -262,6 +252,8 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
       .eq('organization_id', orgId)
       .maybeSingle(),
   ]);
+  const owner =
+    (orgRes.data as { owner_user_id?: string | null } | null)?.owner_user_id === ctx.user.id;
   const canEditSettings =
     owner && (perms.includes('settings:write') || perms.includes('access_settings'));
   const trialDisplay = getTrialStatusDisplay(trial.trialStatus, trial.endsAt);
@@ -291,7 +283,12 @@ export async function getOrganizationSettings(ctx: RequestContext, orgId: string
   }
 
   const s = settingsRes.data as Record<string, unknown> | null;
-  const orgRow = orgRes.data as { name: string; legal_name: string | null; country_code: string } | null;
+  const orgRow = orgRes.data as {
+    name: string;
+    legal_name: string | null;
+    country_code: string;
+    owner_user_id?: string | null;
+  } | null;
 
   const profileCountry = orgRow?.country_code ?? (s?.country as string) ?? null;
   const ocs = ocsRes.data as { active_country_pack_id?: string | null; active_ruleset_id?: string | null } | null;

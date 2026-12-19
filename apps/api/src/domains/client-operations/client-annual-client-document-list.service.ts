@@ -103,12 +103,14 @@ export async function buildAnnualClientDocumentListSection(input: {
   scope: AnnualTabScope;
   canEdit: boolean;
   documentRows: Array<Record<string, unknown>>;
+  clientEmailPromise?: Promise<string | null>;
+  docflowThreadsPromise?: Promise<Array<{ thread_id: string; label: string }>>;
 }): Promise<AnnualClientDocumentListSection> {
   const items = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput));
   const [sends, threads, clientEmail] = await Promise.all([
     loadDocumentListSends(input.orgId, input.clientId, input.scope),
-    loadDocflowThreads(input.orgId, input.clientId),
-    loadClientEmail(input.orgId, input.clientId),
+    input.docflowThreadsPromise ?? loadDocflowThreads(input.orgId, input.clientId),
+    input.clientEmailPromise ?? loadClientEmail(input.orgId, input.clientId),
   ]);
   const latest = sends[0] ?? null;
   return {
@@ -173,7 +175,7 @@ async function loadDocumentListSends(
   }));
 }
 
-async function loadClientEmail(orgId: string, clientId: string): Promise<string | null> {
+export async function loadClientEmail(orgId: string, clientId: string): Promise<string | null> {
   const { data, error } = await supabaseAdmin
     .from('clients')
     .select('email')
@@ -185,7 +187,7 @@ async function loadClientEmail(orgId: string, clientId: string): Promise<string 
   return email || null;
 }
 
-async function loadDocflowThreads(
+export async function loadDocflowThreads(
   orgId: string,
   clientId: string,
 ): Promise<Array<{ thread_id: string; label: string }>> {

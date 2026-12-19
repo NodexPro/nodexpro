@@ -326,6 +326,52 @@ export function mergeRequiredCatalogRows<T extends { system_key: string | null; 
   return [...systemRows, ...customRows];
 }
 
+/** Optional annual catalog keys — displayed, never mandatory missing / readiness / KPI. */
+export const OPTIONAL_ANNUAL_SYSTEM_KEYS = [
+  'income_expense_receipts_copies',
+  'form_161_severance_retiree',
+  'employee_income_certs_il_abroad',
+  'mortgage_life_insurance_cert',
+  'donations',
+  'vehicle_insurance_and_license',
+  'frontier_development_residence_cert',
+  'personal_status_change_notice',
+  'oleh_disability_alimony_first_degree_family_incapacity',
+] as const;
+
+const OPTIONAL_ANNUAL_SYSTEM_KEY_SET = new Set<string>(OPTIONAL_ANNUAL_SYSTEM_KEYS);
+
+export function annualCatalogRowRequired(input: {
+  source_type: string;
+  system_key: string | null;
+  persisted_required?: boolean | null;
+}): boolean {
+  if (input.source_type === 'custom') return false;
+  const key = String(input.system_key ?? '').trim();
+  if (OPTIONAL_ANNUAL_SYSTEM_KEY_SET.has(key)) return false;
+  if (input.persisted_required === false) return false;
+  return Boolean(input.persisted_required ?? input.source_type !== 'custom');
+}
+
+export function annualDocumentSummaryCounts(
+  rows: ReadonlyArray<{
+    required?: boolean;
+    received: boolean;
+    status: string;
+    show_missing_badge?: boolean;
+  }>,
+  mode: 'annual_report' | 'capital_declaration' = 'annual_report',
+): { total_count: number; received_count: number; missing_count: number } {
+  return {
+    total_count: rows.length,
+    received_count: rows.filter((row) => row.received).length,
+    missing_count:
+      mode === 'capital_declaration'
+        ? rows.filter((row) => Boolean(row.show_missing_badge)).length
+        : rows.filter((row) => row.required !== false && row.status === 'missing').length,
+  };
+}
+
 /** Empty checklist is missing documents, never 100% ready / filed-looking green. */
 export function annualReadinessFromCounts(input: { total: number; completed: number }): {
   completion_percent: number;
