@@ -211,8 +211,10 @@ test('Resend wire attachments are base64 strings, not Buffer JSON', () => {
   ]);
   const serialized = JSON.stringify({ attachments: wire });
   assert.equal(JSON.parse(serialized).attachments[0]?.content, pdf);
-  assert.equal(JSON.parse(serialized).attachments[0]?.content_id, 'office-logo');
-  assert.equal(JSON.parse(serialized).attachments[1]?.content_id, undefined);
+  assert.equal(JSON.parse(serialized).attachments[0]?.contentId, 'office-logo');
+  assert.equal(JSON.parse(serialized).attachments[0]?.contentDisposition, 'inline');
+  assert.equal(JSON.parse(serialized).attachments[1]?.contentId, undefined);
+  assert.equal(JSON.parse(serialized).attachments[1]?.contentDisposition, 'attachment');
   assert.equal(typeof JSON.parse(serialized).attachments[0]?.content, 'string');
   assert.doesNotMatch(serialized, /"type":"Buffer"/);
   assert.equal(Buffer.isBuffer(wire?.[0]?.content), false);

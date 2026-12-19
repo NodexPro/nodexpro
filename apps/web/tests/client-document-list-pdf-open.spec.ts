@@ -31,3 +31,17 @@ test('PDF list modal shows the full document subject without clipping', () => {
   assert.match(css, /overflow:\s*visible/);
   assert.match(css, /overflow-wrap:\s*anywhere/);
 });
+
+test('PDF list email send shows an immediate busy label and confirmed success copy', () => {
+  const tab = read('../src/components/ClientAnnualReportTab.tsx');
+  const modal = read('../src/components/client-operations/ClientAnnualClientDocumentListModal.tsx');
+  const he = JSON.parse(read('../src/i18n/he.json')) as {
+    clientOperations: { annual: Record<string, string> };
+  };
+  assert.match(tab, /pdfListLockRef/);
+  assert.match(tab, /clientOperations\.annual\.sendingEmail/);
+  assert.match(tab, /clientOperations\.annual\.emailSent/);
+  assert.match(modal, /busyKind === 'email'/);
+  assert.equal(he.clientOperations.annual.sendingEmail, 'שולח דוא״ל...');
+  assert.equal(he.clientOperations.annual.emailSent, 'הדוא״ל נשלח בהצלחה');
+});

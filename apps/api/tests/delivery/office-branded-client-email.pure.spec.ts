@@ -10,6 +10,7 @@ import {
   buildOfficeBrandedClientEmail,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
+  personalClientEmailGreeting,
   resolveOfficeBrandedClientEmailLanguage,
   resolveOfficeDocumentDisplayName,
   sanitizeAttachmentFilename,
@@ -108,7 +109,7 @@ test('Annual PDF copy is HE / EN / RU with RTL only for Hebrew', () => {
   assert.equal(he.subject, 'רשימת מסמכים להגשת דוח שנתי לשנת 2025');
   assert.equal(en.subject, 'Document list for filing the 2025 annual tax return');
   assert.equal(ru.subject, 'Список документов для подачи годового налогового отчёта за 2025 год');
-  assert.match(he.bodyText, /שלום רב/);
+  assert.match(he.bodyText, /שלום רב,/);
   assert.match(he.bodyText, /לשנת 2025/);
   assert.match(he.bodyText, /משרד לוי/);
   assert.match(he.bodyText, /אין להשיב/);
@@ -336,6 +337,63 @@ test('delivery channels render only provided links and hide empty slots', () => 
     both.bodyHtml,
     /javascript:/i,
   );
+});
+
+test('greeting uses the client card name and keeps the office name only in the signature', () => {
+  const named = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2025,
+    officeDisplayName: 'כהן ושות׳',
+    clientDisplayName: 'ישראל ישראלי',
+    language: 'he',
+    recipientEmail: 'a@example.com',
+    includeOfficeLogo: true,
+    officeLogoContentId: OFFICE_LOGO_CONTENT_ID,
+  });
+  const fallback = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'capital_client_document_list',
+    officeDisplayName: 'כהן ושות׳',
+    language: 'he',
+    recipientEmail: 'a@example.com',
+  });
+  assert.equal(personalClientEmailGreeting('he', 'ישראל ישראלי'), 'שלום, ישראל ישראלי,');
+  assert.equal(personalClientEmailGreeting('en', 'Dana'), 'Hello, Dana,');
+  assert.equal(personalClientEmailGreeting('ru', 'Анна'), 'Здравствуйте, Анна,');
+  assert.equal(personalClientEmailGreeting('he', '  '), 'שלום רב,');
+  assert.match(named.bodyHtml, /שלום, ישראל ישראלי,/);
+  assert.match(named.bodyText, /שלום, ישראל ישראלי,/);
+  assert.match(named.bodyHtml, /cid:office-logo/);
+  const header = named.bodyHtml.slice(0, named.bodyHtml.indexOf('שלום, ישראל ישראלי,'));
+  assert.doesNotMatch(header, /כהן ושות׳/);
+  assert.match(named.bodyHtml, /בברכה,<br>כהן ושות׳/);
+  assert.match(fallback.bodyHtml, /שלום רב,/);
+});
+
+test('email channel is a real mailto anchor with a visible office address fallback', () => {
+  const built = buildOfficeBrandedClientEmail({
+    organizationId: 'org',
+    documentType: 'annual_client_document_list',
+    reportingPeriodYear: 2025,
+    officeDisplayName: 'Office A',
+    language: 'he',
+    recipientEmail: 'client@example.com',
+    channels: [
+      {
+        id: 'email',
+        href: 'mailto:office@firm.co.il?subject=%D7%9E%D7%A1%D7%9E%D7%9B%D7%99%D7%9D',
+        title: 'Email',
+        subtitle: 'Send documents',
+        highlight: false,
+        visibleAddress: 'office@firm.co.il',
+      },
+    ],
+  });
+  assert.match(built.bodyHtml, /<a href="mailto:office@firm\.co\.il\?subject=/);
+  assert.match(built.bodyHtml, /<a href="mailto:office@firm\.co\.il"/);
+  assert.match(built.bodyHtml, />office@firm\.co\.il</);
+  assert.doesNotMatch(built.bodyHtml, /javascript:/i);
 });
 
 test('DocFlow, invitations and owner alerts do not import the office-branded builder', () => {

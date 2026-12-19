@@ -37,6 +37,7 @@ export type OfficeBrandedClientEmailChannel = {
   title: string;
   subtitle: string;
   highlight: boolean;
+  visibleAddress?: string | null;
 };
 
 export type OfficeBrandedClientEmailInput = {
@@ -44,6 +45,7 @@ export type OfficeBrandedClientEmailInput = {
   documentType: OfficeBrandedClientDocumentType;
   reportingPeriodYear?: number | null;
   officeDisplayName: string;
+  clientDisplayName?: string | null;
   language: string | null | undefined;
   recipientEmail: string;
   includeOfficeLogo?: boolean;
@@ -137,6 +139,16 @@ function escapeHtml(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+export function personalClientEmailGreeting(
+  language: OfficeBrandedClientEmailLanguage,
+  clientDisplayName?: string | null,
+): string {
+  const name = String(clientDisplayName ?? '').trim();
+  if (language === 'en') return name ? `Hello, ${name},` : 'Hello,';
+  if (language === 'ru') return name ? `Здравствуйте, ${name},` : 'Здравствуйте,';
+  return name ? `שלום, ${name},` : 'שלום רב,';
 }
 
 function annualCopy(
@@ -297,9 +309,9 @@ function renderChannelsHtml(
       const color = channel.highlight ? '#FFFFFF' : '#16323A';
       const subColor = channel.highlight ? '#E7F7F8' : '#5A6B70';
       return `<td style="padding:0 6px;width:33%;vertical-align:top;">
-        <a href="${escapeHtml(href)}" style="display:block;text-decoration:none;background:${bg};color:${color};border-radius:8px;padding:12px 10px;text-align:center;">
-          <span style="display:block;font-size:14px;font-weight:700;line-height:1.2;">${escapeHtml(channel.title)}</span>
-          <span style="display:block;margin-top:4px;font-size:12px;font-weight:500;color:${subColor};">${escapeHtml(channel.subtitle)}</span>
+        <a href="${escapeHtml(href)}" style="display:inline-block;width:100%;box-sizing:border-box;text-decoration:none;background:${bg};color:${color};border-radius:8px;padding:12px 10px;text-align:center;font-size:14px;font-weight:700;line-height:1.2;">
+          ${escapeHtml(channel.title)}<br>
+          <span style="display:inline-block;margin-top:4px;font-size:12px;font-weight:500;color:${subColor};">${escapeHtml(channel.subtitle)}</span>
         </a>
       </td>`;
     })
@@ -308,13 +320,26 @@ function renderChannelsHtml(
     .map((channel) => {
       const href = safeChannelHref(channel.href);
       if (!href) return '';
-      return `<a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(channel.title)} — ${escapeHtml(channel.subtitle)}</a>`;
+      const address = String(channel.visibleAddress ?? '').trim();
+      const label = address && channel.id === 'email' ? address : `${channel.title} — ${channel.subtitle}`;
+      return `<a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(label)}</a>`;
     })
     .filter(Boolean)
     .join(' · ');
+  const emailFallback = channels
+    .filter((channel) => channel.id === 'email')
+    .map((channel) => {
+      const address = String(channel.visibleAddress ?? '').trim();
+      if (!address || !address.includes('@')) return '';
+      const href = safeChannelHref(`mailto:${address}`) || safeChannelHref(channel.href);
+      if (!href) return '';
+      return `<p style="margin:0 0 18px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};"><a href="${escapeHtml(href)}" style="color:${NODEXPRO_CHANNEL_HIGHLIGHT};text-decoration:underline;">${escapeHtml(address)}</a></p>`;
+    })
+    .find(Boolean) ?? '';
   return `<p style="margin:20px 0 10px;font-size:15px;font-weight:700;text-align:${align};">${escapeHtml(heading)}</p>
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 8px;"><tr>${cells}</tr></table>
-    <p style="margin:0 0 18px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};">${textLinks}</p>`;
+    <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#5A6B70;text-align:${align};">${textLinks}</p>
+    ${emailFallback}`;
 }
 
 function renderChannelsText(channels: readonly OfficeBrandedClientEmailChannel[], heading: string): string {
@@ -361,16 +386,16 @@ export function buildOfficeBrandedClientEmail(
   const logoCid = includeOfficeLogo
     ? String(input.officeLogoContentId ?? OFFICE_LOGO_CONTENT_ID).trim() || OFFICE_LOGO_CONTENT_ID
     : null;
+  const greeting = personalClientEmailGreeting(language, input.clientDisplayName);
   const logoHtml = logoCid
-    ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="120" style="display:block;border:0;outline:none;text-decoration:none;max-width:120px;height:auto;margin:0 0 10px;" />`
+    ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="120" style="display:block;border:0;outline:none;text-decoration:none;max-width:120px;height:auto;margin:0;" />`
     : '';
-  const headerHtml = `<td style="padding:20px 24px 12px;text-align:${align};">
-      ${logoHtml}
-      <p style="margin:0;font-size:18px;line-height:1.3;font-weight:700;color:#12262B;">${escapeHtml(fromDisplayName)}</p>
-    </td>`;
+  const headerHtml = logoHtml
+    ? `<tr><td style="padding:20px 24px 12px;text-align:${align};">${logoHtml}</td></tr>`
+    : '';
   const channelsHtml = renderChannelsHtml(channels, copy.channelsHeading, align);
   const bodyText = [
-    copy.greeting,
+    greeting,
     '',
     copy.intro,
     '',
@@ -393,9 +418,9 @@ export function buildOfficeBrandedClientEmail(
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff;">
     <tr><td align="center" style="padding:16px 8px;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#12262B;font-size:16px;line-height:1.6;">
-        <tr>${headerHtml}</tr>
+        ${headerHtml}
         <tr><td style="padding:8px 24px 8px;text-align:${align};">
-          <p style="margin:0 0 12px;">${escapeHtml(copy.greeting)}</p>
+          <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
           <p style="margin:0 0 12px;">${escapeHtml(copy.intro)}</p>
           <p style="margin:0 0 8px;">${escapeHtml(copy.request)}</p>
           ${channelsHtml}

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeRgbaPng } from '../../src/domains/income/income-document-logo-png.pure.js';
+import {
+  EMAIL_OFFICE_LOGO_MAX_EDGE_PX,
+  encodeRgbaPng,
+  pngBytesToEmailLogoDerivative,
+} from '../../src/domains/income/income-document-logo-png.pure.js';
 import {
   OFFICE_LOGO_MAX_BYTES,
   buildMailtoUrl,
@@ -43,6 +47,18 @@ test('PNG ancillary metadata is stripped while IHDR/IDAT remain', () => {
   assert.equal(sanitized.buffer.includes(Buffer.from('tEXt')), false);
   assert.equal(sanitized.buffer.includes(Buffer.from('secret')), false);
   assert.equal(detectOfficeLogoKind(sanitized.buffer), 'png');
+});
+
+test('email logo PNG derivative keeps aspect ratio and stays at or below the original', () => {
+  const wide = encodeRgbaPng(Buffer.alloc(1200 * 400 * 4, 180), 1200, 400);
+  const derived = pngBytesToEmailLogoDerivative(wide);
+  assert.ok(derived);
+  assert.ok(derived.length <= wide.length);
+  assert.equal(derived.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), true);
+  const width = derived.readUInt32BE(16);
+  const height = derived.readUInt32BE(20);
+  assert.ok(width <= EMAIL_OFFICE_LOGO_MAX_EDGE_PX);
+  assert.equal(Math.round((width / height) * 10), 30);
 });
 
 test('WhatsApp and mailto helpers never copy the office phone and keep wa.me / mailto only', () => {

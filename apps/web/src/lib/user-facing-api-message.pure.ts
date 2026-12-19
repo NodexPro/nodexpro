@@ -33,6 +33,9 @@ export const USER_FACING_API_MESSAGE_KEYS = {
   importColumnMappingRequired: 'clients.import.issues.COLUMN_MAPPING_REQUIRED',
   importSheetStructureInvalid: 'clients.import.issues.SHEET_STRUCTURE_INVALID',
   uploadActiveContentRejected: 'clientOperations.registry.errors.activePdfRejected',
+  emailSendUncertain: 'clientOperations.annual.emailSendUncertain',
+  emailSendInProgress: 'clientOperations.annual.emailSendInProgress',
+  emailSendFailed: 'clientOperations.annual.emailSendFailed',
 } as const;
 
 const CLIENT_IMPORT_API_CODES: Record<string, string> = {
@@ -122,6 +125,11 @@ export function userFacingApiMessageKey(e: unknown): string {
       return USER_FACING_API_MESSAGE_KEYS.organizationContextRequired;
     }
     if (c === 'EMAIL_NOT_CONFIRMED') return USER_FACING_API_MESSAGE_KEYS.emailNotConfirmed;
+    if (c === 'email_send_result_uncertain' || c === 'EMAIL_SEND_RESULT_UNCERTAIN') {
+      return USER_FACING_API_MESSAGE_KEYS.emailSendUncertain;
+    }
+    if (c === 'email_send_in_progress') return USER_FACING_API_MESSAGE_KEYS.emailSendInProgress;
+    if (c === 'email_send_failed') return USER_FACING_API_MESSAGE_KEYS.emailSendFailed;
     if (CLIENT_IMPORT_API_CODES[c]) return CLIENT_IMPORT_API_CODES[c];
     if (c === 'FORBIDDEN' || status === 403) return USER_FACING_API_MESSAGE_KEYS.forbidden;
     if (c === 'PORTAL_SESSION_EXPIRED') return USER_FACING_API_MESSAGE_KEYS.portalSessionExpired;

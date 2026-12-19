@@ -37,8 +37,10 @@ test('annual and capital tabs expose the client document list section', () => {
   assert.match(annual, /toggleReceived/);
   assert.doesNotMatch(annual, /set_annual_document_client_list_inclusion/);
   assert.equal(he.clientOperations.annual.clientDocumentList, 'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה');
+  assert.equal(he.clientOperations.annual.clientDocumentListCapital, 'רשימת מסמכים לצורך הכנת הצהרת הון');
   assert.equal(he.clientOperations.annual.clientDocumentListGenerate, 'הפקת PDF');
   assert.equal(en.clientOperations.annual.clientDocumentList, 'Document list for filing the annual income-tax return');
+  assert.equal(en.clientOperations.annual.clientDocumentListCapital, 'Document list for preparing a capital declaration');
 });
 
 test('workspace sidebar language menu uses a navy custom listbox', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiJson } from '../api/client';
@@ -160,6 +160,7 @@ export function Settings() {
   const [securityBusy, setSecurityBusy] = useState(false);
   const [passwordResetSent, setPasswordResetSent] = useState(false);
   const [logoBusy, setLogoBusy] = useState(false);
+  const logoBusyRef = useRef(false);
   const [locForm, setLocForm] = useState({
     language_code: 'en',
     timezone: 'Asia/Jerusalem',
@@ -263,7 +264,8 @@ export function Settings() {
   };
 
   const onOfficeLogoSelected = async (file: File | null) => {
-    if (!file || !orgId || !capabilities.canEditSettings) return;
+    if (!file || !orgId || !capabilities.canEditSettings || logoBusyRef.current) return;
+    logoBusyRef.current = true;
     setLogoBusy(true);
     setError('');
     try {
@@ -280,22 +282,32 @@ export function Settings() {
       });
       applySettingsAggregate(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('settings.errors.saveFailed'));
+      const raw = e instanceof Error ? e.message : '';
+      if (/office_logo_too_large|too_large|file too large/i.test(raw)) {
+        setError(t('settings.errors.logoTooLarge'));
+      } else if (/office_logo_type_invalid|INVALID_OFFICE_LOGO|office_logo_undecodable|office_logo_dimensions/i.test(raw)) {
+        setError(t('settings.errors.logoInvalid'));
+      } else {
+        setError(t('settings.errors.logoFailed'));
+      }
     } finally {
+      logoBusyRef.current = false;
       setLogoBusy(false);
     }
   };
 
   const onOfficeLogoRemove = async () => {
-    if (!orgId || !capabilities.canEditSettings) return;
+    if (!orgId || !capabilities.canEditSettings || logoBusyRef.current) return;
+    logoBusyRef.current = true;
     setLogoBusy(true);
     setError('');
     try {
       const updated = await apiJson<SettingsData>(orgSettingsRemoveOfficeLogoCommand(orgId), { method: 'POST' });
       applySettingsAggregate(updated);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('settings.errors.saveFailed'));
+    } catch {
+      setError(t('settings.errors.logoFailed'));
     } finally {
+      logoBusyRef.current = false;
       setLogoBusy(false);
     }
   };
@@ -387,25 +399,6 @@ export function Settings() {
             { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD' },
           ]).map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="nx-glass-label">
-        {t('settings.localization.currency')}
-        <select
-          className="nx-glass-input"
-          value={locForm.display_currency_code}
-          title={t('settings.localization.currencyNote')}
-          onChange={(e) => autosave.changeLoc('display_currency_code', e.target.value)}
-        >
-          {(localization?.display_currency.options ?? [
-            { code: 'ILS', label: 'ILS — ₪', symbol: '₪' },
-            { code: 'USD', label: 'USD — $', symbol: '$' },
-            { code: 'EUR', label: 'EUR — €', symbol: '€' },
-          ]).map((opt) => (
-            <option key={opt.code} value={opt.code}>
               {opt.label}
             </option>
           ))}
@@ -827,25 +820,6 @@ export function Settings() {
                   ))}
                 </select>
               </label>
-              <label className="nx-glass-label">
-                {t('settings.localization.currency')}
-                <select
-                  className="nx-glass-input"
-                  value={locForm.display_currency_code}
-                  title={t('settings.localization.currencyNote')}
-                  onChange={(e) => autosave.changeLoc('display_currency_code', e.target.value)}
-                >
-                  {(localization?.display_currency.options ?? [
-                    { code: 'ILS', label: 'ILS — ₪', symbol: '₪' },
-                    { code: 'USD', label: 'USD — $', symbol: '$' },
-                    { code: 'EUR', label: 'EUR — €', symbol: '€' },
-                  ]).map((opt) => (
-                    <option key={opt.code} value={opt.code}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
           </section>
 
@@ -923,17 +897,18 @@ export function Settings() {
                   </label>
                   <div className="nx-settings-office-logo">
                     <div className="nx-glass-label">{t('settings.documentIdentity.officeLogo')}</div>
-                    <div className="nx-settings-office-logo__row">
+                    <div className="nx-settings-office-logo__row" aria-busy={logoBusy}>
                       <div className="nx-settings-office-logo__thumb" aria-hidden={data?.documentIdentity?.logoPreviewUrl ? undefined : true}>
                         {data?.documentIdentity?.logoPreviewUrl ? (
                           <img src={data.documentIdentity.logoPreviewUrl} alt="" />
                         ) : (
                           <span>{t('settings.documentIdentity.officeLogoEmpty')}</span>
                         )}
+                        {logoBusy ? <span className="nx-settings-office-logo__spinner" aria-hidden /> : null}
                       </div>
                       <div className="nx-settings-office-logo__actions">
                         {capabilities.canEditSettings ? (
-                          <label className="nx-btn nx-btn-taxes-compact">
+                          <label className={`nx-glass-btn nx-settings-btn-primary nx-settings-office-logo__btn${logoBusy ? ' is-busy' : ''}`}>
                             {data?.documentIdentity?.logoFileAssetId
                               ? t('settings.documentIdentity.officeLogoReplace')
                               : t('settings.documentIdentity.officeLogoUpload')}
@@ -953,7 +928,7 @@ export function Settings() {
                         {capabilities.canEditSettings && data?.documentIdentity?.logoFileAssetId ? (
                           <button
                             type="button"
-                            className="nx-btn nx-btn-taxes-compact"
+                            className="nx-glass-btn nx-settings-btn-primary nx-settings-office-logo__btn"
                             disabled={logoBusy}
                             onClick={() => void onOfficeLogoRemove()}
                           >
@@ -962,6 +937,11 @@ export function Settings() {
                         ) : null}
                       </div>
                     </div>
+                    {logoBusy ? (
+                      <p className="nx-settings-office-logo__busy" role="status">
+                        {t('settings.documentIdentity.officeLogoUploading')}
+                      </p>
+                    ) : null}
                     <div className="nx-settings-logo-flags">
                       <label className="nx-settings-check">
                         <input

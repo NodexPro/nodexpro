@@ -177,6 +177,10 @@ export function ClientAnnualReportTab({
   const [clientListThreadId, setClientListThreadId] = useState('');
   const [pdfListOpen, setPdfListOpen] = useState(false);
   const [pdfListBusy, setPdfListBusy] = useState(false);
+  const [pdfListBusyKind, setPdfListBusyKind] = useState<'generate' | 'email' | 'docflow' | 'preview' | null>(null);
+  const [pdfListBusyLabel, setPdfListBusyLabel] = useState('');
+  const [pdfListStatus, setPdfListStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const pdfListLockRef = useRef(false);
   const [namePrompt, setNamePrompt] = useState<
     { kind: 'add' } | { kind: 'rename'; rowId: string; name: string } | null
   >(null);
@@ -447,17 +451,42 @@ export function ClientAnnualReportTab({
     type: string,
     payload: Record<string, unknown>,
   ): Promise<ClientOperationsCaseResponse | null> => {
+    if (pdfListLockRef.current) return null;
+    pdfListLockRef.current = true;
+    const busyKind =
+      type === 'send_client_document_list_via_email'
+        ? 'email'
+        : type === 'send_client_document_list_via_docflow'
+          ? 'docflow'
+          : 'generate';
     setPdfListBusy(true);
+    setPdfListBusyKind(busyKind);
+    setPdfListBusyLabel(
+      busyKind === 'email'
+        ? t('clientOperations.annual.sendingEmail')
+        : busyKind === 'docflow'
+          ? t('clientOperations.annual.clientDocumentListSend')
+          : t('clientOperations.annual.clientDocumentListGenerate'),
+    );
+    setPdfListStatus(null);
     setErr('');
     try {
       const out = await postAnnualCommand(type, payload);
       applyReturnedCase(out);
+      if (busyKind === 'email') {
+        setPdfListStatus({ kind: 'ok', text: t('clientOperations.annual.emailSent') });
+      }
       return out;
     } catch (e) {
-      setErr(userFacingApiMessage(e));
+      const message = userFacingApiMessage(e);
+      setErr(message);
+      setPdfListStatus({ kind: 'err', text: message });
       return null;
     } finally {
+      pdfListLockRef.current = false;
       setPdfListBusy(false);
+      setPdfListBusyKind(null);
+      setPdfListBusyLabel('');
     }
   };
 
@@ -1459,6 +1488,9 @@ export function ClientAnnualReportTab({
           dir={dir}
           t={t}
           busy={pdfListBusy}
+          busyKind={pdfListBusyKind}
+          busyLabel={pdfListBusyLabel}
+          statusMessage={pdfListStatus}
           threadId={clientListThreadId}
           onThreadIdChange={setClientListThreadId}
           onClose={() => setPdfListOpen(false)}

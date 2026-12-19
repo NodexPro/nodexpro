@@ -1308,6 +1308,7 @@ function buildCapitalFallbackReadModel(
     client_document_list: emptyAnnualClientDocumentListSection(
       canEdit,
       rows as unknown as Array<Record<string, unknown>>,
+      'capital_declaration',
     ),
   };
 }
@@ -3555,6 +3556,8 @@ export async function executeAnnualTabCommand(
       break;
     }
     case 'generate_client_document_list_pdf': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
       const ensureMs = Date.now();
       const officeP = Promise.all([
         supabaseAdmin.from('organizations').select('name').eq('id', orgId).maybeSingle(),
@@ -3637,6 +3640,8 @@ export async function executeAnnualTabCommand(
       break;
     }
     case 'send_client_document_list_via_docflow': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
       await sendAnnualClientDocumentListViaDocflow({
         ctx,
         orgId,
@@ -3649,6 +3654,8 @@ export async function executeAnnualTabCommand(
       break;
     }
     case 'send_client_document_list_via_email': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
       await sendAnnualClientDocumentListViaEmail({
         ctx,
         orgId,

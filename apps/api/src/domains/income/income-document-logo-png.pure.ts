@@ -360,3 +360,41 @@ export function encodeRgbaPng(rgba: Buffer, width: number, height: number): Buff
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
 }
+
+export const EMAIL_OFFICE_LOGO_MAX_EDGE_PX = 480;
+export const EMAIL_OFFICE_LOGO_MAX_BYTES = 80 * 1024;
+
+export function scaleRgbaNearest(
+  rgba: Buffer,
+  width: number,
+  height: number,
+  nextWidth: number,
+  nextHeight: number,
+): Buffer {
+  const out = Buffer.alloc(nextWidth * nextHeight * 4);
+  for (let y = 0; y < nextHeight; y += 1) {
+    const sy = Math.min(height - 1, Math.floor(((y + 0.5) * height) / nextHeight));
+    for (let x = 0; x < nextWidth; x += 1) {
+      const sx = Math.min(width - 1, Math.floor(((x + 0.5) * width) / nextWidth));
+      rgba.copy(out, (y * nextWidth + x) * 4, (sy * width + sx) * 4, (sy * width + sx) * 4 + 4);
+    }
+  }
+  return out;
+}
+
+/** Email-sized PNG derivative. Original office bytes stay untouched. */
+export function pngBytesToEmailLogoDerivative(png: Buffer): Buffer | null {
+  const decoded = decodePngToRgba(png);
+  if (!decoded) return null;
+  const maxEdge = Math.max(decoded.width, decoded.height);
+  const scale = Math.min(1, EMAIL_OFFICE_LOGO_MAX_EDGE_PX / maxEdge);
+  if (scale >= 1 && png.length <= EMAIL_OFFICE_LOGO_MAX_BYTES) return png;
+  const nextWidth = Math.max(1, Math.round(decoded.width * scale));
+  const nextHeight = Math.max(1, Math.round(decoded.height * scale));
+  const scaled =
+    nextWidth === decoded.width && nextHeight === decoded.height
+      ? decoded.data
+      : scaleRgbaNearest(decoded.data, decoded.width, decoded.height, nextWidth, nextHeight);
+  const encoded = encodeRgbaPng(scaled, nextWidth, nextHeight);
+  return encoded.length > 0 && encoded.length <= png.length ? encoded : png;
+}

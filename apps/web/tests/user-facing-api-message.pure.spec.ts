@@ -152,6 +152,21 @@ test('tax period 409 is not the client-card versionConflict copy', () => {
   assert.equal(taxPeriod, 'Legal value version effective dates overlap an existing active version');
 });
 
+test('uncertain email delivery is not mapped as success', () => {
+  assert.equal(
+    userFacingApiMessageKey(api(400, 'email_send_result_uncertain')),
+    USER_FACING_API_MESSAGE_KEYS.emailSendUncertain,
+  );
+  assert.equal(
+    userFacingApiMessageKey(api(400, 'email_send_in_progress')),
+    USER_FACING_API_MESSAGE_KEYS.emailSendInProgress,
+  );
+  assert.equal(
+    userFacingApiMessageKey(api(400, 'email_send_failed')),
+    USER_FACING_API_MESSAGE_KEYS.emailSendFailed,
+  );
+});
+
 test('BUG-014 active PDF reject uses a localized honest message, not generic saveFailed', () => {
   assert.equal(
     userFacingApiMessageKey(api(400, 'UPLOAD_ACTIVE_CONTENT_REJECTED', 'PDF contains active or scripted content')),

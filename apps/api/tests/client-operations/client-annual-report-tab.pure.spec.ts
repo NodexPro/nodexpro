@@ -712,3 +712,22 @@ test('PDF client document list merges optional catalog rows instead of required-
   assert.match(generateBlock, /ensureSystemDocumentRows\(/);
   assert.doesNotMatch(generateBlock, /onlyRequired:\s*true/);
 });
+
+test('client document list generate and send keep OCC assert and skip the trailing version bump', () => {
+  const generateFn = serviceSrc.slice(
+    serviceSrc.indexOf("case 'generate_client_document_list_pdf'"),
+    serviceSrc.indexOf("case 'send_client_document_list_via_docflow'"),
+  );
+  const emailFn = serviceSrc.slice(
+    serviceSrc.indexOf("case 'send_client_document_list_via_email'"),
+    serviceSrc.indexOf("case 'select_annual_working_tax_year'"),
+  );
+  assert.match(generateFn, /skipVersionBump = true/);
+  assert.match(emailFn, /skipVersionBump = true/);
+  const preSwitch = serviceSrc.slice(
+    serviceSrc.indexOf('let skipVersionBump'),
+    serviceSrc.indexOf('switch (cmd)'),
+  );
+  assert.match(preSwitch, /assertExpectedVersionLoaded/);
+  assert.doesNotMatch(preSwitch, /generate_client_document_list_pdf/);
+});

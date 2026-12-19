@@ -37,14 +37,24 @@ export function requireAttachmentBase64(attachment: EmailAttachmentInput): strin
 
 export function buildResendApiAttachments(
   attachments: EmailAttachmentInput[] | undefined,
-): Array<{ filename: string; content: string; content_id?: string }> | undefined {
+): Array<{
+  filename: string;
+  content: string;
+  contentId?: string;
+  contentDisposition?: 'inline' | 'attachment';
+  contentType?: string;
+}> | undefined {
   if (!attachments?.length) return undefined;
   return attachments.map((attachment) => {
     const contentId = String(attachment.content_id ?? '').trim();
+    const contentType = String(attachment.content_type ?? '').trim() || undefined;
     return {
       filename: attachment.filename,
       content: requireAttachmentBase64(attachment),
-      ...(contentId ? { content_id: contentId } : {}),
+      ...(contentType ? { contentType } : {}),
+      ...(contentId
+        ? { contentId, contentDisposition: 'inline' as const }
+        : { contentDisposition: 'attachment' as const }),
     };
   });
 }
@@ -58,6 +68,7 @@ function smtpAttachments(input: EmailSendInput): Array<{
   content: Buffer;
   contentType?: string;
   cid?: string;
+  contentDisposition?: 'inline' | 'attachment';
 }> | undefined {
   if (!input.attachments?.length) return undefined;
   return input.attachments.map((attachment) => {
@@ -66,7 +77,9 @@ function smtpAttachments(input: EmailSendInput): Array<{
       filename: attachment.filename,
       content: attachmentContentBuffer(attachment),
       contentType: attachment.content_type ?? undefined,
-      ...(contentId ? { cid: contentId } : {}),
+      ...(contentId
+        ? { cid: contentId, contentDisposition: 'inline' as const }
+        : { contentDisposition: 'attachment' as const }),
     };
   });
 }

@@ -39,7 +39,7 @@ test('Settings consolidates identity, profile localization, and document pairs',
   assert.match(settings, /settings\.accountSecurity\.section/);
   assert.match(settings, /settings\.profile\.section/);
   assert.match(settings, /settings\.profile\.country/);
-  assert.match(settings, /settings\.localization\.currency/);
+  assert.doesNotMatch(settings, /settings\.localization\.currency/);
   assert.match(settings, /settings\.localization\.dateFormat/);
   assert.match(settings, /settings\.localization\.language/);
   assert.match(settings, /settings\.localization\.timezone/);
@@ -132,16 +132,17 @@ test('Account & Security matches Company Identity rows and profile fields follow
     profileBlock.indexOf('settings.profile.postalCode'),
     profileBlock.indexOf('settings.profile.phone'),
     profileBlock.indexOf('settings.profile.email'),
+    profileBlock.indexOf('settings.profile.whatsappNumber'),
     profileBlock.indexOf('settings.profile.website'),
     profileBlock.indexOf('settings.localization.language'),
     profileBlock.indexOf('settings.localization.timezone'),
     profileBlock.indexOf('settings.localization.dateFormat'),
-    profileBlock.indexOf('settings.localization.currency'),
   ];
   assert.ok(profileOrder.every((index) => index >= 0));
   assert.deepEqual(profileOrder, [...profileOrder].sort((a, b) => a - b));
   assert.equal(profileOrder.length, 14);
   assert.doesNotMatch(profileBlock, /settings\.profile\.addressLine2/);
+  assert.doesNotMatch(profileBlock, /settings\.localization\.currency/);
 });
 
 test('Settings loads one organization settings aggregate and shows a shell while it loads', () => {
@@ -188,6 +189,11 @@ test('Settings V4 hides country-config card and uses safe domain autosave', () =
   assert.ok(logoOrder.every((index) => index >= 0));
   assert.deepEqual(logoOrder, [...logoOrder].sort((a, b) => a - b));
   assert.match(settings, /nx-settings-office-logo__hint/);
+  assert.match(settings, /settings\.documentIdentity\.officeLogoUploading/);
+  assert.match(settings, /nx-settings-office-logo__btn/);
+  assert.match(settings, /nx-settings-office-logo__spinner/);
+  assert.match(css, /nx-settings-office-logo__btn/);
+  assert.match(he, /מעלה לוגו/);
   assert.match(css, /nx-settings-office-logo__hint/);
   assert.match(he, /גודל מומלץ: 600×200 פיקסלים \| PNG, JPG, WebP \| עד 2MB/);
   assert.match(en, /Recommended size: 600×200 pixels \| PNG, JPG, WebP \| up to 2MB/);

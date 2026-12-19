@@ -483,6 +483,7 @@
       "officeLogoUpload": "Upload",
       "officeLogoReplace": "Replace",
       "officeLogoRemove": "Remove",
+      "officeLogoUploading": "Uploading logo...",
       "displayLogoOnDocuments": "Show logo on documents",
       "displayLogoOnEmails": "Show logo in emails",
       "officeLogoHint": "Recommended size: 600×200 pixels | PNG, JPG, WebP | up to 2MB"
@@ -588,6 +589,9 @@
     "errors": {
       "loadFailed": "Failed to load settings",
       "saveFailed": "Failed to save settings",
+      "logoFailed": "Logo upload failed",
+      "logoTooLarge": "The logo file is too large",
+      "logoInvalid": "The logo file is not valid",
       "retry": "Retry"
     }
   },
@@ -2397,7 +2401,13 @@
       "documentsList": "Annual-report document list",
       "capitalDocumentsList": "Capital-declaration document list",
       "clientDocumentList": "Document list for filing the annual income-tax return",
+      "clientDocumentListCapital": "Document list for preparing a capital declaration",
       "clientDocumentListGenerate": "Create PDF",
+      "sendingEmail": "Sending email...",
+      "emailSent": "The email was sent successfully",
+      "emailSendUncertain": "Sending was not confirmed. No automatic retry was made.",
+      "emailSendInProgress": "Email sending is already in progress",
+      "emailSendFailed": "Email sending failed",
       "clientDocumentListPreview": "Preview",
       "clientDocumentListDownload": "Download PDF",
       "clientDocumentListSend": "Send via DocFlow",

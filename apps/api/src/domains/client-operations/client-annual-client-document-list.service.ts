@@ -31,10 +31,12 @@ import { getPlatformPublicUrlForInvite } from '../../shared/owner-email-provider
 import {
   buildMailtoUrl,
   buildWhatsappMeUrl,
+  detectOfficeLogoKind,
   sanitizeOfficeWhatsappNumber,
 } from '../../shared/office-logo-image.pure.js';
 import { createEmailDeliveryAdapter } from '../../shared/email-delivery.adapter.js';
 import { isOrganizationEmailSendingDisabled } from '../../shared/owner-email-provider-config.service.js';
+import { pngBytesToEmailLogoDerivative } from '../income/income-document-logo-png.pure.js';
 import { renderIncomeDocumentPdfBufferFromHtml } from '../income/income-document-pdf.renderer.js';
 import { executeDocflowOfficeCommand } from '../docflow/docflow-commands.service.js';
 import {
@@ -83,6 +85,7 @@ export type AnnualClientDocumentListSection = {
 
 const LIST_KEYS = {
   title: 'clientOperations.annual.clientDocumentList',
+  capitalTitle: 'clientOperations.annual.clientDocumentListCapital',
   generate: 'clientOperations.annual.clientDocumentListGenerate',
   preview: 'clientOperations.annual.clientDocumentListPreview',
   download: 'clientOperations.annual.clientDocumentListDownload',
@@ -91,6 +94,19 @@ const LIST_KEYS = {
   include: 'clientOperations.annual.clientDocumentListInclude',
   empty: 'clientOperations.annual.clientDocumentListEmpty',
 };
+
+function documentListSectionCopy(scope: AnnualTabScope) {
+  return {
+    title_key: scope === 'capital_declaration' ? LIST_KEYS.capitalTitle : LIST_KEYS.title,
+    generate_label_key: LIST_KEYS.generate,
+    preview_label_key: LIST_KEYS.preview,
+    download_label_key: LIST_KEYS.download,
+    send_label_key: LIST_KEYS.send,
+    email_label_key: LIST_KEYS.email,
+    include_label_key: LIST_KEYS.include,
+    empty_key: LIST_KEYS.empty,
+  };
+}
 
 let clientListColumnCache: boolean | null = null;
 export async function supportsAnnualClientListColumns(): Promise<boolean> {
@@ -145,14 +161,7 @@ export async function buildAnnualClientDocumentListSection(input: {
   ]);
   const latest = sends[0] ?? null;
   return {
-    title_key: LIST_KEYS.title,
-    generate_label_key: LIST_KEYS.generate,
-    preview_label_key: LIST_KEYS.preview,
-    download_label_key: LIST_KEYS.download,
-    send_label_key: LIST_KEYS.send,
-    email_label_key: LIST_KEYS.email,
-    include_label_key: LIST_KEYS.include,
-    empty_key: LIST_KEYS.empty,
+    ...documentListSectionCopy(input.scope),
     can_generate: input.canEdit,
     can_send: input.canEdit && Boolean(latest?.file_asset_id) && threads.length > 0,
     can_send_email: input.canEdit && Boolean(latest?.file_asset_id) && Boolean(clientEmail),
@@ -177,16 +186,10 @@ export async function buildAnnualClientDocumentListSection(input: {
 export function emptyAnnualClientDocumentListSection(
   canEdit: boolean,
   documentRows: Array<Record<string, unknown>> = [],
+  scope: AnnualTabScope = 'annual_report',
 ): AnnualClientDocumentListSection {
   return {
-    title_key: LIST_KEYS.title,
-    generate_label_key: LIST_KEYS.generate,
-    preview_label_key: LIST_KEYS.preview,
-    download_label_key: LIST_KEYS.download,
-    send_label_key: LIST_KEYS.send,
-    email_label_key: LIST_KEYS.email,
-    include_label_key: LIST_KEYS.include,
-    empty_key: LIST_KEYS.empty,
+    ...documentListSectionCopy(scope),
     can_generate: canEdit,
     can_send: false,
     can_send_email: false,
@@ -488,6 +491,20 @@ export async function generateAnnualClientDocumentListPdf(input: {
   return { file_asset_id: fileAssetId, snapshot };
 }
 
+function emailSizedOfficeLogo(logo: {
+  filename: string;
+  mime: string;
+  base64: string;
+}): { filename: string; mime: string; base64: string } {
+  const buf = Buffer.from(logo.base64, 'base64');
+  if (detectOfficeLogoKind(buf) !== 'png') {
+    return logo;
+  }
+  const derived = pngBytesToEmailLogoDerivative(buf);
+  if (!derived) return { filename: 'office-logo.png', mime: logo.mime, base64: logo.base64 };
+  return { filename: 'office-logo.png', mime: 'image/png', base64: derived.toString('base64') };
+}
+
 async function loadOfficeClientMailBranding(orgId: string): Promise<{
   officeName: string;
   logoFileAssetId: string | null;
@@ -732,17 +749,25 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
       title: channelCopy.emailTitle,
       subtitle: channelCopy.emailSubtitle,
       highlight: false,
+      visibleAddress: branding.officeEmail,
     });
   }
   const includeOfficeLogo = branding.displayLogoOnEmails && Boolean(branding.logoFileAssetId);
-  const [file, logo] = await Promise.all([
+  const [file, logo, clientRow] = await Promise.all([
     downloadDocumentListPdf({
       orgId: input.orgId,
       clientId: input.clientId,
       fileAssetId: sendRow.file_asset_id,
     }),
     includeOfficeLogo ? loadLinkedOfficeLogoBytes(input.orgId, branding.logoFileAssetId) : Promise.resolve(null),
+    supabaseAdmin
+      .from('clients')
+      .select('display_name')
+      .eq('id', input.clientId)
+      .eq('organization_id', input.orgId)
+      .maybeSingle(),
   ]);
+  const emailLogo = logo ? emailSizedOfficeLogo(logo) : null;
   let branded;
   try {
     branded = buildOfficeBrandedClientEmail({
@@ -750,10 +775,11 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
       documentType: isCapital ? 'capital_client_document_list' : 'annual_client_document_list',
       reportingPeriodYear,
       officeDisplayName: branding.officeName || sendRow.snapshotOfficeName,
+      clientDisplayName: String((clientRow.data as { display_name?: string | null } | null)?.display_name ?? '').trim(),
       language,
       recipientEmail: email,
-      includeOfficeLogo: Boolean(logo),
-      officeLogoContentId: logo ? OFFICE_LOGO_CONTENT_ID : null,
+      includeOfficeLogo: Boolean(emailLogo),
+      officeLogoContentId: emailLogo ? OFFICE_LOGO_CONTENT_ID : null,
       channels,
     });
   } catch (error) {
@@ -811,12 +837,12 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     body_text: branded.bodyText,
     body_html: branded.bodyHtml,
     attachments: [
-      ...(logo && branded.officeLogoContentId
+      ...(emailLogo && branded.officeLogoContentId
         ? [
             {
-              filename: logo.filename,
-              content_type: logo.mime,
-              content_base64: logo.base64,
+              filename: emailLogo.filename,
+              content_type: emailLogo.mime,
+              content_base64: emailLogo.base64,
               content_id: branded.officeLogoContentId,
             },
           ]

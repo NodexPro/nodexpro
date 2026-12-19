@@ -35,6 +35,9 @@ export function ClientAnnualClientDocumentListModal(props: {
   dir: 'rtl' | 'ltr';
   t: (key: string) => string;
   busy: boolean;
+  busyKind?: 'generate' | 'email' | 'docflow' | 'preview' | null;
+  busyLabel?: string;
+  statusMessage?: { kind: 'ok' | 'err'; text: string } | null;
   threadId: string;
   onThreadIdChange: (threadId: string) => void;
   onClose: () => void;
@@ -142,6 +145,20 @@ export function ClientAnnualClientDocumentListModal(props: {
             {list.recipient_email ? (
               <p className="nx-co-pdf-list-modal__email">{list.recipient_email}</p>
             ) : null}
+            {busy && props.busyLabel ? (
+              <p className="nx-co-pdf-list-modal__busy" role="status">
+                <span className="nx-co-pdf-list-modal__spinner" aria-hidden />
+                {props.busyLabel}
+              </p>
+            ) : null}
+            {props.statusMessage ? (
+              <p
+                className={`nx-co-pdf-list-modal__status nx-co-pdf-list-modal__status--${props.statusMessage.kind}`}
+                role={props.statusMessage.kind === 'err' ? 'alert' : 'status'}
+              >
+                {props.statusMessage.text}
+              </p>
+            ) : null}
           </div>
           <div className="nx-clients-form__footer nx-tax-nested-modal-footer nx-co-pdf-list-modal__footer">
             <button
@@ -182,7 +199,7 @@ export function ClientAnnualClientDocumentListModal(props: {
               disabled={busy || !list.can_send_email}
               onClick={() => props.onSendEmail(latestSendId)}
             >
-              {t(list.email_label_key)}
+              {busy && props.busyKind === 'email' && props.busyLabel ? props.busyLabel : t(list.email_label_key)}
             </button>
           </div>
         </div>

@@ -483,6 +483,7 @@
       "officeLogoUpload": "העלאה",
       "officeLogoReplace": "החלפה",
       "officeLogoRemove": "הסרה",
+      "officeLogoUploading": "מעלה לוגו...",
       "displayLogoOnDocuments": "הצג לוגו במסמכים",
       "displayLogoOnEmails": "הצג לוגו במיילים",
       "officeLogoHint": "גודל מומלץ: 600×200 פיקסלים | PNG, JPG, WebP | עד 2MB"
@@ -588,6 +589,9 @@
     "errors": {
       "loadFailed": "טעינת ההגדרות נכשלה",
       "saveFailed": "שמירת ההגדרות נכשלה",
+      "logoFailed": "העלאת הלוגו נכשלה",
+      "logoTooLarge": "קובץ הלוגו גדול מדי",
+      "logoInvalid": "קובץ הלוגו אינו תקין",
       "retry": "נסה שוב"
     }
   },
@@ -2397,7 +2401,13 @@
       "documentsList": "רשימת מסמכים לדוח שנתי",
       "capitalDocumentsList": "רשימת מסמכים להצהרת הון",
       "clientDocumentList": "רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה",
+      "clientDocumentListCapital": "רשימת מסמכים לצורך הכנת הצהרת הון",
       "clientDocumentListGenerate": "הפקת PDF",
+      "sendingEmail": "שולח דוא״ל...",
+      "emailSent": "הדוא״ל נשלח בהצלחה",
+      "emailSendUncertain": "השליחה לא אושרה. לא בוצע ניסיון חוזר אוטומטי.",
+      "emailSendInProgress": "שליחת הדוא״ל כבר בתהליך",
+      "emailSendFailed": "שליחת הדוא״ל נכשלה",
       "clientDocumentListPreview": "תצוגה מקדימה",
       "clientDocumentListDownload": "הורדת PDF",
       "clientDocumentListSend": "שליחה ב-DocFlow",

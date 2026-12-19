@@ -316,6 +316,7 @@
 }
 
 .nx-settings-deep-ocean .nx-settings-office-logo__thumb {
+  position: relative;
   width: 56px;
   height: 56px;
   flex: 0 0 56px;
@@ -338,11 +339,63 @@
   object-fit: contain;
 }
 
+.nx-settings-deep-ocean .nx-settings-office-logo__spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(210, 238, 255, 0.28);
+  border-top-color: #13bfd0;
+  animation: nx-settings-office-logo-spin 0.7s linear infinite;
+}
+
+@keyframes nx-settings-office-logo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__busy {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #8edfff;
+}
+
 .nx-settings-deep-ocean .nx-settings-office-logo__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  min-width: 96px;
+  width: 96px;
+  height: 36px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.nx-settings-deep-ocean .nx-settings-office-logo__btn.is-busy,
+.nx-settings-deep-ocean .nx-settings-office-logo__btn:disabled {
+  pointer-events: none;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .nx-settings-deep-ocean .nx-settings-logo-flags {

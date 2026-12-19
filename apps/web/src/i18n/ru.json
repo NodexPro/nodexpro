@@ -265,6 +265,12 @@
       "capitalHistory": "История",
       "capitalHistoryEmpty": "Нет поданных деклараций о капитале",
       "clientDocumentList": "Список документов для подачи годового отчёта в налог на доходы",
+      "clientDocumentListCapital": "Список документов для подготовки декларации о капитале",
+      "sendingEmail": "Отправка письма...",
+      "emailSent": "Письмо успешно отправлено",
+      "emailSendUncertain": "Отправка не подтверждена. Автоповтор не выполнялся.",
+      "emailSendInProgress": "Отправка письма уже выполняется",
+      "emailSendFailed": "Не удалось отправить письмо",
       "documents": {
         "incomeExpenseReceiptsCopies": "Папка с копиями квитанций/налоговых счетов по доходам и копиями налоговых счетов по расходам",
         "form161SeveranceRetiree": "Для ушедшего/ушедшей с работы — форма 161 о выходном пособии",
@@ -327,7 +333,8 @@
   },
   "settings": {
     "documentIdentity": {
-      "officeLogoHint": "Рекомендуемый размер: 600×200 пикселей | PNG, JPG, WebP | до 2MB"
+      "officeLogoHint": "Рекомендуемый размер: 600×200 пикселей | PNG, JPG, WebP | до 2MB",
+      "officeLogoUploading": "Загрузка логотипа..."
     }
   }
 }

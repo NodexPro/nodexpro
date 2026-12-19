@@ -621,6 +621,44 @@
   font-size: 13px;
 }
 
+.nx-co-pdf-list-modal__busy,
+.nx-co-pdf-list-modal__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nx-co-pdf-list-modal__busy {
+  color: #8edfff;
+}
+
+.nx-co-pdf-list-modal__status--ok {
+  color: #8effc5;
+}
+
+.nx-co-pdf-list-modal__status--err {
+  color: #ffd28a;
+}
+
+.nx-co-pdf-list-modal__spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(210, 238, 255, 0.28);
+  border-top-color: #13bfd0;
+  animation: nx-co-pdf-list-spin 0.7s linear infinite;
+}
+
+@keyframes nx-co-pdf-list-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .nx-co-pdf-list-modal__thread {
   display: flex;
   flex-direction: column;
