@@ -387,18 +387,36 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
     }
   }
   emitStage(input, 'STAGE=dump.queries');
-  const queries = {
-    public_users: 'select count(*)::int from public.users;',
-    auth_users: 'select count(*)::int from auth.users;',
-    auth_identities: 'select count(*)::int from auth.identities;',
-    auth_mfa_factors: `select case when to_regclass('auth.mfa_factors') is null then -1 else (select count(*)::int from auth.mfa_factors) end;`,
-    storage_objects: 'select count(*)::int from storage.objects;',
-    storage_bucket_names: "select string_agg(name, ',' order by name) from storage.buckets;",
-    public_policies: "select count(*)::int from pg_policies where schemaname='public';",
-    sequences: "select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'S' and n.nspname in ('public','auth','storage');",
-  };
-  for (const [key, sql] of Object.entries(queries)) {
-    inventory.queries[key] = await psqlCount(pgEnv, sql);
+  const inventorySql =
+    'select json_build_object(' +
+    "'public_users', (select count(*)::int from public.users)," +
+    "'auth_users', (select count(*)::int from auth.users)," +
+    "'auth_identities', (select count(*)::int from auth.identities)," +
+    "'auth_mfa_factors', (select case when to_regclass('auth.mfa_factors') is null then -1 else (select count(*)::int from auth.mfa_factors) end)," +
+    "'storage_objects', (select count(*)::int from storage.objects)," +
+    "'storage_bucket_names', (select string_agg(name, ',' order by name) from storage.buckets)," +
+    "'public_policies', (select count(*)::int from pg_policies where schemaname='public')," +
+    "'sequences', (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'S' and n.nspname in ('public','auth','storage'))" +
+    ')';
+  const inventoryRaw = await psqlCount(pgEnv, inventorySql);
+  let parsed = null;
+  try {
+    parsed = JSON.parse(inventoryRaw);
+  } catch {
+    parsed = null;
+  }
+  for (const key of [
+    'public_users',
+    'auth_users',
+    'auth_identities',
+    'auth_mfa_factors',
+    'storage_objects',
+    'storage_bucket_names',
+    'public_policies',
+    'sequences',
+  ]) {
+    const value = parsed?.[key];
+    inventory.queries[key] = value == null ? 'error' : String(value);
   }
   emitStage(input, 'STAGE=dump.globals');
   inventory.globals = await dumpGlobals(workDir, pgEnv);

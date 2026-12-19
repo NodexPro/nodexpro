@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -72,6 +73,24 @@ test('daily due and missed windows', () => {
   );
   assert.equal(isBackupMissed({ lastCompleteAt: '2026-12-07T00:00:00.000Z', now: now.getTime() }), true);
   assert.equal(isBackupMissed({ lastCompleteAt: now.toISOString(), now: now.getTime() }), false);
+});
+
+test('uploadVerified does not nest withRetry inside the job-level retry budget', () => {
+  const runSrc = readFileSync(new URL('../src/run.mjs', import.meta.url), 'utf8');
+  const upload = runSrc.slice(runSrc.indexOf('async function uploadVerified'), runSrc.indexOf('async function runCreate'));
+  assert.match(upload, /putAndVerify\(/);
+  assert.doesNotMatch(upload, /withRetry\(/);
+  assert.match(runSrc, /withRetry\(\(\) => runCreate\(/);
+  assert.match(runSrc, /attempts: BACKUP_AUTO_ATTEMPTS_MAX/);
+});
+
+test('dump inventory counts are one json_build_object query', () => {
+  const src = readFileSync(new URL('../src/adapters/database/supabase.mjs', import.meta.url), 'utf8');
+  const queries = src.slice(src.indexOf("STAGE=dump.queries"), src.indexOf("STAGE=dump.globals"));
+  assert.match(queries, /json_build_object/);
+  assert.match(queries, /auth_mfa_factors/);
+  assert.match(queries, /public_policies/);
+  assert.doesNotMatch(queries, /for \(const \[key, sql\] of Object\.entries\(queries\)\)/);
 });
 
 test('retry eventually succeeds', async () => {
