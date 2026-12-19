@@ -4,6 +4,17 @@
  * No I/O. Time zone for daily catch-up is Asia/Jerusalem (DST-aware).
  */
 
+import { shouldAutoEscalateForSla } from './work-engine.escalation.logic.js';
+import {
+  isCadenceStepEligible,
+  resolveActiveObligationForWorkflow,
+  resolveCadenceAnchorIso,
+  shouldEvaluateReminderWorkflow,
+  type ReminderObligationSnapshot,
+} from './work-engine.reminder.logic.js';
+import type { ReminderCadenceAnchor, ReminderWorkflowType } from '../country-pack/operational-communication-owner-payload.js';
+import type { WorkState } from './work-engine.types.js';
+
 export const SCHEDULER_TRIGGER_SOURCES = [
   'http_cron',
   'github_actions',
@@ -165,4 +176,239 @@ export function composeSchedulerPublicMetrics(input: {
 
 export function schedulerEmptyDueSet(metrics: SchedulerPublicMetrics): boolean {
   return !metrics.skipped && metrics.claimed === 0 && metrics.processed === 0;
+}
+
+export const DEFAULT_DUE_SOON_THRESHOLD_MINUTES = 60;
+export const DUE_CLAIM_PENDING_MAPPING_OUTCOMES = ['accepted_pending_mapping'] as const;
+
+export type DueClaimWorkItem = {
+  id: string;
+  work_state: string;
+  sla_status: string;
+  due_at: string | null;
+};
+
+export type DueClaimObligation = ReminderObligationSnapshot & {
+  work_item_id: string;
+};
+
+export type DueClaimReminderCandidate = {
+  work_item_id: string;
+  workflow_type: string;
+  step_key: string;
+  status: string;
+  snoozed_until: string | null;
+};
+
+export type DueClaimReminderWorkflow = {
+  workflow_type: ReminderWorkflowType;
+  enabled: boolean;
+  anchor: ReminderCadenceAnchor;
+  cadence_steps: Array<{ step_key: string; offset_minutes: number }>;
+};
+
+function obligationDueMs(dueAt: string): number {
+  return new Date(dueAt).getTime();
+}
+
+export function dueClaimSlaTransitionPending(input: {
+  nowMs: number;
+  slaStatus: string;
+  obligations: DueClaimObligation[];
+  dueSoonThresholdMinutes?: number;
+}): boolean {
+  const thresholdMs = (input.dueSoonThresholdMinutes ?? DEFAULT_DUE_SOON_THRESHOLD_MINUTES) * 60_000;
+  const status = input.slaStatus;
+  const active = input.obligations.filter((row) => row.status === 'active' && !row.paused_at);
+  if (active.some((row) => obligationDueMs(row.due_at) <= input.nowMs) && status !== 'overdue' && status !== 'breached') {
+    return true;
+  }
+  if (
+    status !== 'due_soon' &&
+    status !== 'overdue' &&
+    status !== 'breached' &&
+    active.some((row) => {
+      const dueMs = obligationDueMs(row.due_at);
+      return dueMs > input.nowMs && dueMs <= input.nowMs + thresholdMs;
+    })
+  ) {
+    return true;
+  }
+  if (input.obligations.some((row) => row.status === 'breached') && status !== 'breached') {
+    return true;
+  }
+  return false;
+}
+
+export function dueClaimEscalationPending(input: {
+  workState: string;
+  slaStatus: string;
+  obligations: DueClaimObligation[];
+}): boolean {
+  return shouldAutoEscalateForSla({
+    work_state: input.workState as WorkState,
+    sla_status: input.slaStatus,
+    has_breached_obligation: input.obligations.some((row) => row.status === 'breached'),
+  });
+}
+
+export function dueClaimReminderPending(input: {
+  nowMs: number;
+  workState: string;
+  itemId: string;
+  obligations: DueClaimObligation[];
+  reminderPolicyEffective: boolean;
+  workflows: DueClaimReminderWorkflow[];
+  candidates: DueClaimReminderCandidate[];
+}): boolean {
+  if (!input.reminderPolicyEffective) return false;
+  const snapshots: ReminderObligationSnapshot[] = input.obligations.map((row) => ({
+    kind: row.kind,
+    starts_at: row.starts_at,
+    due_at: row.due_at,
+    status: row.status,
+    paused_at: row.paused_at,
+  }));
+  for (const workflow of input.workflows) {
+    if (!workflow.enabled) continue;
+    if (
+      !shouldEvaluateReminderWorkflow({
+        workflowType: workflow.workflow_type,
+        workState: input.workState,
+        obligations: snapshots,
+      })
+    ) {
+      continue;
+    }
+    const obligation = resolveActiveObligationForWorkflow(workflow.workflow_type, snapshots);
+    if (!obligation) continue;
+    const anchorIso = resolveCadenceAnchorIso(workflow.anchor, obligation);
+    for (const step of workflow.cadence_steps) {
+      if (!isCadenceStepEligible(input.nowMs, anchorIso, step.offset_minutes)) continue;
+      const exists = input.candidates.some(
+        (candidate) =>
+          candidate.work_item_id === input.itemId &&
+          candidate.workflow_type === workflow.workflow_type &&
+          candidate.step_key === step.step_key,
+      );
+      if (!exists) return true;
+    }
+  }
+  return false;
+}
+
+export function dueClaimSnoozePending(input: {
+  nowMs: number;
+  itemId: string;
+  candidates: DueClaimReminderCandidate[];
+}): boolean {
+  return input.candidates.some((candidate) => {
+    if (candidate.work_item_id !== input.itemId || candidate.status !== 'snoozed' || !candidate.snoozed_until) {
+      return false;
+    }
+    const untilMs = new Date(candidate.snoozed_until).getTime();
+    return Number.isFinite(untilMs) && untilMs <= input.nowMs;
+  });
+}
+
+export function workItemHasUnperformedDueAction(input: {
+  nowMs: number;
+  item: DueClaimWorkItem;
+  obligations: DueClaimObligation[];
+  dueSoonThresholdMinutes?: number;
+  reminderPolicyEffective: boolean;
+  reminderWorkflows: DueClaimReminderWorkflow[];
+  reminderCandidates: DueClaimReminderCandidate[];
+}): boolean {
+  if (input.item.work_state === 'done' || input.item.work_state === 'archived') return false;
+  const obligations = input.obligations.filter((row) => row.work_item_id === input.item.id);
+  const candidates = input.reminderCandidates.filter((row) => row.work_item_id === input.item.id);
+  if (
+    dueClaimSlaTransitionPending({
+      nowMs: input.nowMs,
+      slaStatus: input.item.sla_status,
+      obligations,
+      dueSoonThresholdMinutes: input.dueSoonThresholdMinutes,
+    })
+  ) {
+    return true;
+  }
+  if (
+    dueClaimEscalationPending({
+      workState: input.item.work_state,
+      slaStatus: input.item.sla_status,
+      obligations,
+    })
+  ) {
+    return true;
+  }
+  if (
+    dueClaimReminderPending({
+      nowMs: input.nowMs,
+      workState: input.item.work_state,
+      itemId: input.item.id,
+      obligations,
+      reminderPolicyEffective: input.reminderPolicyEffective,
+      workflows: input.reminderWorkflows,
+      candidates,
+    })
+  ) {
+    return true;
+  }
+  return dueClaimSnoozePending({ nowMs: input.nowMs, itemId: input.item.id, candidates });
+}
+
+export function dueClaimBatchPriority(slaStatus: string): number {
+  return slaStatus === 'overdue' || slaStatus === 'breached' ? 1 : 0;
+}
+
+export function selectDueWorkItemIds(input: {
+  nowMs: number;
+  items: DueClaimWorkItem[];
+  obligations: DueClaimObligation[];
+  dueSoonThresholdMinutes?: number;
+  reminderPolicyEffective: boolean;
+  reminderWorkflows: DueClaimReminderWorkflow[];
+  reminderCandidates: DueClaimReminderCandidate[];
+  limit: number;
+}): string[] {
+  const due = input.items
+    .filter((item) =>
+      workItemHasUnperformedDueAction({
+        nowMs: input.nowMs,
+        item,
+        obligations: input.obligations,
+        dueSoonThresholdMinutes: input.dueSoonThresholdMinutes,
+        reminderPolicyEffective: input.reminderPolicyEffective,
+        reminderWorkflows: input.reminderWorkflows,
+        reminderCandidates: input.reminderCandidates,
+      }),
+    )
+    .sort((a, b) => {
+      const priority = dueClaimBatchPriority(a.sla_status) - dueClaimBatchPriority(b.sla_status);
+      if (priority !== 0) return priority;
+      const aDue = a.due_at ? Date.parse(a.due_at) : Number.POSITIVE_INFINITY;
+      const bDue = b.due_at ? Date.parse(b.due_at) : Number.POSITIVE_INFINITY;
+      if (aDue !== bDue) return aDue - bDue;
+      return a.id.localeCompare(b.id);
+    });
+  const cap = Math.max(Math.min(input.limit, 5000), 1);
+  return due.slice(0, cap).map((item) => item.id);
+}
+
+export function orgHasRetryableUnmappedEvents(outcomes: string[]): boolean {
+  return outcomes.some((outcome) =>
+    (DUE_CLAIM_PENDING_MAPPING_OUTCOMES as readonly string[]).includes(outcome),
+  );
+}
+
+export function recurringSendFollowupStillDue(input: {
+  approvedAtMs: number;
+  nowMs: number;
+  delayDays: number;
+  hasFollowupWorkItem: boolean;
+  hasDeliveryRecord: boolean;
+}): boolean {
+  if (input.hasFollowupWorkItem || input.hasDeliveryRecord) return false;
+  return input.nowMs >= input.approvedAtMs + input.delayDays * 86_400_000;
 }

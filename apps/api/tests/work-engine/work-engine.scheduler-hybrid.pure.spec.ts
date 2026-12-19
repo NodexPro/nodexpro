@@ -6,10 +6,18 @@ import {
   formatSchedulerCursor,
   isDailyReconciliationDue,
   jerusalemCalendarParts,
+  orgHasRetryableUnmappedEvents,
   parseSchedulerCursor,
+  recurringSendFollowupStillDue,
   rotateOrgIds,
   schedulerEmptyDueSet,
   schedulerTriggerFromContext,
+  selectDueWorkItemIds,
+  workItemHasUnperformedDueAction,
+  type DueClaimObligation,
+  type DueClaimReminderCandidate,
+  type DueClaimReminderWorkflow,
+  type DueClaimWorkItem,
 } from '../../src/domains/work-engine/work-engine.scheduler.pure.js';
 
 test('jerusalem DST: 03:00 stays on Asia/Jerusalem wall clock', () => {
@@ -88,23 +96,242 @@ test('scheduler uses due-claim, one Country Pack load per org, and honest metric
   assert.match(scheduler, /if \(!dryRun && orgIds\.length > 0\)/);
 });
 
-test('due-claim SQL is action-time, not a 30-day lookahead', () => {
+test('due-claim SQL is unperformed action-time, not a 30-day lookahead', () => {
   const sql = readFileSync(
     new URL('../../../../supabase/migrations/294_work_engine_scheduler_due_claim.sql', import.meta.url),
     'utf8',
   );
   assert.match(sql, /work_engine_scheduler_due_org_ids/);
   assert.match(sql, /work_engine_scheduler_due_work_item_ids/);
-  assert.match(sql, /wi\.due_at <= p_now/);
-  assert.match(sql, /o\.due_at <= p_now/);
+  assert.match(sql, /work_engine_scheduler_item_has_unperformed_action/);
+  assert.match(sql, /wi\.sla_status not in \('overdue', 'breached'\)/);
+  assert.match(sql, /wi\.sla_status not in \('due_soon', 'overdue', 'breached'\)/);
+  assert.match(sql, /wi\.work_state not in \('escalated', 'done', 'archived'\)/);
   assert.match(sql, /due_soon_threshold_minutes/);
-  assert.match(sql, /offset_minutes/);
-  assert.match(sql, /not exists \(/);
+  assert.match(sql, /lv\.value_key = 'comm\.reminder\.policy'/);
+  assert.match(sql, /rs\.effective_from/);
+  assert.match(sql, /v\.effective_from/);
+  assert.match(sql, /wf ->> 'workflow_type' = 'response_sla' and o\.kind = 'response'/);
+  assert.match(sql, /processing_outcome = 'accepted_pending_mapping'/);
+  assert.match(sql, /recurring_document_send_followup/);
+  assert.match(sql, /case when wi\.sla_status in \('overdue', 'breached'\) then 1 else 0 end/);
   assert.match(sql, /snoozed_until <= p_now/);
   assert.match(sql, /advance_days/);
   assert.match(sql, /idx_work_items_due_at_active/);
   assert.match(sql, /service_role/);
   assert.doesNotMatch(sql, /interval '30 days'/);
   assert.doesNotMatch(sql, /due_at <= p_now \+ p_look_ahead/);
+  assert.doesNotMatch(sql, /unknown_event_mapping/);
+  assert.doesNotMatch(sql, /missing_period_key/);
   assert.doesNotMatch(sql, /work_state not in \('done', 'archived'\)\s+union/);
 });
+
+const nowMs = Date.parse('2026-12-19T16:00:00.000Z');
+
+const responseWorkflow: DueClaimReminderWorkflow = {
+  workflow_type: 'response_sla',
+  enabled: true,
+  anchor: 'obligation_starts_at',
+  cadence_steps: [{ step_key: 'response_t0', offset_minutes: 0 }],
+};
+
+function overdueItem(overrides: Partial<DueClaimWorkItem> = {}): DueClaimWorkItem {
+  return {
+    id: 'item-overdue',
+    work_state: 'assigned',
+    sla_status: 'on_track',
+    due_at: '2026-12-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function overdueObligation(overrides: Partial<DueClaimObligation> = {}): DueClaimObligation {
+  return {
+    work_item_id: 'item-overdue',
+    kind: 'response',
+    status: 'active',
+    paused_at: null,
+    starts_at: '2026-11-01T10:00:00.000Z',
+    due_at: '2026-12-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+test('overdue unclosed item is claimed until arrived actions complete, then not reprocessed', () => {
+  const item = overdueItem();
+  const obligation = overdueObligation();
+  const claim = (state: {
+    item: DueClaimWorkItem;
+    obligations: DueClaimObligation[];
+    candidates: DueClaimReminderCandidate[];
+  }) =>
+    workItemHasUnperformedDueAction({
+      nowMs,
+      item: state.item,
+      obligations: state.obligations,
+      reminderPolicyEffective: true,
+      reminderWorkflows: [responseWorkflow],
+      reminderCandidates: state.candidates,
+    });
+
+  assert.equal(
+    claim({ item, obligations: [obligation], candidates: [] }),
+    true,
+    'overdue item with open SLA/reminder actions is due',
+  );
+
+  const afterActions = {
+    item: overdueItem({ sla_status: 'breached', work_state: 'escalated' }),
+    obligations: [overdueObligation({ status: 'breached' })],
+    candidates: [
+      {
+        work_item_id: 'item-overdue',
+        workflow_type: 'response_sla',
+        step_key: 'response_t0',
+        status: 'pending_review',
+        snoozed_until: null,
+      },
+    ],
+  };
+  for (const run of [1, 2, 3]) {
+    assert.equal(
+      claim(afterActions),
+      false,
+      `scheduler run ${run} must not reprocess unchanged overdue item`,
+    );
+  }
+});
+
+test('new due task is claimed while completed overdue items stay out of the batch', () => {
+  const completedOverdue: DueClaimWorkItem[] = Array.from({ length: 60 }, (_, i) =>
+    overdueItem({
+      id: `old-${String(i).padStart(2, '0')}`,
+      sla_status: 'breached',
+      work_state: 'escalated',
+    }),
+  );
+  const completedObligations: DueClaimObligation[] = completedOverdue.map((item) =>
+    overdueObligation({ work_item_id: item.id, status: 'breached' }),
+  );
+  const completedCandidates: DueClaimReminderCandidate[] = completedOverdue.map((item) => ({
+    work_item_id: item.id,
+    workflow_type: 'response_sla',
+    step_key: 'response_t0',
+    status: 'pending_review',
+    snoozed_until: null,
+  }));
+  const fresh: DueClaimWorkItem = {
+    id: 'item-new-due',
+    work_state: 'assigned',
+    sla_status: 'on_track',
+    due_at: '2026-12-19T16:30:00.000Z',
+  };
+  const freshObligation: DueClaimObligation = {
+    work_item_id: 'item-new-due',
+    kind: 'response',
+    status: 'active',
+    paused_at: null,
+    starts_at: '2026-12-19T15:30:00.000Z',
+    due_at: '2026-12-19T16:30:00.000Z',
+  };
+
+  const selected = selectDueWorkItemIds({
+    nowMs,
+    items: [...completedOverdue, fresh],
+    obligations: [...completedObligations, freshObligation],
+    reminderPolicyEffective: true,
+    reminderWorkflows: [responseWorkflow],
+    reminderCandidates: completedCandidates,
+    limit: 50,
+  });
+  assert.deepEqual(selected, ['item-new-due']);
+});
+
+test('inapplicable Country Pack workflow does not keep claiming a work item', () => {
+  const item = overdueItem({
+    sla_status: 'breached',
+    work_state: 'escalated',
+    due_at: '2026-12-19T18:00:00.000Z',
+  });
+  const reviewOnly: DueClaimReminderWorkflow = {
+    workflow_type: 'review_sla',
+    enabled: true,
+    anchor: 'obligation_starts_at',
+    cadence_steps: [{ step_key: 'review_t0', offset_minutes: 0 }],
+  };
+  assert.equal(
+    workItemHasUnperformedDueAction({
+      nowMs,
+      item,
+      obligations: [overdueObligation({ status: 'active', due_at: '2026-12-20T10:00:00.000Z' })],
+      reminderPolicyEffective: true,
+      reminderWorkflows: [reviewOnly],
+      reminderCandidates: [],
+    }),
+    false,
+  );
+});
+
+test('due-soon is not reclaimed after sla_status already moved', () => {
+  const item: DueClaimWorkItem = {
+    id: 'item-soon',
+    work_state: 'assigned',
+    sla_status: 'due_soon',
+    due_at: '2026-12-19T16:30:00.000Z',
+  };
+  const obligation: DueClaimObligation = {
+    work_item_id: 'item-soon',
+    kind: 'response',
+    status: 'active',
+    paused_at: null,
+    starts_at: '2026-12-19T16:00:00.000Z',
+    due_at: '2026-12-19T16:30:00.000Z',
+  };
+  assert.equal(
+    workItemHasUnperformedDueAction({
+      nowMs,
+      item,
+      obligations: [obligation],
+      reminderPolicyEffective: false,
+      reminderWorkflows: [],
+      reminderCandidates: [],
+    }),
+    false,
+  );
+});
+
+test('permanent mapping failures are not due-set retryable; followup drops after action markers', () => {
+  assert.equal(orgHasRetryableUnmappedEvents(['unknown_event_mapping', 'missing_period_key']), false);
+  assert.equal(orgHasRetryableUnmappedEvents(['accepted_pending_mapping']), true);
+  assert.equal(
+    recurringSendFollowupStillDue({
+      approvedAtMs: nowMs - 3 * 86_400_000,
+      nowMs,
+      delayDays: 2,
+      hasFollowupWorkItem: true,
+      hasDeliveryRecord: false,
+    }),
+    false,
+  );
+  assert.equal(
+    recurringSendFollowupStillDue({
+      approvedAtMs: nowMs - 3 * 86_400_000,
+      nowMs,
+      delayDays: 2,
+      hasFollowupWorkItem: false,
+      hasDeliveryRecord: true,
+    }),
+    false,
+  );
+  assert.equal(
+    recurringSendFollowupStillDue({
+      approvedAtMs: nowMs - 3 * 86_400_000,
+      nowMs,
+      delayDays: 2,
+      hasFollowupWorkItem: false,
+      hasDeliveryRecord: false,
+    }),
+    true,
+  );
+});
+
