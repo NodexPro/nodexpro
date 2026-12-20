@@ -3,6 +3,7 @@
  * Grants the worker a short-lived GET URL for one claimed quarantine object.
  */
 import { supabaseAdmin } from '../../db/client.js';
+import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { config } from '../../config.js';
 import { forbidden, serviceUnavailable } from '../../shared/errors.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
@@ -17,6 +18,7 @@ import {
   CLIENT_SECURE_INTAKE_SIGNED_URL_SEC,
   CLIENT_SECURE_SCANNER_IDENTITY,
   claimedObjectIdentityMatches,
+  ownerIntakeFixtureBound,
   intakeKindToTabScope,
   intakeWorkPeriodKey,
   scannerHeartbeatReady,
@@ -269,7 +271,9 @@ export async function finalizeScannerJob(input: {
 
   const { data: intake } = await supabaseAdmin
     .from('client_secure_document_intakes')
-    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
+    .select(
+      'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture)',
+    )
     .eq('id', row.intake_id)
     .eq('organization_id', input.organizationId)
     .maybeSingle();
@@ -290,8 +294,25 @@ export async function finalizeScannerJob(input: {
     tax_year: number | null;
     capital_instance_id: string | null;
     owner_fixture?: boolean | null;
+    organizations?: { owner_intake_fixture?: boolean } | { owner_intake_fixture?: boolean }[] | null;
   };
-  const ownerFixture = intakeRow.owner_fixture === true;
+  const organizationOwnerIntakeFixture =
+    supabaseEmbedOne(intakeRow.organizations)?.owner_intake_fixture === true;
+  const intakeOwnerFixture = intakeRow.owner_fixture === true;
+  if (intakeOwnerFixture !== organizationOwnerIntakeFixture) {
+    await rejectScannerJob({
+      organizationId: input.organizationId,
+      uploadId: input.uploadId,
+      lease: input.lease,
+      storageKey: row.storage_key,
+      storageBucket: row.storage_bucket,
+    });
+    return { processed: true, duplicate: false, received_file_id: null };
+  }
+  const ownerFixture = ownerIntakeFixtureBound({
+    intakeOwnerFixture,
+    organizationOwnerIntakeFixture,
+  });
 
   let folderQuery = supabaseAdmin
     .from('client_secure_document_received_folders')

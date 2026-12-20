@@ -94,7 +94,12 @@ function ScopeCard({
             לצרף ולשלוח מסמכים
           </a>
         </p>
-      ) : null}
+      ) : (
+        <p className="nx-owner-modules__subtitle">
+          Collect link is issued only by Start and is not stored. Press Start again to mint a new link.
+          Previous links stay valid until revoked.
+        </p>
+      )}
       <p>
         Folder: <strong>{received.folder_visible ? received.folder_name : 'not created yet'}</strong>
         {' · '}

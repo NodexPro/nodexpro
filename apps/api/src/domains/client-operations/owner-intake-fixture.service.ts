@@ -3,7 +3,6 @@
  * Reuses client_secure_document_* tables, public /collect commands, and SHA-256 allowlist scan.
  * Does not open the production intake gate and does not emit Work Engine items.
  */
-import { createHash, randomBytes } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
@@ -14,10 +13,10 @@ import {
   ackClientReceivedDocuments,
   isClientSecureDocumentIntakeProductionReady,
   loadClientReceivedDocumentsSection,
+  mintClientSecureDocumentIntakeLink,
   type ClientReceivedDocumentsSection,
 } from './client-secure-document-intake.service.js';
 import {
-  CLIENT_SECURE_DOCUMENT_INTAKE_PURPOSE,
   buildClientSecureIntakePath,
   buildClientSecureIntakeUrl,
   intakeReportTitle,
@@ -43,8 +42,11 @@ type FixtureContextRow = {
   capital_instance_id: string;
   annual_intake_id: string;
   capital_intake_id: string;
-  annual_token: string;
-  capital_token: string;
+};
+
+type FixtureCollectTokens = {
+  annual: string;
+  capital: string;
 };
 
 export type OwnerIntakeFixtureScope = {
@@ -79,14 +81,6 @@ export type OwnerIntakeFixtureAggregate = {
     tab_scope?: 'annual_report' | 'capital_declaration';
   }>;
 };
-
-function hashSecret(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-function mintToken(): string {
-  return randomBytes(32).toString('base64url');
-}
 
 function fixtureFiles() {
   return OWNER_INTAKE_FIXTURE_FILES.map((file) => ({
@@ -126,9 +120,7 @@ function emptyAggregate(productionGateOpen: boolean): OwnerIntakeFixtureAggregat
 async function loadContext(): Promise<FixtureContextRow | null> {
   const { data, error } = await supabaseAdmin
     .from('owner_intake_fixture_context')
-    .select(
-      'organization_id, client_id, tax_year, capital_instance_id, annual_intake_id, capital_intake_id, annual_token, capital_token',
-    )
+    .select('organization_id, client_id, tax_year, capital_instance_id, annual_intake_id, capital_intake_id')
     .eq('id', 1)
     .maybeSingle();
   if (error || !data) return null;
@@ -144,47 +136,6 @@ async function requireId<T extends { id?: string }>(
   const id = String(result.data?.id ?? '');
   if (!id) throw badRequest(`Failed to create ${label}`);
   return id;
-}
-
-async function loadOrMintLink(input: {
-  orgId: string;
-  intakeId: string;
-  storedToken: string | null;
-  actorUserId: string;
-}): Promise<string> {
-  if (input.storedToken) {
-    const { data } = await supabaseAdmin
-      .from('client_secure_document_intake_links')
-      .select('id, status')
-      .eq('organization_id', input.orgId)
-      .eq('intake_id', input.intakeId)
-      .eq('token_hash', hashSecret(input.storedToken))
-      .maybeSingle();
-    if (data && String((data as { status?: string }).status) === 'active') return input.storedToken;
-  }
-  const token = mintToken();
-  const inserted = await supabaseAdmin
-    .from('client_secure_document_intake_links')
-    .insert({
-      intake_id: input.intakeId,
-      organization_id: input.orgId,
-      token_hash: hashSecret(token),
-      purpose: CLIENT_SECURE_DOCUMENT_INTAKE_PURPOSE,
-      status: 'active',
-    })
-    .select('id')
-    .single();
-  if (inserted.error || !inserted.data) throw badRequest('Failed to create document intake link');
-  await writeAudit({
-    organizationId: input.orgId,
-    actorUserId: input.actorUserId,
-    moduleCode: 'client-operations',
-    entityType: 'client_secure_document_intake',
-    entityId: input.intakeId,
-    action: AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_LINK_MINTED,
-    payload: { owner_fixture: true },
-  });
-  return token;
 }
 
 async function ensureIntake(input: {
@@ -231,7 +182,9 @@ async function ensureIntake(input: {
   return intakeId;
 }
 
-async function ensureFixtureContext(ctx: RequestContext): Promise<FixtureContextRow> {
+async function ensureFixtureContext(
+  ctx: RequestContext,
+): Promise<{ row: FixtureContextRow; tokens: FixtureCollectTokens }> {
   const existing = await loadContext();
   const taxYear = existing?.tax_year || jerusalemCalendarYear();
   let orgId = existing?.organization_id ?? '';
@@ -263,10 +216,10 @@ async function ensureFixtureContext(ctx: RequestContext): Promise<FixtureContext
       .from('organizations')
       .update({
         name: OWNER_INTAKE_FIXTURE_ORG_NAME,
-        owner_intake_fixture: true,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', orgId);
+      .eq('id', orgId)
+      .eq('owner_intake_fixture', true);
   }
 
   await supabaseAdmin.from('organization_settings').upsert(
@@ -354,18 +307,18 @@ async function ensureFixtureContext(ctx: RequestContext): Promise<FixtureContext
     }),
   ]);
 
-  const [annualToken, capitalToken] = await Promise.all([
-    loadOrMintLink({
+  const [annualMinted, capitalMinted] = await Promise.all([
+    mintClientSecureDocumentIntakeLink({
       orgId,
       intakeId: annualIntakeId,
-      storedToken: existing?.annual_token ?? null,
       actorUserId: ctx.user.id,
+      auditPayload: { owner_fixture: true, tab_scope: 'annual_report' },
     }),
-    loadOrMintLink({
+    mintClientSecureDocumentIntakeLink({
       orgId,
       intakeId: capitalIntakeId,
-      storedToken: existing?.capital_token ?? null,
       actorUserId: ctx.user.id,
+      auditPayload: { owner_fixture: true, tab_scope: 'capital_declaration' },
     }),
   ]);
 
@@ -376,8 +329,6 @@ async function ensureFixtureContext(ctx: RequestContext): Promise<FixtureContext
     capital_instance_id: capitalInstanceId,
     annual_intake_id: annualIntakeId,
     capital_intake_id: capitalIntakeId,
-    annual_token: annualToken,
-    capital_token: capitalToken,
   };
   const upserted = await supabaseAdmin.from('owner_intake_fixture_context').upsert(
     {
@@ -401,7 +352,10 @@ async function ensureFixtureContext(ctx: RequestContext): Promise<FixtureContext
       capital_instance_id: capitalInstanceId,
     },
   });
-  return row;
+  return {
+    row,
+    tokens: { annual: annualMinted.token, capital: capitalMinted.token },
+  };
 }
 
 async function buildScope(
@@ -412,7 +366,7 @@ async function buildScope(
     scope: 'annual_report' | 'capital_declaration';
     taxYear: number | null;
     capitalInstanceId: string | null;
-    token: string;
+    token?: string;
     publicBase: string | null;
   },
 ): Promise<OwnerIntakeFixtureScope> {
@@ -427,7 +381,7 @@ async function buildScope(
     assignTargets: [],
   });
   const kind = input.scope === 'capital_declaration' ? 'capital' : 'annual';
-  const collectPath = buildClientSecureIntakePath(input.token);
+  const collectPath = input.token ? buildClientSecureIntakePath(input.token) : '';
   return {
     tab_scope: input.scope,
     title: {
@@ -436,7 +390,9 @@ async function buildScope(
       ru: intakeReportTitle(kind, 'ru', input.taxYear),
     },
     collect_path: collectPath,
-    collect_url: buildClientSecureIntakeUrl(input.publicBase, input.token) || collectPath,
+    collect_url: input.token
+      ? buildClientSecureIntakeUrl(input.publicBase, input.token) || collectPath
+      : '',
     received: {
       ...received,
       can_manage_intake: false,
@@ -448,6 +404,7 @@ async function buildScope(
 async function buildOwnerIntakeFixtureAggregateFromContext(
   ctx: RequestContext,
   row: FixtureContextRow,
+  tokens?: FixtureCollectTokens,
 ): Promise<OwnerIntakeFixtureAggregate> {
   const [productionGateOpen, publicBase] = await Promise.all([
     isClientSecureDocumentIntakeProductionReady(),
@@ -460,7 +417,7 @@ async function buildOwnerIntakeFixtureAggregateFromContext(
       scope: 'annual_report',
       taxYear: row.tax_year,
       capitalInstanceId: null,
-      token: row.annual_token,
+      token: tokens?.annual,
       publicBase,
     }),
     buildScope(ctx, {
@@ -469,7 +426,7 @@ async function buildOwnerIntakeFixtureAggregateFromContext(
       scope: 'capital_declaration',
       taxYear: null,
       capitalInstanceId: row.capital_instance_id,
-      token: row.capital_token,
+      token: tokens?.capital,
       publicBase,
     }),
   ]);
@@ -551,8 +508,8 @@ export async function executeOwnerIntakeFixtureCommand(
 ) {
   assertPlatformOwner(ctx);
   if (command === START_OWNER_INTAKE_FIXTURE_COMMAND) {
-    const row = await ensureFixtureContext(ctx);
-    const aggregate = await buildOwnerIntakeFixtureAggregateFromContext(ctx, row);
+    const started = await ensureFixtureContext(ctx);
+    const aggregate = await buildOwnerIntakeFixtureAggregateFromContext(ctx, started.row, started.tokens);
     return {
       ok: true as const,
       command,

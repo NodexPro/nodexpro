@@ -56,7 +56,10 @@ test('owner fixture service stays owner-only and reuses collect intake', () => {
   assert.match(svc, /assertPlatformOwner\(ctx\)/);
   assert.match(svc, /client_secure_document_intakes/);
   assert.match(svc, /owner_fixture: true/);
+  assert.match(svc, /mintClientSecureDocumentIntakeLink/);
   assert.doesNotMatch(svc, /organization_memberships/);
   assert.doesNotMatch(svc, /CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED/);
   assert.doesNotMatch(svc, /persistPendingWorkEventForScheduler/);
+  assert.doesNotMatch(svc, /annual_token|capital_token/);
+  assert.doesNotMatch(svc, /storedToken/);
 });

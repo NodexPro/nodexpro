@@ -268,11 +268,25 @@ export function syntheticFixtureScanVerdict(sha256Hex: string, allowlist: readon
   return 'unavailable';
 }
 
+export function ownerIntakeFixtureBound(input: {
+  intakeOwnerFixture: boolean;
+  organizationOwnerIntakeFixture: boolean;
+}): boolean {
+  return input.intakeOwnerFixture === true && input.organizationOwnerIntakeFixture === true;
+}
+
 export function ownerIntakePublicPathOpen(input: {
   ownerFixture: boolean;
+  organizationOwnerIntakeFixture: boolean;
   productionGateOpen: boolean;
 }): boolean {
-  return input.ownerFixture === true || input.productionGateOpen === true;
+  if (input.ownerFixture !== input.organizationOwnerIntakeFixture) return false;
+  return (
+    ownerIntakeFixtureBound({
+      intakeOwnerFixture: input.ownerFixture,
+      organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
+    }) || input.productionGateOpen === true
+  );
 }
 
 export function parseOwnerFixtureAllowlist(envList: string | null | undefined): string[] {

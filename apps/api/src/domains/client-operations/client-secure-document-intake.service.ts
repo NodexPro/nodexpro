@@ -10,6 +10,7 @@ import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { badRequest, forbidden, notFound, serviceUnavailable, tooManyRequests } from '../../shared/errors.js';
 import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
+import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { loadScannerHeartbeatReady } from './client-secure-scanner-heartbeat.read.js';
 import { recordSecurityEvent, securitySubjectKey } from '../../shared/security-event.service.js';
 import { sanitizeDocumentUploadFileName } from '../documents/document-direct-upload.pure.js';
@@ -34,6 +35,7 @@ import {
   intakeActivationEnabled,
   intakeKindToTabScope,
   intakeReportTitle,
+  ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
   parseIntakeToken,
   sessionFileStatusFromUpload,
@@ -107,7 +109,29 @@ type IntakeRow = {
   capital_instance_id: string | null;
   status: 'open' | 'closed';
   owner_fixture: boolean;
+  organization_owner_intake_fixture: boolean;
 };
+
+const INTAKE_SELECT =
+  'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture)';
+
+function mapIntakeRow(raw: Record<string, unknown> | null | undefined): IntakeRow | null {
+  if (!raw?.id) return null;
+  const org = supabaseEmbedOne(
+    raw.organizations as { owner_intake_fixture?: boolean } | { owner_intake_fixture?: boolean }[] | null,
+  );
+  return {
+    id: String(raw.id),
+    organization_id: String(raw.organization_id),
+    client_id: String(raw.client_id),
+    tab_scope: raw.tab_scope as AnnualTabScope,
+    tax_year: (raw.tax_year as number | null) ?? null,
+    capital_instance_id: (raw.capital_instance_id as string | null) ?? null,
+    status: raw.status === 'open' ? 'open' : 'closed',
+    owner_fixture: raw.owner_fixture === true,
+    organization_owner_intake_fixture: org?.owner_intake_fixture === true,
+  };
+}
 
 type LinkRow = {
   id: string;
@@ -171,6 +195,7 @@ function emptyPublicAggregate(state: ClientSecureIntakePublicAggregate['state'])
 async function intakePathOpen(intake: IntakeRow): Promise<boolean> {
   return ownerIntakePublicPathOpen({
     ownerFixture: intake.owner_fixture === true,
+    organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture === true,
     productionGateOpen: await productionIntakeGateOpen(),
   });
 }
@@ -225,13 +250,14 @@ async function loadLinkByToken(token: string): Promise<{ link: LinkRow; intake: 
   if (error || !link) return null;
   const { data: intake, error: intakeError } = await supabaseAdmin
     .from('client_secure_document_intakes')
-    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
+    .select(INTAKE_SELECT)
     .eq('id', (link as LinkRow).intake_id)
     .eq('organization_id', (link as LinkRow).organization_id)
     .maybeSingle();
   if (intakeError || !intake) return null;
-  const row = intake as IntakeRow;
-  return { link: link as LinkRow, intake: { ...row, owner_fixture: row.owner_fixture === true } };
+  const row = mapIntakeRow(intake as Record<string, unknown>);
+  if (!row) return null;
+  return { link: link as LinkRow, intake: row };
 }
 
 async function loadSession(sessionToken: string): Promise<{ session: SessionRow; link: LinkRow; intake: IntakeRow } | null> {
@@ -258,7 +284,7 @@ async function loadIntakeAndLink(
   const [{ data: intake }, { data: link }] = await Promise.all([
     supabaseAdmin
       .from('client_secure_document_intakes')
-      .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
+      .select(INTAKE_SELECT)
       .eq('id', intakeId)
       .eq('organization_id', orgId)
       .maybeSingle(),
@@ -271,8 +297,9 @@ async function loadIntakeAndLink(
       .maybeSingle(),
   ]);
   if (!intake || !link) return null;
-  const row = intake as IntakeRow;
-  return { intake: { ...row, owner_fixture: row.owner_fixture === true }, link: link as LinkRow };
+  const row = mapIntakeRow(intake as Record<string, unknown>);
+  if (!row) return null;
+  return { intake: row, link: link as LinkRow };
 }
 
 async function loadOfficePublicBranding(orgId: string): Promise<{ officeName: string; logoDataUrl: string | null }> {
@@ -339,7 +366,14 @@ function applyFixturePublicLabels(
   aggregate: ClientSecureIntakePublicAggregate,
   intake: IntakeRow,
 ): ClientSecureIntakePublicAggregate {
-  if (!intake.owner_fixture) return aggregate;
+  if (
+    !ownerIntakeFixtureBound({
+      intakeOwnerFixture: intake.owner_fixture,
+      organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture,
+    })
+  ) {
+    return aggregate;
+  }
   return {
     ...aggregate,
     office_name: OWNER_INTAKE_FIXTURE_ORG_NAME,
@@ -489,11 +523,26 @@ export async function ensureClientSecureDocumentIntakeLink(input: {
     }
   }
 
+  const minted = await mintClientSecureDocumentIntakeLink({
+    orgId: input.orgId,
+    intakeId,
+    actorUserId: input.actorUserId,
+    auditPayload: { client_id: input.clientId, tab_scope: input.scope, tax_year: taxYear },
+  });
+  return { token: minted.token, intakeId, linkId: minted.linkId };
+}
+
+export async function mintClientSecureDocumentIntakeLink(input: {
+  orgId: string;
+  intakeId: string;
+  actorUserId?: string | null;
+  auditPayload?: Record<string, unknown>;
+}): Promise<{ token: string; linkId: string }> {
   const token = mintToken();
   const { data: link, error: linkError } = await supabaseAdmin
     .from('client_secure_document_intake_links')
     .insert({
-      intake_id: intakeId,
+      intake_id: input.intakeId,
       organization_id: input.orgId,
       token_hash: hashSecret(token),
       purpose: CLIENT_SECURE_DOCUMENT_INTAKE_PURPOSE,
@@ -507,11 +556,11 @@ export async function ensureClientSecureDocumentIntakeLink(input: {
     actorUserId: input.actorUserId ?? null,
     moduleCode: 'client-operations',
     entityType: 'client_secure_document_intake',
-    entityId: intakeId,
+    entityId: input.intakeId,
     action: AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_LINK_MINTED,
-    payload: { client_id: input.clientId, tab_scope: input.scope, tax_year: taxYear },
+    payload: input.auditPayload ?? {},
   });
-  return { token, intakeId, linkId: String((link as { id: string }).id) };
+  return { token, linkId: String((link as { id: string }).id) };
 }
 
 export async function verifyClientSecureIntakeIdentity(input: {
