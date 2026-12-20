@@ -20,6 +20,7 @@ import {
 } from './operational-reminder-owner-forms';
 import { OwnerSystemHealthSection } from './OwnerSystemHealthSection';
 import { OwnerBackupRecoverySection } from './OwnerBackupRecoverySection';
+import { OwnerIntakeFixtureSection } from './OwnerIntakeFixtureSection';
 
 function isForbidden(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
@@ -166,6 +167,7 @@ export function PlatformOwnerLegalControl() {
   const [searchParams] = useSearchParams();
   if (searchParams.get('section') === 'system') return <OwnerSystemHealthSection />;
   if (searchParams.get('section') === 'backup') return <OwnerBackupRecoverySection />;
+  if (searchParams.get('section') === 'intake_fixture') return <OwnerIntakeFixtureSection />;
   return <PlatformOwnerLegalControlMain />;
 }
 

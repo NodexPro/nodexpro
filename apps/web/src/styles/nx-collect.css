@@ -88,6 +88,18 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
+.nx-collect__test {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  background: rgba(120, 53, 15, 0.45);
+  color: #fff7d6;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 .nx-collect__unavailable {
   margin: 0 0 16px;
   padding: 10px 12px;

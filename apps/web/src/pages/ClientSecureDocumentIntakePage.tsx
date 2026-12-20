@@ -19,6 +19,9 @@ type IntakeAggregate = {
   session_token?: string;
   accepted_files: Array<{ file_name: string; byte_size: number; duplicate: boolean }>;
   session_files?: Array<{ file_name: string; byte_size: number; status: string }>;
+  test_mode?: boolean;
+  scan_kind?: string | null;
+  scan_disclaimer?: { he: string; en: string; ru: string } | null;
   uploads?: Array<{
     upload_id: string;
     signed_url: string;
@@ -215,6 +218,15 @@ export function ClientSecureDocumentIntakePage() {
           <p className="nx-collect__office">{aggregate?.office_name || 'NodexPro'}</p>
         </div>
         <h1 className="nx-collect__title">{title}</h1>
+        {aggregate?.test_mode ? (
+          <p className="nx-collect__test" role="status">
+            {lang === 'en'
+              ? aggregate.scan_disclaimer?.en || t('collect.testBanner')
+              : lang === 'ru'
+                ? aggregate.scan_disclaimer?.ru || t('collect.testBanner')
+                : aggregate.scan_disclaimer?.he || t('collect.testBanner')}
+          </p>
+        ) : null}
         {!parsed || aggregate?.state === 'invalid' ? <p className="nx-collect__lead">{t('collect.invalid')}</p> : null}
         {aggregate?.state === 'unavailable' ? (
           <>

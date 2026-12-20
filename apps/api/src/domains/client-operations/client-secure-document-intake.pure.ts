@@ -268,6 +268,22 @@ export function syntheticFixtureScanVerdict(sha256Hex: string, allowlist: readon
   return 'unavailable';
 }
 
+export function ownerIntakePublicPathOpen(input: {
+  ownerFixture: boolean;
+  productionGateOpen: boolean;
+}): boolean {
+  return input.ownerFixture === true || input.productionGateOpen === true;
+}
+
+export function parseOwnerFixtureAllowlist(envList: string | null | undefined): string[] {
+  return String(envList ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => /^[a-f0-9]{64}$/.test(item));
+}
+
+export const OWNER_INTAKE_FIXTURE_SCAN_KIND = 'synthetic_fixture' as const;
+
 export function sessionFileStatusFromUpload(status: string): 'queued' | 'scanning' | 'accepted' | 'duplicate' | 'failed' {
   if (status === 'pending_upload') return 'queued';
   if (status === 'scanning') return 'scanning';

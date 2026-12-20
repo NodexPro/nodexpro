@@ -34,12 +34,18 @@ import {
   intakeActivationEnabled,
   intakeKindToTabScope,
   intakeReportTitle,
+  ownerIntakePublicPathOpen,
   parseIntakeToken,
   sessionFileStatusFromUpload,
   tabScopeToIntakeKind,
   validateIntakeBatchQuota,
   type ClientSecureIntakeKind,
 } from './client-secure-document-intake.pure.js';
+import {
+  OWNER_INTAKE_FIXTURE_ORG_NAME,
+  OWNER_INTAKE_FIXTURE_SCAN_KIND,
+  ownerIntakeFixtureDisclaimer,
+} from './owner-intake-fixture.pure.js';
 
 const BUCKET = 'client-files';
 
@@ -59,6 +65,9 @@ export type ClientSecureIntakePublicAggregate = {
   session_active: boolean;
   accepted_files: Array<{ file_name: string; byte_size: number; duplicate: boolean }>;
   session_files: Array<{ file_name: string; byte_size: number; status: string }>;
+  test_mode: boolean;
+  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | null;
+  scan_disclaimer: { he: string; en: string; ru: string } | null;
 };
 
 export type ClientReceivedDocumentsSection = {
@@ -97,6 +106,7 @@ type IntakeRow = {
   tax_year: number | null;
   capital_instance_id: string | null;
   status: 'open' | 'closed';
+  owner_fixture: boolean;
 };
 
 type LinkRow = {
@@ -152,7 +162,17 @@ function emptyPublicAggregate(state: ClientSecureIntakePublicAggregate['state'])
     session_active: false,
     accepted_files: [],
     session_files: [],
+    test_mode: false,
+    scan_kind: null,
+    scan_disclaimer: null,
   };
+}
+
+async function intakePathOpen(intake: IntakeRow): Promise<boolean> {
+  return ownerIntakePublicPathOpen({
+    ownerFixture: intake.owner_fixture === true,
+    productionGateOpen: await productionIntakeGateOpen(),
+  });
 }
 
 export function isClientSecureDocumentIntakeUiEnabled(): boolean {
@@ -205,12 +225,13 @@ async function loadLinkByToken(token: string): Promise<{ link: LinkRow; intake: 
   if (error || !link) return null;
   const { data: intake, error: intakeError } = await supabaseAdmin
     .from('client_secure_document_intakes')
-    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status')
+    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
     .eq('id', (link as LinkRow).intake_id)
     .eq('organization_id', (link as LinkRow).organization_id)
     .maybeSingle();
   if (intakeError || !intake) return null;
-  return { link: link as LinkRow, intake: intake as IntakeRow };
+  const row = intake as IntakeRow;
+  return { link: link as LinkRow, intake: { ...row, owner_fixture: row.owner_fixture === true } };
 }
 
 async function loadSession(sessionToken: string): Promise<{ session: SessionRow; link: LinkRow; intake: IntakeRow } | null> {
@@ -237,7 +258,7 @@ async function loadIntakeAndLink(
   const [{ data: intake }, { data: link }] = await Promise.all([
     supabaseAdmin
       .from('client_secure_document_intakes')
-      .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status')
+      .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
       .eq('id', intakeId)
       .eq('organization_id', orgId)
       .maybeSingle(),
@@ -250,7 +271,8 @@ async function loadIntakeAndLink(
       .maybeSingle(),
   ]);
   if (!intake || !link) return null;
-  return { intake: intake as IntakeRow, link: link as LinkRow };
+  const row = intake as IntakeRow;
+  return { intake: { ...row, owner_fixture: row.owner_fixture === true }, link: link as LinkRow };
 }
 
 async function loadOfficePublicBranding(orgId: string): Promise<{ officeName: string; logoDataUrl: string | null }> {
@@ -313,6 +335,20 @@ async function loadSessionFiles(sessionId: string, orgId: string) {
   };
 }
 
+function applyFixturePublicLabels(
+  aggregate: ClientSecureIntakePublicAggregate,
+  intake: IntakeRow,
+): ClientSecureIntakePublicAggregate {
+  if (!intake.owner_fixture) return aggregate;
+  return {
+    ...aggregate,
+    office_name: OWNER_INTAKE_FIXTURE_ORG_NAME,
+    test_mode: true,
+    scan_kind: OWNER_INTAKE_FIXTURE_SCAN_KIND,
+    scan_disclaimer: ownerIntakeFixtureDisclaimer(),
+  };
+}
+
 async function buildPublicAggregate(input: {
   intake: IntakeRow;
   link: LinkRow;
@@ -321,38 +357,50 @@ async function buildPublicAggregate(input: {
 }): Promise<ClientSecureIntakePublicAggregate> {
   if (!input.gateOpen) {
     const branding = await loadOfficePublicBranding(input.intake.organization_id);
-    return {
-      ...emptyPublicAggregate('unavailable'),
-      office_name: branding.officeName,
-      office_logo_data_url: branding.logoDataUrl,
-      report_title: titlesFor(input.intake),
-    };
+    return applyFixturePublicLabels(
+      {
+        ...emptyPublicAggregate('unavailable'),
+        office_name: branding.officeName,
+        office_logo_data_url: branding.logoDataUrl,
+        report_title: titlesFor(input.intake),
+      },
+      input.intake,
+    );
   }
   if (input.link.status !== 'active' || input.intake.status !== 'open') {
     const branding = await loadOfficePublicBranding(input.intake.organization_id);
-    return {
-      ...emptyPublicAggregate('closed'),
-      office_name: branding.officeName,
-      office_logo_data_url: branding.logoDataUrl,
-      report_title: titlesFor(input.intake),
-    };
+    return applyFixturePublicLabels(
+      {
+        ...emptyPublicAggregate('closed'),
+        office_name: branding.officeName,
+        office_logo_data_url: branding.logoDataUrl,
+        report_title: titlesFor(input.intake),
+      },
+      input.intake,
+    );
   }
   const branding = await loadOfficePublicBranding(input.intake.organization_id);
   const sessionActive = Boolean(input.session);
   const sessionFiles = input.session
     ? await loadSessionFiles(input.session.id, input.intake.organization_id)
     : { session_files: [], accepted_files: [] };
-  return {
-    aggregate_key: 'client_secure_document_intake',
-    state: sessionActive ? 'ready' : 'identify',
-    office_name: branding.officeName,
-    office_logo_data_url: branding.logoDataUrl,
-    report_title: titlesFor(input.intake),
-    limits: emptyPublicAggregate('identify').limits,
-    session_active: sessionActive,
-    accepted_files: sessionFiles.accepted_files,
-    session_files: sessionFiles.session_files,
-  };
+  return applyFixturePublicLabels(
+    {
+      aggregate_key: 'client_secure_document_intake',
+      state: sessionActive ? 'ready' : 'identify',
+      office_name: branding.officeName,
+      office_logo_data_url: branding.logoDataUrl,
+      report_title: titlesFor(input.intake),
+      limits: emptyPublicAggregate('identify').limits,
+      session_active: sessionActive,
+      accepted_files: sessionFiles.accepted_files,
+      session_files: sessionFiles.session_files,
+      test_mode: false,
+      scan_kind: null,
+      scan_disclaimer: null,
+    },
+    input.intake,
+  );
 }
 
 export function clientSecureIntakeResponseHeaders(): Record<string, string> {
@@ -365,7 +413,7 @@ export async function loadClientSecureIntakePublicAggregate(input: {
 }): Promise<ClientSecureIntakePublicAggregate> {
   const bound = await loadLinkByToken(input.token);
   if (!bound) return emptyPublicAggregate('invalid');
-  const gateOpen = await productionIntakeGateOpen();
+  const gateOpen = await intakePathOpen(bound.intake);
   let session: SessionRow | null = null;
   if (input.sessionToken) {
     const loaded = await loadSession(input.sessionToken);
@@ -476,7 +524,7 @@ export async function verifyClientSecureIntakeIdentity(input: {
   const rateKey = `${bound.link.token_hash}:${input.sourceIp ?? 'unknown'}`;
   const allowed = await consumeIdentityRateLimit(rateKey);
   if (!allowed) throw tooManyRequests();
-  const gateOpen = await productionIntakeGateOpen();
+  const gateOpen = await intakePathOpen(bound.intake);
   if (!gateOpen || bound.link.status !== 'active' || bound.intake.status !== 'open') {
     throw notFound('Not found', 'INVALID_INTAKE');
   }
@@ -550,7 +598,7 @@ export async function beginClientSecureIntakeBatch(input: {
   items: Array<{ upload_id: string; signed_url: string; storage_key: string; method: 'PUT'; max_bytes: number }>;
 }> {
   const loaded = await requireLiveSession(input.token, input.sessionToken);
-  if (!(await productionIntakeGateOpen())) throw serviceUnavailable('Document intake is not available');
+  if (!(await intakePathOpen(loaded.intake))) throw serviceUnavailable('Document intake is not available');
   const files = input.files.map((file) => ({
     file_name: sanitizeDocumentUploadFileName(file.file_name),
     declared_bytes: Number(file.declared_bytes),
@@ -623,7 +671,7 @@ export async function completeClientSecureIntakeUpload(input: {
   sourceIp: string | null;
 }): Promise<ClientSecureIntakePublicAggregate> {
   const loaded = await requireLiveSession(input.token, input.sessionToken);
-  if (!(await productionIntakeGateOpen())) throw serviceUnavailable('Document intake is not available');
+  if (!(await intakePathOpen(loaded.intake))) throw serviceUnavailable('Document intake is not available');
   void input.sourceIp;
   const { data: upload, error } = await supabaseAdmin
     .from('client_secure_document_intake_uploads')
@@ -677,7 +725,7 @@ export async function abortClientSecureIntakeUpload(input: {
       'aborted',
     );
   }
-  return buildPublicAggregate({ ...loaded, gateOpen: await productionIntakeGateOpen() });
+  return buildPublicAggregate({ ...loaded, gateOpen: await intakePathOpen(loaded.intake) });
 }
 
 async function requireLiveSession(token: string, sessionToken: string) {

@@ -70,6 +70,11 @@ import {
   executeOwnerBackupCommand,
 } from '../domains/owner-backup-recovery/owner-backup-recovery.service.js';
 import { isOwnerBackupCommand } from '../domains/owner-backup-recovery/owner-backup-recovery.pure.js';
+import {
+  buildOwnerIntakeFixtureAggregate,
+  executeOwnerIntakeFixtureCommand,
+  isOwnerIntakeFixtureCommand,
+} from '../domains/client-operations/owner-intake-fixture.service.js';
 
 const router = Router();
 
@@ -398,6 +403,16 @@ router.get('/backup-recovery', async (req: Request, res: Response, next: NextFun
   }
 });
 
+router.get('/intake-fixture', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const ctx = req.context as RequestContext;
+    await assertOwnerOrAuditFailure(ctx, req);
+    return res.json(await buildOwnerIntakeFixtureAggregate(ctx));
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.get('/system-health', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const ctx = req.context as RequestContext;
@@ -579,6 +594,11 @@ router.post('/command', async (req: Request, res: Response, next: NextFunction) 
 
     if (isOwnerSystemHealthCommand(commandName)) {
       const out = await executeOwnerRefreshPerformanceDiagnostics(ctx, payload as Record<string, unknown>);
+      return res.json(out);
+    }
+
+    if (isOwnerIntakeFixtureCommand(commandName)) {
+      const out = await executeOwnerIntakeFixtureCommand(ctx, commandName, payload as Record<string, unknown>);
       return res.json(out);
     }
 

@@ -70,8 +70,11 @@ async function mintGetUrl(bucket: string, key: string): Promise<string | null> {
   return signed.error || !url ? null : url;
 }
 
-export async function claimScannerJob(excludeOrgs: string[]): Promise<ScannerClaimedJob | null> {
-  const claimed = await supabaseAdmin.rpc('client_secure_intake_claim_next_scan', {
+async function claimScanJobRow(
+  rpcName: 'client_secure_intake_claim_next_scan' | 'client_secure_intake_claim_next_fixture_scan',
+  excludeOrgs: string[],
+): Promise<ScannerClaimedJob | null> {
+  const claimed = await supabaseAdmin.rpc(rpcName, {
     p_lock_ms: CLIENT_SECURE_INTAKE_SCAN_LOCK_MS,
     p_max_attempts: CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS,
     p_exclude_orgs: excludeOrgs,
@@ -121,6 +124,14 @@ export async function claimScannerJob(excludeOrgs: string[]): Promise<ScannerCla
     download_url: downloadUrl,
     download_expires_sec: CLIENT_SECURE_INTAKE_SIGNED_URL_SEC,
   };
+}
+
+export async function claimScannerJob(excludeOrgs: string[]): Promise<ScannerClaimedJob | null> {
+  return claimScanJobRow('client_secure_intake_claim_next_scan', excludeOrgs);
+}
+
+export async function claimFixtureScannerJob(excludeOrgs: string[]): Promise<ScannerClaimedJob | null> {
+  return claimScanJobRow('client_secure_intake_claim_next_fixture_scan', excludeOrgs);
 }
 
 export async function touchScannerLease(input: {
@@ -258,7 +269,7 @@ export async function finalizeScannerJob(input: {
 
   const { data: intake } = await supabaseAdmin
     .from('client_secure_document_intakes')
-    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status')
+    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture')
     .eq('id', row.intake_id)
     .eq('organization_id', input.organizationId)
     .maybeSingle();
@@ -278,7 +289,9 @@ export async function finalizeScannerJob(input: {
     tab_scope: string;
     tax_year: number | null;
     capital_instance_id: string | null;
+    owner_fixture?: boolean | null;
   };
+  const ownerFixture = intakeRow.owner_fixture === true;
 
   let folderQuery = supabaseAdmin
     .from('client_secure_document_received_folders')
@@ -315,7 +328,7 @@ export async function finalizeScannerJob(input: {
         file_size: input.byteSize,
         uploaded_by: null,
         access_level: 'organization',
-        scan_status: 'clean',
+        scan_status: ownerFixture ? 'not_configured' : 'clean',
       })
       .select('id')
       .single();
@@ -352,14 +365,16 @@ export async function finalizeScannerJob(input: {
   const result = finalized.data as { duplicate?: boolean; received_file_id?: string | null; idempotent?: boolean };
   if (result?.idempotent) return { processed: true, duplicate: Boolean(result.duplicate), received_file_id: result.received_file_id ?? null };
   if (!result?.duplicate && result?.received_file_id) {
-    await emitReceivedEvent({
-      orgId: intakeRow.organization_id,
-      clientId: intakeRow.client_id,
-      tabScope: intakeRow.tab_scope,
-      taxYear: intakeRow.tax_year,
-      capitalInstanceId: intakeRow.capital_instance_id,
-      receivedFileId: String(result.received_file_id),
-    });
+    if (!ownerFixture) {
+      await emitReceivedEvent({
+        orgId: intakeRow.organization_id,
+        clientId: intakeRow.client_id,
+        tabScope: intakeRow.tab_scope,
+        taxYear: intakeRow.tax_year,
+        capitalInstanceId: intakeRow.capital_instance_id,
+        receivedFileId: String(result.received_file_id),
+      });
+    }
     await writeAudit({
       organizationId: input.organizationId,
       actorUserId: null,
@@ -367,7 +382,11 @@ export async function finalizeScannerJob(input: {
       entityType: 'client_secure_received_file',
       entityId: String(result.received_file_id),
       action: AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_FILE_ACCEPTED,
-      payload: { client_id: intakeRow.client_id, file_asset_id: fileAssetId, scanner: CLIENT_SECURE_SCANNER_IDENTITY },
+      payload: {
+        client_id: intakeRow.client_id,
+        file_asset_id: fileAssetId,
+        scanner: ownerFixture ? 'synthetic_fixture' : CLIENT_SECURE_SCANNER_IDENTITY,
+      },
     });
   }
   return { processed: true, duplicate: Boolean(result?.duplicate), received_file_id: result?.received_file_id ?? null };

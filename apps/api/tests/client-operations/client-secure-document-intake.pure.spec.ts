@@ -11,6 +11,8 @@ import {
   countUnreadReceived,
   identitiesMatchStoredTaxId,
   intakeReportTitle,
+  ownerIntakePublicPathOpen,
+  parseOwnerFixtureAllowlist,
   intakeScanAdapterMode,
   intakeWorkItemCoalesceKey,
   intakeWorkPeriodKey,
@@ -143,6 +145,10 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
   assert.equal(intakeScanAdapterMode({ nodeEnv: 'test', syntheticFlag: 'true' }), 'synthetic');
   assert.equal(syntheticFixtureScanVerdict('abc', ['abc']), 'clean');
   assert.equal(syntheticFixtureScanVerdict('evil', ['abc']), 'unavailable');
+  assert.equal(ownerIntakePublicPathOpen({ ownerFixture: true, productionGateOpen: false }), true);
+  assert.equal(ownerIntakePublicPathOpen({ ownerFixture: false, productionGateOpen: false }), false);
+  assert.equal(ownerIntakePublicPathOpen({ ownerFixture: false, productionGateOpen: true }), true);
+  assert.equal(parseOwnerFixtureAllowlist('not-a-hash, abc').length, 0);
   assert.deepEqual(
     canClaimIntakeScanJob({ status: 'scanning', attempts: 0, lockedAt: null, nowMs: 1 }),
     { ok: true },

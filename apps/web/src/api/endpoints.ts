@@ -533,6 +533,7 @@ export const OWNER = {
   payments: '/owner/payments',
   systemHealth: '/owner/system-health',
   backupRecovery: '/owner/backup-recovery',
+  intakeFixture: '/owner/intake-fixture',
   command: '/owner/command',
   countrySettings: (organizationId: string) => `/owner/country-settings/${organizationId}`,
   countryDiagnostics: (organizationId: string) => `/owner/country-diagnostics/${organizationId}`,

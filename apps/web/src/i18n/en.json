@@ -13,6 +13,7 @@
     "unavailable": "Secure document upload is temporarily unavailable. Nothing was sent.",
     "closed": "Document collection is closed.",
     "tooMany": "Please try again later.",
+    "testBanner": "Isolated TEST MODE. This is not a real antivirus scan.",
     "status": {
       "queued": "Queued",
       "uploading": "Uploading",

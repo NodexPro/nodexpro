@@ -22,6 +22,7 @@ import {
   syntheticFixtureScanVerdict,
 } from './client-secure-document-intake.pure.js';
 import {
+  claimFixtureScannerJob,
   claimScannerJob,
   finalizeScannerJob,
   rejectScannerJob,
@@ -29,6 +30,7 @@ import {
   touchScannerLease,
   type ScannerClaimedJob,
 } from './client-secure-scanner-gateway.service.js';
+import { ownerIntakeFixtureAllowlist } from './owner-intake-fixture.pure.js';
 
 const KINDS = [...CLIENT_SECURE_INTAKE_ALLOWED_KINDS];
 
@@ -48,16 +50,18 @@ function syntheticAllowed(): boolean {
   }) === 'synthetic';
 }
 
+async function scanFixtureBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
+  const allow = ownerIntakeFixtureAllowlist(process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256);
+  return syntheticFixtureScanVerdict(sha256Hex(buf), allow) === 'clean' ? 'clean' : 'skip';
+}
+
 async function scanBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
   const mode = intakeScanAdapterMode({
     nodeEnv: config.nodeEnv,
     syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
   });
   if (mode === 'synthetic') {
-    const allow = String(process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256 ?? '')
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const allow = ownerIntakeFixtureAllowlist(process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256);
     return syntheticFixtureScanVerdict(sha256Hex(buf), allow) === 'clean' ? 'clean' : 'skip';
   }
   const endpoint = clamdEndpointFromEnv({
@@ -76,7 +80,10 @@ async function scanBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
   }
 }
 
-async function processOne(job: ScannerClaimedJob): Promise<'processed' | 'skipped' | 'dead'> {
+async function processOne(
+  job: ScannerClaimedJob,
+  scan: 'live' | 'fixture' = 'live',
+): Promise<'processed' | 'skipped' | 'dead'> {
   if (!(await touchScannerLease({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token }))) {
     return 'skipped';
   }
@@ -107,7 +114,7 @@ async function processOne(job: ScannerClaimedJob): Promise<'processed' | 'skippe
     await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
     return 'dead';
   }
-  const scanned = await scanBuffer(buf);
+  const scanned = await (scan === 'fixture' ? scanFixtureBuffer(buf) : scanBuffer(buf));
   if (scanned === 'skip') return 'skipped';
   if (scanned === 'reject') {
     await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
@@ -131,12 +138,14 @@ let intakeScanInFlight = false;
 
 export function startClientSecureIntakeScanWorker(): void {
   if (intakeScanTimer) return;
-  if (!localScannerConfigured() && !syntheticAllowed()) return;
   const tick = async () => {
     if (!intakeScanInFlight) {
       intakeScanInFlight = true;
       try {
-        await processClientSecureIntakeScanJobs();
+        if (localScannerConfigured() || syntheticAllowed()) {
+          await processClientSecureIntakeScanJobs();
+        }
+        await processOwnerFixtureIntakeScanJobs();
       } catch {
         /* fail-closed: retry next tick */
       } finally {
@@ -163,7 +172,24 @@ export async function processClientSecureIntakeScanJobs(): Promise<{ processed: 
     const job = await claimScannerJob(seenOrgs);
     if (!job) break;
     seenOrgs.push(job.organization_id);
-    const result = await processOne(job);
+    const result = await processOne(job, 'live');
+    if (result === 'processed') processed += 1;
+    else if (result === 'dead') dead += 1;
+    else skipped += 1;
+  }
+  return { processed, skipped, dead };
+}
+
+export async function processOwnerFixtureIntakeScanJobs(): Promise<{ processed: number; skipped: number; dead: number }> {
+  const seenOrgs: string[] = [];
+  let processed = 0;
+  let skipped = 0;
+  let dead = 0;
+  for (let i = 0; i < CLIENT_SECURE_INTAKE_FAIR_BATCH; i += 1) {
+    const job = await claimFixtureScannerJob(seenOrgs);
+    if (!job) break;
+    seenOrgs.push(job.organization_id);
+    const result = await processOne(job, 'fixture');
     if (result === 'processed') processed += 1;
     else if (result === 'dead') dead += 1;
     else skipped += 1;

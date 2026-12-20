@@ -107,6 +107,48 @@ test('intake period keys stay bound to report year or capital instance, not the 
   assert.equal(intakeWorkPeriodKey({ kind: 'annual', taxYear: null, capitalInstanceId: null }), null);
 });
 
+test('owner intake fixture is isolated, Platform Owner only, and does not open the production gate', () => {
+  const svc = repo('../../src/domains/client-operations/owner-intake-fixture.service.ts');
+  const pure = repo('../../src/domains/client-operations/owner-intake-fixture.pure.ts');
+  const intake = repo('../../src/domains/client-operations/client-secure-document-intake.service.ts');
+  const scanWorker = repo('../../src/domains/client-operations/client-secure-document-intake.scan-worker.ts');
+  const gateway = repo('../../src/domains/client-operations/client-secure-scanner-gateway.service.ts');
+  const routes = repo('../../src/routes/owner-country-pack.routes.ts');
+  const sql = repo('../../../../supabase/migrations/300_owner_intake_fixture.sql');
+  const page = repo('../../../web/src/pages/ClientSecureDocumentIntakePage.tsx');
+  const ownerUi = repo('../../../web/src/pages/OwnerIntakeFixtureSection.tsx');
+  assert.match(svc, /assertPlatformOwner\(ctx\)/);
+  assert.match(svc, /START_OWNER_INTAKE_FIXTURE_COMMAND/);
+  assert.match(svc, /ACK_OWNER_INTAKE_FIXTURE_DOCUMENTS_COMMAND/);
+  assert.match(pure, /start_owner_intake_fixture/);
+  assert.match(pure, /ack_owner_intake_fixture_documents/);
+  assert.match(pure, /123456782/);
+  assert.match(pure, /OWNER_INTAKE_FIXTURE_SCAN_KIND/);
+  assert.match(intake, /synthetic_fixture|OWNER_INTAKE_FIXTURE_SCAN_KIND/);
+  assert.match(intake, /ownerIntakePublicPathOpen/);
+  assert.match(intake, /owner_fixture/);
+  assert.match(scanWorker, /claimFixtureScannerJob/);
+  assert.match(scanWorker, /processOwnerFixtureIntakeScanJobs/);
+  assert.match(scanWorker, /ownerIntakeFixtureAllowlist/);
+  assert.match(gateway, /claimFixtureScannerJob/);
+  assert.match(gateway, /ownerFixture \? 'not_configured' : 'clean'/);
+  assert.match(gateway, /if \(!ownerFixture\) \{/);
+  assert.match(gateway, /emitReceivedEvent/);
+  assert.match(routes, /buildOwnerIntakeFixtureAggregate/);
+  assert.match(routes, /isOwnerIntakeFixtureCommand/);
+  assert.match(sql, /owner_intake_fixture_context/);
+  assert.match(sql, /client_secure_intake_claim_next_fixture_scan/);
+  assert.match(sql, /i\.owner_fixture = false/);
+  assert.match(sql, /i\.owner_fixture = true/);
+  assert.match(sql, /force row level security/);
+  assert.doesNotMatch(sql, /to authenticated/);
+  assert.match(page, /test_mode/);
+  assert.match(page, /collect\.testBanner/);
+  assert.match(ownerUi, /start_owner_intake_fixture/);
+  assert.match(ownerUi, /Not a real antivirus scan/);
+  assert.doesNotMatch(intake, /CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED[\s\S]{0,80}true/);
+});
+
 test('migration 297 is additive with tenant RLS, unique folders, quota RPCs, and monotonic cursors', () => {
   const sql = repo('../../../../supabase/migrations/297_client_secure_document_intake.sql');
   assert.match(sql, /client_secure_document_intakes/);
@@ -128,6 +170,9 @@ test('migration 297 is additive with tenant RLS, unique folders, quota RPCs, and
   assert.match(sql298, /client_secure_intake_claim_next_scan/);
   assert.match(sql298, /client_secure_intake_unread_count/);
   assert.match(sql298, /for update skip locked/);
+  const sql300 = repo('../../../../supabase/migrations/300_owner_intake_fixture.sql');
+  assert.match(sql300, /client_secure_intake_claim_next_fixture_scan/);
+  assert.match(sql300, /for update of u skip locked/);
   assert.match(mapping, /period_key/);
   const sql299 = repo('../../../../supabase/migrations/299_client_secure_scanner_gateway.sql');
   assert.match(sql299, /create role nx_document_scanner nologin nobypassrls/);

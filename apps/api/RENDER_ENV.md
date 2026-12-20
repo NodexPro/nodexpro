@@ -73,7 +73,7 @@ Document malware scanning (fail closed only when required):
 - `SCANNER_WORKER_TOKEN` — dedicated scanner gateway secret on the API. Not `service_role`, not the JWT secret, not postgres. The VPS presents `Authorization: NxScanner <token>`.
 - `SCANNER_API_BASE_URL` — HTTPS API origin used only on the scanner VPS (`npm run start:scanner-worker`).
 - `CLAMD_SOCKET` — preferred local Unix socket (`/run/clamav/clamd.ctl`). Public clamd is forbidden. Intake minting does not TCP-probe clamd from the API.
-- `CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES` — non-production only. Combined with `CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256` allowlist, lets isolated tests complete the upload path for known fixture hashes. Unknown bytes stay quarantined. Ignored when `NODE_ENV=production`.
+- `CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES` — non-production only. Combined with `CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256` allowlist, lets isolated tests complete the upload path for known fixture hashes. Unknown bytes stay quarantined. Ignored when `NODE_ENV=production`. Production owner testing uses the Platform Owner **Intake Test** panel only: a dedicated fixture organization, built-in SHA-256 allowlist, and `owner_fixture` intakes. It does **not** set `CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED`. Synthetic verdicts are never a live antivirus result. Extra hashes may be appended via `CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256` and still apply only to fixture jobs.
 - `DOCUMENT_STORAGE_BACKFILL_ENABLED` — exact `true` allows `POST /api/v1/documents/internal/storage-backfill` with `{ "apply": true }` to recompute `office_storage_usage`. Default is dry-run / no write. Do not run against production until confirmed.
 
 Re-enable only after explicit Owner approval:

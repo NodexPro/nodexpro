@@ -22,6 +22,12 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /ClientDocumentPublicShell/);
   assert.match(page, /mailCompose\.attachAndSend/);
   assert.match(page, /collect\.unavailable/);
+  assert.match(page, /collect\.testBanner/);
+  assert.match(page, /test_mode/);
+  const ownerUi = readFileSync(join(dir, '../src/pages/OwnerIntakeFixtureSection.tsx'), 'utf8');
+  assert.match(ownerUi, /OWNER\.intakeFixture/);
+  assert.match(ownerUi, /start_owner_intake_fixture/);
+  assert.doesNotMatch(ownerUi, /localStorage|sessionStorage|indexedDB/i);
   assert.doesNotMatch(page, /PublicSiteShell/);
   assert.doesNotMatch(page, /mailto:/);
   assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB/i);

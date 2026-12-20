@@ -72,7 +72,8 @@ export async function loadCountryLabels(): Promise<Map<string, string>> {
 export async function loadOrganizations(): Promise<OrgRecord[]> {
   const { data, error } = await supabaseAdmin
     .from('organizations')
-    .select('id, name, country_code, status, created_at, updated_at')
+    .select('id, name, country_code, status, created_at, updated_at, owner_intake_fixture')
+    .eq('owner_intake_fixture', false)
     .order('name', { ascending: true })
     .limit(OWNER_CLIENTS_ORG_LIMIT);
   if (error) throw error;
