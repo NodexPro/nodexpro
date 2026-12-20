@@ -69,3 +69,13 @@ export type {
   OfficeBrandedClientEmailInput,
   OfficeBrandedClientEmailLanguage,
 } from './office-branded-client-email.pure.js';
+export {
+  buildOfficeMailComposeAggregate,
+  officeMailComposeQueryIsUnsafe,
+  signOfficeMailComposeToken,
+  verifyOfficeMailComposeToken,
+} from './office-mail-compose-token.pure.js';
+export type {
+  OfficeMailComposeAggregate,
+  OfficeMailComposeVerified,
+} from './office-mail-compose-token.pure.js';

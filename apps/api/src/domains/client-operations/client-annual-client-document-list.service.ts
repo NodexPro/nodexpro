@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
+import { config } from '../../config.js';
 import { badRequest, forbidden } from '../../shared/errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { peekCaseWorkspaceFacts } from './client-operations-case-workspace-als.js';
@@ -20,6 +21,7 @@ import {
   buildOfficeBrandedClientEmail,
   buildOfficeMailChooserUrl,
   parseOfficeBrandedReportingYear,
+  signOfficeMailComposeToken,
   resolveOfficeDocumentDisplayName,
   resolvePlatformProductionResendConfig,
   sendEmail,
@@ -748,8 +750,13 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   if (branding.officeEmail) {
     const chooserHref = buildOfficeMailChooserUrl(
       portalBase,
-      branding.officeEmail,
-      isCapital ? 'capital' : 'annual',
+      signOfficeMailComposeToken({
+        secret: config.supabaseServiceRoleKey,
+        officeEmail: branding.officeEmail,
+        kind: isCapital ? 'capital' : 'annual',
+        reportingYear: reportingPeriodYear,
+        nowMs: Date.now(),
+      }),
     );
     channels.push({
       id: 'email',

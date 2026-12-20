@@ -30,3 +30,16 @@ export interface LandingModuleShowcaseAggregate {
 export function fetchLandingModuleShowcase(): Promise<LandingModuleShowcaseAggregate> {
   return apiJsonPublic<LandingModuleShowcaseAggregate>('/public/landing-module-showcase');
 }
+
+export type OfficeMailComposeAggregate = {
+  aggregate_key: 'office_mail_compose';
+  office_email: string;
+  kind: 'annual' | 'capital';
+  reporting_year: number | null;
+};
+
+export function fetchOfficeMailCompose(token: string): Promise<OfficeMailComposeAggregate> {
+  const params = new URLSearchParams();
+  params.set('c', token);
+  return apiJsonPublic<OfficeMailComposeAggregate>(`/public/office-mail-compose?${params.toString()}`);
+}

@@ -377,13 +377,11 @@ test('greeting uses the client card name and keeps the office name only in the s
 });
 
 test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () => {
-  const chooser = buildOfficeMailChooserUrl(
-    'https://www.nodexpro.com',
-    'office@firm.co.il',
-    'annual',
-  );
-  assert.equal(chooser, `https://www.nodexpro.com${OFFICE_MAIL_COMPOSE_PATH}?to=office%40firm.co.il&k=annual`);
-  assert.equal(buildOfficeMailChooserUrl('http://localhost:3001', 'office@firm.co.il', 'annual'), '');
+  const signed = 'aaa.bbb';
+  const chooser = buildOfficeMailChooserUrl('https://www.nodexpro.com', signed);
+  assert.equal(chooser, `https://www.nodexpro.com${OFFICE_MAIL_COMPOSE_PATH}?c=${signed}`);
+  assert.equal(buildOfficeMailChooserUrl('http://localhost:3001', signed), '');
+  assert.equal(buildOfficeMailChooserUrl('https://www.nodexpro.com', 'office@firm.co.il'), '');
   const built = buildOfficeBrandedClientEmail({
     organizationId: 'org',
     documentType: 'annual_client_document_list',
@@ -409,7 +407,7 @@ test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () 
       },
     ],
   });
-  assert.match(built.bodyHtml, /href="https:\/\/www\.nodexpro\.com\/mail\?to=office%40firm\.co\.il&amp;k=annual"/);
+  assert.match(built.bodyHtml, /href="https:\/\/www\.nodexpro\.com\/mail\?c=aaa\.bbb"/);
   assert.match(built.bodyHtml, />office@firm\.co\.il</);
   assert.match(built.bodyHtml, /text-align:center/);
   assert.equal((built.bodyHtml.match(/background:#123756/g) ?? []).length, 2);

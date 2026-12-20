@@ -201,6 +201,9 @@ export function ClientAnnualReportTab({
   const selectedYearRef = useRef<number | null>(null);
   const workingYearRef = useRef(annualTab.working_tax_year ?? null);
   const expectedVersionRef = useRef(annualTab.read_model_version);
+  const documentListCommandEpochRef = useRef(0);
+  const tabInstanceAliveRef = useRef(true);
+  const issuedAnnualCommandRef = useRef<{ scopeKey: string; epoch: number } | null>(null);
   const documentListScopeKey = annualDocumentListUiScopeKey({
     organizationId,
     clientId,
@@ -227,6 +230,7 @@ export function ClientAnnualReportTab({
   }, [annualTab.read_model_version, annualTab.working_tax_year, documentListScopeKey]);
 
   useEffect(() => {
+    tabInstanceAliveRef.current = true;
     workingYearRef.current = annualTab.working_tax_year ?? null;
     expectedVersionRef.current = annualTab.read_model_version;
     documentListScopeKeyRef.current = documentListScopeKey;
@@ -256,6 +260,11 @@ export function ClientAnnualReportTab({
         extraYears: (annualTab.older_tax_years ?? []).map((year) => year.tax_year),
       }),
     );
+    return () => {
+      tabInstanceAliveRef.current = false;
+      documentListCommandEpochRef.current += 1;
+      issuedAnnualCommandRef.current = null;
+    };
   }, [clientId, annualTab.tab_key, documentListScopeKey]);
 
   useEffect(() => {
@@ -338,7 +347,17 @@ export function ClientAnnualReportTab({
     expectedVersionRef.current = next.expected;
   };
 
-  const applyReturnedCase = (out: ClientOperationsCaseResponse) => {
+  const beginAnnualCommandContext = () => {
+    const command = {
+      scopeKey: documentListScopeKeyRef.current,
+      epoch: documentListCommandEpochRef.current,
+    };
+    issuedAnnualCommandRef.current = command;
+    return command;
+  };
+
+  const applyReturnedCase = (out: ClientOperationsCaseResponse): boolean => {
+    const command = issuedAnnualCommandRef.current;
     const nextVersion = annualTabVersionFromCase(out, annualTab.tab_key);
     if (
       !shouldApplyAnnualReturnedCase({
@@ -346,12 +365,18 @@ export function ClientAnnualReportTab({
         viewedClientId: clientId,
         returnedVersion: nextVersion,
         currentVersion: expectedVersionRef.current,
+        commandScopeKey: command?.scopeKey ?? documentListScopeKeyRef.current,
+        viewedScopeKey: documentListScopeKeyRef.current,
+        commandEpoch: command?.epoch,
+        viewedEpoch: documentListCommandEpochRef.current,
+        tabInstanceAlive: tabInstanceAliveRef.current,
       })
     ) {
-      return;
+      return false;
     }
     applyReturnedVersion(out);
     onCaseUpdated(out);
+    return true;
   };
 
   const sendAnnualCommand = async (
@@ -390,7 +415,11 @@ export function ClientAnnualReportTab({
     type: string,
     payload: Record<string, unknown>,
   ): Promise<ClientOperationsCaseResponse> => {
-    return enqueueAnnualWrite(() => sendAnnualCommand(type, payload));
+    const command = beginAnnualCommandContext();
+    return enqueueAnnualWrite(() => {
+      issuedAnnualCommandRef.current = command;
+      return sendAnnualCommand(type, payload);
+    });
   };
 
   const postCmd = async (type: string, payload: Record<string, unknown>) => {
@@ -480,6 +509,7 @@ export function ClientAnnualReportTab({
   ): Promise<ClientOperationsCaseResponse | null> => {
     if (pdfListLockRef.current) return null;
     pdfListLockRef.current = true;
+    const command = beginAnnualCommandContext();
     const busyKind =
       type === 'send_client_document_list_via_email'
         ? 'email'
@@ -499,21 +529,25 @@ export function ClientAnnualReportTab({
     setErr('');
     try {
       const out = await postAnnualCommand(type, payload);
-      applyReturnedCase(out);
+      const applied = applyReturnedCase(out);
+      if (!applied || command.epoch !== documentListCommandEpochRef.current) return null;
       if (busyKind === 'email') {
         setPdfListStatus({ kind: 'ok', text: t('clientOperations.annual.emailSent') });
       }
       return out;
     } catch (e) {
+      if (command.epoch !== documentListCommandEpochRef.current) return null;
       const message = userFacingApiMessage(e);
       setErr(message);
       setPdfListStatus({ kind: 'err', text: message });
       return null;
     } finally {
-      pdfListLockRef.current = false;
-      setPdfListBusy(false);
-      setPdfListBusyKind(null);
-      setPdfListBusyLabel('');
+      if (command.epoch === documentListCommandEpochRef.current) {
+        pdfListLockRef.current = false;
+        setPdfListBusy(false);
+        setPdfListBusyKind(null);
+        setPdfListBusyLabel('');
+      }
     }
   };
 
@@ -565,7 +599,7 @@ export function ClientAnnualReportTab({
           persistGeneration: persistGenRef.current,
           responseGeneration: generation,
         });
-        if (apply) onCaseUpdated(out);
+        if (apply && tabInstanceAliveRef.current) onCaseUpdated(out);
       } catch (e) {
         if (generation === persistGenRef.current) setErr(userFacingApiMessage(e));
       } finally {
@@ -700,6 +734,7 @@ export function ClientAnnualReportTab({
     file: File,
     existing?: { storageKey?: string; uploadSessionId?: string },
   ) => {
+    beginAnnualCommandContext();
     const rowKey = target.id;
     setErr('');
     setRowFileOp(rowKey, { kind: 'upload', progress: existing?.storageKey ? 0.9 : 0 });

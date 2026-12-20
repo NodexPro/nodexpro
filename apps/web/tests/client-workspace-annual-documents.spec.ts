@@ -55,6 +55,38 @@ test('annual command queue serializes writes and ignores stale aggregates', () =
     }),
     true,
   );
+  assert.equal(
+    shouldApplyAnnualReturnedCase({
+      returnedClientId: 'c1',
+      viewedClientId: 'c1',
+      returnedVersion: 6,
+      currentVersion: 5,
+      commandScopeKey: 'org:c1:annual_report:2025',
+      viewedScopeKey: 'org:c1:capital_declaration:2025-11',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldApplyAnnualReturnedCase({
+      returnedClientId: 'c1',
+      viewedClientId: 'c1',
+      returnedVersion: 6,
+      currentVersion: 5,
+      commandEpoch: 1,
+      viewedEpoch: 2,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldApplyAnnualReturnedCase({
+      returnedClientId: 'c1',
+      viewedClientId: 'c1',
+      returnedVersion: 6,
+      currentVersion: 5,
+      tabInstanceAlive: false,
+    }),
+    false,
+  );
   assert.equal(isConfirmedAnnualCommandFailure({ status: 403, code: 'FORBIDDEN' }), true);
   assert.equal(isConfirmedAnnualCommandFailure({ name: 'AbortError' }), false);
   assert.equal(isConfirmedAnnualCommandFailure(new TypeError('Failed to fetch')), false);
@@ -113,6 +145,10 @@ test('Annual expected_version and PDF UI scope do not leak into Capital', () => 
   assert.match(panel, /key=\{`equity:\$\{localWorkspace\.client\.id\}`\}/);
   assert.match(annualSrc, /nextExpectedAnnualVersionForScope/);
   assert.match(annualSrc, /setPdfListStatus\(null\)/);
+  assert.match(annualSrc, /tabInstanceAliveRef/);
+  assert.match(annualSrc, /documentListCommandEpochRef/);
+  assert.match(annualSrc, /command\.epoch !== documentListCommandEpochRef\.current/);
+  assert.match(annualSrc, /tabInstanceAlive: tabInstanceAliveRef\.current/);
 });
 
 test('serial queue runs tasks in order even when they overlap', async () => {

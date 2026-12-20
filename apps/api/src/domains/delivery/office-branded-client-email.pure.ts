@@ -299,19 +299,19 @@ function safeChannelHref(raw: string): string {
 
 export function buildOfficeMailChooserUrl(
   publicBaseUrl: string | null | undefined,
-  officeEmail: string,
-  kind: 'annual' | 'capital',
+  signedToken: string,
 ): string {
-  const to = String(officeEmail ?? '').trim();
-  if (!to || !to.includes('@') || /[\u0000-\u001F\u007F<>"\\]/.test(to)) return '';
+  const token = String(signedToken ?? '').trim();
+  if (!token || token.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return '';
   const base = String(publicBaseUrl ?? '').replace(/\/+$/, '');
   if (!/^https:\/\//i.test(base)) return '';
   try {
     const url = new URL(`${base}${OFFICE_MAIL_COMPOSE_PATH}`);
-    if (url.searchParams.get('redirect') || url.searchParams.get('next')) return '';
+    if (url.searchParams.get('redirect') || url.searchParams.get('next') || url.searchParams.get('url')) {
+      return '';
+    }
     url.search = '';
-    url.searchParams.set('to', to);
-    url.searchParams.set('k', kind === 'capital' ? 'capital' : 'annual');
+    url.searchParams.set('c', token);
     return url.toString();
   } catch {
     return '';

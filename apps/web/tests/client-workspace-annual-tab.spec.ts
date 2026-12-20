@@ -110,7 +110,7 @@ test('year switch uses in-aggregate year_views and does not reload the client ca
   assert.match(annualSrc, /annualTab\.year_views/);
   assert.match(annualSrc, /persistWorkingYear/);
   assert.match(annualSrc, /resolveDisplayedAnnualTaxYear/);
-  assert.match(annualSrc, /if \(apply\) onCaseUpdated\(out\)/);
+  assert.match(annualSrc, /if \(apply && tabInstanceAliveRef\.current\) onCaseUpdated\(out\)/);
   assert.match(annualSrc, /isAnnualBoard \? null : annualTab\.filing_status/);
   assert.match(annualSrc, /annual-tab-filing-status-loading/);
   const persistSlice = annualSrc.slice(

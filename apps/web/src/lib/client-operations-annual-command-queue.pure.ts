@@ -37,10 +37,28 @@ export function shouldApplyAnnualReturnedCase(input: {
   viewedClientId: string;
   returnedVersion: number | null;
   currentVersion: number;
+  commandScopeKey?: string | null;
+  viewedScopeKey?: string | null;
+  commandEpoch?: number | null;
+  viewedEpoch?: number | null;
+  tabInstanceAlive?: boolean;
 }): boolean {
+  if (input.tabInstanceAlive === false) return false;
   const viewed = String(input.viewedClientId ?? '').trim();
   const returned = String(input.returnedClientId ?? '').trim();
   if (!viewed || !returned || viewed !== returned) return false;
+  const commandScope = String(input.commandScopeKey ?? '').trim();
+  const viewedScope = String(input.viewedScopeKey ?? '').trim();
+  if (commandScope && viewedScope && commandScope !== viewedScope) return false;
+  if (
+    input.commandEpoch != null &&
+    input.viewedEpoch != null &&
+    Number.isFinite(input.commandEpoch) &&
+    Number.isFinite(input.viewedEpoch) &&
+    input.commandEpoch !== input.viewedEpoch
+  ) {
+    return false;
+  }
   return shouldApplyAnnualCommandCase({
     returnedVersion: input.returnedVersion,
     currentVersion: input.currentVersion,
