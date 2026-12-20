@@ -129,6 +129,13 @@ const SAFE_EVENT_MAPPINGS: Readonly<Record<string, SafeEventMapping>> = {
     initial_state: 'waiting_human',
     requires_period_key: true,
   },
+  // One coalesced work item per report context (period_key). Unread counter is the file-level UX.
+  'client_operations.secure_document_received': {
+    module_key: 'client_operations',
+    work_type: 'secure_document_received',
+    initial_state: 'waiting_human',
+    requires_period_key: true,
+  },
 };
 
 export const MAPPING_REASON = {

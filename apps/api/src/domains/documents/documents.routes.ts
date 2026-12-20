@@ -7,6 +7,7 @@ import { config } from '../../config.js';
 import { forbidden } from '../../shared/errors.js';
 import * as documentsService from './documents.service.js';
 import { processDocumentUploadJobs } from './document-processing.worker.js';
+import { processClientSecureIntakeScanJobs } from '../client-operations/client-secure-document-intake.scan-worker.js';
 import { previewOrApplyOfficeStorageUsageBackfill } from './document-storage-ledger.service.js';
 import * as documentVersionsService from './document-versions.service.js';
 import * as documentUploadService from './document-upload.service.js';
@@ -264,7 +265,8 @@ internal.post('/internal/processing/run', async (req, res, next) => {
     assertInternalCronSecret(req);
     const upload = await processDocumentUploadJobs();
     const archive = await processSmartArchiveJobs();
-    return res.json({ ok: true, ...upload, smart_archive: archive });
+    const intake_scan = await processClientSecureIntakeScanJobs();
+    return res.json({ ok: true, ...upload, smart_archive: archive, intake_scan });
   } catch (e) {
     next(e);
   }

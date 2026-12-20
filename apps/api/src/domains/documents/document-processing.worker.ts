@@ -20,6 +20,11 @@ import {
 import { isBackgroundLoadAllowed } from '../../shared/resilience-circuit.service.js';
 import { noteWorkerActivity } from '../../shared/independent-diagnostics-counters.js';
 import { leaseOwnershipHeld } from './document-processing-lease.pure.js';
+import { registerDocumentProcessingWake } from './document-processing-wake.js';
+import {
+  processClientSecureIntakeScanJobs,
+  startClientSecureIntakeScanWorker,
+} from '../client-operations/client-secure-document-intake.scan-worker.js';
 
 const BUCKET = 'document-files';
 const FAIR_BATCH = 4;
@@ -370,8 +375,9 @@ async function runDocumentProcessingTick(): Promise<void> {
   try {
     const upload = await processDocumentUploadJobs();
     const archive = await processSmartArchiveJobs();
-    const empty = upload.processed + archive.processed + upload.dead + archive.dead === 0
-      && upload.skipped + archive.skipped === 0;
+    const intakeScan = await processClientSecureIntakeScanJobs();
+    const empty = upload.processed + archive.processed + intakeScan.processed + upload.dead + archive.dead + intakeScan.dead === 0
+      && upload.skipped + archive.skipped + intakeScan.skipped === 0;
     const next = nextDocumentProcessingIdleDelay({ empty, idleEmptyStreak });
     idleEmptyStreak = next.idleEmptyStreak;
     pollDelayMs = next.delayMs;
@@ -404,5 +410,7 @@ export function wakeDocumentProcessingWorker(): void {
 export function startDocumentProcessingWorker(expectedMode: 'embedded' | 'standalone'): void {
   if (config.documentProcessingWorkerMode !== expectedMode) return;
   if (processingTimer) return;
+  registerDocumentProcessingWake(wakeDocumentProcessingWorker);
+  startClientSecureIntakeScanWorker();
   scheduleDocumentProcessingTick(DOCUMENT_PROCESSING_POLL_MIN_MS);
 }

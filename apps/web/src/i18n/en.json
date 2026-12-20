@@ -1,5 +1,27 @@
 {
   "lang": "en",
+  "collect": {
+    "title": "Document upload",
+    "identity": "ID number",
+    "continue": "Continue",
+    "drop": "Drag files here or choose files",
+    "comment": "Note to the office (optional)",
+    "submit": "Send documents to the office",
+    "addMore": "Add more documents",
+    "remove": "Remove",
+    "invalid": "This link is not valid.",
+    "unavailable": "Document collection is not available right now.",
+    "closed": "Document collection is closed.",
+    "tooMany": "Please try again later.",
+    "status": {
+      "queued": "Queued",
+      "uploading": "Uploading",
+      "scanning": "Checking",
+      "accepted": "Received",
+      "duplicate": "Already received",
+      "failed": "Failed"
+    }
+  },
   "topBar": {
     "selectOrg": "Select organization",
     "signOut": "Sign out",
@@ -2421,6 +2443,13 @@
       "clientDocumentListDownload": "Download PDF",
       "clientDocumentListSend": "Send via DocFlow",
       "clientDocumentListEmail": "Send via email",
+      "receivedFromClient": "Documents received from the client",
+      "openIntake": "Open collection",
+      "closeIntake": "Close collection",
+      "intakeOpen": "Document collection is open",
+      "intakeClosed": "Document collection is closed",
+      "assignToRow": "Assign to category",
+      "newReceived": "New",
       "clientDocumentListInclude": "Include in client list",
       "clientDocumentListEmpty": "No items selected for the client list",
       "clientDocumentListThread": "DocFlow thread",

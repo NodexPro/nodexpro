@@ -38,6 +38,13 @@ import {
   type AnnualClientDocumentListSection,
 } from './client-annual-client-document-list.service.js';
 import {
+  ackClientReceivedDocuments,
+  loadClientReceivedDocumentsSection,
+  loadReceivedFileAssetForAssign,
+  setClientSecureDocumentIntakeOpen,
+  type ClientReceivedDocumentsSection,
+} from './client-secure-document-intake.service.js';
+import {
   defaultIncludeInClientList,
   mergeClientDocumentListCatalogRows,
   remapSelectedClientDocumentListRowIds,
@@ -523,6 +530,7 @@ export type AnnualTabResponse = {
   year_folders: AnnualYearFolder[];
   capital_folders: CapitalRequirementFolder[];
   client_document_list?: AnnualClientDocumentListSection;
+  client_received_documents?: ClientReceivedDocumentsSection;
 };
 
 export interface AnnualYearViewDto {
@@ -590,7 +598,11 @@ export type AnnualAnnualCommandType =
   | 'send_client_document_list_via_docflow'
   | 'send_client_document_list_via_email'
   | 'begin_annual_document_direct_upload'
-  | 'complete_annual_document_direct_upload';
+  | 'complete_annual_document_direct_upload'
+  | 'open_client_secure_document_intake'
+  | 'close_client_secure_document_intake'
+  | 'ack_client_received_documents'
+  | 'assign_client_received_document';
 
 function assertOrg(ctx: RequestContext): string {
   const orgId = ctx.organizationId;
@@ -2529,20 +2541,43 @@ export async function getAnnualTabReadModel(
       scope === 'capital_declaration' && capitalWorking
         ? buildCapitalWorkspacePanels({ control: capitalWorking, folders: capital_folders, canEdit })
         : undefined,
-    client_document_list: await buildAnnualClientDocumentListSection({
-      orgId,
-      clientId,
-      scope,
-      canEdit,
-      documentRows: mergeClientDocumentListCatalogRows({
-        templates: systemTemplatesForScope(scope),
-        persisted: workingDocRows.map((row) => asDocumentListInput(row as Record<string, unknown>)),
-        tabScope: scope,
-        taxYear: scope === 'annual_report' ? workingTaxYear : null,
-      }) as unknown as Array<Record<string, unknown>>,
-      clientEmailPromise: options?.share?.clientEmailPromise,
-      docflowThreadsPromise: options?.share?.docflowThreadsPromise,
-    }),
+    ...(await (async () => {
+      const [client_document_list, client_received_documents] = await Promise.all([
+        buildAnnualClientDocumentListSection({
+          orgId,
+          clientId,
+          scope,
+          canEdit,
+          documentRows: mergeClientDocumentListCatalogRows({
+            templates: systemTemplatesForScope(scope),
+            persisted: workingDocRows.map((row) => asDocumentListInput(row as Record<string, unknown>)),
+            tabScope: scope,
+            taxYear: scope === 'annual_report' ? workingTaxYear : null,
+          }) as unknown as Array<Record<string, unknown>>,
+          clientEmailPromise: options?.share?.clientEmailPromise,
+          docflowThreadsPromise: options?.share?.docflowThreadsPromise,
+        }),
+        loadClientReceivedDocumentsSection({
+          ctx,
+          orgId,
+          clientId,
+          scope,
+          taxYear: scope === 'annual_report' ? workingTaxYear : null,
+          capitalInstanceId:
+            scope === 'capital_declaration'
+              ? (capital_folders.find((folder) => folder.status === 'open')?.instance_id ?? null)
+              : null,
+          canEdit,
+          assignTargets: documentRows
+            .filter((row) => !row.file.file_asset_id)
+            .map((row) => ({
+              row_id: row.row_id,
+              label: row.document_name_he,
+            })),
+        }),
+      ]);
+      return { client_document_list, client_received_documents };
+    })()),
   };
 }
 
@@ -2645,6 +2680,21 @@ export async function assertAnnualReportFileOpenAllowed(
     throw annualDbError('Failed to authorize submission file', linkedFilingError);
   }
   if (linkedFilingFile) return;
+  const { data: receivedFile, error: receivedError } = await supabaseAdmin
+    .from('client_secure_document_received_files')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId)
+    .eq('file_asset_id', fileAssetId)
+    .limit(1)
+    .maybeSingle();
+  if (
+    receivedError &&
+    !(isSupabaseMissingTableError(receivedError) || /client_secure_document_received_files/i.test(receivedError.message ?? ''))
+  ) {
+    throw annualDbError('Failed to authorize received file', receivedError);
+  }
+  if (receivedFile) return;
   const { data: fileAsset, error } = await supabaseAdmin
     .from('file_assets')
     .select('organization_id, storage_key')
@@ -3667,6 +3717,65 @@ export async function executeAnnualTabCommand(
       await auditAnnual(ctx, orgId, clientId, cmd, { tab_scope: scope, channel: 'email' });
       break;
     }
+    case 'open_client_secure_document_intake': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
+      await setClientSecureDocumentIntakeOpen({
+        ctx,
+        orgId,
+        clientId,
+        scope,
+        taxYear: scope === 'annual_report' ? workingTaxYear : null,
+        open: true,
+      });
+      await auditAnnual(ctx, orgId, clientId, cmd, { tab_scope: scope, intake: 'open' });
+      break;
+    }
+    case 'close_client_secure_document_intake': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
+      await setClientSecureDocumentIntakeOpen({
+        ctx,
+        orgId,
+        clientId,
+        scope,
+        taxYear: scope === 'annual_report' ? workingTaxYear : null,
+        open: false,
+      });
+      await auditAnnual(ctx, orgId, clientId, cmd, { tab_scope: scope, intake: 'closed' });
+      break;
+    }
+    case 'ack_client_received_documents': {
+      skipVersionBump = true;
+      skipWorkEngine = true;
+      await ackClientReceivedDocuments({
+        ctx,
+        orgId,
+        folderId: String(payload.folder_id ?? ''),
+        viewedThroughAt: String(payload.viewed_through_at ?? ''),
+        viewedThroughId: String(payload.viewed_through_id ?? ''),
+      });
+      break;
+    }
+    case 'assign_client_received_document': {
+      const rowId = await resolveRowId(String(payload.row_id ?? ''));
+      const received = await loadReceivedFileAssetForAssign({
+        orgId,
+        clientId,
+        receivedFileId: String(payload.received_file_id ?? ''),
+      });
+      const row = await fetchDocumentRow(orgId, clientId, rowId, scope);
+      if (!row) throw badRequest('שורה לא נמצאה');
+      if (row.file_asset_id) throw badRequest('Document row already has a file');
+      mutation = { kind: 'update_document_row', row_id: rowId, set: { file_asset_id: received.file_asset_id } };
+      skipWorkEngine = true;
+      await auditAnnual(ctx, orgId, clientId, cmd, {
+        row_id: rowId,
+        file_asset_id: received.file_asset_id,
+        received_file_id: String(payload.received_file_id ?? ''),
+      });
+      break;
+    }
     case 'select_annual_working_tax_year': {
       if (scope !== 'annual_report') throw badRequest('פקודה זו זמינה רק בדוח שנתי');
       const taxYear = parseAnnualWorkingTaxYear(payload.tax_year);
@@ -3692,7 +3801,10 @@ export async function executeAnnualTabCommand(
     cmd === 'set_annual_document_client_list_inclusion' ||
     cmd === 'generate_client_document_list_pdf' ||
     cmd === 'send_client_document_list_via_docflow' ||
-    cmd === 'send_client_document_list_via_email';
+    cmd === 'send_client_document_list_via_email' ||
+    cmd === 'open_client_secure_document_intake' ||
+    cmd === 'close_client_secure_document_intake' ||
+    cmd === 'ack_client_received_documents';
 
   if (!skipVersionBump) {
     const persistWorkEvent = Boolean(orgId) && !skipWorkEngine && !skipRegistryInvalidate;

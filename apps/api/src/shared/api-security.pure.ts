@@ -33,6 +33,10 @@ export function classifyApiRequest(method: string, path: string): ApiSecurityCla
     return 'health';
   }
   if (value.includes('/internal/')) return 'owner_internal';
+  if (value.includes('/client-secure-intake')) {
+    if (method === 'GET' || /verify_identity/i.test(value)) return 'auth';
+    return 'upload';
+  }
   if (/\/auth\/(login|register|forgot|reset|recover)/i.test(value) || value.includes('/password-recovery')) {
     return 'auth';
   }

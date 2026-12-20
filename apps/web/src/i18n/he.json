@@ -1,5 +1,27 @@
 {
   "lang": "he",
+  "collect": {
+    "title": "העלאת מסמכים",
+    "identity": "תעודת זהות או מספר מזהה",
+    "continue": "המשך",
+    "drop": "גררו קבצים לכאן או בחרו קבצים",
+    "comment": "הערה למשרד (לא חובה)",
+    "submit": "שליחת מסמכים למשרד",
+    "addMore": "הוספת מסמכים נוספים",
+    "remove": "הסרה",
+    "invalid": "הקישור אינו תקף.",
+    "unavailable": "קבלת המסמכים אינה זמינה כרגע.",
+    "closed": "קבלת המסמכים סגורה.",
+    "tooMany": "נא לנסות שוב מאוחר יותר.",
+    "status": {
+      "queued": "ממתין",
+      "uploading": "מעלה",
+      "scanning": "בודק",
+      "accepted": "התקבל",
+      "duplicate": "כבר התקבל",
+      "failed": "נכשל"
+    }
+  },
   "topBar": {
     "selectOrg": "בחר ארגון",
     "signOut": "התנתק",
@@ -2421,6 +2443,13 @@
       "clientDocumentListDownload": "הורדת PDF",
       "clientDocumentListSend": "שליחה ב-DocFlow",
       "clientDocumentListEmail": "שליחה באימייל",
+      "receivedFromClient": "מסמכים שהתקבלו מהלקוח",
+      "openIntake": "פתיחת קבלה",
+      "closeIntake": "סגירת קבלה",
+      "intakeOpen": "קבלת מסמכים פתוחה",
+      "intakeClosed": "קבלת מסמכים סגורה",
+      "assignToRow": "שייך לקטגוריה",
+      "newReceived": "חדש",
       "clientDocumentListInclude": "לכלול ברשימת הלקוח",
       "clientDocumentListEmpty": "אין פריטים שנבחרו לרשימת הלקוח",
       "clientDocumentListThread": "שיחת DocFlow",

@@ -69,6 +69,8 @@ Document malware scanning (fail closed only when required):
 - Unset required flag: content guard still runs; files are stored as `not_configured` and are never labeled malware-free.
 - `DOCUMENT_DIRECT_UPLOAD_ENABLED` — exact `true` only after Storage, the scanner, and the document worker lifecycle are confirmed. Absence keeps Document Hub on the existing JSON upload path so files remain usable. Enabling also probes ClamAV (`zPING`) or the HTTP scanner; a missing live response keeps direct upload off.
 - `DOCUMENT_PROCESSING_WORKER_MODE` — `embedded` (default, in-process interval), `standalone` (API does not scan; run `npm run start:document-worker`), or `disabled` (HTTP cron `/api/v1/documents/internal/processing/run` only). Jobs are claimed with a SQL lock so two processes cannot scan the same session.
+- `CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED` — exact `true` opens client document collection after ClamAV/HTTP scanner is ready. Default off: Email keeps `/mail` compose, no upload credentials, no office intake controls.
+- `CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES` — non-production only. Combined with `CLIENT_SECURE_INTAKE_SYNTHETIC_SHA256` allowlist, lets isolated tests complete the upload path for known fixture hashes. Unknown bytes stay quarantined. Ignored when `NODE_ENV=production`.
 - `DOCUMENT_STORAGE_BACKFILL_ENABLED` — exact `true` allows `POST /api/v1/documents/internal/storage-backfill` with `{ "apply": true }` to recompute `office_storage_usage`. Default is dry-run / no write. Do not run against production until confirmed.
 
 Re-enable only after explicit Owner approval:

@@ -323,7 +323,8 @@ function ensureRecord(v: unknown): Record<string, unknown> {
  */
 export type IntakeWorkEventCaller =
   | { kind: 'office_request'; ctx: RequestContext }
-  | { kind: 'docflow_portal_trust'; orgId: string; auditActorUserId: string | null };
+  | { kind: 'docflow_portal_trust'; orgId: string; auditActorUserId: string | null }
+  | { kind: 'secure_document_intake'; orgId: string; auditActorUserId: string | null };
 
 /** Canonical intake idempotency_key: source_entity_id|event_type|period_key. */
 export function workEngineIntakeDedupKey(

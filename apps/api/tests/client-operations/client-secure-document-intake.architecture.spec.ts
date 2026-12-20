@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { classifyApiRequest } from '../../src/shared/api-security.pure.js';
+import {
+  inspectIntakePdfPasswordProtection,
+  intakeActivationEnabled,
+  intakeWorkPeriodKey,
+} from '../../src/domains/client-operations/client-secure-document-intake.pure.js';
+import { decideMalwareScanGate } from '../../src/shared/document-malware-scan.pure.js';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const repo = (...parts: string[]) => readFileSync(join(dir, ...parts), 'utf8');
+
+test('new Email intake links are /collect and old /mail compose stays compose-only', () => {
+  const send = repo('../../src/domains/client-operations/client-annual-client-document-list.service.ts');
+  assert.match(send, /isClientSecureDocumentIntakeProductionReady/);
+  assert.match(send, /ensureClientSecureDocumentIntakeLink/);
+  assert.match(send, /buildClientSecureIntakeUrl/);
+  assert.match(send, /collectHref \|\| chooserHref/);
+  const compose = repo('../../src/domains/delivery/office-mail-compose-token.pure.ts');
+  assert.doesNotMatch(compose, /secure_document_upload/);
+  const app = repo('../../../web/src/App.tsx');
+  assert.match(app, /path="\/mail"/);
+  assert.match(app, /path="\/collect"/);
+  const page = repo('../../../web/src/pages/ClientSecureDocumentIntakePage.tsx');
+  assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB/i);
+  assert.match(page, /X-Client-Intake-Session/);
+  assert.match(page, /Powered by NodexPro/);
+  assert.match(page, /שליחת מסמכים למשרד|collect\.submit/);
+});
+
+test('intake security class, fail-closed scanner, and encrypted PDF rejection', () => {
+  assert.equal(classifyApiRequest('GET', '/api/v1/public/client-secure-intake'), 'auth');
+  assert.equal(classifyApiRequest('POST', '/api/v1/public/client-secure-intake/commands'), 'upload');
+  assert.equal(intakeActivationEnabled('true'), true);
+  assert.equal(intakeActivationEnabled(''), false);
+  const encrypted = Buffer.from('%PDF-1.4\n1 0 obj\n<</Encrypt 2 0 R>>\nendobj\n%%EOF\n');
+  assert.equal(inspectIntakePdfPasswordProtection(encrypted), 'Password-protected files cannot be inspected');
+  const cleanPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+  assert.equal(inspectIntakePdfPasswordProtection(cleanPdf), null);
+  assert.equal(
+    decideMalwareScanGate({ required: true, configured: false, available: false, infected: null }).allow,
+    false,
+  );
+  assert.equal(
+    decideMalwareScanGate({ required: true, configured: true, available: false, infected: null }).allow,
+    false,
+  );
+  const scanSvc = repo('../../src/shared/document-malware-scan.service.ts');
+  assert.match(scanSvc, /export async function scanUploadBufferFailClosed/);
+  assert.match(scanSvc, /required: true/);
+  const intakeSvc = repo('../../src/domains/client-operations/client-secure-document-intake.service.ts');
+  assert.doesNotMatch(intakeSvc, /scanUploadBufferFailClosed/);
+  assert.match(intakeSvc, /client_secure_intake_mark_scanning/);
+  assert.doesNotMatch(intakeSvc, /clean\s*=\s*true/);
+  const scanWorker = repo('../../src/domains/client-operations/client-secure-document-intake.scan-worker.ts');
+  assert.match(scanWorker, /scanUploadBufferFailClosed/);
+  assert.match(scanWorker, /processClientSecureIntakeScanJobs/);
+  assert.doesNotMatch(scanWorker, /clean\s*=\s*true/);
+});
+
+test('intake period keys stay bound to report year or capital instance, not the live tab', () => {
+  assert.equal(
+    intakeWorkPeriodKey({ kind: 'annual', taxYear: 2025, capitalInstanceId: null }),
+    'client_operations:annual_report:2025',
+  );
+  assert.equal(
+    intakeWorkPeriodKey({
+      kind: 'capital',
+      taxYear: 2025,
+      capitalInstanceId: '11111111-1111-1111-1111-111111111111',
+    }),
+    'client_operations:capital_declaration:11111111-1111-1111-1111-111111111111',
+  );
+  assert.equal(intakeWorkPeriodKey({ kind: 'annual', taxYear: null, capitalInstanceId: null }), null);
+});
+
+test('migration 297 is additive with tenant RLS, unique folders, quota RPCs, and monotonic cursors', () => {
+  const sql = repo('../../../../supabase/migrations/297_client_secure_document_intake.sql');
+  assert.match(sql, /client_secure_document_intakes/);
+  assert.match(sql, /uq_client_received_folder_annual/);
+  assert.match(sql, /uq_client_received_folder_capital/);
+  assert.match(sql, /unique \(folder_id, content_sha256\)/);
+  assert.match(sql, /client_secure_intake_reserve_batch/);
+  assert.match(sql, /104857600/);
+  assert.match(sql, /force row level security/);
+  assert.match(sql, /grant execute[^\n]+service_role/);
+  assert.doesNotMatch(sql, /to authenticated/);
+  const mapping = repo('../../src/domains/work-engine/work-engine.event-mapping.service.ts');
+  assert.match(mapping, /client_operations\.secure_document_received/);
+  const annual = repo('../../src/domains/client-operations/client-annual-report-tab.service.ts');
+  assert.match(annual, /ack_client_received_documents/);
+  assert.match(annual, /open_client_secure_document_intake/);
+  assert.doesNotMatch(annual, /toggle_annual_document_received[\s\S]{0,80}received_file/);
+  const sql298 = repo('../../../../supabase/migrations/298_client_secure_document_intake_scan_worker.sql');
+  assert.match(sql298, /client_secure_intake_claim_next_scan/);
+  assert.match(sql298, /client_secure_intake_unread_count/);
+  assert.match(sql298, /for update skip locked/);
+  assert.match(mapping, /period_key/);
+});

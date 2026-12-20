@@ -41,6 +41,7 @@ import { workEngineRoutes } from './domains/work-engine/work-engine.routes.js';
 import { incomeRoutes } from './domains/income/income.routes.js';
 import { accountingBaseRoutes } from './domains/accounting-base/accounting-base.routes.js';
 import { publicCatalogRoutes } from './domains/public-catalog/public-catalog.routes.js';
+import { clientSecureIntakePublicRoutes } from './domains/client-operations/client-secure-document-intake.routes.js';
 import { paymentOfficeRoutes, paymentWebhookRoutes } from './domains/payments/payment.routes.js';
 import { billingRoutes } from './domains/billing/billing.routes.js';
 import {
@@ -230,6 +231,7 @@ app.get('/api/v1/ready', async (_req, res) => {
 app.use(resilienceBulkheadMiddleware);
 
 app.use('/api/v1/public', publicCatalogRoutes);
+app.use('/api/v1/public/client-secure-intake', clientSecureIntakePublicRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/organizations', organizationsRoutes);
 app.use('/api/v1/organizations', membershipsRoutes);

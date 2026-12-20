@@ -32,6 +32,11 @@ import { printableReportLang } from './client-operations-printable-reports.pure.
 import { loadLinkedOfficeLogoBytes } from '../organization-settings/organization-settings.service.js';
 import { getPlatformPublicUrlForInvite } from '../../shared/owner-email-provider-config.service.js';
 import {
+  ensureClientSecureDocumentIntakeLink,
+  isClientSecureDocumentIntakeProductionReady,
+} from './client-secure-document-intake.service.js';
+import { buildClientSecureIntakeUrl } from './client-secure-document-intake.pure.js';
+import {
   buildMailtoUrl,
   buildWhatsappMeUrl,
   detectOfficeLogoKind,
@@ -748,6 +753,20 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     });
   }
   if (branding.officeEmail) {
+    const collectHref = (await isClientSecureDocumentIntakeProductionReady())
+      ? buildClientSecureIntakeUrl(
+          portalBase,
+          (
+            await ensureClientSecureDocumentIntakeLink({
+              orgId: input.orgId,
+              clientId: input.clientId,
+              scope: input.scope,
+              taxYear: reportingPeriodYear,
+              actorUserId: input.ctx.user.id,
+            })
+          ).token,
+        )
+      : '';
     const chooserHref = buildOfficeMailChooserUrl(
       portalBase,
       signOfficeMailComposeToken({
@@ -760,7 +779,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     );
     channels.push({
       id: 'email',
-      href: chooserHref || buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
+      href: collectHref || chooserHref || buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
       title: channelCopy.emailTitle,
       subtitle: channelCopy.emailSubtitle,
       highlight: false,

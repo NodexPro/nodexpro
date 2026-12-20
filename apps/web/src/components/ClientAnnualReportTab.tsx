@@ -64,6 +64,11 @@ function annualDocLabel(t: (key: string) => string, row: AnnualDocumentRowDto): 
 import '../styles/nx-annual-report-tab.css';
 import '../styles/nx-workspace-annual-tab.css';
 
+const annualPdfListBusyKindByCommand: Record<string, 'email' | 'docflow'> = {
+  send_client_document_list_via_email: 'email',
+  send_client_document_list_via_docflow: 'docflow',
+};
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -510,12 +515,7 @@ export function ClientAnnualReportTab({
     if (pdfListLockRef.current) return null;
     pdfListLockRef.current = true;
     const command = beginAnnualCommandContext();
-    const busyKind =
-      type === 'send_client_document_list_via_email'
-        ? 'email'
-        : type === 'send_client_document_list_via_docflow'
-          ? 'docflow'
-          : 'generate';
+    const busyKind = annualPdfListBusyKindByCommand[type] ?? 'generate';
     setPdfListBusy(true);
     setPdfListBusyKind(busyKind);
     setPdfListBusyLabel(
@@ -1532,6 +1532,13 @@ export function ClientAnnualReportTab({
         ) : null}
       </div>
 
+      <ClientReceivedDocumentsFolder
+        annualTab={annualTab}
+        busy={busy}
+        onCommand={(type, payload) => void postCmd(type, payload)}
+        onOpenFile={(fileAssetId) => void openFile(fileAssetId)}
+      />
+
       <AnnualArchiveFolders
         annualTab={annualTab}
         busy={busy}
@@ -1841,6 +1848,123 @@ function DocumentRow({
         />
       </td>
     </tr>
+  );
+}
+
+function ClientReceivedDocumentsFolder({
+  annualTab,
+  busy,
+  onCommand,
+  onOpenFile,
+}: {
+  annualTab: AnnualTabModel;
+  busy: boolean;
+  onCommand: (type: string, payload: Record<string, unknown>) => void;
+  onOpenFile: (fileAssetId: string) => void;
+}) {
+  const { t } = useI18n();
+  const received = annualTab.client_received_documents;
+  const [open, setOpen] = useState(false);
+  if (!received) return null;
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next) {
+      if (!received.ack_on_open) return;
+      onCommand('ack_client_received_documents', {
+        folder_id: received.folder_id,
+        viewed_through_at: received.viewed_through_at,
+        viewed_through_id: received.viewed_through_id,
+      });
+    }
+  };
+
+  return (
+    <section className="nx-annual-logical-folders" data-testid="client-received-documents">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <h3 className="nx-annual-card-title">{t('clientOperations.annual.receivedFromClient')}</h3>
+        {received.can_manage_intake ? (
+          <button
+            type="button"
+            className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+            disabled={busy}
+            onClick={() => onCommand(received.intake_command, {})}
+          >
+            {received.intake_open ? t('clientOperations.annual.closeIntake') : t('clientOperations.annual.openIntake')}
+          </button>
+        ) : null}
+      </div>
+      <p className="nx-annual-dash">
+        {received.intake_open ? t('clientOperations.annual.intakeOpen') : t('clientOperations.annual.intakeClosed')}
+      </p>
+      {received.folder_visible ? (
+        <ul className="nx-annual-logical-folder-list">
+          <li className={`nx-annual-logical-folder${open ? ' is-open' : ''}`}>
+            <button
+              type="button"
+              className="nx-annual-logical-folder-head"
+              aria-expanded={open}
+              onClick={toggle}
+              data-testid="client-received-folder"
+            >
+              <IconFolder />
+              <strong>{received.folder_name}</strong>
+              {received.unread_visible ? (
+                <span className="nx-received-unread" aria-label={t('clientOperations.annual.newReceived')}>
+                  {received.unread_count}
+                </span>
+              ) : null}
+            </button>
+            {open ? (
+              <ul className="nx-annual-logical-folder-files">
+                {received.show_empty_files ? (
+                  <li className="nx-annual-dash">{t('clientOperations.annual.folderEmpty')}</li>
+                ) : (
+                  received.files.map((file) => (
+                    <li key={file.id} className="nx-annual-logical-folder-file">
+                      <span className="nx-annual-folder-file-name">{file.file_name}</span>
+                      <span className="nx-annual-folder-file-date">{file.received_at.slice(0, 10)}</span>
+                      {file.can_open ? (
+                        <button
+                          type="button"
+                          className="nx-annual-folder-file-preview"
+                          disabled={busy}
+                          onClick={() => onOpenFile(file.file_asset_id)}
+                        >
+                          {t('clientOperations.annual.previewFile')}
+                        </button>
+                      ) : null}
+                      {file.show_assign ? (
+                        <select
+                          disabled={busy}
+                          defaultValue=""
+                          onChange={(e) => {
+                            const rowId = e.target.value;
+                            if (!rowId) return;
+                            onCommand('assign_client_received_document', {
+                              received_file_id: file.id,
+                              row_id: rowId,
+                            });
+                          }}
+                        >
+                          <option value="">{t('clientOperations.annual.assignToRow')}</option>
+                          {received.assign_targets.map((target) => (
+                            <option key={target.row_id} value={target.row_id}>
+                              {target.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                    </li>
+                  ))
+                )}
+              </ul>
+            ) : null}
+          </li>
+        </ul>
+      ) : null}
+    </section>
   );
 }
 

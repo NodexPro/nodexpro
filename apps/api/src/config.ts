@@ -30,6 +30,9 @@ export const config = {
   },
   // Exact "true" only. Direct-to-storage stays off until Storage + scanner lifecycle is confirmed.
   documentDirectUploadEnabled: String(process.env.DOCUMENT_DIRECT_UPLOAD_ENABLED ?? '').trim().toLowerCase() === 'true',
+  // Exact "true" only. Secure client document intake stays closed until scanner + Storage are confirmed.
+  clientSecureDocumentIntakeEnabled:
+    String(process.env.CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED ?? '').trim().toLowerCase() === 'true',
   documentProcessingWorkerMode: (() => {
     const value = String(process.env.DOCUMENT_PROCESSING_WORKER_MODE ?? 'embedded').trim().toLowerCase();
     if (value === 'standalone' || value === 'disabled') return value;

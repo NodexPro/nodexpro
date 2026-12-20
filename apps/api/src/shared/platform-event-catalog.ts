@@ -51,6 +51,8 @@ export const PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_PAYMENT_ATTESTED =
   'client_operations.obligation_payment_attested' as const;
 export const PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_OFFICE_RESPONSIBILITY_ENDED =
   'client_operations.obligation_office_responsibility_ended' as const;
+export const PLATFORM_EVENT_CLIENT_OPERATIONS_SECURE_DOCUMENT_RECEIVED =
+  'client_operations.secure_document_received' as const;
 
 export const PLATFORM_EVENT_CLIENT_OPERATIONS_TYPES = [
   PLATFORM_EVENT_CLIENT_OPERATIONS_ANNUAL_REPORT_DOCUMENTS_MISSING,
@@ -231,6 +233,12 @@ export const PLATFORM_EVENT_CATALOG: readonly PlatformEventCatalogEntry[] = [
     'client_operations',
     CLIENT_OPERATIONS_SCHEMA_VERSION,
     'Office responsibility for a Client Operations obligation ended (טיפול חיצוני). Row kept; not filed/paid. Work Engine mapping pending.',
+  ),
+  entry(
+    PLATFORM_EVENT_CLIENT_OPERATIONS_SECURE_DOCUMENT_RECEIVED,
+    'client_operations',
+    CLIENT_OPERATIONS_SCHEMA_VERSION,
+    'Client submitted a verified document through Annual/Capital secure intake; maps to secure_document_received.',
   ),
 
   // —— Payroll / VAT / Annual Reports (via Client Obligations bridge) ——

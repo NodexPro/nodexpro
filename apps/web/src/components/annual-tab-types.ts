@@ -337,6 +337,33 @@ export type AnnualTabModel = {
     }>;
     docflow_threads: Array<{ thread_id: string; label: string }>;
   };
+  client_received_documents?: {
+    folder_visible: boolean;
+    folder_id: string | null;
+    folder_name: string;
+    unread_count: number;
+    viewed_through_at: string | null;
+    viewed_through_id: string | null;
+    intake_open: boolean;
+    can_manage_intake: boolean;
+    can_ack: boolean;
+    unread_visible: boolean;
+    show_empty_files: boolean;
+    ack_on_open: boolean;
+    intake_command: 'open_client_secure_document_intake' | 'close_client_secure_document_intake';
+    files: Array<{
+      id: string;
+      file_asset_id: string;
+      file_name: string;
+      byte_size: number;
+      received_at: string;
+      comment_text: string | null;
+      can_open: boolean;
+      can_assign: boolean;
+      show_assign: boolean;
+    }>;
+    assign_targets: Array<{ row_id: string; label: string }>;
+  };
   capital_folders?: Array<{
     folder_key: string;
     instance_id: string;

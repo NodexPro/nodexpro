@@ -149,6 +149,11 @@ export const AUDIT_ACTIONS = {
   CLIENT_PAYROLL_UPDATED: 'client_payroll.updated',
   /** דוח שנתי — פקודות annual tab */
   CLIENT_ANNUAL_REPORT_UPDATED: 'client_annual_report.updated',
+  CLIENT_SECURE_INTAKE_LINK_MINTED: 'client_secure_intake.link_minted',
+  CLIENT_SECURE_INTAKE_IDENTITY_VERIFIED: 'client_secure_intake.identity_verified',
+  CLIENT_SECURE_INTAKE_FILE_ACCEPTED: 'client_secure_intake.file_accepted',
+  CLIENT_SECURE_INTAKE_OPENED: 'client_secure_intake.opened',
+  CLIENT_SECURE_INTAKE_CLOSED: 'client_secure_intake.closed',
   /** מסמכי לקוח — פקודות workspace תיקיות ומסמכים */
   CLIENT_DOCUMENTS_WORKSPACE_UPDATED: 'client_documents_workspace.updated',
   /** שמירת כרטיס "פרטי לקוח" במסך תפעול הלקוח (לא שינוי סכימת audit_log) */

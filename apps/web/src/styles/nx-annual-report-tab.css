@@ -1015,6 +1015,20 @@
   padding: 8px 10px;
 }
 
+.nx-received-unread {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-inline-start: 6px;
+  border-radius: 999px;
+  background: #d61f26;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
 .nx-annual-logical-folder-head {
   display: flex;
   align-items: center;

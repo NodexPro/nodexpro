@@ -30,6 +30,10 @@ const OfficeMailComposePage = lazyPage(
   () => import('./pages/OfficeMailComposePage'),
   'OfficeMailComposePage',
 );
+const ClientSecureDocumentIntakePage = lazyPage(
+  () => import('./pages/ClientSecureDocumentIntakePage'),
+  'ClientSecureDocumentIntakePage',
+);
 const LandingClientOperationsPage = lazyPage(
   () => import('./pages/LandingClientOperationsPage'),
   'LandingClientOperationsPage',
@@ -243,6 +247,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/mail" element={<OfficeMailComposePage />} />
+      <Route path="/collect" element={<ClientSecureDocumentIntakePage />} />
       <Route path="/modules/client-operations" element={<LandingClientOperationsPage />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/confirm" element={<AuthConfirm />} />
