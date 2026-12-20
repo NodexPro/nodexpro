@@ -32,8 +32,14 @@ test('new Email intake links are /collect and old /mail compose stays compose-on
   const page = repo('../../../web/src/pages/ClientSecureDocumentIntakePage.tsx');
   assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB/i);
   assert.match(page, /X-Client-Intake-Session/);
-  assert.match(page, /Powered by NodexPro/);
-  assert.match(page, /שליחת מסמכים למשרד|collect\.submit/);
+  assert.match(page, /ClientDocumentPublicShell/);
+  assert.match(page, /mailCompose\.attachAndSend/);
+  const shell = repo('../../../web/src/pages/ClientDocumentPublicShell.tsx');
+  assert.match(shell, /Powered by NodexPro/);
+  const mail = repo('../../../web/src/pages/OfficeMailComposePage.tsx');
+  assert.doesNotMatch(mail, /mailto:/);
+  assert.doesNotMatch(mail, /PublicSiteShell/);
+  assert.doesNotMatch(send, /buildMailtoUrl/);
 });
 
 test('intake security class, fail-closed scanner, and encrypted PDF rejection', () => {

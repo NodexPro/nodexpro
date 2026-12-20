@@ -10,6 +10,7 @@ import {
   OFFICE_MAIL_COMPOSE_PATH,
   buildOfficeBrandedClientEmail,
   buildOfficeMailChooserUrl,
+  renderOfficeLogoSignatureHtml,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
   personalClientEmailGreeting,
@@ -372,8 +373,44 @@ test('greeting uses the client card name and keeps the office name only in the s
   assert.doesNotMatch(header, /cid:office-logo/);
   assert.match(named.bodyHtml, /בברכה,<br>כהן ושות׳/);
   assert.match(named.bodyHtml, /max-width:72px/);
+  assert.match(named.bodyHtml, /dir="ltr"/);
+  assert.match(named.bodyHtml, /direction:ltr/);
+  const signature = named.bodyHtml.slice(named.bodyHtml.indexOf('cid:office-logo') - 220, named.bodyHtml.indexOf('cid:office-logo') + 80);
+  assert.match(signature, /text-align:left/);
+  assert.ok(named.bodyHtml.indexOf('cid:office-logo') < named.bodyHtml.indexOf('בברכה,<br>כהן ושות׳'));
   assert.ok(named.bodyHtml.indexOf('cid:office-logo') > named.bodyHtml.indexOf('שלום, ישראל ישראלי,'));
   assert.match(fallback.bodyHtml, /שלום רב,/);
+});
+
+test('office logo stays on the reader physical left for HE, EN, and RU', () => {
+  const html = renderOfficeLogoSignatureHtml({
+    logoHtml: '<img src="cid:office-logo" alt="" width="72" />',
+    signatureNameHtml: '<p>Office</p>',
+    textAlign: 'right',
+  });
+  assert.match(html, /dir="ltr"/);
+  assert.match(html, /direction:ltr/);
+  assert.ok(html.indexOf('cid:office-logo') < html.indexOf('<p>Office</p>'));
+  for (const language of ['he', 'en', 'ru'] as const) {
+    const built = buildOfficeBrandedClientEmail({
+      organizationId: 'org',
+      documentType: 'capital_client_document_list',
+      officeDisplayName: 'Office A',
+      language,
+      recipientEmail: 'a@example.com',
+      includeOfficeLogo: true,
+      officeLogoContentId: OFFICE_LOGO_CONTENT_ID,
+    });
+    const table = built.bodyHtml.slice(
+      built.bodyHtml.indexOf('role="presentation" dir="ltr"'),
+      built.bodyHtml.indexOf(NODEXPRO_POWERED_BY_LABEL),
+    );
+    assert.match(table, /width="72"/);
+    assert.match(table, /max-width:72px/);
+    assert.match(table, /height:auto/);
+    assert.ok(table.indexOf('cid:office-logo') < table.indexOf('Office A'));
+    assert.match(built.bodyHtml, /Powered by NodexPro/);
+  }
 });
 
 test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () => {

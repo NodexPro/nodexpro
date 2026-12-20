@@ -1,14 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fetchOfficeMailCompose, type OfficeMailComposeAggregate } from '../api/public-catalog';
-import { PublicSiteShell } from '../components/public/PublicSiteShell';
 import { useI18n } from '../i18n/I18nProvider';
-import {
-  buildOfficeMailtoHref,
-  officeMailComposeSubject,
-  parseOfficeMailComposeSearch,
-} from './office-mail-compose.pure';
-import '../styles/nx-public-shell.css';
+import { ClientDocumentPublicShell } from './ClientDocumentPublicShell';
+import { officeMailComposeSubject, parseOfficeMailComposeSearch } from './office-mail-compose.pure';
 
 export function OfficeMailComposePage() {
   const { t, lang } = useI18n();
@@ -16,11 +11,9 @@ export function OfficeMailComposePage() {
   const parsed = useMemo(() => parseOfficeMailComposeSearch(location.search), [location.search]);
   const [compose, setCompose] = useState<OfficeMailComposeAggregate | null>(null);
   const [invalid, setInvalid] = useState(!parsed);
-  const [copied, setCopied] = useState(false);
-  const subject = compose
-    ? officeMailComposeSubject(compose.kind, lang, compose.reporting_year)
-    : '';
-  const mailto = compose && subject ? buildOfficeMailtoHref(compose.office_email, subject) : '';
+  const title = compose
+    ? officeMailComposeSubject(compose.kind, lang, compose.reporting_year) || t('mailCompose.title')
+    : t('mailCompose.title');
 
   useEffect(() => {
     if (!parsed) {
@@ -48,42 +41,24 @@ export function OfficeMailComposePage() {
     };
   }, [parsed]);
 
-  const copyAddress = async () => {
-    if (!compose) return;
-    try {
-      await navigator.clipboard.writeText(compose.office_email);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   return (
-    <PublicSiteShell>
-      <section className="nx-mail-compose" data-testid="office-mail-compose">
-        <h1 className="nx-mail-compose__title">{t('mailCompose.title')}</h1>
-        {compose ? (
-          <>
-            <p className="nx-mail-compose__lead">{t('mailCompose.lead')}</p>
-            <p className="nx-mail-compose__address" dir="ltr">
-              {compose.office_email}
-            </p>
-            <p className="nx-mail-compose__note">{t('mailCompose.noAutoSend')}</p>
-            <div className="nx-mail-compose__actions">
-              {mailto ? (
-                <a className="nx-mail-compose__btn" href={mailto}>
-                  {t('mailCompose.openApp')}
-                </a>
-              ) : null}
-              <button type="button" className="nx-mail-compose__btn nx-mail-compose__btn--ghost" onClick={() => void copyAddress()}>
-                {copied ? t('mailCompose.copied') : t('mailCompose.copy')}
-              </button>
-            </div>
-          </>
-        ) : invalid ? (
-          <p className="nx-mail-compose__lead">{t('mailCompose.invalid')}</p>
-        ) : null}
-      </section>
-    </PublicSiteShell>
+    <ClientDocumentPublicShell testId="office-mail-compose">
+      <h1 className="nx-collect__title">{title}</h1>
+      {compose ? (
+        <>
+          <p className="nx-collect__lead">{t('mailCompose.lead')}</p>
+          <p className="nx-collect__unavailable" role="status">
+            {t('mailCompose.unavailable')}
+          </p>
+          <div className="nx-collect__actions">
+            <button type="button" className="nx-glass-btn nx-glass-btn--purple" disabled>
+              {t('mailCompose.attachAndSend')}
+            </button>
+          </div>
+        </>
+      ) : invalid ? (
+        <p className="nx-collect__lead">{t('mailCompose.invalid')}</p>
+      ) : null}
+    </ClientDocumentPublicShell>
   );
 }

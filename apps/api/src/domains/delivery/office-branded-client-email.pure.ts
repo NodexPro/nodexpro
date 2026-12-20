@@ -358,6 +358,24 @@ function renderChannelsHtml(
     ${emailFallback}`;
 }
 
+/** Logo is always the reader's physical left. Inner name cell keeps HE/EN/RU text direction. */
+export function renderOfficeLogoSignatureHtml(input: {
+  logoHtml: string;
+  signatureNameHtml: string;
+  textAlign: 'left' | 'right';
+}): string {
+  if (!input.logoHtml) {
+    return `<div style="margin:18px 0 0;">${input.signatureNameHtml}</div>`;
+  }
+  const nameDir = input.textAlign === 'right' ? 'rtl' : 'ltr';
+  return `<table role="presentation" dir="ltr" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0 0;direction:ltr;">
+        <tr>
+          <td dir="ltr" style="vertical-align:middle;width:80px;text-align:left;">${input.logoHtml}</td>
+          <td dir="${nameDir}" style="vertical-align:middle;text-align:${input.textAlign};">${input.signatureNameHtml}</td>
+        </tr>
+      </table>`;
+}
+
 function renderChannelsText(channels: readonly OfficeBrandedClientEmailChannel[], heading: string): string {
   if (!channels.length) return '';
   const lines = channels.map((channel) => `${channel.title} — ${channel.subtitle}: ${channel.href}`);
@@ -407,14 +425,11 @@ export function buildOfficeBrandedClientEmail(
     ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="72" style="display:block;border:0;outline:none;text-decoration:none;max-width:72px;height:auto;margin:0;" />`
     : '';
   const signatureNameHtml = `<p style="margin:0;text-align:${align};">${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>`;
-  const signatureHtml = logoHtml
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0 0;">
-        <tr>
-          <td style="vertical-align:middle;text-align:${align};">${signatureNameHtml}</td>
-          <td style="vertical-align:middle;width:80px;text-align:${align === 'right' ? 'left' : 'right'};">${logoHtml}</td>
-        </tr>
-      </table>`
-    : `<div style="margin:18px 0 0;">${signatureNameHtml}</div>`;
+  const signatureHtml = renderOfficeLogoSignatureHtml({
+    logoHtml,
+    signatureNameHtml,
+    textAlign: align,
+  });
   const channelsHtml = renderChannelsHtml(channels, copy.channelsHeading, align);
   const bodyText = [
     greeting,

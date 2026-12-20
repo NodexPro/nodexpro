@@ -58,9 +58,3 @@ export function officeMailComposeSubject(
   if (language === 'ru') return `Документы для годового отчёта за ${year} год`;
   return `מסמכים לדוח שנתי לשנת ${year}`;
 }
-
-export function buildOfficeMailtoHref(officeEmail: string, subject: string): string {
-  const to = sanitizeOfficeMailAddress(officeEmail);
-  if (!to || /[\r\n]/.test(subject)) return '';
-  return `mailto:${to}?subject=${encodeURIComponent(subject)}`;
-}

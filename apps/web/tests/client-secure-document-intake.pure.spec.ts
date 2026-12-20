@@ -19,9 +19,17 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(app, /path="\/mail"/);
   const page = readFileSync(join(dir, '../src/pages/ClientSecureDocumentIntakePage.tsx'), 'utf8');
   assert.match(page, /nx-collect/);
-  assert.match(page, /Powered by NodexPro/);
+  assert.match(page, /ClientDocumentPublicShell/);
+  assert.match(page, /mailCompose\.attachAndSend/);
+  assert.match(page, /collect\.unavailable/);
+  assert.doesNotMatch(page, /PublicSiteShell/);
+  assert.doesNotMatch(page, /mailto:/);
   assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB/i);
   assert.match(page, /X-Client-Intake-Session/);
+  const css = readFileSync(join(dir, '../src/styles/nx-collect.css'), 'utf8');
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+  assert.match(css, /text-overflow:\s*unset/);
+  assert.doesNotMatch(css, /text-overflow:\s*ellipsis/);
   const tab = readFileSync(join(dir, '../src/components/ClientAnnualReportTab.tsx'), 'utf8');
   assert.match(tab, /ack_client_received_documents/);
   assert.match(tab, /nx-received-unread/);

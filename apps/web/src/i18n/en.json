@@ -10,7 +10,7 @@
     "addMore": "Add more documents",
     "remove": "Remove",
     "invalid": "This link is not valid.",
-    "unavailable": "Document collection is not available right now.",
+    "unavailable": "Secure document upload is temporarily unavailable. Nothing was sent.",
     "closed": "Document collection is closed.",
     "tooMany": "Please try again later.",
     "status": {
@@ -977,13 +977,11 @@
     "organizationCreatedSessionFailed": "Organization created but the workspace is out of sync. Refresh or open Dashboard."
   },
   "mailCompose": {
-    "title": "Email the office",
-    "lead": "Choose how to open email to the office. Documents are not sent automatically.",
-    "noAutoSend": "The message is sent only after you write and send it yourself.",
-    "openApp": "Open email app",
-    "copy": "Copy office email",
-    "copied": "Address copied",
-    "invalid": "This email link is not valid."
+    "title": "Send documents to the office",
+    "lead": "Attach and send documents to the office through the protected upload page.",
+    "attachAndSend": "Attach and send documents",
+    "unavailable": "Secure document upload is temporarily unavailable. Nothing was sent.",
+    "invalid": "This document-send link is not valid."
   },
   "landing": {
     "brandHome": "NodexPro home",

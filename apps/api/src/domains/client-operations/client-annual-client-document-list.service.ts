@@ -37,7 +37,6 @@ import {
 } from './client-secure-document-intake.service.js';
 import { buildClientSecureIntakeUrl } from './client-secure-document-intake.pure.js';
 import {
-  buildMailtoUrl,
   buildWhatsappMeUrl,
   detectOfficeLogoKind,
   sanitizeOfficeWhatsappNumber,
@@ -777,14 +776,17 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
         nowMs: Date.now(),
       }),
     );
-    channels.push({
-      id: 'email',
-      href: collectHref || chooserHref || buildMailtoUrl(branding.officeEmail, channelCopy.replySubject),
-      title: channelCopy.emailTitle,
-      subtitle: channelCopy.emailSubtitle,
-      highlight: false,
-      visibleAddress: branding.officeEmail,
-    });
+    const emailHref = collectHref || chooserHref;
+    if (emailHref) {
+      channels.push({
+        id: 'email',
+        href: emailHref,
+        title: channelCopy.emailTitle,
+        subtitle: channelCopy.emailSubtitle,
+        highlight: false,
+        visibleAddress: branding.officeEmail,
+      });
+    }
   }
   const includeOfficeLogo = branding.displayLogoOnEmails && Boolean(branding.logoFileAssetId);
   const [file, logo, clientRow] = await Promise.all([

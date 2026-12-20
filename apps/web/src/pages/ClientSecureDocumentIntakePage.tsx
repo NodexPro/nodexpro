@@ -7,8 +7,7 @@ import {
   formatIntakeFileSize,
   parseClientSecureIntakeSearch,
 } from './client-secure-document-intake.pure';
-import '../styles/nx-collect.css';
-import '../styles/nx-office-deep-ocean.css';
+import { ClientDocumentPublicShell } from './ClientDocumentPublicShell';
 
 type IntakeAggregate = {
   aggregate_key: 'client_secure_document_intake';
@@ -45,7 +44,7 @@ function reportTitle(aggregate: IntakeAggregate, lang: string): string {
 }
 
 export function ClientSecureDocumentIntakePage() {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang } = useI18n();
   const location = useLocation();
   const parsed = useMemo(() => parseClientSecureIntakeSearch(location.search), [location.search]);
   const [aggregate, setAggregate] = useState<IntakeAggregate | null>(null);
@@ -56,20 +55,6 @@ export function ClientSecureDocumentIntakePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dragRef = useRef(false);
-
-  useEffect(() => {
-    const robots = document.createElement('meta');
-    robots.name = 'robots';
-    robots.content = 'noindex, nofollow, noarchive';
-    const referrer = document.createElement('meta');
-    referrer.name = 'referrer';
-    referrer.content = 'no-referrer';
-    document.head.append(robots, referrer);
-    return () => {
-      robots.remove();
-      referrer.remove();
-    };
-  }, []);
 
   const load = async (token: string, session: string | null) => {
     const headers: Record<string, string> = {};
@@ -218,18 +203,11 @@ export function ClientSecureDocumentIntakePage() {
     }
   };
 
-  const dir = lang === 'he' ? 'rtl' : 'ltr';
   const title = aggregate ? reportTitle(aggregate, lang) : t('collect.title');
   const allDone = files.length > 0 && files.every((row) => row.status === 'accepted' || row.status === 'duplicate');
 
   return (
-    <main className="nx-collect nx-office-ocean" dir={dir} data-testid="client-secure-intake">
-      <section className="nx-collect__card">
-        <div className="nx-collect__langs">
-          <button type="button" onClick={() => setLang('he')}>HE</button>
-          <button type="button" onClick={() => setLang('en')}>EN</button>
-          <button type="button" onClick={() => setLang('ru')}>RU</button>
-        </div>
+    <ClientDocumentPublicShell testId="client-secure-intake">
         <div className="nx-collect__brand">
           {aggregate?.office_logo_data_url ? (
             <img className="nx-collect__logo" src={aggregate.office_logo_data_url} alt="" />
@@ -237,9 +215,20 @@ export function ClientSecureDocumentIntakePage() {
           <p className="nx-collect__office">{aggregate?.office_name || 'NodexPro'}</p>
         </div>
         <h1 className="nx-collect__title">{title}</h1>
-        {!parsed || aggregate?.state === 'invalid' ? <p>{t('collect.invalid')}</p> : null}
-        {aggregate?.state === 'unavailable' ? <p>{t('collect.unavailable')}</p> : null}
-        {aggregate?.state === 'closed' ? <p>{t('collect.closed')}</p> : null}
+        {!parsed || aggregate?.state === 'invalid' ? <p className="nx-collect__lead">{t('collect.invalid')}</p> : null}
+        {aggregate?.state === 'unavailable' ? (
+          <>
+            <p className="nx-collect__unavailable" role="status">
+              {t('collect.unavailable')}
+            </p>
+            <div className="nx-collect__actions">
+              <button type="button" className="nx-glass-btn nx-glass-btn--purple" disabled>
+                {t('mailCompose.attachAndSend')}
+              </button>
+            </div>
+          </>
+        ) : null}
+        {aggregate?.state === 'closed' ? <p className="nx-collect__lead">{t('collect.closed')}</p> : null}
         {error ? <p className="nx-collect__error">{error}</p> : null}
 
         {aggregate?.state === 'identify' ? (
@@ -247,6 +236,7 @@ export function ClientSecureDocumentIntakePage() {
             <label className="nx-collect__field">
               {t('collect.identity')}
               <input
+                className="nx-glass-input nx-office-ocean__control"
                 value={identity}
                 onChange={(e) => setIdentity(e.target.value)}
                 autoComplete="off"
@@ -255,7 +245,7 @@ export function ClientSecureDocumentIntakePage() {
               />
             </label>
             <div className="nx-collect__actions">
-              <button type="button" className="nx-btn nx-btn-primary nx-btn-taxes-compact" disabled={busy} onClick={() => void onVerify()}>
+              <button type="button" className="nx-glass-btn nx-glass-btn--purple" disabled={busy} onClick={() => void onVerify()}>
                 {t('collect.continue')}
               </button>
             </div>
@@ -295,7 +285,7 @@ export function ClientSecureDocumentIntakePage() {
                   {row.status === 'queued' ? (
                     <button
                       type="button"
-                      className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+                      className="nx-glass-btn nx-glass-btn--secondary"
                       disabled={busy}
                       onClick={() => setFiles((prev) => prev.filter((item) => item.id !== row.id))}
                     >
@@ -310,21 +300,27 @@ export function ClientSecureDocumentIntakePage() {
             </ul>
             <label className="nx-collect__field">
               {t('collect.comment')}
-              <textarea value={comment} onChange={(e) => setComment(e.target.value)} disabled={busy} rows={3} />
+              <textarea
+                className="nx-glass-input nx-office-ocean__control"
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                disabled={busy}
+                rows={3}
+              />
             </label>
             <div className="nx-collect__actions">
               <button
                 type="button"
-                className="nx-btn nx-btn-primary nx-btn-taxes-compact"
+                className="nx-glass-btn nx-glass-btn--purple"
                 disabled={busy || files.length === 0 || allDone}
                 onClick={() => void send()}
               >
-                {t('collect.submit')}
+                {t('mailCompose.attachAndSend')}
               </button>
               {allDone ? (
                 <button
                   type="button"
-                  className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+                  className="nx-glass-btn nx-glass-btn--secondary"
                   disabled={busy}
                   onClick={() => {
                     setFiles([]);
@@ -344,8 +340,6 @@ export function ClientSecureDocumentIntakePage() {
             ) : null}
           </>
         ) : null}
-        <p className="nx-collect__powered">Powered by NodexPro</p>
-      </section>
-    </main>
+    </ClientDocumentPublicShell>
   );
 }
