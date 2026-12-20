@@ -30,6 +30,7 @@ export type CoreSessionShellFacts = {
     date_format: string | null;
     display_currency_code: string | null;
     ui_language: string | null;
+    active_organization_id: string | null;
   };
   organizations: CoreSessionShellOrganization[];
   country_settings: { settings_status: string | null; country_code: string | null } | null;
@@ -107,6 +108,8 @@ export function mapCoreSessionShellFactsJson(data: unknown): CoreSessionShellFac
       display_currency_code:
         prefs?.display_currency_code == null ? null : String(prefs.display_currency_code),
       ui_language: prefs?.ui_language == null ? null : String(prefs.ui_language),
+      active_organization_id:
+        prefs?.active_organization_id == null ? null : str(prefs.active_organization_id) || null,
     },
     organizations,
     country_settings: countrySettings
@@ -133,4 +136,22 @@ export function mapCoreSessionShellFactsJson(data: unknown): CoreSessionShellFac
         status: str(row.status) || 'active',
       })),
   };
+}
+
+/**
+ * Preload uses the request org header (or null so SQL coalesces to stored active org).
+ * Reuse only when that is the same org buildMeResponse would ask for.
+ */
+export function canReusePreloadedSessionShellFacts(input: {
+  requestedOrganizationId: string | null;
+  candidateOrganizationId: string | null;
+  storedOrganizationId: string | null;
+}): boolean {
+  const requested = input.requestedOrganizationId ?? null;
+  const candidate = input.candidateOrganizationId ?? null;
+  if (requested === candidate) return true;
+  if (requested == null && candidate != null && candidate === (input.storedOrganizationId ?? null)) {
+    return true;
+  }
+  return false;
 }

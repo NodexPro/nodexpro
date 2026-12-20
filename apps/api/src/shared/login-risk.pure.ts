@@ -34,3 +34,9 @@ export function isHighRiskChallengePath(path: string): boolean {
     || /\/auth\/commands\/verify_mfa_recovery$/.test(value)
   );
 }
+
+/** GET /auth/session and /auth/me assemble the session aggregate. Not logout or MFA verify. */
+export function isAuthSessionAggregatePath(path: string): boolean {
+  const value = String(path ?? '').split('?')[0] ?? '';
+  return /\/auth\/(me|session)$/.test(value);
+}

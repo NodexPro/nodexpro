@@ -38,6 +38,13 @@ export interface RequestContext {
   sessionMfaListed?: unknown;
   /** This-request high-risk pending flag. Identity-bootstrap only. Never reused across requests. */
   sessionHighRiskPending?: boolean;
+  /**
+   * In-flight this-request session-shell RPC. GET /auth/session and /auth/me only.
+   * Started beside security facts so the shell call is not left with leftover crumbs.
+   * Not a cache of rights.
+   */
+  sessionShellFactsPromise?: Promise<unknown>;
+  sessionShellFactsRequestedOrganizationId?: string | null;
 }
 
 declare global {

@@ -26,7 +26,7 @@ export type ResilienceDeadlineClass =
 /** ~4× origin health p95 982 ms. Auth must fail before a SPA overlay budget. */
 export const AUTH_HTTP_DEADLINE_MS = 4_000;
 
-/** Wall clock for GET /auth/session after the process is listening. Two auth waves. */
+/** Wall clock for GET /auth/session after the process is listening. getUser, then overlapping Core RPCs. */
 export const AUTH_SESSION_REQUEST_DEADLINE_MS = 8_000;
 
 /** ~2.5× origin health p95. Readiness probe is origin-side, not the Vercel hop. */

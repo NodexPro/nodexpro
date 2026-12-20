@@ -75,6 +75,10 @@ test('migration 246 security facts are live raw rows, service_role only, no cach
 test('auth middleware uses live getUser then one security RPC; no permission TTL', () => {
   assert.match(auth, /supabaseAuth\.auth\.getUser\(token\)/);
   assert.match(auth, /loadCoreRequestSecurityFactsRpc/);
+  assert.match(auth, /loadCoreSessionShellFactsRpc/);
+  const shellStart = auth.indexOf('loadCoreSessionShellFactsRpc');
+  const securityAwait = auth.indexOf('securityFacts = await securityFactsPromise');
+  assert.ok(shellStart >= 0 && securityAwait >= 0 && shellStart < securityAwait);
   assert.match(auth, /canonicalMembershipAccessFromFacts/);
   assert.match(auth, /mustDenyLegacyOrganizationUsersFallback/);
   assert.match(auth, /loadOrgMembershipForUser/);

@@ -44,6 +44,10 @@ import { resolveSessionShell } from './session-shell.service.js';
 import type { NavItemDto } from './session-shell.pure.js';
 import { loadSessionPreferenceSlices } from './session-preferences.service.js';
 import { loadCoreSessionShellFactsRpc } from './core-session-shell-facts.rpc.js';
+import {
+  canReusePreloadedSessionShellFacts,
+  type CoreSessionShellFacts,
+} from './core-session-shell-facts.pure.js';
 import { isIncomeOnboardingComplete } from '../income/income-issuer-profile-sync.service.js';
 import { filterSessionEnabledModuleCodes } from '../modules/entitlement.service.js';
 import { loadEnabledMemberModuleIdSet } from '../modules/member-module-access.service.js';
@@ -95,10 +99,21 @@ async function buildMeResponse(
 
   const candidateOrgId = opts?.preferredActiveOrganizationId ?? ctx.organizationId ?? null;
   let permissions = ctx.membership?.permissions ?? [];
-  const shellFacts = await loadCoreSessionShellFactsRpc({
-    authUserId: ctx.user.authUserId,
-    organizationId: candidateOrgId,
-  });
+  const preloadedShell = ctx.sessionShellFactsPromise
+    ? ((await ctx.sessionShellFactsPromise) as CoreSessionShellFacts | null)
+    : undefined;
+  const shellFacts =
+    preloadedShell !== undefined
+    && canReusePreloadedSessionShellFacts({
+      requestedOrganizationId: ctx.sessionShellFactsRequestedOrganizationId ?? null,
+      candidateOrganizationId: candidateOrgId,
+      storedOrganizationId: preloadedShell?.user_prefs.active_organization_id ?? null,
+    })
+      ? preloadedShell
+      : await loadCoreSessionShellFactsRpc({
+          authUserId: ctx.user.authUserId,
+          organizationId: candidateOrgId,
+        });
   const activeOrgIds = shellFacts
     ? shellFacts.organizations.map((org) => org.id)
     : await listUserActiveOrganizationIds(ctx.user.id);

@@ -18,7 +18,12 @@ import {
   loginNetworkPrefix,
   publicLoginFailure,
 } from '../../src/shared/failed-login-policy.pure.js';
-import { decideHighRiskPasswordLogin, highRiskLoginChallenge, isHighRiskChallengePath } from '../../src/shared/login-risk.pure.js';
+import {
+  decideHighRiskPasswordLogin,
+  highRiskLoginChallenge,
+  isAuthSessionAggregatePath,
+  isHighRiskChallengePath,
+} from '../../src/shared/login-risk.pure.js';
 import { canDiscloseOfficeIncident, officeAlertDedupeKey, officeAlertRecipients } from '../../src/shared/office-login-alert.pure.js';
 import { safeSecurityPayload } from '../../src/shared/security-event.pure.js';
 import { displaySourceIp, resolvePublicClientIp } from '../../src/shared/trusted-proxy.pure.js';
@@ -188,6 +193,10 @@ test('valid password in a high-risk context requires existing MFA without forcin
   });
   assert.equal(isHighRiskChallengePath('/api/v1/auth/commands/verify_mfa'), true);
   assert.equal(isHighRiskChallengePath('/api/v1/clients'), false);
+  assert.equal(isAuthSessionAggregatePath('/api/v1/auth/session'), true);
+  assert.equal(isAuthSessionAggregatePath('/api/v1/auth/me'), true);
+  assert.equal(isAuthSessionAggregatePath('/api/v1/auth/logout'), false);
+  assert.equal(isAuthSessionAggregatePath('/api/v1/auth/commands/verify_mfa'), false);
   const routes = read('../../src/domains/auth/auth.routes.ts');
   assert.match(routes, /markHighRiskLoginPending/);
   assert.match(routes, /login_challenge/);

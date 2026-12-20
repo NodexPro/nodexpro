@@ -27,6 +27,8 @@ import { deviceCredentialFromCookie } from '../domains/auth/mfa-trusted-device.p
 import { recognizeTrustedDevice } from '../domains/auth/mfa-trusted-device.service.js';
 import { assertRequestNotContained } from '../shared/security-containment.service.js';
 import { isHighRiskChallengePath, isHighRiskLoginPending, isMfaChallengePending } from '../shared/login-risk.service.js';
+import { isAuthSessionAggregatePath } from '../shared/login-risk.pure.js';
+import { loadCoreSessionShellFactsRpc } from '../domains/auth/core-session-shell-facts.rpc.js';
 import { aal1RequestRequiresMfaChallenge, classifyMfaEnrollmentFromListed } from '../shared/mfa-session-state.pure.js';
 
 // `timedFetch` only adds per-request call accounting for the Server-Timing header (measurement, no behavior).
@@ -87,6 +89,17 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
     authUserId: authUser.id,
     organizationId: orgIdHeader ?? null,
   });
+  // Session/me: start shell facts beside security facts. Sequential getUser +
+  // security RPC already consume both 4s auth waves of the 8s session wall clock;
+  // starting shell afterwards left 67–604ms and timed out core_session_shell_facts.
+  const sessionShellRequestedOrganizationId = orgIdHeader ?? null;
+  const sessionShellFactsPromise = isAuthSessionAggregatePath(path)
+    ? loadCoreSessionShellFactsRpc({
+        authUserId: authUser.id,
+        organizationId: sessionShellRequestedOrganizationId,
+      })
+    : undefined;
+  if (sessionShellFactsPromise) void sessionShellFactsPromise.catch(() => undefined);
 
   const highRiskPromise =
     authenticatorAssurance !== 'aal2' && !identityBootstrap
@@ -295,6 +308,10 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
     suspiciousSignIn,
     sessionMfaListed: sessionMfaFacts ? sessionMfaFacts[0] : highRiskGate.listed,
     sessionHighRiskPending: sessionMfaFacts ? sessionMfaFacts[1] : highRiskGate.highRiskPending,
+    sessionShellFactsPromise,
+    sessionShellFactsRequestedOrganizationId: sessionShellFactsPromise
+      ? sessionShellRequestedOrganizationId
+      : undefined,
   } as RequestContext;
   try {
     await assertRequestNotContained({

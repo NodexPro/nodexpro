@@ -3,14 +3,23 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mapCoreSessionShellFactsJson } from '../../src/domains/auth/core-session-shell-facts.pure.js';
+import {
+  canReusePreloadedSessionShellFacts,
+  mapCoreSessionShellFactsJson,
+} from '../../src/domains/auth/core-session-shell-facts.pure.js';
 import { totpFactorIdsFromListed } from '../../src/shared/mfa-session-state.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
 test('session shell mapper keeps raw bags and does not expand RBAC', () => {
   const mapped = mapCoreSessionShellFactsJson({
-    user_prefs: { timezone: 'Asia/Jerusalem', date_format: 'DD/MM/YYYY', display_currency_code: 'ILS', ui_language: 'he' },
+    user_prefs: {
+      timezone: 'Asia/Jerusalem',
+      date_format: 'DD/MM/YYYY',
+      display_currency_code: 'ILS',
+      ui_language: 'he',
+      active_organization_id: 'org-1',
+    },
     organizations: [{ id: 'org-1', name: 'Office', country_code: 'IL', timezone: 'Asia/Jerusalem' }],
     country_settings: { settings_status: 'active', country_code: 'IL' },
     login_emails: [{ email: 'a@example.com', status: 'verified' }],
@@ -22,6 +31,7 @@ test('session shell mapper keeps raw bags and does not expand RBAC', () => {
     member_module_ids: ['m1'],
     countries: [{ code: 'IL', name: 'Israel', status: 'active' }],
   });
+  assert.equal(mapped?.user_prefs.active_organization_id, 'org-1');
   assert.equal(mapped?.organizations[0]?.id, 'org-1');
   assert.equal(mapped?.trial_valid, true);
   assert.deepEqual(mapped?.member_module_ids, ['m1']);
@@ -64,6 +74,42 @@ test('auth middleware stashes this-request MFA listed facts for session reuse', 
   const src = readFileSync(join(dir, '../../src/middleware/auth.ts'), 'utf8');
   assert.match(src, /sessionMfaListed: sessionMfaFacts \? sessionMfaFacts\[0\] : highRiskGate\.listed/);
   assert.match(src, /highRiskGate\.block/);
+});
+
+test('session shell RPC starts beside security facts and is not a leftover sequential wave', () => {
+  const auth = readFileSync(join(dir, '../../src/middleware/auth.ts'), 'utf8');
+  const routes = readFileSync(join(dir, '../../src/domains/auth/auth.routes.ts'), 'utf8');
+  const shellStart = auth.indexOf('loadCoreSessionShellFactsRpc');
+  const securityAwait = auth.indexOf('securityFacts = await securityFactsPromise');
+  assert.ok(shellStart >= 0 && securityAwait >= 0 && shellStart < securityAwait);
+  assert.match(auth, /isAuthSessionAggregatePath/);
+  assert.match(auth, /sessionShellFactsPromise/);
+  assert.match(routes, /canReusePreloadedSessionShellFacts/);
+  assert.match(routes, /sessionShellFactsPromise/);
+  assert.equal(
+    canReusePreloadedSessionShellFacts({
+      requestedOrganizationId: 'org-1',
+      candidateOrganizationId: 'org-1',
+      storedOrganizationId: 'org-1',
+    }),
+    true,
+  );
+  assert.equal(
+    canReusePreloadedSessionShellFacts({
+      requestedOrganizationId: null,
+      candidateOrganizationId: 'org-1',
+      storedOrganizationId: 'org-1',
+    }),
+    true,
+  );
+  assert.equal(
+    canReusePreloadedSessionShellFacts({
+      requestedOrganizationId: null,
+      candidateOrganizationId: 'org-2',
+      storedOrganizationId: 'org-1',
+    }),
+    false,
+  );
 });
 
 test('session GET uses live shell RPC and still falls back to table reads', () => {
