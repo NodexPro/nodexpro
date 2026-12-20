@@ -275,16 +275,37 @@ export function ownerIntakeFixtureBound(input: {
   return input.intakeOwnerFixture === true && input.organizationOwnerIntakeFixture === true;
 }
 
+export function intakeSyntheticAllowlistPath(input: {
+  intakeOwnerFixture: boolean;
+  organizationOwnerIntakeFixture: boolean;
+  ownerAuthorizedIntakeTest: boolean;
+}): boolean {
+  if (ownerIntakeFixtureBound({
+    intakeOwnerFixture: input.intakeOwnerFixture,
+    organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
+  })) {
+    return true;
+  }
+  if (input.intakeOwnerFixture !== input.organizationOwnerIntakeFixture) return false;
+  return (
+    input.ownerAuthorizedIntakeTest === true
+    && input.intakeOwnerFixture === false
+    && input.organizationOwnerIntakeFixture === false
+  );
+}
+
 export function ownerIntakePublicPathOpen(input: {
   ownerFixture: boolean;
   organizationOwnerIntakeFixture: boolean;
+  ownerAuthorizedIntakeTest: boolean;
   productionGateOpen: boolean;
 }): boolean {
   if (input.ownerFixture !== input.organizationOwnerIntakeFixture) return false;
   return (
-    ownerIntakeFixtureBound({
+    intakeSyntheticAllowlistPath({
       intakeOwnerFixture: input.ownerFixture,
       organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
+      ownerAuthorizedIntakeTest: input.ownerAuthorizedIntakeTest,
     }) || input.productionGateOpen === true
   );
 }

@@ -11,6 +11,7 @@ import {
   countUnreadReceived,
   identitiesMatchStoredTaxId,
   intakeReportTitle,
+  intakeSyntheticAllowlistPath,
   ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
   parseOwnerFixtureAllowlist,
@@ -149,9 +150,43 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
   assert.equal(ownerIntakeFixtureBound({ intakeOwnerFixture: true, organizationOwnerIntakeFixture: true }), true);
   assert.equal(ownerIntakeFixtureBound({ intakeOwnerFixture: true, organizationOwnerIntakeFixture: false }), false);
   assert.equal(
+    intakeSyntheticAllowlistPath({
+      intakeOwnerFixture: false,
+      organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: true,
+    }),
+    true,
+  );
+  assert.equal(
+    intakeSyntheticAllowlistPath({
+      intakeOwnerFixture: false,
+      organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: false,
+    }),
+    false,
+  );
+  assert.equal(
+    intakeSyntheticAllowlistPath({
+      intakeOwnerFixture: true,
+      organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: true,
+    }),
+    false,
+  );
+  assert.equal(
     ownerIntakePublicPathOpen({
       ownerFixture: true,
       organizationOwnerIntakeFixture: true,
+      ownerAuthorizedIntakeTest: false,
+      productionGateOpen: false,
+    }),
+    true,
+  );
+  assert.equal(
+    ownerIntakePublicPathOpen({
+      ownerFixture: false,
+      organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: true,
       productionGateOpen: false,
     }),
     true,
@@ -160,6 +195,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
     ownerIntakePublicPathOpen({
       ownerFixture: true,
       organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: false,
       productionGateOpen: false,
     }),
     false,
@@ -168,6 +204,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
     ownerIntakePublicPathOpen({
       ownerFixture: true,
       organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: false,
       productionGateOpen: true,
     }),
     false,
@@ -176,6 +213,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
     ownerIntakePublicPathOpen({
       ownerFixture: false,
       organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: false,
       productionGateOpen: false,
     }),
     false,
@@ -184,6 +222,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
     ownerIntakePublicPathOpen({
       ownerFixture: false,
       organizationOwnerIntakeFixture: false,
+      ownerAuthorizedIntakeTest: false,
       productionGateOpen: true,
     }),
     true,

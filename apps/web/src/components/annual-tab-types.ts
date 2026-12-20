@@ -363,6 +363,19 @@ export type AnnualTabModel = {
       show_assign: boolean;
     }>;
     assign_targets: Array<{ row_id: string; label: string }>;
+    test_mode?: boolean;
+    intake_test_authorized?: boolean;
+    can_authorize_intake_test?: boolean;
+    intake_test_command?: 'authorize_client_secure_intake_test' | 'revoke_client_secure_intake_test';
+    scan_kind?: string | null;
+    scan_disclaimer?: { he?: string; en?: string; ru?: string } | null;
+    test_files?: Array<{
+      file_name?: string;
+      mime?: string;
+      sha256?: string;
+      content_base64?: string;
+      byte_size?: number;
+    }>;
   };
   capital_folders?: Array<{
     folder_key: string;

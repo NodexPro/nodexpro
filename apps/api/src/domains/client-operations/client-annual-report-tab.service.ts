@@ -42,8 +42,13 @@ import {
   loadClientReceivedDocumentsSection,
   loadReceivedFileAssetForAssign,
   setClientSecureDocumentIntakeOpen,
+  setOwnerAuthorizedIntakeTestClient,
   type ClientReceivedDocumentsSection,
 } from './client-secure-document-intake.service.js';
+import {
+  AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
+  REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
+} from './owner-intake-fixture.pure.js';
 import {
   defaultIncludeInClientList,
   mergeClientDocumentListCatalogRows,
@@ -602,7 +607,9 @@ export type AnnualAnnualCommandType =
   | 'open_client_secure_document_intake'
   | 'close_client_secure_document_intake'
   | 'ack_client_received_documents'
-  | 'assign_client_received_document';
+  | 'assign_client_received_document'
+  | typeof AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND
+  | typeof REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
 
 function assertOrg(ctx: RequestContext): string {
   const orgId = ctx.organizationId;
@@ -3757,6 +3764,20 @@ export async function executeAnnualTabCommand(
       });
       break;
     }
+    case AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND: {
+      skipVersionBump = true;
+      skipWorkEngine = true;
+      await setOwnerAuthorizedIntakeTestClient({ ctx, orgId, clientId, authorized: true });
+      await auditAnnual(ctx, orgId, clientId, cmd, { owner_authorized_intake_test: true });
+      break;
+    }
+    case REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND: {
+      skipVersionBump = true;
+      skipWorkEngine = true;
+      await setOwnerAuthorizedIntakeTestClient({ ctx, orgId, clientId, authorized: false });
+      await auditAnnual(ctx, orgId, clientId, cmd, { owner_authorized_intake_test: false });
+      break;
+    }
     case 'assign_client_received_document': {
       const rowId = await resolveRowId(String(payload.row_id ?? ''));
       const received = await loadReceivedFileAssetForAssign({
@@ -3804,7 +3825,9 @@ export async function executeAnnualTabCommand(
     cmd === 'send_client_document_list_via_email' ||
     cmd === 'open_client_secure_document_intake' ||
     cmd === 'close_client_secure_document_intake' ||
-    cmd === 'ack_client_received_documents';
+    cmd === 'ack_client_received_documents' ||
+    cmd === AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND ||
+    cmd === REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
 
   if (!skipVersionBump) {
     const persistWorkEvent = Boolean(orgId) && !skipWorkEngine && !skipRegistryInvalidate;

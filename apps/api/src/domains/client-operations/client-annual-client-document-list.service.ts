@@ -32,6 +32,7 @@ import { printableReportLang } from './client-operations-printable-reports.pure.
 import { loadLinkedOfficeLogoBytes } from '../organization-settings/organization-settings.service.js';
 import { getPlatformPublicUrlForInvite } from '../../shared/owner-email-provider-config.service.js';
 import {
+  clientHasOwnerAuthorizedIntakeTest,
   ensureClientSecureDocumentIntakeLink,
   isClientSecureDocumentIntakeProductionReady,
 } from './client-secure-document-intake.service.js';
@@ -707,14 +708,17 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   scope: AnnualTabScope;
   sendId?: string | null;
 }): Promise<void> {
-  const [sendRow, email, sendingDisabled, branding, portalAvailable, appPublicUrl] = await Promise.all([
-    loadLatestDocumentListSend(input),
-    loadClientEmail(input.orgId, input.clientId),
-    isOrganizationEmailSendingDisabled(input.orgId),
-    loadOfficeClientMailBranding(input.orgId),
-    loadDocflowPortalAvailable(input.orgId, input.clientId),
-    getPlatformPublicUrlForInvite(),
-  ]);
+  const [sendRow, email, sendingDisabled, branding, portalAvailable, appPublicUrl, productionReady, intakeTestAuthorized] =
+    await Promise.all([
+      loadLatestDocumentListSend(input),
+      loadClientEmail(input.orgId, input.clientId),
+      isOrganizationEmailSendingDisabled(input.orgId),
+      loadOfficeClientMailBranding(input.orgId),
+      loadDocflowPortalAvailable(input.orgId, input.clientId),
+      getPlatformPublicUrlForInvite(),
+      isClientSecureDocumentIntakeProductionReady(),
+      clientHasOwnerAuthorizedIntakeTest(input.orgId, input.clientId),
+    ]);
   if (!email) throw badRequest('client email is required', 'missing_client_email');
   if (sendingDisabled) {
     throw badRequest('email_provider_not_configured', 'email_provider_not_configured');
@@ -752,7 +756,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     });
   }
   if (branding.officeEmail) {
-    const collectHref = (await isClientSecureDocumentIntakeProductionReady())
+    const collectHref = productionReady || intakeTestAuthorized
       ? buildClientSecureIntakeUrl(
           portalBase,
           (
@@ -762,6 +766,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
               scope: input.scope,
               taxYear: reportingPeriodYear,
               actorUserId: input.ctx.user.id,
+              ensureOpen: intakeTestAuthorized && !productionReady,
             })
           ).token,
         )

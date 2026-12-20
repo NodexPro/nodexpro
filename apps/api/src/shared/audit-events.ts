@@ -156,6 +156,8 @@ export const AUDIT_ACTIONS = {
   CLIENT_SECURE_INTAKE_CLOSED: 'client_secure_intake.closed',
   CLIENT_SECURE_INTAKE_OWNER_FIXTURE_STARTED: 'client_secure_intake.owner_fixture_started',
   CLIENT_SECURE_INTAKE_OWNER_FIXTURE_ACKED: 'client_secure_intake.owner_fixture_acked',
+  CLIENT_SECURE_INTAKE_TEST_AUTHORIZED: 'client_secure_intake.test_client_authorized',
+  CLIENT_SECURE_INTAKE_TEST_REVOKED: 'client_secure_intake.test_client_revoked',
   /** מסמכי לקוח — פקודות workspace תיקיות ומסמכים */
   CLIENT_DOCUMENTS_WORKSPACE_UPDATED: 'client_documents_workspace.updated',
   /** שמירת כרטיס "פרטי לקוח" במסך תפעול הלקוח (לא שינוי סכימת audit_log) */

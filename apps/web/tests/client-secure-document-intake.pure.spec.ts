@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -24,10 +24,11 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /collect\.unavailable/);
   assert.match(page, /collect\.testBanner/);
   assert.match(page, /test_mode/);
-  const ownerUi = readFileSync(join(dir, '../src/pages/OwnerIntakeFixtureSection.tsx'), 'utf8');
-  assert.match(ownerUi, /OWNER\.intakeFixture/);
-  assert.match(ownerUi, /start_owner_intake_fixture/);
-  assert.doesNotMatch(ownerUi, /localStorage|sessionStorage|indexedDB/i);
+  assert.equal(existsSync(join(dir, '../src/pages/OwnerIntakeFixtureSection.tsx')), false);
+  const shell = readFileSync(join(dir, '../src/pages/PlatformOwnerShell.tsx'), 'utf8');
+  const ownerLegal = readFileSync(join(dir, '../src/pages/PlatformOwnerLegalControl.tsx'), 'utf8');
+  assert.doesNotMatch(shell, /intake_fixture|Intake Test/);
+  assert.doesNotMatch(ownerLegal, /OwnerIntakeFixtureSection|intake_fixture/);
   assert.doesNotMatch(page, /PublicSiteShell/);
   assert.doesNotMatch(page, /mailto:/);
   assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB/i);
@@ -40,7 +41,11 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(tab, /ack_client_received_documents/);
   assert.match(tab, /nx-received-unread/);
   assert.match(tab, /received\.intake_command/);
+  assert.match(tab, /intake_test_command/);
+  assert.match(tab, /can_authorize_intake_test/);
   const types = readFileSync(join(dir, '../src/components/annual-tab-types.ts'), 'utf8');
   assert.match(types, /open_client_secure_document_intake/);
   assert.match(types, /close_client_secure_document_intake/);
+  assert.match(types, /authorize_client_secure_intake_test/);
+  assert.match(types, /revoke_client_secure_intake_test/);
 });

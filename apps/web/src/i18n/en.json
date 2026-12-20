@@ -13,7 +13,7 @@
     "unavailable": "Secure document upload is temporarily unavailable. Nothing was sent.",
     "closed": "Document collection is closed.",
     "tooMany": "Please try again later.",
-    "testBanner": "Isolated TEST MODE. This is not a real antivirus scan.",
+    "testBanner": "TEST MODE for an authorized client. This is not a real antivirus scan.",
     "status": {
       "queued": "Queued",
       "uploading": "Uploading",
@@ -2443,6 +2443,9 @@
       "clientDocumentListSend": "Send via DocFlow",
       "clientDocumentListEmail": "Send via email",
       "receivedFromClient": "Documents received from the client",
+      "authorizeIntakeTest": "Authorize this client for intake test",
+      "revokeIntakeTest": "Revoke intake test access",
+      "downloadTestFile": "Download test file",
       "openIntake": "Open collection",
       "closeIntake": "Close collection",
       "intakeOpen": "Document collection is open",

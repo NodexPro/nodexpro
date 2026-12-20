@@ -10,6 +10,8 @@ import {
   OWNER_INTAKE_FIXTURE_JPEG_BYTES,
   OWNER_INTAKE_FIXTURE_PDF_BYTES,
   OWNER_INTAKE_FIXTURE_TAX_ID,
+  AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
+  REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
   isOwnerIntakeFixtureCommand,
   jerusalemCalendarYear,
   ownerIntakeFixtureAllowlist,
@@ -48,6 +50,9 @@ test('owner fixture files are allowlisted SHA-256 bytes and valid TZ identity', 
   }
   assert.equal(isOwnerIntakeFixtureCommand('start_owner_intake_fixture'), true);
   assert.equal(isOwnerIntakeFixtureCommand('open_client_secure_document_intake'), false);
+  assert.equal(AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND, 'authorize_client_secure_intake_test');
+  assert.equal(REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND, 'revoke_client_secure_intake_test');
+  assert.equal(isOwnerIntakeFixtureCommand(AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND), false);
   assert.ok(jerusalemCalendarYear(Date.parse('2026-12-20T12:00:00.000Z')) >= 2026);
 });
 

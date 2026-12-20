@@ -35,6 +35,7 @@ import {
   intakeActivationEnabled,
   intakeKindToTabScope,
   intakeReportTitle,
+  intakeSyntheticAllowlistPath,
   ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
   parseIntakeToken,
@@ -44,8 +45,11 @@ import {
   type ClientSecureIntakeKind,
 } from './client-secure-document-intake.pure.js';
 import {
+  AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
+  OWNER_INTAKE_FIXTURE_FILES,
   OWNER_INTAKE_FIXTURE_ORG_NAME,
   OWNER_INTAKE_FIXTURE_SCAN_KIND,
+  REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
   ownerIntakeFixtureDisclaimer,
 } from './owner-intake-fixture.pure.js';
 
@@ -98,6 +102,19 @@ export type ClientReceivedDocumentsSection = {
     show_assign: boolean;
   }>;
   assign_targets: Array<{ row_id: string; label: string }>;
+  test_mode: boolean;
+  intake_test_authorized: boolean;
+  can_authorize_intake_test: boolean;
+  intake_test_command: typeof AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND | typeof REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
+  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | null;
+  scan_disclaimer: { he: string; en: string; ru: string } | null;
+  test_files: Array<{
+    file_name: string;
+    mime: string;
+    sha256: string;
+    content_base64: string;
+    byte_size: number;
+  }>;
 };
 
 type IntakeRow = {
@@ -110,15 +127,22 @@ type IntakeRow = {
   status: 'open' | 'closed';
   owner_fixture: boolean;
   organization_owner_intake_fixture: boolean;
+  owner_authorized_intake_test: boolean;
 };
 
 const INTAKE_SELECT =
-  'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture)';
+  'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture), clients(owner_authorized_intake_test)';
 
 function mapIntakeRow(raw: Record<string, unknown> | null | undefined): IntakeRow | null {
   if (!raw?.id) return null;
   const org = supabaseEmbedOne(
     raw.organizations as { owner_intake_fixture?: boolean } | { owner_intake_fixture?: boolean }[] | null,
+  );
+  const client = supabaseEmbedOne(
+    raw.clients as
+      | { owner_authorized_intake_test?: boolean }
+      | { owner_authorized_intake_test?: boolean }[]
+      | null,
   );
   return {
     id: String(raw.id),
@@ -130,7 +154,23 @@ function mapIntakeRow(raw: Record<string, unknown> | null | undefined): IntakeRo
     status: raw.status === 'open' ? 'open' : 'closed',
     owner_fixture: raw.owner_fixture === true,
     organization_owner_intake_fixture: org?.owner_intake_fixture === true,
+    owner_authorized_intake_test: client?.owner_authorized_intake_test === true,
   };
+}
+
+function canAuthorizeIntakeTest(ctx: RequestContext): boolean {
+  const role = ctx.membership?.roleCode;
+  return role === 'owner' || role === 'admin';
+}
+
+function intakeTestFiles() {
+  return OWNER_INTAKE_FIXTURE_FILES.map((file) => ({
+    file_name: file.file_name,
+    mime: file.mime,
+    sha256: file.sha256,
+    content_base64: file.bytes.toString('base64'),
+    byte_size: file.bytes.length,
+  }));
 }
 
 type LinkRow = {
@@ -196,6 +236,7 @@ async function intakePathOpen(intake: IntakeRow): Promise<boolean> {
   return ownerIntakePublicPathOpen({
     ownerFixture: intake.owner_fixture === true,
     organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture === true,
+    ownerAuthorizedIntakeTest: intake.owner_authorized_intake_test === true,
     productionGateOpen: await productionIntakeGateOpen(),
   });
 }
@@ -366,17 +407,19 @@ function applyFixturePublicLabels(
   aggregate: ClientSecureIntakePublicAggregate,
   intake: IntakeRow,
 ): ClientSecureIntakePublicAggregate {
-  if (
-    !ownerIntakeFixtureBound({
-      intakeOwnerFixture: intake.owner_fixture,
-      organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture,
-    })
-  ) {
-    return aggregate;
-  }
+  const bound = ownerIntakeFixtureBound({
+    intakeOwnerFixture: intake.owner_fixture,
+    organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture,
+  });
+  const synthetic = intakeSyntheticAllowlistPath({
+    intakeOwnerFixture: intake.owner_fixture,
+    organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture,
+    ownerAuthorizedIntakeTest: intake.owner_authorized_intake_test,
+  });
+  if (!synthetic) return aggregate;
   return {
     ...aggregate,
-    office_name: OWNER_INTAKE_FIXTURE_ORG_NAME,
+    office_name: bound ? OWNER_INTAKE_FIXTURE_ORG_NAME : aggregate.office_name,
     test_mode: true,
     scan_kind: OWNER_INTAKE_FIXTURE_SCAN_KIND,
     scan_disclaimer: ownerIntakeFixtureDisclaimer(),
@@ -481,6 +524,7 @@ export async function ensureClientSecureDocumentIntakeLink(input: {
   scope: AnnualTabScope;
   taxYear: number | null;
   actorUserId?: string | null;
+  ensureOpen?: boolean;
 }): Promise<{ token: string; intakeId: string; linkId: string }> {
   const kind = tabScopeToIntakeKind(input.scope);
   let taxYear: number | null = null;
@@ -521,6 +565,13 @@ export async function ensureClientSecureDocumentIntakeLink(input: {
     } else {
       intakeId = String((inserted.data as { id: string }).id);
     }
+  } else if (input.ensureOpen) {
+    await supabaseAdmin
+      .from('client_secure_document_intakes')
+      .update({ status: 'open', updated_at: new Date().toISOString() })
+      .eq('id', intakeId)
+      .eq('organization_id', input.orgId)
+      .eq('client_id', input.clientId);
   }
 
   const minted = await mintClientSecureDocumentIntakeLink({
@@ -831,6 +882,13 @@ export async function loadClientReceivedDocumentsSection(input: {
     intake_command: 'open_client_secure_document_intake',
     files: [],
     assign_targets: input.canEdit ? input.assignTargets : [],
+    test_mode: false,
+    intake_test_authorized: false,
+    can_authorize_intake_test: false,
+    intake_test_command: AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
+    scan_kind: null,
+    scan_disclaimer: null,
+    test_files: [],
   };
   let intakeQuery = supabaseAdmin
     .from('client_secure_document_intakes')
@@ -852,7 +910,32 @@ export async function loadClientReceivedDocumentsSection(input: {
     input.scope === 'annual_report'
       ? folderQuery.eq('tax_year', input.taxYear)
       : folderQuery.eq('capital_instance_id', input.capitalInstanceId);
-  const [intakeResult, folderResult] = await Promise.all([intakeQuery.maybeSingle(), folderQuery.maybeSingle()]);
+  const [intakeResult, folderResult, clientResult] = await Promise.all([
+    intakeQuery.maybeSingle(),
+    folderQuery.maybeSingle(),
+    supabaseAdmin
+      .from('clients')
+      .select('owner_authorized_intake_test')
+      .eq('organization_id', input.orgId)
+      .eq('id', input.clientId)
+      .maybeSingle(),
+  ]);
+  const authorized = (clientResult.data as { owner_authorized_intake_test?: boolean } | null)?.owner_authorized_intake_test === true;
+  empty.intake_test_authorized = authorized;
+  empty.can_authorize_intake_test =
+    input.canEdit &&
+    canAuthorizeIntakeTest(input.ctx) &&
+    (!isClientSecureDocumentIntakeUiEnabled() || authorized);
+  empty.intake_test_command = authorized
+    ? REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND
+    : AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
+  empty.can_manage_intake = input.canEdit && (isClientSecureDocumentIntakeUiEnabled() || authorized);
+  if (authorized) {
+    empty.test_mode = true;
+    empty.scan_kind = OWNER_INTAKE_FIXTURE_SCAN_KIND;
+    empty.scan_disclaimer = ownerIntakeFixtureDisclaimer();
+    empty.test_files = intakeTestFiles();
+  }
   if (intakeResult.error && isSupabaseMissingTableError(intakeResult.error)) return empty;
   if (folderResult.error && isSupabaseMissingTableError(folderResult.error)) return empty;
   if (intakeResult.data) empty.intake_open = String((intakeResult.data as { status?: string }).status) === 'open';
@@ -930,6 +1013,13 @@ export async function loadClientReceivedDocumentsSection(input: {
       : 'open_client_secure_document_intake',
     files: rows,
     assign_targets: input.canEdit ? input.assignTargets : [],
+    test_mode: empty.test_mode,
+    intake_test_authorized: empty.intake_test_authorized,
+    can_authorize_intake_test: empty.can_authorize_intake_test,
+    intake_test_command: empty.intake_test_command,
+    scan_kind: empty.scan_kind,
+    scan_disclaimer: empty.scan_disclaimer,
+    test_files: empty.test_files,
   };
 }
 
@@ -942,7 +1032,10 @@ export async function setClientSecureDocumentIntakeOpen(input: {
   open: boolean;
 }): Promise<void> {
   if (input.open) {
-    if (!(await productionIntakeGateOpen())) throw serviceUnavailable('Document intake is not available');
+    const authorized = await clientHasOwnerAuthorizedIntakeTest(input.orgId, input.clientId);
+    if (!(await productionIntakeGateOpen()) && !authorized) {
+      throw serviceUnavailable('Document intake is not available');
+    }
     await ensureClientSecureDocumentIntakeLink({
       orgId: input.orgId,
       clientId: input.clientId,
@@ -1054,6 +1147,56 @@ export async function loadReceivedFileAssetForAssign(input: {
     .maybeSingle();
   if (error || !data) throw notFound('Received document not found');
   return { file_asset_id: String((data as { file_asset_id: string }).file_asset_id) };
+}
+
+export async function clientHasOwnerAuthorizedIntakeTest(orgId: string, clientId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('clients')
+    .select('owner_authorized_intake_test')
+    .eq('organization_id', orgId)
+    .eq('id', clientId)
+    .maybeSingle();
+  if (error) return false;
+  return (data as { owner_authorized_intake_test?: boolean } | null)?.owner_authorized_intake_test === true;
+}
+
+export async function setOwnerAuthorizedIntakeTestClient(input: {
+  ctx: RequestContext;
+  orgId: string;
+  clientId: string;
+  authorized: boolean;
+}): Promise<void> {
+  if (!canAuthorizeIntakeTest(input.ctx)) {
+    throw forbidden('Only office owner or admin can authorize intake test access');
+  }
+  const updated = await supabaseAdmin
+    .from('clients')
+    .update({
+      owner_authorized_intake_test: input.authorized,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('organization_id', input.orgId)
+    .eq('id', input.clientId)
+    .select('id')
+    .maybeSingle();
+  if (updated.error) {
+    if (/uq_clients_owner_authorized_intake_test|23505/.test(`${updated.error.code ?? ''} ${updated.error.message ?? ''}`)) {
+      throw badRequest('Only one authorized intake test client is allowed per office');
+    }
+    throw badRequest('Failed to update intake test authorization');
+  }
+  if (!updated.data) throw notFound('Client not found');
+  await writeAudit({
+    organizationId: input.orgId,
+    actorUserId: input.ctx.user.id,
+    moduleCode: 'client-operations',
+    entityType: 'client',
+    entityId: input.clientId,
+    action: input.authorized
+      ? AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_TEST_AUTHORIZED
+      : AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_TEST_REVOKED,
+    payload: { owner_authorized_intake_test: input.authorized },
+  });
 }
 
 export function intakeKindFromScope(scope: AnnualTabScope): ClientSecureIntakeKind {

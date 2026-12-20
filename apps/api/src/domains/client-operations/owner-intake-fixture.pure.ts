@@ -10,6 +10,8 @@ import {
 
 export const START_OWNER_INTAKE_FIXTURE_COMMAND = 'start_owner_intake_fixture';
 export const ACK_OWNER_INTAKE_FIXTURE_DOCUMENTS_COMMAND = 'ack_owner_intake_fixture_documents';
+export const AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND = 'authorize_client_secure_intake_test';
+export const REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND = 'revoke_client_secure_intake_test';
 
 export const OWNER_INTAKE_FIXTURE_ORG_NAME =
   '[TEST] NodexPro Owner Intake Fixture — NOT A REAL OFFICE';
@@ -64,9 +66,9 @@ export function jerusalemCalendarYear(nowMs: number = Date.now()): number {
 
 export function ownerIntakeFixtureDisclaimer(): { he: string; en: string; ru: string } {
   return {
-    he: 'מצב בדיקה מבודד לבעלים. זה אינו סריקת אנטי־וירוס אמיתית. הקבצים נבדקים רק מול רשימת SHA-256 מוכנה.',
-    en: 'Isolated owner TEST MODE. This is not a real antivirus scan. Files are checked only against a prepared SHA-256 allowlist.',
-    ru: 'Изолированный тестовый режим владельца. Это не проверка антивирусом. Файлы сверяются только с заранее заданным SHA-256 allowlist.',
+    he: 'מצב בדיקה ללקוח מורשה. זה אינו סריקת אנטי־וירוס אמיתית. הקבצים נבדקים רק מול רשימת SHA-256 מוכנה.',
+    en: 'TEST MODE for an owner-authorized client. This is not a real antivirus scan. Files are checked only against a prepared SHA-256 allowlist.',
+    ru: 'Тестовый режим для клиента, явно разрешённого владельцем. Это не проверка антивирусом. Файлы сверяются только с заранее заданным SHA-256 allowlist.',
   };
 }
 

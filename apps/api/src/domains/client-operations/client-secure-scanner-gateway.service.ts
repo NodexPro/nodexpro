@@ -18,7 +18,7 @@ import {
   CLIENT_SECURE_INTAKE_SIGNED_URL_SEC,
   CLIENT_SECURE_SCANNER_IDENTITY,
   claimedObjectIdentityMatches,
-  ownerIntakeFixtureBound,
+  intakeSyntheticAllowlistPath,
   intakeKindToTabScope,
   intakeWorkPeriodKey,
   scannerHeartbeatReady,
@@ -272,7 +272,7 @@ export async function finalizeScannerJob(input: {
   const { data: intake } = await supabaseAdmin
     .from('client_secure_document_intakes')
     .select(
-      'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture)',
+      'id, organization_id, client_id, tab_scope, tax_year, capital_instance_id, status, owner_fixture, organizations(owner_intake_fixture), clients(owner_authorized_intake_test)',
     )
     .eq('id', row.intake_id)
     .eq('organization_id', input.organizationId)
@@ -295,10 +295,13 @@ export async function finalizeScannerJob(input: {
     capital_instance_id: string | null;
     owner_fixture?: boolean | null;
     organizations?: { owner_intake_fixture?: boolean } | { owner_intake_fixture?: boolean }[] | null;
+    clients?: { owner_authorized_intake_test?: boolean } | { owner_authorized_intake_test?: boolean }[] | null;
   };
   const organizationOwnerIntakeFixture =
     supabaseEmbedOne(intakeRow.organizations)?.owner_intake_fixture === true;
   const intakeOwnerFixture = intakeRow.owner_fixture === true;
+  const ownerAuthorizedIntakeTest =
+    supabaseEmbedOne(intakeRow.clients)?.owner_authorized_intake_test === true;
   if (intakeOwnerFixture !== organizationOwnerIntakeFixture) {
     await rejectScannerJob({
       organizationId: input.organizationId,
@@ -309,9 +312,10 @@ export async function finalizeScannerJob(input: {
     });
     return { processed: true, duplicate: false, received_file_id: null };
   }
-  const ownerFixture = ownerIntakeFixtureBound({
+  const ownerFixture = intakeSyntheticAllowlistPath({
     intakeOwnerFixture,
     organizationOwnerIntakeFixture,
+    ownerAuthorizedIntakeTest,
   });
 
   let folderQuery = supabaseAdmin

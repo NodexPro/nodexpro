@@ -13,7 +13,7 @@
     "unavailable": "העלאת המסמכים אינה זמינה זמנית. לא בוצעה שליחה.",
     "closed": "קבלת המסמכים סגורה.",
     "tooMany": "נא לנסות שוב מאוחר יותר.",
-    "testBanner": "מצב בדיקה מבודד. זה אינו סריקת אנטי־וירוס אמיתית.",
+    "testBanner": "מצב בדיקה ללקוח מורשה. זה אינו סריקת אנטי־וירוס אמיתית.",
     "status": {
       "queued": "ממתין",
       "uploading": "מעלה",
@@ -2443,6 +2443,9 @@
       "clientDocumentListSend": "שליחה ב-DocFlow",
       "clientDocumentListEmail": "שליחה באימייל",
       "receivedFromClient": "מסמכים שהתקבלו מהלקוח",
+      "authorizeIntakeTest": "הרשאת לקוח לבדיקת קבלה",
+      "revokeIntakeTest": "ביטול הרשאת בדיקת קבלה",
+      "downloadTestFile": "הורדת קובץ בדיקה",
       "openIntake": "פתיחת קבלה",
       "closeIntake": "סגירת קבלה",
       "intakeOpen": "קבלת מסמכים פתוחה",
