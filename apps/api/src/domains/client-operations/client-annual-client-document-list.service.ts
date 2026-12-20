@@ -36,7 +36,11 @@ import {
   ensureClientSecureDocumentIntakeLink,
   isClientSecureDocumentIntakeProductionReady,
 } from './client-secure-document-intake.service.js';
-import { buildClientSecureIntakeUrl } from './client-secure-document-intake.pure.js';
+import {
+  buildClientSecureIntakeUrl,
+  resolveDocumentListEmailHref,
+  shouldMintClientSecureIntakeCollectHref,
+} from './client-secure-document-intake.pure.js';
 import {
   buildWhatsappMeUrl,
   detectOfficeLogoKind,
@@ -756,7 +760,11 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     });
   }
   if (branding.officeEmail) {
-    const collectHref = productionReady || intakeTestAuthorized
+    const mintCollect = shouldMintClientSecureIntakeCollectHref({
+      productionReady,
+      intakeTestAuthorized,
+    });
+    const collectHref = mintCollect
       ? buildClientSecureIntakeUrl(
           portalBase,
           (
@@ -771,17 +779,23 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
           ).token,
         )
       : '';
-    const chooserHref = buildOfficeMailChooserUrl(
-      portalBase,
-      signOfficeMailComposeToken({
-        secret: config.supabaseServiceRoleKey,
-        officeEmail: branding.officeEmail,
-        kind: isCapital ? 'capital' : 'annual',
-        reportingYear: reportingPeriodYear,
-        nowMs: Date.now(),
-      }),
-    );
-    const emailHref = collectHref || chooserHref;
+    const chooserHref = mintCollect
+      ? ''
+      : buildOfficeMailChooserUrl(
+          portalBase,
+          signOfficeMailComposeToken({
+            secret: config.supabaseServiceRoleKey,
+            officeEmail: branding.officeEmail,
+            kind: isCapital ? 'capital' : 'annual',
+            reportingYear: reportingPeriodYear,
+            nowMs: Date.now(),
+          }),
+        );
+    const resolvedEmail = resolveDocumentListEmailHref({ mintCollect, collectHref, chooserHref });
+    if (resolvedEmail.requiresCollect && !resolvedEmail.href) {
+      throw badRequest('document intake link is not available');
+    }
+    const emailHref = resolvedEmail.href;
     if (emailHref) {
       channels.push({
         id: 'email',

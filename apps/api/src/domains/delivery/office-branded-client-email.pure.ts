@@ -358,22 +358,15 @@ function renderChannelsHtml(
     ${emailFallback}`;
 }
 
-/** Logo is always the reader's physical left. Inner name cell keeps HE/EN/RU text direction. */
-export function renderOfficeLogoSignatureHtml(input: {
-  logoHtml: string;
-  signatureNameHtml: string;
-  textAlign: 'left' | 'right';
-}): string {
-  if (!input.logoHtml) {
-    return `<div style="margin:18px 0 0;">${input.signatureNameHtml}</div>`;
-  }
-  const nameDir = input.textAlign === 'right' ? 'rtl' : 'ltr';
-  return `<table role="presentation" dir="ltr" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0 0;direction:ltr;">
-        <tr>
-          <td dir="ltr" style="vertical-align:middle;width:80px;text-align:left;">${input.logoHtml}</td>
-          <td dir="${nameDir}" style="vertical-align:middle;text-align:${input.textAlign};">${input.signatureNameHtml}</td>
-        </tr>
-      </table>`;
+/** Office logo at the top, reader's physical left, independent of HE/EN/RU direction. */
+export function renderOfficeLogoOnReaderLeftHtml(logoHtml: string): string {
+  const html = String(logoHtml ?? '').trim();
+  if (!html) return '';
+  return `<div dir="ltr" style="direction:ltr;text-align:left;margin:0 0 16px;">${html}</div>`;
+}
+
+export function renderOfficeBrandedSignatureHtml(signatureNameHtml: string): string {
+  return `<div style="margin:18px 0 0;">${signatureNameHtml}</div>`;
 }
 
 function renderChannelsText(channels: readonly OfficeBrandedClientEmailChannel[], heading: string): string {
@@ -425,11 +418,8 @@ export function buildOfficeBrandedClientEmail(
     ? `<img src="cid:${escapeHtml(logoCid)}" alt="" width="72" style="display:block;border:0;outline:none;text-decoration:none;max-width:72px;height:auto;margin:0;" />`
     : '';
   const signatureNameHtml = `<p style="margin:0;text-align:${align};">${escapeHtml(copy.closing)}<br>${escapeHtml(fromDisplayName)}</p>`;
-  const signatureHtml = renderOfficeLogoSignatureHtml({
-    logoHtml,
-    signatureNameHtml,
-    textAlign: align,
-  });
+  const logoHeaderHtml = renderOfficeLogoOnReaderLeftHtml(logoHtml);
+  const signatureHtml = renderOfficeBrandedSignatureHtml(signatureNameHtml);
   const channelsHtml = renderChannelsHtml(channels, copy.channelsHeading, align);
   const bodyText = [
     greeting,
@@ -456,6 +446,7 @@ export function buildOfficeBrandedClientEmail(
     <tr><td align="center" style="padding:16px 8px;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#12262B;font-size:16px;line-height:1.6;">
         <tr><td style="padding:20px 24px 8px;text-align:${align};">
+          ${logoHeaderHtml}
           <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
           <p style="margin:0 0 12px;">${escapeHtml(copy.intro)}</p>
           <p style="margin:0 0 8px;">${escapeHtml(copy.request)}</p>

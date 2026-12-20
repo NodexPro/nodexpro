@@ -37,6 +37,9 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(css, /overflow-wrap:\s*anywhere/);
   assert.match(css, /text-overflow:\s*unset/);
   assert.doesNotMatch(css, /text-overflow:\s*ellipsis/);
+  assert.match(css, /\.nx-collect,\s*\.nx-collect \*[\s\S]*font-family:\s*Arial,\s*sans-serif !important;/);
+  assert.match(css, /\.nx-collect__powered/);
+  assert.doesNotMatch(css, /Georgia|Times New Roman|Playfair|Merriweather|Sora|font-family:\s*serif\b/);
   const tab = readFileSync(join(dir, '../src/components/ClientAnnualReportTab.tsx'), 'utf8');
   assert.match(tab, /ack_client_received_documents/);
   assert.match(tab, /nx-received-unread/);

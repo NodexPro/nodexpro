@@ -23,7 +23,10 @@ test('new Email intake links are /collect and old /mail compose stays compose-on
   assert.match(send, /isClientSecureDocumentIntakeProductionReady/);
   assert.match(send, /ensureClientSecureDocumentIntakeLink/);
   assert.match(send, /buildClientSecureIntakeUrl/);
-  assert.match(send, /collectHref \|\| chooserHref/);
+  assert.match(send, /shouldMintClientSecureIntakeCollectHref/);
+  assert.match(send, /resolveDocumentListEmailHref/);
+  assert.doesNotMatch(send, /collectHref \|\| chooserHref/);
+  assert.match(send, /requiresCollect && !resolvedEmail\.href/);
   const compose = repo('../../src/domains/delivery/office-mail-compose-token.pure.ts');
   assert.doesNotMatch(compose, /secure_document_upload/);
   const app = repo('../../../web/src/App.tsx');
@@ -141,6 +144,10 @@ test('owner intake fixture is isolated, Platform Owner only, and does not open t
   assert.match(intake, /mintClientSecureDocumentIntakeLink/);
   assert.match(intake, /token_hash/);
   assert.match(intake, /setOwnerAuthorizedIntakeTestClient/);
+  assert.match(intake, /isClientSecureDocumentIntakeProductionReady\(\)/);
+  assert.match(intake, /!productionReady \|\| authorized/);
+  assert.match(intake, /productionReady \|\| authorized/);
+  assert.doesNotMatch(intake, /isClientSecureDocumentIntakeUiEnabled\(\) \|\| authorized/);
   assert.doesNotMatch(svc, /annual_token|capital_token/);
   assert.match(scanWorker, /claimFixtureScannerJob/);
   assert.match(scanWorker, /processOwnerFixtureIntakeScanJobs/);

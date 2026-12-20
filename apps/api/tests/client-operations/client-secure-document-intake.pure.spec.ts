@@ -14,6 +14,8 @@ import {
   intakeSyntheticAllowlistPath,
   ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
+  resolveDocumentListEmailHref,
+  shouldMintClientSecureIntakeCollectHref,
   parseOwnerFixtureAllowlist,
   intakeScanAdapterMode,
   intakeWorkItemCoalesceKey,
@@ -44,6 +46,38 @@ test('intake links are opaque, separate from /mail compose, and bind no client P
     'https://www.nodexpro.com/collect?t=abcDEF_-123',
   );
   assert.equal(buildClientSecureIntakeUrl('http://localhost:3001', 'abcDEF_-123'), '');
+  assert.equal(
+    shouldMintClientSecureIntakeCollectHref({ productionReady: false, intakeTestAuthorized: true }),
+    true,
+  );
+  assert.equal(
+    shouldMintClientSecureIntakeCollectHref({ productionReady: false, intakeTestAuthorized: false }),
+    false,
+  );
+  assert.deepEqual(
+    resolveDocumentListEmailHref({
+      mintCollect: true,
+      collectHref: 'https://www.nodexpro.com/collect?t=abcDEF_-123',
+      chooserHref: 'https://www.nodexpro.com/mail?c=aaa.bbb',
+    }),
+    { href: 'https://www.nodexpro.com/collect?t=abcDEF_-123', requiresCollect: true },
+  );
+  assert.deepEqual(
+    resolveDocumentListEmailHref({
+      mintCollect: true,
+      collectHref: '',
+      chooserHref: 'https://www.nodexpro.com/mail?c=aaa.bbb',
+    }),
+    { href: '', requiresCollect: true },
+  );
+  assert.deepEqual(
+    resolveDocumentListEmailHref({
+      mintCollect: false,
+      collectHref: '',
+      chooserHref: 'https://www.nodexpro.com/mail?c=aaa.bbb',
+    }),
+    { href: 'https://www.nodexpro.com/mail?c=aaa.bbb', requiresCollect: false },
+  );
   const send = readFileSync(
     join(dir, '../../src/domains/client-operations/client-annual-client-document-list.service.ts'),
     'utf8',

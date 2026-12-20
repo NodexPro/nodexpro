@@ -44,6 +44,9 @@ test('mail chooser query accepts only a signed token and never unsigned office e
   const shell = readFileSync(join(dir, '../src/pages/ClientDocumentPublicShell.tsx'), 'utf8');
   assert.match(shell, /nx-collect nx-office-ocean/);
   assert.match(shell, /Powered by NodexPro/);
+  const css = readFileSync(join(dir, '../src/styles/nx-collect.css'), 'utf8');
+  assert.match(css, /font-family:\s*Arial,\s*sans-serif !important;/);
+  assert.doesNotMatch(css, /Georgia|Times New Roman|Sora|font-family:\s*serif\b/);
   assert.doesNotMatch(shell, /PublicHeader|PublicFooter/);
   const catalog = readFileSync(join(dir, '../src/api/public-catalog.ts'), 'utf8');
   assert.match(catalog, /\/public\/office-mail-compose/);

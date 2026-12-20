@@ -910,7 +910,7 @@ export async function loadClientReceivedDocumentsSection(input: {
     input.scope === 'annual_report'
       ? folderQuery.eq('tax_year', input.taxYear)
       : folderQuery.eq('capital_instance_id', input.capitalInstanceId);
-  const [intakeResult, folderResult, clientResult] = await Promise.all([
+  const [intakeResult, folderResult, clientResult, productionReady] = await Promise.all([
     intakeQuery.maybeSingle(),
     folderQuery.maybeSingle(),
     supabaseAdmin
@@ -919,17 +919,18 @@ export async function loadClientReceivedDocumentsSection(input: {
       .eq('organization_id', input.orgId)
       .eq('id', input.clientId)
       .maybeSingle(),
+    isClientSecureDocumentIntakeProductionReady(),
   ]);
   const authorized = (clientResult.data as { owner_authorized_intake_test?: boolean } | null)?.owner_authorized_intake_test === true;
   empty.intake_test_authorized = authorized;
   empty.can_authorize_intake_test =
     input.canEdit &&
     canAuthorizeIntakeTest(input.ctx) &&
-    (!isClientSecureDocumentIntakeUiEnabled() || authorized);
+    (!productionReady || authorized);
   empty.intake_test_command = authorized
     ? REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND
     : AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
-  empty.can_manage_intake = input.canEdit && (isClientSecureDocumentIntakeUiEnabled() || authorized);
+  empty.can_manage_intake = input.canEdit && (productionReady || authorized);
   if (authorized) {
     empty.test_mode = true;
     empty.scan_kind = OWNER_INTAKE_FIXTURE_SCAN_KIND;

@@ -1,3 +1,19 @@
+.nx-collect,
+.nx-collect *,
+.nx-collect button,
+.nx-collect input,
+.nx-collect textarea,
+.nx-collect select,
+.nx-collect h1,
+.nx-collect h2,
+.nx-collect h3,
+.nx-collect p,
+.nx-collect label,
+.nx-collect .nx-glass-btn,
+.nx-collect .nx-collect__powered {
+  font-family: Arial, sans-serif !important;
+}
+
 .nx-collect {
   --nx-ocean-base: #102d49;
   --nx-ocean-mid: #17547a;

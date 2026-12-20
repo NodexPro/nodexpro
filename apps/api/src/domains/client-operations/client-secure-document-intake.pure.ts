@@ -97,6 +97,25 @@ export function buildClientSecureIntakeUrl(publicBaseUrl: string | null | undefi
   }
 }
 
+export function shouldMintClientSecureIntakeCollectHref(input: {
+  productionReady: boolean;
+  intakeTestAuthorized: boolean;
+}): boolean {
+  return input.productionReady === true || input.intakeTestAuthorized === true;
+}
+
+/** Authorized/production emails must use /collect. /mail is compose-only fallback when collect is not minted. */
+export function resolveDocumentListEmailHref(input: {
+  mintCollect: boolean;
+  collectHref: string;
+  chooserHref: string;
+}): { href: string; requiresCollect: boolean } {
+  if (input.mintCollect) {
+    return { href: String(input.collectHref ?? '').trim(), requiresCollect: true };
+  }
+  return { href: String(input.chooserHref ?? '').trim(), requiresCollect: false };
+}
+
 export function intakeReportTitle(kind: ClientSecureIntakeKind, language: string, reportingYear: number | null): string {
   if (kind === 'capital') {
     if (language === 'en') return 'Capital declaration documents';
