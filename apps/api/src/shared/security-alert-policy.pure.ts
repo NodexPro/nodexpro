@@ -3,6 +3,7 @@ export type SecurityAlertSeverity = 'critical' | 'high' | 'medium' | 'low';
 export function securityAlertSeverity(action: string): SecurityAlertSeverity {
   if (action === 'security.alert_delivery_failed' || action === 'security.privileged_mfa_failed') return 'critical';
   if (action === 'security.platform_owner_mfa_activated') return 'critical';
+  if (action === 'security.document_scanner_unavailable') return 'high';
   if (action === 'security.mfa_recovery_consumed') return 'high';
   if (action === 'security.session_compromised') return 'critical';
   if (

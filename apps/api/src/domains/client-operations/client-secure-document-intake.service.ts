@@ -10,7 +10,7 @@ import type { RequestContext } from '../../shared/context.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import { badRequest, forbidden, notFound, serviceUnavailable, tooManyRequests } from '../../shared/errors.js';
 import { isSupabaseMissingTableError } from '../../shared/supabase-errors.js';
-import { documentScannerReady } from '../../shared/document-malware-scan.service.js';
+import { loadScannerHeartbeatReady } from './client-secure-scanner-heartbeat.read.js';
 import { recordSecurityEvent, securitySubjectKey } from '../../shared/security-event.service.js';
 import { sanitizeDocumentUploadFileName } from '../documents/document-direct-upload.pure.js';
 import { requestDocumentProcessingWake } from '../documents/document-processing-wake.js';
@@ -161,7 +161,7 @@ export function isClientSecureDocumentIntakeUiEnabled(): boolean {
 
 export async function isClientSecureDocumentIntakeProductionReady(): Promise<boolean> {
   if (!isClientSecureDocumentIntakeUiEnabled()) return false;
-  return documentScannerReady();
+  return loadScannerHeartbeatReady();
 }
 
 async function productionIntakeGateOpen(): Promise<boolean> {

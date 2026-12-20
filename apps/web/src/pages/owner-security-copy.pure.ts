@@ -150,6 +150,7 @@ export function englishEventAction(action: string): string {
     'security.token_abuse': 'Token abuse',
     'security.session_compromised': 'Compromised session',
     'security.upload_rejected_malicious': 'Malicious upload rejected',
+    'security.document_scanner_unavailable': 'Document scanner unavailable',
     'security.sessions_revoked': 'Sessions revoked',
     'security.journal_cleared': 'Journal view cleared',
     activate_platform_owner_mfa: 'Permanent MFA activation',

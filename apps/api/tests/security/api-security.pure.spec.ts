@@ -19,6 +19,7 @@ test('classifies auth, mfa, upload and sensitive commands with fail-closed quota
   assert.equal(classifyApiRequest('GET', '/api/v1/live'), 'health');
   assert.equal(classifyApiRequest('GET', '/api/v1/public/client-secure-intake'), 'auth');
   assert.equal(classifyApiRequest('POST', '/api/v1/public/client-secure-intake/commands'), 'upload');
+  assert.equal(classifyApiRequest('POST', '/api/v1/internal/scanner/claim'), 'owner_internal');
   assert.equal(quotaForSecurityClass('auth').failClosed, true);
   assert.equal(quotaForSecurityClass('upload').maxBytes > 20 * 1024 * 1024, true);
   assert.equal(quotaForSecurityClass('standard').failClosed, false);

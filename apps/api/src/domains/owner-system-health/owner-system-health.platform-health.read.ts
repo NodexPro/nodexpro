@@ -36,6 +36,8 @@ import {
   platformHealthFromIndependentProbe,
   type IndependentDiagnosticSample,
 } from '../../shared/independent-diagnostics.pure.js';
+import { loadScannerPlatformFacts } from '../client-operations/client-secure-scanner-heartbeat.read.js';
+import { platformHealthFromScannerFacts } from '../client-operations/client-secure-document-intake.pure.js';
 
 function componentRow(params: {
   component_key: string;
@@ -291,10 +293,11 @@ export async function loadPlatformHealthRows(
     }),
   );
 
-  const [{ deliveryGroups, pdfByOrg, workEventGroups }, schedulerFacts, queueFacts] = await Promise.all([
+  const [{ deliveryGroups, pdfByOrg, workEventGroups }, schedulerFacts, queueFacts, scannerFacts] = await Promise.all([
     sharedP ?? loadSharedFailureFacts(),
     loadSchedulerHealthFacts(lastCheckedAt),
     loadQueueHealthFacts(lastCheckedAt),
+    loadScannerPlatformFacts(lastCheckedAt),
   ]);
   const schedulerNote = buildSchedulerSourceNote(schedulerFacts.observed);
   const schedulerHealth = platformHealthFromSchedulerFacts(schedulerFacts);
@@ -473,6 +476,33 @@ export async function loadPlatformHealthRows(
   overlayIndependentProbe(rows, 'storage', 'Storage', independentSample?.storage, lastCheckedAt);
   overlayIndependentProbe(rows, 'background_workers', 'Background workers', independentSample?.workers, lastCheckedAt);
   overlayIndependentProbe(rows, 'backup_engine', 'Backup engine', independentSample?.backup_engine, lastCheckedAt);
+
+  const scannerHealth = platformHealthFromScannerFacts(scannerFacts);
+  const scannerRow = componentRow({
+    component_key: 'document_scanner',
+    component_label: 'Document scanner',
+    status: scannerHealth.status,
+    problem: scannerHealth.problem,
+    recommendation: scannerHealth.recommendation,
+    last_check_at: scannerFacts.heartbeat_at ?? lastCheckedAt,
+    severity: scannerHealth.severity,
+  });
+  const scannerIdx = rows.findIndex((row) => row.component_key === 'document_scanner');
+  if (scannerIdx >= 0) rows[scannerIdx] = scannerRow;
+  else rows.push(scannerRow);
+  if (scannerFacts.observed) {
+    const workerIdx = rows.findIndex((row) => row.component_key === 'background_workers');
+    const workerRow = componentRow({
+      component_key: 'background_workers',
+      component_label: 'Background workers',
+      status: scannerHealth.status,
+      problem: scannerHealth.problem,
+      recommendation: scannerHealth.recommendation,
+      last_check_at: scannerFacts.heartbeat_at ?? lastCheckedAt,
+      severity: scannerHealth.severity,
+    });
+    if (workerIdx >= 0) rows[workerIdx] = workerRow;
+  }
 
   for (const group of deliveryGroups.slice(0, 20)) {
     const issue = resolveSystemHealthIssue(

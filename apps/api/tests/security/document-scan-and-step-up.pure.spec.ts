@@ -32,6 +32,7 @@ test('required scanner fails closed and never labels an unscanned file clean', (
   assert.equal(isFileAssetIndexableForExtract('pending'), false);
   assert.equal(parseClamAvResponse('stream: OK').infected, false);
   assert.equal(parseClamAvResponse('stream: Eicar-Test-Signature FOUND').infected, true);
+  assert.equal(parseClamAvResponse('INSTREAM size limit exceeded').infected, true);
 });
 
 test('step-up is required only when a factor already exists', () => {

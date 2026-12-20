@@ -24,10 +24,12 @@ export const config = {
   performanceTraceSampleRate: Number(process.env.PERFORMANCE_TRACE_SAMPLE_RATE ?? '0.05'),
   documentScanner: {
     clamdHost: process.env.CLAMD_HOST?.trim() || null,
+    clamdSocket: process.env.CLAMD_SOCKET?.trim() || null,
     clamdPort: Number.parseInt(process.env.CLAMD_PORT ?? '3310', 10),
     httpUrl: process.env.DOCUMENT_SCAN_URL?.trim() || null,
     timeoutMs: Number.parseInt(process.env.DOCUMENT_SCAN_TIMEOUT_MS ?? '8000', 10),
   },
+  scannerWorkerToken: process.env.SCANNER_WORKER_TOKEN?.trim() || null,
   // Exact "true" only. Direct-to-storage stays off until Storage + scanner lifecycle is confirmed.
   documentDirectUploadEnabled: String(process.env.DOCUMENT_DIRECT_UPLOAD_ENABLED ?? '').trim().toLowerCase() === 'true',
   // Exact "true" only. Secure client document intake stays closed until scanner + Storage are confirmed.

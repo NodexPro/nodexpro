@@ -1,0 +1,50 @@
+[Unit]
+Description=NodexPro nx_document_scanner worker
+After=network-online.target clamav-daemon.service
+Wants=network-online.target
+Requires=clamav-daemon.service
+
+[Service]
+Type=simple
+User=nxscanner
+Group=nxscanner
+WorkingDirectory=/opt/nx-document-scanner
+EnvironmentFile=/etc/nx-document-scanner.env
+ExecStart=/usr/bin/node dist/scanner-worker.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+LimitCORE=0
+MemoryMax=768M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=64
+RuntimeDirectory=nx-document-scanner
+RuntimeDirectoryMode=700
+TemporaryFileSystem=/tmp:size=64M,mode=700
+BindReadOnlyPaths=/opt/nx-document-scanner /etc/nx-document-scanner.env
+ReadWritePaths=/run/nx-document-scanner
+Environment=TMPDIR=/run/nx-document-scanner
+Environment=NODE_ENV=production
+Environment=CLAMD_SOCKET=/run/clamav/clamd.ctl
+
+[Install]
+WantedBy=multi-user.target

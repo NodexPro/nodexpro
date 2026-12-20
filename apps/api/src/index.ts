@@ -42,6 +42,7 @@ import { incomeRoutes } from './domains/income/income.routes.js';
 import { accountingBaseRoutes } from './domains/accounting-base/accounting-base.routes.js';
 import { publicCatalogRoutes } from './domains/public-catalog/public-catalog.routes.js';
 import { clientSecureIntakePublicRoutes } from './domains/client-operations/client-secure-document-intake.routes.js';
+import { clientSecureScannerRoutes } from './domains/client-operations/client-secure-scanner.routes.js';
 import { paymentOfficeRoutes, paymentWebhookRoutes } from './domains/payments/payment.routes.js';
 import { billingRoutes } from './domains/billing/billing.routes.js';
 import {
@@ -252,6 +253,7 @@ app.use('/api/v1/m/client-operations', clientOperationsModuleRouter);
 app.use('/api/v1/owner/password-recovery', ownerPasswordRecoveryRoutes);
 app.use('/api/v1/owner', ownerCountryPackRoutes);
 app.use('/api/v1/internal/backup-engine', backupEngineAgentRoutes);
+app.use('/api/v1/internal/scanner', clientSecureScannerRoutes);
 app.use('/api/v1/docflow', docflowRoutes);
 app.use('/api/v1/work-engine', workEngineRoutes);
 app.use('/api/v1/income', incomeRoutes);

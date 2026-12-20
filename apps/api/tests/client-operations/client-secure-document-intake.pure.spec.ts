@@ -15,7 +15,12 @@ import {
   intakeWorkItemCoalesceKey,
   intakeWorkPeriodKey,
   inspectIntakePdfPasswordProtection,
+  parseClamdVersionBuiltAt,
+  parseClamAvIntakeVerdict,
   parseIntakeSearch,
+  platformHealthFromScannerFacts,
+  claimedObjectIdentityMatches,
+  scannerHeartbeatReady,
   shouldAdvanceReadCursor,
   syntheticFixtureScanVerdict,
   validateIntakeBatchQuota,
@@ -146,4 +151,77 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
     canClaimIntakeScanJob({ status: 'scanning', attempts: 5, lockedAt: null, nowMs: 1 }).ok,
     false,
   );
+});
+
+test('heartbeat is not a clean verdict and exceeded ClamAV limits are never clean', () => {
+  assert.equal(parseClamAvIntakeVerdict('stream: OK'), 'clean');
+  assert.equal(parseClamAvIntakeVerdict('stream: Eicar-Test-Signature FOUND'), 'blocked');
+  assert.equal(parseClamAvIntakeVerdict('INSTREAM size limit exceeded'), 'exceeded');
+  assert.equal(parseClamAvIntakeVerdict('File size limit exceeded'), 'exceeded');
+  assert.equal(parseClamAvIntakeVerdict('Encrypted archive'), 'encrypted');
+  assert.equal(parseClamAvIntakeVerdict(''), 'unknown');
+  assert.equal(
+    scannerHeartbeatReady({
+      nowMs: 50_000,
+      heartbeatAt: new Date(40_000).toISOString(),
+      workerAvailable: true,
+      clamdReady: true,
+      signaturesOk: true,
+      signaturesBuiltAt: new Date(30_000).toISOString(),
+    }).ready,
+    true,
+  );
+  assert.equal(
+    scannerHeartbeatReady({
+      nowMs: 80_000,
+      heartbeatAt: new Date(10_000).toISOString(),
+      workerAvailable: true,
+      clamdReady: true,
+      signaturesOk: true,
+      signaturesBuiltAt: new Date(10_000).toISOString(),
+    }).ready,
+    false,
+  );
+  assert.equal(
+    claimedObjectIdentityMatches({
+      claimedEtag: 'abc',
+      claimedBytes: 12,
+      claimedUpdatedAt: 't1',
+      liveEtag: 'abc',
+      liveBytes: 12,
+      liveUpdatedAt: 't1',
+      scannedBytes: 12,
+    }),
+    true,
+  );
+  assert.equal(
+    claimedObjectIdentityMatches({
+      claimedEtag: 'abc',
+      claimedBytes: 12,
+      claimedUpdatedAt: 't1',
+      liveEtag: 'zzz',
+      liveBytes: 12,
+      liveUpdatedAt: 't1',
+      scannedBytes: 12,
+    }),
+    false,
+  );
+  const version = parseClamdVersionBuiltAt('ClamAV 1.4.2/27500/Fri Dec 19 2025', Date.parse('2025-12-20T00:00:00.000Z'));
+  assert.equal(Boolean(version.builtAt), true);
+  assert.equal(Date.parse(version.builtAt ?? '') < Date.parse('2025-12-20T00:00:00.000Z'), true);
+  const missing = platformHealthFromScannerFacts({
+    observed: false,
+    worker_available: false,
+    clamd_ready: false,
+    signatures_ok: false,
+    signatures_version: null,
+    signatures_built_at: null,
+    last_success_scan_at: null,
+    heartbeat_at: null,
+    queue_depth: 0,
+    oldest_pending_at: null,
+    failed_scans_24h: 0,
+    last_check_at: new Date().toISOString(),
+  });
+  assert.equal(missing.status, 'not_monitored');
 });

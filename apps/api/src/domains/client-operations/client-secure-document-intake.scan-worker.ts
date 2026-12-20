@@ -1,114 +1,54 @@
 /**
- * Independent intake malware scan worker. Reuses the document-processing worker loop,
- * lease/fencing RPCs, and fail-closed ClamAV adapter. Does not create a second workflow engine.
+ * In-API intake scan loop. Uses the scanner gateway (signed GET + finalize).
+ * Does not claim jobs unless a local clamd or isolated synthetic fixture path is available.
+ * The production VPS uses scanner-worker.ts and never imports this module.
  */
-import { supabaseAdmin } from '../../db/client.js';
 import { config } from '../../config.js';
-import { requireGuardedUpload } from '../../shared/file-content-guard.js';
-import { scanUploadBufferFailClosed } from '../../shared/document-malware-scan.service.js';
-import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
-import { PLATFORM_EVENT_CLIENT_OPERATIONS_SECURE_DOCUMENT_RECEIVED } from '../../shared/platform-event-catalog.js';
-import { persistPendingWorkEventForScheduler } from '../work-engine/work-engine.event-intake.service.js';
-import { sha256Hex } from '../documents/document-direct-upload.pure.js';
-import { leaseOwnershipHeld } from '../documents/document-processing-lease.pure.js';
+import { guardUploadContent } from '../../shared/file-content-guard.pure.js';
 import {
+  clamdEndpointFromEnv,
+  clamdEndpointIsLocal,
+  clamdInstream,
+} from '../../shared/clamd-scan.client.js';
+import {
+  CLIENT_SECURE_CLAM_MAX_SCAN_TIME_MS,
   CLIENT_SECURE_INTAKE_ALLOWED_KINDS,
   CLIENT_SECURE_INTAKE_FAIR_BATCH,
   CLIENT_SECURE_INTAKE_MAX_FILE_BYTES,
-  CLIENT_SECURE_INTAKE_SCAN_LOCK_MS,
-  CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS,
   inspectIntakePdfPasswordProtection,
-  intakeKindToTabScope,
+  intakeClamVerdictIsClean,
+  intakeClamVerdictRejects,
   intakeScanAdapterMode,
-  intakeWorkPeriodKey,
   syntheticFixtureScanVerdict,
-  tabScopeToIntakeKind,
 } from './client-secure-document-intake.pure.js';
+import {
+  claimScannerJob,
+  finalizeScannerJob,
+  rejectScannerJob,
+  sha256Hex,
+  touchScannerLease,
+  type ScannerClaimedJob,
+} from './client-secure-scanner-gateway.service.js';
 
-const BUCKET = 'client-files';
-const INTAKE_KINDS = [...CLIENT_SECURE_INTAKE_ALLOWED_KINDS];
+const KINDS = [...CLIENT_SECURE_INTAKE_ALLOWED_KINDS];
 
-type ScanJob = {
-  id: string;
-  organization_id: string;
-  intake_id: string;
-  session_id: string;
-  storage_bucket: string;
-  storage_key: string;
-  file_name: string;
-  declared_bytes: number;
-  claimed_mime: string | null;
-  comment_text: string | null;
-  status: string;
-  processing_attempts: number;
-  processing_lease_token: string;
-};
-
-function isMissingRpc(error: { message?: string; code?: string } | null | undefined): boolean {
-  return /schema cache|Could not find the function|PGRST202/i.test(`${error?.code ?? ''} ${error?.message ?? ''}`);
-}
-
-async function claimNext(excludeOrgs: string[]): Promise<ScanJob | null> {
-  const claimed = await supabaseAdmin.rpc('client_secure_intake_claim_next_scan', {
-    p_lock_ms: CLIENT_SECURE_INTAKE_SCAN_LOCK_MS,
-    p_max_attempts: CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS,
-    p_exclude_orgs: excludeOrgs,
+function localScannerConfigured(): boolean {
+  const endpoint = clamdEndpointFromEnv({
+    socket: config.documentScanner.clamdSocket,
+    host: config.documentScanner.clamdHost,
+    port: config.documentScanner.clamdPort,
   });
-  if (claimed.error) {
-    if (isMissingRpc(claimed.error)) return null;
-    return null;
-  }
-  const row = claimed.data && typeof claimed.data === 'object' ? (claimed.data as ScanJob) : null;
-  return row?.id ? row : null;
+  return Boolean(endpoint && clamdEndpointIsLocal(endpoint));
 }
 
-async function touchLease(job: ScanJob): Promise<boolean> {
-  const touched = await supabaseAdmin.rpc('client_secure_intake_touch_scan_lease', {
-    p_organization_id: job.organization_id,
-    p_upload_id: job.id,
-    p_lease: job.processing_lease_token,
-  });
-  if (touched.error) return false;
-  return touched.data === true;
+function syntheticAllowed(): boolean {
+  return intakeScanAdapterMode({
+    nodeEnv: config.nodeEnv,
+    syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
+  }) === 'synthetic';
 }
 
-async function rejectJob(job: ScanJob, storageKey: string): Promise<void> {
-  await supabaseAdmin.rpc('client_secure_intake_release_upload', {
-    p_organization_id: job.organization_id,
-    p_upload_id: job.id,
-    p_status: 'rejected',
-  });
-  await supabaseAdmin.storage.from(job.storage_bucket || BUCKET).remove([storageKey]).catch(() => undefined);
-}
-
-async function accessStillValid(job: ScanJob): Promise<boolean> {
-  const [{ data: intake }, { data: session }] = await Promise.all([
-    supabaseAdmin
-      .from('client_secure_document_intakes')
-      .select('id, status, organization_id, client_id, tab_scope, tax_year, capital_instance_id')
-      .eq('id', job.intake_id)
-      .eq('organization_id', job.organization_id)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('client_secure_document_intake_sessions')
-      .select('id, status, expires_at, link_id')
-      .eq('id', job.session_id)
-      .eq('organization_id', job.organization_id)
-      .maybeSingle(),
-  ]);
-  if (!intake || String((intake as { status: string }).status) !== 'open') return false;
-  if (!session || String((session as { status: string }).status) !== 'active') return false;
-  if (Date.parse(String((session as { expires_at: string }).expires_at)) <= Date.now()) return false;
-  const { data: link } = await supabaseAdmin
-    .from('client_secure_document_intake_links')
-    .select('status')
-    .eq('id', String((session as { link_id: string }).link_id))
-    .eq('organization_id', job.organization_id)
-    .maybeSingle();
-  return String((link as { status?: string } | null)?.status) === 'active';
-}
-
-async function scanBuffer(buf: Buffer): Promise<{ status: 'clean' } | { status: 'blocked' | 'unavailable' }> {
+async function scanBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
   const mode = intakeScanAdapterMode({
     nodeEnv: config.nodeEnv,
     syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
@@ -118,205 +58,71 @@ async function scanBuffer(buf: Buffer): Promise<{ status: 'clean' } | { status: 
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
-    const verdict = syntheticFixtureScanVerdict(sha256Hex(buf), allow);
-    if (verdict !== 'clean') return { status: 'unavailable' };
-    return { status: 'clean' };
+    return syntheticFixtureScanVerdict(sha256Hex(buf), allow) === 'clean' ? 'clean' : 'skip';
   }
-  try {
-    const scan = await scanUploadBufferFailClosed(buf);
-    if (scan.status !== 'clean') return { status: 'unavailable' };
-    return { status: 'clean' };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : '';
-    if (/malware/i.test(message)) return { status: 'blocked' };
-    return { status: 'unavailable' };
-  }
-}
-
-async function emitReceivedEvent(input: {
-  orgId: string;
-  clientId: string;
-  tabScope: string;
-  taxYear: number | null;
-  capitalInstanceId: string | null;
-  receivedFileId: string;
-}): Promise<void> {
-  const kind = tabScopeToIntakeKind(input.tabScope);
-  const periodKey = intakeWorkPeriodKey({
-    kind,
-    taxYear: input.taxYear,
-    capitalInstanceId: input.capitalInstanceId,
+  const endpoint = clamdEndpointFromEnv({
+    socket: config.documentScanner.clamdSocket,
+    host: config.documentScanner.clamdHost,
+    port: config.documentScanner.clamdPort,
   });
-  if (!periodKey) return;
-  await persistPendingWorkEventForScheduler(
-    { kind: 'secure_document_intake', orgId: input.orgId, auditActorUserId: null },
-    {
-      event_id: input.receivedFileId,
-      org_id: input.orgId,
-      client_id: input.clientId,
-      source_module: 'client_operations',
-      source_entity_type: 'client_secure_received_file',
-      source_entity_id: input.receivedFileId,
-      event_type: PLATFORM_EVENT_CLIENT_OPERATIONS_SECURE_DOCUMENT_RECEIVED,
-      work_type: 'secure_document_received',
-      period_key: periodKey,
-      occurred_at: new Date().toISOString(),
-      schema_version: 1,
-      emitted_by_type: 'system',
-      emitted_by_id: null,
-      payload: {
-        tab_scope: intakeKindToTabScope(kind),
-        tax_year: input.taxYear,
-        capital_instance_id: input.capitalInstanceId,
-      },
-    },
-  );
+  if (!endpoint || !clamdEndpointIsLocal(endpoint)) return 'skip';
+  try {
+    const scanned = await clamdInstream(endpoint, buf, CLIENT_SECURE_CLAM_MAX_SCAN_TIME_MS);
+    if (intakeClamVerdictIsClean(scanned.verdict)) return 'clean';
+    if (intakeClamVerdictRejects(scanned.verdict)) return 'reject';
+    return 'skip';
+  } catch {
+    return 'skip';
+  }
 }
 
-async function processOne(job: ScanJob): Promise<'processed' | 'skipped' | 'dead'> {
-  if (!leaseOwnershipHeld({ callerLease: job.processing_lease_token, rowLease: job.processing_lease_token })) {
+async function processOne(job: ScannerClaimedJob): Promise<'processed' | 'skipped' | 'dead'> {
+  if (!(await touchScannerLease({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token }))) {
     return 'skipped';
   }
-  if (!(await touchLease(job))) return 'skipped';
-  if (!(await accessStillValid(job))) {
-    await rejectJob(job, job.storage_key);
-    return 'dead';
+  let buf: Buffer;
+  try {
+    const downloaded = await fetch(job.download_url, { method: 'GET', redirect: 'error' });
+    if (!downloaded.ok) return 'skipped';
+    buf = Buffer.from(await downloaded.arrayBuffer());
+  } catch {
+    return 'skipped';
   }
-  const downloaded = await supabaseAdmin.storage.from(job.storage_bucket || BUCKET).download(job.storage_key);
-  if (downloaded.error || !downloaded.data) return 'skipped';
-  const buf = Buffer.from(await downloaded.data.arrayBuffer());
   if (buf.length <= 0 || buf.length > CLIENT_SECURE_INTAKE_MAX_FILE_BYTES || buf.length > Number(job.declared_bytes)) {
-    await rejectJob(job, job.storage_key);
+    await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
     return 'dead';
   }
   if (inspectIntakePdfPasswordProtection(buf)) {
-    await rejectJob(job, job.storage_key);
+    await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
     return 'dead';
   }
-  let guarded: { fileName: string; mime: string };
-  try {
-    guarded = await requireGuardedUpload({
-      buf,
-      fileName: job.file_name,
-      claimedMime: job.claimed_mime,
-      maxBytes: CLIENT_SECURE_INTAKE_MAX_FILE_BYTES,
-      allowedKinds: INTAKE_KINDS,
-      organizationId: job.organization_id,
-      sourceIp: null,
-    });
-  } catch {
-    await rejectJob(job, job.storage_key);
-    return 'dead';
-  }
-  if (!(await touchLease(job))) return 'skipped';
-  const scanned = await scanBuffer(buf);
-  if (scanned.status !== 'clean') {
-    if (scanned.status === 'blocked') {
-      await rejectJob(job, job.storage_key);
-      return 'dead';
-    }
-    return 'skipped';
-  }
-  if (!(await accessStillValid(job))) {
-    await rejectJob(job, job.storage_key);
-    return 'dead';
-  }
-  const digest = sha256Hex(buf);
-  const { data: intake } = await supabaseAdmin
-    .from('client_secure_document_intakes')
-    .select('id, organization_id, client_id, tab_scope, tax_year, capital_instance_id')
-    .eq('id', job.intake_id)
-    .eq('organization_id', job.organization_id)
-    .maybeSingle();
-  if (!intake) {
-    await rejectJob(job, job.storage_key);
-    return 'dead';
-  }
-  const intakeRow = intake as {
-    organization_id: string;
-    client_id: string;
-    tab_scope: string;
-    tax_year: number | null;
-    capital_instance_id: string | null;
-  };
-  let folderQuery = supabaseAdmin
-    .from('client_secure_document_received_folders')
-    .select('id')
-    .eq('organization_id', job.organization_id)
-    .eq('client_id', intakeRow.client_id)
-    .eq('tab_scope', intakeRow.tab_scope);
-  folderQuery =
-    intakeRow.tab_scope === 'annual_report'
-      ? folderQuery.eq('tax_year', intakeRow.tax_year)
-      : folderQuery.eq('capital_instance_id', intakeRow.capital_instance_id);
-  const { data: folder } = await folderQuery.maybeSingle();
-  let duplicate = false;
-  if (folder) {
-    const { data: existing } = await supabaseAdmin
-      .from('client_secure_document_received_files')
-      .select('id')
-      .eq('folder_id', String((folder as { id: string }).id))
-      .eq('content_sha256', digest)
-      .maybeSingle();
-    duplicate = Boolean(existing);
-  }
-  let fileAssetId = '00000000-0000-0000-0000-000000000000';
-  if (!duplicate) {
-    const inserted = await supabaseAdmin
-      .from('file_assets')
-      .insert({
-        organization_id: job.organization_id,
-        storage_provider: 'supabase',
-        storage_key: job.storage_key,
-        file_name: guarded.fileName,
-        mime_type: guarded.mime,
-        file_size: buf.length,
-        uploaded_by: null,
-        access_level: 'organization',
-        scan_status: 'clean',
-      })
-      .select('id')
-      .single();
-    if (inserted.error || !inserted.data) return 'skipped';
-    fileAssetId = String((inserted.data as { id: string }).id);
-  }
-  const finalized = await supabaseAdmin.rpc('client_secure_intake_finalize_upload', {
-    p_organization_id: job.organization_id,
-    p_upload_id: job.id,
-    p_content_sha256: digest,
-    p_file_asset_id: fileAssetId,
-    p_byte_size: buf.length,
-    p_original_name: guarded.fileName,
-    p_duplicate: duplicate,
+  const guarded = guardUploadContent({
+    buf,
+    fileName: job.file_name,
+    claimedMime: job.claimed_mime,
+    maxBytes: CLIENT_SECURE_INTAKE_MAX_FILE_BYTES,
+    allowedKinds: KINDS,
   });
-  if (finalized.error) {
-    if (/intake_closed|intake_link_revoked|intake_session_invalid/i.test(finalized.error.message)) {
-      await rejectJob(job, job.storage_key);
-      return 'dead';
-    }
-    return 'skipped';
+  if (!guarded.ok) {
+    await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
+    return 'dead';
   }
-  const result = finalized.data as { duplicate?: boolean; received_file_id?: string | null; idempotent?: boolean };
-  if (result?.idempotent) return 'processed';
-  if (!result?.duplicate && result?.received_file_id) {
-    await emitReceivedEvent({
-      orgId: intakeRow.organization_id,
-      clientId: intakeRow.client_id,
-      tabScope: intakeRow.tab_scope,
-      taxYear: intakeRow.tax_year,
-      capitalInstanceId: intakeRow.capital_instance_id,
-      receivedFileId: String(result.received_file_id),
-    });
-    await writeAudit({
-      organizationId: job.organization_id,
-      actorUserId: null,
-      moduleCode: 'client-operations',
-      entityType: 'client_secure_received_file',
-      entityId: String(result.received_file_id),
-      action: AUDIT_ACTIONS.CLIENT_SECURE_INTAKE_FILE_ACCEPTED,
-      payload: { client_id: intakeRow.client_id, file_asset_id: fileAssetId },
-    });
+  const scanned = await scanBuffer(buf);
+  if (scanned === 'skip') return 'skipped';
+  if (scanned === 'reject') {
+    await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
+    return 'dead';
   }
+  const finalized = await finalizeScannerJob({
+    organizationId: job.organization_id,
+    uploadId: job.id,
+    lease: job.processing_lease_token,
+    sha256: sha256Hex(buf),
+    byteSize: buf.length,
+    fileName: guarded.fileName,
+    mime: guarded.mime,
+  });
+  if ('skipped' in finalized) return 'skipped';
   return 'processed';
 }
 
@@ -325,6 +131,7 @@ let intakeScanInFlight = false;
 
 export function startClientSecureIntakeScanWorker(): void {
   if (intakeScanTimer) return;
+  if (!localScannerConfigured() && !syntheticAllowed()) return;
   const tick = async () => {
     if (!intakeScanInFlight) {
       intakeScanInFlight = true;
@@ -345,12 +152,15 @@ export function startClientSecureIntakeScanWorker(): void {
 }
 
 export async function processClientSecureIntakeScanJobs(): Promise<{ processed: number; skipped: number; dead: number }> {
+  if (!localScannerConfigured() && !syntheticAllowed()) {
+    return { processed: 0, skipped: 0, dead: 0 };
+  }
   const seenOrgs: string[] = [];
   let processed = 0;
   let skipped = 0;
   let dead = 0;
   for (let i = 0; i < CLIENT_SECURE_INTAKE_FAIR_BATCH; i += 1) {
-    const job = await claimNext(seenOrgs);
+    const job = await claimScannerJob(seenOrgs);
     if (!job) break;
     seenOrgs.push(job.organization_id);
     const result = await processOne(job);

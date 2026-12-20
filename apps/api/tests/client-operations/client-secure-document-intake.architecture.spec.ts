@@ -10,6 +10,10 @@ import {
   intakeWorkPeriodKey,
 } from '../../src/domains/client-operations/client-secure-document-intake.pure.js';
 import { decideMalwareScanGate } from '../../src/shared/document-malware-scan.pure.js';
+import {
+  parseScannerAuthorization,
+  scannerWorkerTokenMatches,
+} from '../../src/domains/client-operations/client-secure-scanner-auth.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repo = (...parts: string[]) => readFileSync(join(dir, ...parts), 'utf8');
@@ -55,11 +59,30 @@ test('intake security class, fail-closed scanner, and encrypted PDF rejection', 
   const intakeSvc = repo('../../src/domains/client-operations/client-secure-document-intake.service.ts');
   assert.doesNotMatch(intakeSvc, /scanUploadBufferFailClosed/);
   assert.match(intakeSvc, /client_secure_intake_mark_scanning/);
+  assert.match(intakeSvc, /loadScannerHeartbeatReady/);
   assert.doesNotMatch(intakeSvc, /clean\s*=\s*true/);
   const scanWorker = repo('../../src/domains/client-operations/client-secure-document-intake.scan-worker.ts');
-  assert.match(scanWorker, /scanUploadBufferFailClosed/);
+  assert.match(scanWorker, /claimScannerJob/);
   assert.match(scanWorker, /processClientSecureIntakeScanJobs/);
+  assert.doesNotMatch(scanWorker, /supabaseAdmin/);
   assert.doesNotMatch(scanWorker, /clean\s*=\s*true/);
+  const scannerProc = repo('../../src/scanner-worker.ts');
+  assert.doesNotMatch(scannerProc, /supabaseAdmin|createClient/);
+  assert.match(scannerProc, /must not be present on the scanner VPS/);
+  const gateway = repo('../../src/domains/client-operations/client-secure-scanner-gateway.service.ts');
+  assert.match(gateway, /createSignedUrl/);
+  assert.doesNotMatch(gateway, /storage\.from\([^\)]+\)\.download/);
+  assert.doesNotMatch(gateway, /\.list\(/);
+  const runtime = repo('../../src/domains/client-operations/client-secure-scanner-runtime.ts');
+  assert.doesNotMatch(runtime, /supabaseAdmin|SERVICE_ROLE|createClient/);
+});
+
+test('scanner worker token is a dedicated identity and rejects short or wrong secrets', () => {
+  assert.equal(parseScannerAuthorization('NxScanner abcdefghijklmnopqrstuvwxyz012345'), 'abcdefghijklmnopqrstuvwxyz012345');
+  assert.equal(parseScannerAuthorization('Bearer abcdefghijklmnopqrstuvwxyz012345'), null);
+  assert.equal(scannerWorkerTokenMatches('token-token-token-token-token', 'token-token-token-token-token'), true);
+  assert.equal(scannerWorkerTokenMatches('token-token-token-token-token', 'other-token-token-token-token'), false);
+  assert.equal(scannerWorkerTokenMatches('', 'token-token-token-token-token'), false);
 });
 
 test('intake period keys stay bound to report year or capital instance, not the live tab', () => {
@@ -100,4 +123,11 @@ test('migration 297 is additive with tenant RLS, unique folders, quota RPCs, and
   assert.match(sql298, /client_secure_intake_unread_count/);
   assert.match(sql298, /for update skip locked/);
   assert.match(mapping, /period_key/);
+  const sql299 = repo('../../../../supabase/migrations/299_client_secure_scanner_gateway.sql');
+  assert.match(sql299, /create role nx_document_scanner nologin nobypassrls/);
+  assert.match(sql299, /client_secure_intake_finalize_scanned/);
+  assert.match(sql299, /client_secure_intake_scanner_heartbeat/);
+  assert.match(sql299, /intake_file_replaced/);
+  assert.doesNotMatch(sql299, /grant execute[^\n]+nx_document_scanner/);
+  assert.doesNotMatch(sql299, /grant nx_document_scanner to authenticator/);
 });

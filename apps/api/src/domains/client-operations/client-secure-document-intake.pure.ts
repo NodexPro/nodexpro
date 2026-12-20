@@ -20,8 +20,17 @@ export const CLIENT_SECURE_INTAKE_MAX_BATCH_BYTES = 50 * 1024 * 1024;
 export const CLIENT_SECURE_INTAKE_MAX_BATCH_FILES = 50;
 export const CLIENT_SECURE_INTAKE_MAX_LINK_BYTES = 100 * 1024 * 1024;
 export const CLIENT_SECURE_INTAKE_MAX_REPORT_BYTES = 100 * 1024 * 1024;
-export const CLIENT_SECURE_INTAKE_SCAN_LOCK_MS = 60_000;
+export const CLIENT_SECURE_INTAKE_SCAN_LOCK_MS = 180_000;
 export const CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS = 5;
+export const CLIENT_SECURE_INTAKE_SIGNED_URL_SEC = 180;
+export const CLIENT_SECURE_SCANNER_IDENTITY = 'nx_document_scanner';
+export const CLIENT_SECURE_SCANNER_HEARTBEAT_STALE_MS = 30_000;
+export const CLIENT_SECURE_SCANNER_SIGNATURE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
+export const CLIENT_SECURE_CLAM_MAX_FILE_BYTES = CLIENT_SECURE_INTAKE_MAX_FILE_BYTES;
+export const CLIENT_SECURE_CLAM_MAX_SCAN_BYTES = 200 * 1024 * 1024;
+export const CLIENT_SECURE_CLAM_MAX_RECURSION = 12;
+export const CLIENT_SECURE_CLAM_MAX_FILES = 10_000;
+export const CLIENT_SECURE_CLAM_MAX_SCAN_TIME_MS = 120_000;
 export const CLIENT_SECURE_INTAKE_FILE_PAGE_SIZE = 100;
 export const CLIENT_SECURE_INTAKE_FAIR_BATCH = 4;
 export const CLIENT_SECURE_INTAKE_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -265,4 +274,134 @@ export function sessionFileStatusFromUpload(status: string): 'queued' | 'scannin
   if (status === 'accepted') return 'accepted';
   if (status === 'duplicate') return 'duplicate';
   return 'failed';
+}
+
+export type { ClamAvIntakeVerdict } from '../../shared/document-malware-scan.pure.js';
+export {
+  parseClamAvIntakeVerdict,
+  intakeClamVerdictIsClean,
+  intakeClamVerdictRejects,
+} from '../../shared/document-malware-scan.pure.js';
+
+export function scannerHeartbeatReady(input: {
+  nowMs: number;
+  heartbeatAt: string | null | undefined;
+  workerAvailable: boolean;
+  clamdReady: boolean;
+  signaturesOk: boolean;
+  signaturesBuiltAt: string | null | undefined;
+  staleMs?: number;
+  signatureMaxAgeMs?: number;
+}): { ready: boolean; reason: string } {
+  if (!input.workerAvailable) return { ready: false, reason: 'scanner_worker_unavailable' };
+  if (!input.clamdReady) return { ready: false, reason: 'clamd_unavailable' };
+  if (!input.signaturesOk) return { ready: false, reason: 'signatures_unverified' };
+  const heartbeatAt = Date.parse(String(input.heartbeatAt ?? ''));
+  if (!Number.isFinite(heartbeatAt)) return { ready: false, reason: 'heartbeat_missing' };
+  const staleMs = input.staleMs ?? CLIENT_SECURE_SCANNER_HEARTBEAT_STALE_MS;
+  if (input.nowMs - heartbeatAt > staleMs) return { ready: false, reason: 'heartbeat_stale' };
+  const builtAt = Date.parse(String(input.signaturesBuiltAt ?? ''));
+  if (!Number.isFinite(builtAt)) return { ready: false, reason: 'signatures_age_unknown' };
+  const maxAge = input.signatureMaxAgeMs ?? CLIENT_SECURE_SCANNER_SIGNATURE_MAX_AGE_MS;
+  if (input.nowMs - builtAt > maxAge) return { ready: false, reason: 'signatures_stale' };
+  return { ready: true, reason: 'ready' };
+}
+
+export function claimedObjectIdentityMatches(input: {
+  claimedEtag: string | null | undefined;
+  claimedBytes: number | null | undefined;
+  claimedUpdatedAt: string | null | undefined;
+  liveEtag: string | null | undefined;
+  liveBytes: number | null | undefined;
+  liveUpdatedAt: string | null | undefined;
+  scannedBytes: number | null | undefined;
+}): boolean {
+  const claimedEtag = String(input.claimedEtag ?? '').trim();
+  const liveEtag = String(input.liveEtag ?? '').trim();
+  if (!claimedEtag || !liveEtag || claimedEtag !== liveEtag) return false;
+  const claimedBytes = Number(input.claimedBytes);
+  const liveBytes = Number(input.liveBytes);
+  const scannedBytes = Number(input.scannedBytes);
+  if (!Number.isFinite(claimedBytes) || claimedBytes <= 0) return false;
+  if (claimedBytes !== liveBytes || claimedBytes !== scannedBytes) return false;
+  const claimedUpdated = String(input.claimedUpdatedAt ?? '').trim();
+  const liveUpdated = String(input.liveUpdatedAt ?? '').trim();
+  if (claimedUpdated && liveUpdated && claimedUpdated !== liveUpdated) return false;
+  return true;
+}
+
+export function parseClamdVersionBuiltAt(raw: string, nowMs: number): { version: string; builtAt: string | null } {
+  const text = String(raw ?? '').trim();
+  const version = text.split('\n')[0]?.slice(0, 120) || '';
+  const tail = text.split('/').at(-1)?.trim() ?? '';
+  const parsed = Date.parse(tail) || Date.parse(text.replace(/^.*?(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}.*)$/, '$1'));
+  if (!Number.isFinite(parsed) || parsed > nowMs + 60_000) return { version, builtAt: null };
+  return { version, builtAt: new Date(parsed).toISOString() };
+}
+
+export type ScannerPlatformHealthFacts = {
+  observed: boolean;
+  worker_available: boolean;
+  clamd_ready: boolean;
+  signatures_ok: boolean;
+  signatures_version: string | null;
+  signatures_built_at: string | null;
+  last_success_scan_at: string | null;
+  heartbeat_at: string | null;
+  queue_depth: number | null;
+  oldest_pending_at: string | null;
+  failed_scans_24h: number | null;
+  last_check_at: string;
+};
+
+export function platformHealthFromScannerFacts(facts: ScannerPlatformHealthFacts): {
+  status: 'healthy' | 'degraded' | 'critical' | 'not_monitored';
+  problem: string | null;
+  recommendation: string | null;
+  severity: 'critical' | 'warning' | 'info' | 'none';
+} {
+  const problem = [
+    `Worker: ${facts.worker_available ? 'up' : 'down'}`,
+    `clamd: ${facts.clamd_ready ? 'ready' : 'down'}`,
+    `Signatures: ${facts.signatures_ok ? facts.signatures_version ?? 'ok' : 'stale/unverified'}`,
+    `Queue: ${facts.queue_depth ?? 'unavailable'}`,
+    `Oldest pending: ${facts.oldest_pending_at ?? 'none'}`,
+    `Failed 24h: ${facts.failed_scans_24h ?? 'unavailable'}`,
+    `Last clean scan: ${facts.last_success_scan_at ?? 'none'}`,
+  ].join(' · ');
+  if (!facts.observed || !facts.heartbeat_at) {
+    return {
+      status: 'not_monitored',
+      problem: `${problem} · Heartbeat absent. Intake stays fail-closed.`,
+      recommendation: 'Deploy nx_document_scanner on the dedicated VPS and confirm heartbeat.',
+      severity: 'info',
+    };
+  }
+  const ready = scannerHeartbeatReady({
+    nowMs: Date.parse(facts.last_check_at) || Date.now(),
+    heartbeatAt: facts.heartbeat_at,
+    workerAvailable: facts.worker_available,
+    clamdReady: facts.clamd_ready,
+    signaturesOk: facts.signatures_ok,
+    signaturesBuiltAt: facts.signatures_built_at,
+  });
+  if (!ready.ready) {
+    return {
+      status: 'critical',
+      problem: `${problem} · ${ready.reason}`,
+      recommendation: 'Intake is fail-closed. Restore clamd, signatures, and worker heartbeat. Do not mint upload links.',
+      severity: 'critical',
+    };
+  }
+  const failed = Number(facts.failed_scans_24h ?? 0);
+  const depth = Number(facts.queue_depth ?? 0);
+  if (failed > 0 || depth > 20) {
+    return {
+      status: 'degraded',
+      problem,
+      recommendation: 'Review rejected scans and scanning queue depth. Heartbeat is not a clean verdict.',
+      severity: 'warning',
+    };
+  }
+  return { status: 'healthy', problem, recommendation: null, severity: 'none' };
 }

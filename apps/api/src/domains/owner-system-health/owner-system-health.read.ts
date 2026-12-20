@@ -55,6 +55,11 @@ export async function loadOwnerSystemHealthData(lastCheckedAt: string) {
       status: 'included',
       reason: 'SMTP disconnected detected from owner_email_provider_configs.is_configured.',
     },
+    {
+      source_key: 'document_scanner',
+      status: 'included',
+      reason: 'nx_document_scanner heartbeat plus scanning queue depth from intake uploads. Heartbeat is not a clean verdict.',
+    },
   ];
 
   const pingP = (async () => {
