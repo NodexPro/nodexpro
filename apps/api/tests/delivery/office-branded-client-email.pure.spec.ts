@@ -10,6 +10,9 @@ import {
   OFFICE_MAIL_COMPOSE_PATH,
   buildOfficeBrandedClientEmail,
   buildOfficeMailChooserUrl,
+  encodeAbsoluteHttpsHrefForEmailHtml,
+  normalizeAbsoluteHttpsHref,
+  normalizeAbsoluteHttpsOrigin,
   renderOfficeLogoOnReaderLeftHtml,
   officeBrandedSenderOverride,
   parseOfficeBrandedReportingYear,
@@ -277,7 +280,8 @@ test('professional template always has Powered by NodexPro and omits empty logo 
     recipientEmail: 'a@example.com',
   });
   assert.match(withoutLogo.bodyHtml, /Powered by NodexPro/);
-  assert.match(withoutLogo.bodyHtml, /https:\/\/www\.nodexpro\.com/);
+  assert.match(withoutLogo.bodyHtml, /https:&#47;&#47;www\.nodexpro\.com/);
+  assert.doesNotMatch(withoutLogo.bodyHtml, /href="https:\/\/www\.nodexpro\.com"/);
   assert.match(withoutLogo.bodyText, new RegExp(NODEXPRO_POWERED_BY_LABEL));
   assert.match(withoutLogo.bodyText, /https:\/\/www\.nodexpro\.com/);
   assert.doesNotMatch(withoutLogo.bodyHtml, /<img /);
@@ -418,6 +422,8 @@ test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () 
   const signed = 'aaa.bbb';
   const chooser = buildOfficeMailChooserUrl('https://www.nodexpro.com', signed);
   assert.equal(chooser, `https://www.nodexpro.com${OFFICE_MAIL_COMPOSE_PATH}?c=${signed}`);
+  assert.equal(buildOfficeMailChooserUrl('www.nodexpro.com', signed), chooser);
+  assert.equal(buildOfficeMailChooserUrl('https:www.nodexpro.com', signed), chooser);
   assert.equal(buildOfficeMailChooserUrl('http://localhost:3001', signed), '');
   assert.equal(buildOfficeMailChooserUrl('https://www.nodexpro.com', 'office@firm.co.il'), '');
   const built = buildOfficeBrandedClientEmail({
@@ -445,13 +451,59 @@ test('email channel uses the NodexPro HTTPS chooser and equal navy buttons', () 
       },
     ],
   });
-  assert.match(built.bodyHtml, /href="https:\/\/www\.nodexpro\.com\/mail\?c=aaa\.bbb"/);
+  assert.match(built.bodyHtml, /href="https:&#47;&#47;www\.nodexpro\.com\/mail\?c=aaa\.bbb"/);
+  assert.doesNotMatch(built.bodyHtml, /href="www\.nodexpro\.com/);
+  assert.doesNotMatch(built.bodyHtml, /href="https:www\.nodexpro\.com/);
+  assert.doesNotMatch(built.bodyHtml, /mail\.walla\.co\.il/);
   assert.match(built.bodyHtml, />office@firm\.co\.il</);
   assert.match(built.bodyHtml, /text-align:center/);
   assert.equal((built.bodyHtml.match(/background:#123756/g) ?? []).length, 2);
   assert.doesNotMatch(built.bodyHtml, /background:#0E8A96/);
   assert.doesNotMatch(built.bodyHtml, / · /);
   assert.doesNotMatch(built.bodyHtml, /javascript:/i);
+});
+
+test('authorized collect Email href is absolute HTTPS /collect for annual and capital HTML', () => {
+  assert.equal(
+    normalizeAbsoluteHttpsHref('https:www.nodexpro.com/collect?t=abcDEF_-123'),
+    'https://www.nodexpro.com/collect?t=abcDEF_-123',
+  );
+  assert.equal(normalizeAbsoluteHttpsOrigin('www.nodexpro.com'), 'https://www.nodexpro.com');
+  assert.equal(normalizeAbsoluteHttpsHref('http://www.nodexpro.com/collect?t=abcDEF_-123'), '');
+  assert.equal(
+    encodeAbsoluteHttpsHrefForEmailHtml('https://www.nodexpro.com/collect?t=abcDEF_-123'),
+    'https:&#47;&#47;www.nodexpro.com/collect?t=abcDEF_-123',
+  );
+  const collectHref = 'https://www.nodexpro.com/collect?t=abcDEF_-123';
+  for (const documentType of ['annual_client_document_list', 'capital_client_document_list'] as const) {
+    const built = buildOfficeBrandedClientEmail({
+      organizationId: 'org',
+      documentType,
+      reportingPeriodYear: documentType === 'annual_client_document_list' ? 2025 : null,
+      officeDisplayName: 'Office A',
+      language: 'he',
+      recipientEmail: 'client@example.com',
+      channels: [
+        {
+          id: 'email',
+          href: collectHref,
+          title: 'Email',
+          subtitle: 'שליחת מסמכים',
+          highlight: false,
+          visibleAddress: 'office@firm.co.il',
+        },
+      ],
+    });
+    assert.match(built.bodyHtml, /href="https:&#47;&#47;www\.nodexpro\.com\/collect\?t=abcDEF_-123"/);
+    assert.equal((built.bodyHtml.match(/href="https:&#47;&#47;www\.nodexpro\.com\/collect\?t=abcDEF_-123"/g) ?? []).length, 2);
+    assert.match(built.bodyText, /https:\/\/www\.nodexpro\.com\/collect\?t=abcDEF_-123/);
+    assert.doesNotMatch(built.bodyHtml, /\/mail\?c=/);
+    assert.doesNotMatch(built.bodyText, /\/mail\?c=/);
+    assert.doesNotMatch(built.bodyHtml, /href="www\.nodexpro\.com/);
+    assert.doesNotMatch(built.bodyHtml, /href="https:www\.nodexpro\.com/);
+    assert.doesNotMatch(built.bodyHtml, /mail\.walla\.co\.il/);
+    assert.doesNotMatch(built.bodyHtml, /href="https:\/\/www\.nodexpro\.com\/collect/);
+  }
 });
 
 test('DocFlow, invitations and owner alerts do not import the office-branded builder', () => {

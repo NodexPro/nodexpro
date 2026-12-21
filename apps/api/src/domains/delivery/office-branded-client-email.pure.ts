@@ -143,6 +143,46 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function parseAbsoluteHttpsUrl(raw: string | null | undefined): URL | null {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed.replace(/^\/+/, '')}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== 'https:' || !url.hostname) return null;
+    if (url.username || url.password) return null;
+    if (url.searchParams.get('redirect') || url.searchParams.get('next') || url.searchParams.get('url') || url.searchParams.get('return')) {
+      return null;
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/** WHATWG-normalized https URL. Rejects http, mailto, and `https:host` as an HTML href. */
+export function normalizeAbsoluteHttpsHref(raw: string | null | undefined): string {
+  const url = parseAbsoluteHttpsUrl(raw);
+  return url ? url.toString() : '';
+}
+
+export function normalizeAbsoluteHttpsOrigin(raw: string | null | undefined): string {
+  const url = parseAbsoluteHttpsUrl(raw);
+  return url ? url.origin : '';
+}
+
+/**
+ * Webmail (Walla) treats `https:www.example.com/path` as a relative path of the inbox origin.
+ * Encoding the slashes keeps the href absolute after sanitizers strip literal `//`.
+ */
+export function encodeAbsoluteHttpsHrefForEmailHtml(raw: string | null | undefined): string {
+  const normalized = normalizeAbsoluteHttpsHref(raw);
+  if (!normalized.toLowerCase().startsWith('https://')) return '';
+  return `https:&#47;&#47;${escapeHtml(normalized.slice('https://'.length))}`;
+}
+
 export function personalClientEmailGreeting(
   language: OfficeBrandedClientEmailLanguage,
   clientDisplayName?: string | null,
@@ -291,10 +331,7 @@ export function capitalClientDocumentChannelCopy(
 }
 
 function safeChannelHref(raw: string): string {
-  const href = String(raw ?? '').trim();
-  if (!/^(https?:|mailto:)/i.test(href)) return '';
-  if (/[\u0000-\u001F\u007F]/.test(href)) return '';
-  return href;
+  return normalizeAbsoluteHttpsHref(raw);
 }
 
 export function buildOfficeMailChooserUrl(
@@ -303,16 +340,13 @@ export function buildOfficeMailChooserUrl(
 ): string {
   const token = String(signedToken ?? '').trim();
   if (!token || token.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return '';
-  const base = String(publicBaseUrl ?? '').replace(/\/+$/, '');
-  if (!/^https:\/\//i.test(base)) return '';
+  const origin = normalizeAbsoluteHttpsOrigin(publicBaseUrl);
+  if (!origin) return '';
   try {
-    const url = new URL(`${base}${OFFICE_MAIL_COMPOSE_PATH}`);
-    if (url.searchParams.get('redirect') || url.searchParams.get('next') || url.searchParams.get('url')) {
-      return '';
-    }
+    const url = new URL(`${origin}${OFFICE_MAIL_COMPOSE_PATH}`);
     url.search = '';
     url.searchParams.set('c', token);
-    return url.toString();
+    return normalizeAbsoluteHttpsHref(url.toString());
   } catch {
     return '';
   }
@@ -335,7 +369,7 @@ function renderChannelsHtml(
       const href = safeChannelHref(channel.href);
       if (!href) return '';
       return `<td style="padding:0 4px;width:33%;vertical-align:top;">
-        <a href="${escapeHtml(href)}" style="display:inline-block;width:100%;box-sizing:border-box;text-decoration:none;background:${CHANNEL_BUTTON_BG};color:${CHANNEL_BUTTON_FG};border-radius:6px;padding:10px 8px;text-align:center;font-size:13px;font-weight:700;line-height:1.2;min-height:44px;">
+        <a href="${encodeAbsoluteHttpsHrefForEmailHtml(href)}" style="display:inline-block;width:100%;box-sizing:border-box;text-decoration:none;background:${CHANNEL_BUTTON_BG};color:${CHANNEL_BUTTON_FG};border-radius:6px;padding:10px 8px;text-align:center;font-size:13px;font-weight:700;line-height:1.2;min-height:44px;">
           <span style="display:block;font-size:16px;line-height:1;margin:0 0 4px;">${channelIconHtml(channel.id)}</span>
           ${escapeHtml(channel.title)}<br>
           <span style="display:inline-block;margin-top:3px;font-size:11px;font-weight:500;color:${CHANNEL_BUTTON_FG};">${escapeHtml(channel.subtitle)}</span>
@@ -350,7 +384,7 @@ function renderChannelsHtml(
       if (!address || !address.includes('@')) return '';
       const href = safeChannelHref(channel.href);
       if (!href) return '';
-      return `<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#5A6B70;text-align:center;"><a href="${escapeHtml(href)}" style="color:#5A6B70;text-decoration:underline;">${escapeHtml(address)}</a></p>`;
+      return `<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#5A6B70;text-align:center;"><a href="${encodeAbsoluteHttpsHrefForEmailHtml(href)}" style="color:#5A6B70;text-decoration:underline;">${escapeHtml(address)}</a></p>`;
     })
     .find(Boolean) ?? '';
   return `<p style="margin:20px 0 10px;font-size:15px;font-weight:700;text-align:${align};">${escapeHtml(heading)}</p>
@@ -456,7 +490,7 @@ export function buildOfficeBrandedClientEmail(
         </td></tr>
         <tr><td style="padding:16px 24px 24px;text-align:${align};border-top:1px solid #E6EEEF;">
           <p style="margin:0;font-size:12px;color:#7A8A8E;">
-            <a href="${NODEXPRO_POWERED_BY_URL}" style="color:#7A8A8E;text-decoration:none;">${NODEXPRO_POWERED_BY_LABEL}</a>
+            <a href="${encodeAbsoluteHttpsHrefForEmailHtml(NODEXPRO_POWERED_BY_URL)}" style="color:#7A8A8E;text-decoration:none;">${NODEXPRO_POWERED_BY_LABEL}</a>
           </p>
         </td></tr>
       </table>

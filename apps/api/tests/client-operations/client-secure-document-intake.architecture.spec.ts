@@ -25,6 +25,7 @@ test('new Email intake links are /collect and old /mail compose stays compose-on
   assert.match(send, /buildClientSecureIntakeUrl/);
   assert.match(send, /shouldMintClientSecureIntakeCollectHref/);
   assert.match(send, /resolveDocumentListEmailHref/);
+  assert.match(send, /normalizeAbsoluteHttpsOrigin/);
   assert.doesNotMatch(send, /collectHref \|\| chooserHref/);
   assert.match(send, /requiresCollect && !resolvedEmail\.href/);
   const compose = repo('../../src/domains/delivery/office-mail-compose-token.pure.ts');

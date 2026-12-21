@@ -20,6 +20,7 @@ import {
   capitalClientDocumentChannelCopy,
   buildOfficeBrandedClientEmail,
   buildOfficeMailChooserUrl,
+  normalizeAbsoluteHttpsOrigin,
   parseOfficeBrandedReportingYear,
   signOfficeMailComposeToken,
   resolveOfficeDocumentDisplayName,
@@ -737,8 +738,8 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     ? capitalClientDocumentChannelCopy(language)
     : annualClientDocumentChannelCopy(language, reportingPeriodYear as number);
   const channels: OfficeBrandedClientEmailChannel[] = [];
-  const portalBase = String(appPublicUrl ?? '').replace(/\/+$/, '');
-  if (portalAvailable && /^https?:\/\//i.test(portalBase)) {
+  const portalBase = normalizeAbsoluteHttpsOrigin(appPublicUrl);
+  if (portalAvailable && portalBase) {
     const docflowHref = isCapital
       ? `${portalBase}/client-portal/docflow?intent=capital_declaration`
       : `${portalBase}/client-portal/docflow?intent=annual_documents&year=${reportingPeriodYear}`;

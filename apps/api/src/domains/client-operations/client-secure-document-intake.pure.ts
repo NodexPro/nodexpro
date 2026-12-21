@@ -84,10 +84,11 @@ export function buildClientSecureIntakePath(token: string): string {
 
 export function buildClientSecureIntakeUrl(publicBaseUrl: string | null | undefined, token: string): string {
   const path = buildClientSecureIntakePath(token);
-  const base = String(publicBaseUrl ?? '').replace(/\/+$/, '');
-  if (!path || !/^https:\/\//i.test(base)) return '';
+  const origin = String(publicBaseUrl ?? '').trim().replace(/\/+$/, '');
+  if (!path || !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(origin) || origin.includes('@')) return '';
   try {
-    const url = new URL(`${base}${path}`);
+    const url = new URL(`${origin}${path}`);
+    if (url.protocol !== 'https:' || !url.hostname) return '';
     if (url.searchParams.get('redirect') || url.searchParams.get('next') || url.searchParams.get('url')) {
       return '';
     }

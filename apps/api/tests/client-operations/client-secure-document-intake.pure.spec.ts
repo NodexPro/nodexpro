@@ -46,6 +46,8 @@ test('intake links are opaque, separate from /mail compose, and bind no client P
     'https://www.nodexpro.com/collect?t=abcDEF_-123',
   );
   assert.equal(buildClientSecureIntakeUrl('http://localhost:3001', 'abcDEF_-123'), '');
+  assert.equal(buildClientSecureIntakeUrl('www.nodexpro.com', 'abcDEF_-123'), '');
+  assert.equal(buildClientSecureIntakeUrl('https:www.nodexpro.com', 'abcDEF_-123'), '');
   assert.equal(
     shouldMintClientSecureIntakeCollectHref({ productionReady: false, intakeTestAuthorized: true }),
     true,
