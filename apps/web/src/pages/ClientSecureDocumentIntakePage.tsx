@@ -7,6 +7,8 @@ import {
   CONTENT_REVIEW_SCAN_KIND,
   INTAKE_POLL_MAX_ATTEMPTS,
   formatIntakeFileSize,
+  intakeCollectSendDisabled,
+  intakeCollectTransferInFlight,
   intakeResultPollBackoffMs,
   isIntakeFileTerminalStatus,
   parseClientSecureIntakeSearch,
@@ -131,13 +133,14 @@ export function ClientSecureDocumentIntakePage() {
   };
 
   const send = async () => {
-    if (busy || !files.length) return;
+    const queued = files.filter((row) => row.status === 'queued');
+    if (busy || queued.length === 0) return;
     setBusy(true);
     setError('');
     try {
       const begun = await command('begin_upload_batch', {
         comment_text: comment,
-        files: files.map((row) => ({
+        files: queued.map((row) => ({
           file_name: row.file.name,
           declared_bytes: row.file.size,
           claimed_mime: row.file.type || null,
@@ -146,7 +149,7 @@ export function ClientSecureDocumentIntakePage() {
       setAggregate(begun);
       const uploads = begun.uploads ?? [];
       for (let i = 0; i < uploads.length; i += 1) {
-        const local = files[i];
+        const local = queued[i];
         const grant = uploads[i];
         if (!local || !grant) continue;
         setFiles((prev) =>
@@ -252,16 +255,20 @@ export function ClientSecureDocumentIntakePage() {
   };
 
   const title = aggregate ? reportTitle(aggregate, lang) : t('collect.title');
-  const pending = files.some(
-    (row) => row.status === 'queued' || row.status === 'uploading' || row.status === 'scanning',
-  );
+  const transferInFlight = files.some((row) => intakeCollectTransferInFlight(row.status));
+  const hasQueued = files.some((row) => row.status === 'queued');
   const stillScanning = files.some((row) => row.status === 'scanning');
   const acceptedCount = files.filter((row) => row.status === 'accepted' || row.status === 'duplicate').length;
   const rejectedCount = files.filter(
     (row) => row.status === 'failed' || row.status === 'rejected' || row.status === 'error',
   ).length;
   const allTerminal = files.length > 0 && files.every((row) => isIntakeFileTerminalStatus(row.status));
-  const showSuccess = allTerminal && acceptedCount > 0 && !pending;
+  const showSuccess = allTerminal && acceptedCount > 0 && !transferInFlight;
+  const sendDisabled = intakeCollectSendDisabled({
+    busy,
+    hasQueued,
+    transferInFlight,
+  });
   const scanDisclaimer =
     lang === 'en'
       ? aggregate?.scan_disclaimer?.en
@@ -442,7 +449,7 @@ export function ClientSecureDocumentIntakePage() {
               <button
                 type="button"
                 className="nx-glass-btn nx-glass-btn--purple"
-                disabled={busy || files.length === 0 || pending}
+                disabled={sendDisabled}
                 onClick={() => void send()}
               >
                 {t('mailCompose.attachAndSend')}

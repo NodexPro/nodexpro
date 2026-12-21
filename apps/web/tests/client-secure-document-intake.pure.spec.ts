@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CLIENT_SECURE_DOCUMENT_INTAKE_PATH,
+  intakeCollectSendDisabled,
+  intakeCollectTransferInFlight,
   parseClientSecureIntakeSearch,
 } from '../src/pages/client-secure-document-intake.pure.ts';
 import {
@@ -57,6 +59,9 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /collect\.sendMore/);
   assert.match(page, /INTAKE_POLL_MAX_ATTEMPTS/);
   assert.match(page, /isIntakeFileTerminalStatus/);
+  assert.match(page, /intakeCollectSendDisabled/);
+  assert.match(page, /queued\.length === 0/);
+  assert.match(page, /putFileToSignedUploadUrl/);
   assert.match(page, /stillScanning/);
   assert.doesNotMatch(page, /setWaitingOnScan\(true\)/);
   const blobPure = readFileSync(join(dir, '../src/lib/open-storage-file-blob.pure.ts'), 'utf8');
@@ -70,6 +75,38 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   const registry = readFileSync(join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'), 'utf8');
   assert.match(registry, /unread_intake_batches/);
   assert.match(registry, /nx-co-sheet__folder-unread/);
+});
+
+test('queued PDF is ready to send; uploading or scanning keeps attach-and-send disabled', () => {
+  assert.equal(intakeCollectTransferInFlight('queued'), false);
+  assert.equal(intakeCollectTransferInFlight('uploading'), true);
+  assert.equal(intakeCollectTransferInFlight('scanning'), true);
+  assert.equal(
+    intakeCollectSendDisabled({ busy: false, hasQueued: true, transferInFlight: false }),
+    false,
+  );
+  assert.equal(
+    intakeCollectSendDisabled({ busy: false, hasQueued: false, transferInFlight: false }),
+    true,
+  );
+  assert.equal(
+    intakeCollectSendDisabled({ busy: true, hasQueued: true, transferInFlight: false }),
+    true,
+  );
+  assert.equal(
+    intakeCollectSendDisabled({ busy: false, hasQueued: true, transferInFlight: true }),
+    true,
+  );
+  const he = JSON.parse(readFileSync(join(dir, '../src/i18n/he.json'), 'utf8')) as {
+    collect: { status: { queued: string } };
+  };
+  assert.equal(he.collect.status.queued, 'ממתין');
+  const page = readFileSync(join(dir, '../src/pages/ClientSecureDocumentIntakePage.tsx'), 'utf8');
+  assert.doesNotMatch(
+    page,
+    /pending = files\.some\(\s*\(row\) => row\.status === 'queued' \|\| row\.status === 'uploading' \|\| row\.status === 'scanning'/,
+  );
+  assert.match(page, /disabled=\{sendDisabled\}/);
 });
 
 test('preview blob uses real document MIME so PDF viewers are not given octet-stream', () => {

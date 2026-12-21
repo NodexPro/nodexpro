@@ -6,6 +6,19 @@ export function isIntakeFileTerminalStatus(status: string): boolean {
   return status === 'accepted' || status === 'duplicate' || status === 'failed' || status === 'rejected' || status === 'error';
 }
 
+export function intakeCollectTransferInFlight(status: string): boolean {
+  return status === 'uploading' || status === 'scanning';
+}
+
+/** Attach-and-send is for queued local files. Queued ≠ in-flight. */
+export function intakeCollectSendDisabled(input: {
+  busy: boolean;
+  hasQueued: boolean;
+  transferInFlight: boolean;
+}): boolean {
+  return input.busy === true || input.hasQueued !== true || input.transferInFlight === true;
+}
+
 export function intakeResultPollBackoffMs(attempt: number): number {
   const steps = [1000, 2000, 3000, 5000, 8000];
   const index = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
