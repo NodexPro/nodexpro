@@ -126,26 +126,29 @@ export function contentReviewIntakeDisclaimer(): { he: string; en: string; ru: s
   };
 }
 
-/** Mint /collect only when intake is open and either ClamAV is ready or this is the content-review org. */
+/** Mint /collect when intake is open. AV readiness is a scan mode, not an email/link gate. */
 export function shouldMintClientSecureIntakeCollectHref(input: {
-  productionReady: boolean;
+  productionReady?: boolean;
   intakeOpen: boolean;
-  contentReviewOrg: boolean;
+  contentReviewOrg?: boolean;
 }): boolean {
-  if (input.intakeOpen !== true) return false;
-  return input.productionReady === true || input.contentReviewOrg === true;
+  void input.productionReady;
+  void input.contentReviewOrg;
+  return input.intakeOpen === true;
 }
 
 export function intakeFinalScanStatus(antivirusPerformed: boolean): 'clean' | 'not_configured' {
   return antivirusPerformed === true ? 'clean' : 'not_configured';
 }
 
+/** Received intake files may open while AV is not performed. Never a global scan-gate weaken. */
 export function isContentReviewReceivedDownloadable(input: {
   scanStatus: string | null | undefined;
-  contentReviewOrg: boolean;
+  contentReviewOrg?: boolean;
   receivedFile: boolean;
 }): boolean {
-  if (input.contentReviewOrg !== true || input.receivedFile !== true) return false;
+  void input.contentReviewOrg;
+  if (input.receivedFile !== true) return false;
   return String(input.scanStatus ?? '') === 'not_configured';
 }
 
@@ -365,16 +368,17 @@ export function ownerIntakePublicPathOpen(input: {
   ownerFixture: boolean;
   organizationOwnerIntakeFixture: boolean;
   ownerAuthorizedIntakeTest?: boolean;
-  productionGateOpen: boolean;
+  productionGateOpen?: boolean;
   contentReviewOrg?: boolean;
 }): boolean {
+  void input.productionGateOpen;
+  void input.contentReviewOrg;
+  void input.ownerAuthorizedIntakeTest;
   if (input.ownerFixture !== input.organizationOwnerIntakeFixture) return false;
-  if (input.productionGateOpen === true) return true;
-  if (input.contentReviewOrg === true && input.ownerFixture === false) return true;
+  if (input.ownerFixture === false) return true;
   return intakeSyntheticAllowlistPath({
     intakeOwnerFixture: input.ownerFixture,
     organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
-    ownerAuthorizedIntakeTest: input.ownerAuthorizedIntakeTest === true,
   });
 }
 

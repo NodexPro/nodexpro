@@ -19,7 +19,6 @@ import {
   intakeClamVerdictIsClean,
   intakeClamVerdictRejects,
   intakeScanAdapterMode,
-  parseContentReviewOrgId,
   syntheticFixtureScanVerdict,
 } from './client-secure-document-intake.pure.js';
 import {
@@ -51,10 +50,6 @@ function syntheticAllowed(): boolean {
     nodeEnv: config.nodeEnv,
     syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
   }) === 'synthetic';
-}
-
-function contentReviewOrgId(): string | null {
-  return parseContentReviewOrgId(config.clientSecureIntakeContentReviewOrgId);
 }
 
 function liveAntivirusPerformed(): boolean {
@@ -182,10 +177,10 @@ export async function processClientSecureIntakeScanJobs(): Promise<{ processed: 
   if (!localScannerConfigured() && !syntheticAllowed()) {
     return { processed: 0, skipped: 0, dead: 0 };
   }
+  if (!(await loadScannerHeartbeatReady())) {
+    return { processed: 0, skipped: 0, dead: 0 };
+  }
   const seenOrgs: string[] = [];
-  const reviewOrg = contentReviewOrgId();
-  const productionReady = reviewOrg ? await loadScannerHeartbeatReady() : true;
-  if (reviewOrg && !productionReady) seenOrgs.push(reviewOrg);
   let processed = 0;
   let skipped = 0;
   let dead = 0;
@@ -219,15 +214,16 @@ export async function processOwnerFixtureIntakeScanJobs(): Promise<{ processed: 
 }
 
 export async function processContentReviewIntakeScanJobs(): Promise<{ processed: number; skipped: number; dead: number }> {
-  const organizationId = contentReviewOrgId();
-  if (!organizationId) return { processed: 0, skipped: 0, dead: 0 };
-  if (await loadScannerHeartbeatReady()) return { processed: 0, skipped: 0, dead: 0 };
+  if (localScannerConfigured() && (await loadScannerHeartbeatReady())) {
+    return { processed: 0, skipped: 0, dead: 0 };
+  }
   const seenOrgs: string[] = [];
   let processed = 0;
   let skipped = 0;
   let dead = 0;
   for (let i = 0; i < CLIENT_SECURE_INTAKE_FAIR_BATCH; i += 1) {
-    const job = await claimContentReviewScannerJob(organizationId, seenOrgs);
+    let job = await claimContentReviewScannerJob(seenOrgs);
+    if (!job) job = await claimScannerJob(seenOrgs);
     if (!job) break;
     seenOrgs.push(job.organization_id);
     const result = await processOne(job, 'content_review');

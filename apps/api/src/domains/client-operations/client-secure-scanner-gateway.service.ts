@@ -146,11 +146,10 @@ export async function claimFixtureScannerJob(excludeOrgs: string[]): Promise<Sca
 }
 
 export async function claimContentReviewScannerJob(
-  organizationId: string,
   excludeOrgs: string[],
+  organizationId?: string | null,
 ): Promise<ScannerClaimedJob | null> {
-  if (!organizationId) return null;
-  return claimScanJobRow('client_secure_intake_claim_next_content_review_scan', excludeOrgs, organizationId);
+  return claimScanJobRow('client_secure_intake_claim_next_content_review_scan', excludeOrgs, organizationId ?? null);
 }
 
 export async function touchScannerLease(input: {

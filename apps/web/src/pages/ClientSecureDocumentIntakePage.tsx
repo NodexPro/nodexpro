@@ -62,7 +62,6 @@ export function ClientSecureDocumentIntakePage() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [waitingOnScan, setWaitingOnScan] = useState(false);
   const dragRef = useRef(false);
 
   const load = async (token: string, session: string | null) => {
@@ -193,10 +192,9 @@ export function ClientSecureDocumentIntakePage() {
         }
       }
       if (parsed && sessionToken) {
-        setWaitingOnScan(true);
         for (let n = 0; n < INTAKE_POLL_MAX_ATTEMPTS; n += 1) {
           const next = await load(parsed.token, sessionToken);
-          const pending = (next.session_files ?? []).some(
+          const pendingScan = (next.session_files ?? []).some(
             (row) => row.status === 'scanning' || row.status === 'queued',
           );
           setFiles((prev) =>
@@ -216,10 +214,7 @@ export function ClientSecureDocumentIntakePage() {
               return row;
             }),
           );
-          if (!pending) {
-            setWaitingOnScan(false);
-            break;
-          }
+          if (!pendingScan) break;
           await new Promise((resolve) => setTimeout(resolve, intakeResultPollBackoffMs(n)));
         }
       }
@@ -233,11 +228,10 @@ export function ClientSecureDocumentIntakePage() {
   const recheck = async () => {
     if (!parsed || !sessionToken || busy) return;
     setBusy(true);
-    setWaitingOnScan(true);
     try {
       for (let n = 0; n < 6; n += 1) {
         const next = await load(parsed.token, sessionToken);
-        const pending = (next.session_files ?? []).some(
+        const pendingScan = (next.session_files ?? []).some(
           (row) => row.status === 'scanning' || row.status === 'queued',
         );
         setFiles((prev) =>
@@ -247,10 +241,7 @@ export function ClientSecureDocumentIntakePage() {
             return { ...row, status: remote.status as LocalFile['status'] };
           }),
         );
-        if (!pending) {
-          setWaitingOnScan(false);
-          break;
-        }
+        if (!pendingScan) break;
         await new Promise((resolve) => setTimeout(resolve, intakeResultPollBackoffMs(n)));
       }
     } catch (e) {
@@ -264,6 +255,7 @@ export function ClientSecureDocumentIntakePage() {
   const pending = files.some(
     (row) => row.status === 'queued' || row.status === 'uploading' || row.status === 'scanning',
   );
+  const stillScanning = files.some((row) => row.status === 'scanning');
   const acceptedCount = files.filter((row) => row.status === 'accepted' || row.status === 'duplicate').length;
   const rejectedCount = files.filter(
     (row) => row.status === 'failed' || row.status === 'rejected' || row.status === 'error',
@@ -369,7 +361,6 @@ export function ClientSecureDocumentIntakePage() {
                 onClick={() => {
                   setFiles([]);
                   setComment('');
-                  setWaitingOnScan(false);
                 }}
               >
                 {t('collect.sendMore')}
@@ -432,7 +423,7 @@ export function ClientSecureDocumentIntakePage() {
                 </li>
               ))}
             </ul>
-            {waitingOnScan && pending ? (
+            {stillScanning ? (
               <p className="nx-collect__lead" role="status">
                 {t('collect.stillChecking')}
               </p>
@@ -456,7 +447,7 @@ export function ClientSecureDocumentIntakePage() {
               >
                 {t('mailCompose.attachAndSend')}
               </button>
-              {waitingOnScan && pending ? (
+              {stillScanning ? (
                 <button
                   type="button"
                   className="nx-glass-btn nx-glass-btn--secondary"

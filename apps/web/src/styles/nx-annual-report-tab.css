@@ -1015,11 +1015,20 @@
   padding: 8px 10px;
 }
 
+.nx-annual-received-folder-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .nx-received-unread {
+  position: absolute;
+  top: -7px;
+  inset-inline-end: -8px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  margin-inline-start: 6px;
   border-radius: 999px;
   background: #38bdf8;
   color: #082f49;

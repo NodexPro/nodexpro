@@ -3,6 +3,8 @@
  * Access is decided by the existing authenticated open endpoint; this only presents the bytes.
  */
 
+import { blobTypeForPreview, safeDownloadFilename } from './open-storage-file-blob.pure';
+
 const DOWNLOAD_BLOB_REVOKE_MS = 120_000;
 
 export function isPreviewTabBlocked(tab: { closed: boolean } | null | undefined): boolean {
@@ -30,14 +32,15 @@ export function closePreviewTab(tab: Window | null | undefined): void {
   }
 }
 
-export async function fetchSignedFileBlob(signedUrl: string): Promise<Blob> {
+export async function fetchSignedFileBlob(signedUrl: string, filename?: string): Promise<Blob> {
   const response = await fetch(signedUrl);
   if (!response.ok) {
     throw new Error('file_unavailable');
   }
   const blob = await response.blob();
-  if (blob.type) return blob;
-  return new Blob([await blob.arrayBuffer()], { type: 'application/octet-stream' });
+  const type = blobTypeForPreview(blob.type, filename ?? '');
+  if (blob.type === type) return blob;
+  return new Blob([await blob.arrayBuffer()], { type });
 }
 
 function revokeLater(blobUrl: string, delayMs = DOWNLOAD_BLOB_REVOKE_MS): void {
@@ -45,6 +48,7 @@ function revokeLater(blobUrl: string, delayMs = DOWNLOAD_BLOB_REVOKE_MS): void {
 }
 
 export function downloadBlobFile(blob: Blob, filename: string): void {
+  filename = safeDownloadFilename(filename);
   const blobUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = blobUrl;

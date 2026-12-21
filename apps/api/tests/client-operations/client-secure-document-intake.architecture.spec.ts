@@ -20,7 +20,7 @@ const repo = (...parts: string[]) => readFileSync(join(dir, ...parts), 'utf8');
 
 test('new Email intake links are /collect and old /mail compose stays compose-only', () => {
   const send = repo('../../src/domains/client-operations/client-annual-client-document-list.service.ts');
-  assert.match(send, /isClientSecureDocumentIntakeProductionReady/);
+  assert.doesNotMatch(send, /isClientSecureDocumentIntakeProductionReady/);
   assert.match(send, /ensureClientSecureDocumentIntakeLink/);
   assert.match(send, /buildClientSecureIntakeUrl/);
   assert.match(send, /shouldMintClientSecureIntakeCollectHref/);
@@ -150,7 +150,7 @@ test('owner intake fixture is isolated, Platform Owner only, and does not open t
   assert.match(intake, /setOwnerAuthorizedIntakeTestClient/);
   assert.match(intake, /isClientSecureDocumentIntakeProductionReady\(\)/);
   assert.match(intake, /CONTENT_REVIEW_SCAN_KIND/);
-  assert.match(intake, /contentReviewOrgMatches/);
+  assert.match(intake, /isContentReviewOffice/);
   assert.match(intake, /intake_reopen/);
   assert.doesNotMatch(intake, /isClientSecureDocumentIntakeUiEnabled\(\) \|\| authorized/);
   assert.doesNotMatch(intake, /productionReady \|\| authorized/);
@@ -158,8 +158,12 @@ test('owner intake fixture is isolated, Platform Owner only, and does not open t
   assert.match(scanWorker, /claimFixtureScannerJob/);
   assert.match(scanWorker, /processOwnerFixtureIntakeScanJobs/);
   assert.match(scanWorker, /processContentReviewIntakeScanJobs/);
-  assert.match(scanWorker, /claimContentReviewScannerJob/);
+  assert.match(scanWorker, /claimContentReviewScannerJob\(seenOrgs\)/);
   assert.match(scanWorker, /content_review/);
+  assert.doesNotMatch(scanWorker, /CLIENT_SECURE_INTAKE_CONTENT_REVIEW_ORG_ID/);
+  const cfg = repo('../../src/config.ts');
+  assert.doesNotMatch(cfg, /CLIENT_SECURE_INTAKE_CONTENT_REVIEW_ORG_ID/);
+  assert.doesNotMatch(cfg, /clientSecureIntakeContentReviewOrgId/);
   assert.match(scanWorker, /antivirusPerformed: scan === 'live' && liveAntivirusPerformed\(\)/);
   assert.doesNotMatch(scanWorker, /antivirusPerformed:\s*true/);
   assert.match(scanWorker, /ownerIntakeFixtureAllowlist/);
@@ -180,8 +184,9 @@ test('owner intake fixture is isolated, Platform Owner only, and does not open t
   assert.doesNotMatch(ownerLegal, /OwnerIntakeFixtureSection|intake_fixture/);
   assert.match(annual, /authorize_client_secure_intake_test|AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND/);
   assert.match(annual, /revoke_client_secure_intake_test|REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND/);
-  assert.match(send, /clientSecureIntakeContentReviewEnabled/);
+  assert.doesNotMatch(send, /clientSecureIntakeContentReviewEnabled/);
   assert.match(send, /loadClientSecureDocumentIntakeIsOpen/);
+  assert.match(send, /shouldMintClientSecureIntakeCollectHref\(\{\s*intakeOpen/);
   assert.doesNotMatch(send, /clientHasOwnerAuthorizedIntakeTest/);
   assert.doesNotMatch(tab, /intake_test_command/);
   assert.doesNotMatch(tab, /can_authorize_intake_test/);
@@ -246,6 +251,13 @@ test('migration 297 is additive with tenant RLS, unique folders, quota RPCs, and
   assert.doesNotMatch(sql302, /owner_authorized_intake_test\s*=/);
   assert.match(sql302, /grant execute[^\n]+service_role/);
   assert.doesNotMatch(sql302, /to authenticated/);
+  const sql303 = repo('../../../../supabase/migrations/303_client_secure_intake_platform_content_review.sql');
+  assert.match(sql303, /source_batch_id/);
+  assert.match(sql303, /p_organization_id is null or u.organization_id = p_organization_id/);
+  assert.match(sql303, /client_secure_intake_registry_unread/);
+  assert.doesNotMatch(sql303, /owner_authorized_intake_test\s*=/);
+  assert.match(sql303, /grant execute[^\n]+service_role/);
+  assert.doesNotMatch(sql303, /to authenticated/);
   const sql300 = repo('../../../../supabase/migrations/300_owner_intake_fixture.sql');
   assert.match(sql300, /client_secure_intake_claim_next_fixture_scan/);
   assert.match(sql300, /for update of u skip locked/);

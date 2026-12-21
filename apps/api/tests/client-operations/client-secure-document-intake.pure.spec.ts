@@ -66,7 +66,7 @@ test('intake links are opaque, separate from /mail compose, and bind no client P
       intakeOpen: true,
       contentReviewOrg: false,
     }),
-    false,
+    true,
   );
   assert.equal(
     shouldMintClientSecureIntakeCollectHref({
@@ -250,7 +250,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
       contentReviewOrg: false,
       receivedFile: true,
     }),
-    false,
+    true,
   );
   assert.equal(
     intakeSyntheticAllowlistPath({
@@ -284,7 +284,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
       ownerAuthorizedIntakeTest: true,
       productionGateOpen: false,
     }),
-    false,
+    true,
   );
   assert.equal(
     ownerIntakePublicPathOpen({
@@ -320,7 +320,7 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
       ownerAuthorizedIntakeTest: false,
       productionGateOpen: false,
     }),
-    false,
+    true,
   );
   assert.equal(
     ownerIntakePublicPathOpen({

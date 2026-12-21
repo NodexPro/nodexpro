@@ -33,7 +33,6 @@ import {
   CLIENT_SECURE_INTAKE_UPLOAD_TTL_MS,
   CONTENT_REVIEW_SCAN_KIND,
   contentReviewIntakeDisclaimer,
-  contentReviewOrgMatches,
   identitiesMatchStoredTaxId,
   intakeActivationEnabled,
   intakeKindToTabScope,
@@ -226,22 +225,20 @@ function emptyPublicAggregate(state: ClientSecureIntakePublicAggregate['state'])
   };
 }
 
-function isContentReviewOrg(orgId: string): boolean {
-  return contentReviewOrgMatches(orgId, config.clientSecureIntakeContentReviewOrgId);
+function isContentReviewOffice(intake: IntakeRow): boolean {
+  return intake.owner_fixture === false && intake.organization_owner_intake_fixture === false;
 }
 
 async function intakePathOpen(intake: IntakeRow): Promise<boolean> {
   return ownerIntakePublicPathOpen({
     ownerFixture: intake.owner_fixture === true,
     organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture === true,
-    ownerAuthorizedIntakeTest: intake.owner_authorized_intake_test === true,
-    productionGateOpen: await productionIntakeGateOpen(),
-    contentReviewOrg: isContentReviewOrg(intake.organization_id),
   });
 }
 
-export function clientSecureIntakeContentReviewEnabled(orgId: string): boolean {
-  return isContentReviewOrg(orgId);
+export function clientSecureIntakeContentReviewEnabled(orgId?: string): boolean {
+  void orgId;
+  return true;
 }
 
 export function isClientSecureDocumentIntakeUiEnabled(): boolean {
@@ -251,10 +248,6 @@ export function isClientSecureDocumentIntakeUiEnabled(): boolean {
 export async function isClientSecureDocumentIntakeProductionReady(): Promise<boolean> {
   if (!isClientSecureDocumentIntakeUiEnabled()) return false;
   return loadScannerHeartbeatReady();
-}
-
-async function productionIntakeGateOpen(): Promise<boolean> {
-  return isClientSecureDocumentIntakeProductionReady();
 }
 
 let intakeBucketEnsured = false;
@@ -434,7 +427,7 @@ function applyContentReviewPublicLabels(
   intake: IntakeRow,
 ): ClientSecureIntakePublicAggregate {
   if (aggregate.scan_kind === OWNER_INTAKE_FIXTURE_SCAN_KIND) return aggregate;
-  if (!isContentReviewOrg(intake.organization_id)) return aggregate;
+  if (!isContentReviewOffice(intake)) return aggregate;
   return {
     ...aggregate,
     test_mode: false,
@@ -946,10 +939,8 @@ export async function loadClientReceivedDocumentsSection(input: {
   empty.intake_test_command = AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
   empty.can_manage_intake = input.canEdit;
   empty.test_files = [];
-  if (isContentReviewOrg(input.orgId)) {
-    empty.scan_kind = CONTENT_REVIEW_SCAN_KIND;
-    empty.scan_disclaimer = contentReviewIntakeDisclaimer();
-  }
+  empty.scan_kind = CONTENT_REVIEW_SCAN_KIND;
+  empty.scan_disclaimer = contentReviewIntakeDisclaimer();
   if (intakeResult.error && isSupabaseMissingTableError(intakeResult.error)) return empty;
   if (folderResult.error && isSupabaseMissingTableError(folderResult.error)) return empty;
   if (intakeResult.data) empty.intake_open = String((intakeResult.data as { status?: string }).status) === 'open';
@@ -1209,9 +1200,9 @@ export function receivedIntakeFileMayOpen(input: {
   scanStatus: string | null | undefined;
   receivedFile: boolean;
 }): boolean {
+  void input.orgId;
   return isContentReviewReceivedDownloadable({
     scanStatus: input.scanStatus,
-    contentReviewOrg: isContentReviewOrg(input.orgId),
     receivedFile: input.receivedFile,
   });
 }

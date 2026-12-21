@@ -623,7 +623,7 @@ export function ClientAnnualReportTab({
     persistWorkingYear(taxYear);
   };
 
-  const openFile = (fileAssetId: string, download = false) => {
+  const openFile = (fileAssetId: string, download = false, filename?: string) => {
     setErr('');
     const previewTab = download ? null : openBlankPreviewTab();
     if (!download && isPreviewTabBlocked(previewTab)) {
@@ -641,9 +641,9 @@ export function ClientAnnualReportTab({
           setErr(t('clientOperations.documents.fileUnavailable'));
           return;
         }
-        const blob = await fetchSignedFileBlob(url);
+        const blob = await fetchSignedFileBlob(url, filename);
         if (download) {
-          downloadBlobFile(blob, 'client-document-list.pdf');
+          downloadBlobFile(blob, filename || 'document');
           return;
         }
         if (!previewTab || isPreviewTabBlocked(previewTab)) {
@@ -1536,7 +1536,7 @@ export function ClientAnnualReportTab({
         annualTab={annualTab}
         busy={busy}
         onCommand={(type, payload) => void postCmd(type, payload)}
-        onOpenFile={(fileAssetId) => void openFile(fileAssetId)}
+        onOpenFile={(fileAssetId, download, filename) => void openFile(fileAssetId, download, filename)}
       />
 
       <AnnualArchiveFolders
@@ -1860,7 +1860,7 @@ function ClientReceivedDocumentsFolder({
   annualTab: AnnualTabModel;
   busy: boolean;
   onCommand: (type: string, payload: Record<string, unknown>) => void;
-  onOpenFile: (fileAssetId: string) => void;
+  onOpenFile: (fileAssetId: string, download?: boolean, filename?: string) => void;
 }) {
   const { t } = useI18n();
   const received = annualTab.client_received_documents;
@@ -1917,13 +1917,15 @@ function ClientReceivedDocumentsFolder({
               onClick={toggle}
               data-testid="client-received-folder"
             >
-              <IconFolder />
+              <span className="nx-annual-received-folder-wrap">
+                <IconFolder />
+                {received.unread_visible ? (
+                  <span className="nx-received-unread" aria-label={t('clientOperations.annual.newReceived')}>
+                    {received.unread_count}
+                  </span>
+                ) : null}
+              </span>
               <strong>{received.folder_name}</strong>
-              {received.unread_visible ? (
-                <span className="nx-received-unread" aria-label={t('clientOperations.annual.newReceived')}>
-                  {received.unread_count}
-                </span>
-              ) : null}
             </button>
             {open ? (
               <ul className="nx-annual-logical-folder-files">
@@ -1935,14 +1937,24 @@ function ClientReceivedDocumentsFolder({
                       <span className="nx-annual-folder-file-name">{file.file_name}</span>
                       <span className="nx-annual-folder-file-date">{file.received_at.slice(0, 10)}</span>
                       {file.can_open ? (
-                        <button
-                          type="button"
-                          className="nx-annual-folder-file-preview"
-                          disabled={busy}
-                          onClick={() => onOpenFile(file.file_asset_id)}
-                        >
-                          {t('clientOperations.annual.previewFile')}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="nx-annual-folder-file-preview"
+                            disabled={busy}
+                            onClick={() => onOpenFile(file.file_asset_id, false, file.file_name)}
+                          >
+                            {t('clientOperations.annual.previewFile')}
+                          </button>
+                          <button
+                            type="button"
+                            className="nx-annual-folder-file-preview"
+                            disabled={busy}
+                            onClick={() => onOpenFile(file.file_asset_id, true, file.file_name)}
+                          >
+                            {t('clientOperations.annual.clientDocumentListDownload')}
+                          </button>
+                        </>
                       ) : null}
                       {file.show_assign ? (
                         <select

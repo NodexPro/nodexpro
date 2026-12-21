@@ -32,16 +32,9 @@ export const config = {
   scannerWorkerToken: process.env.SCANNER_WORKER_TOKEN?.trim() || null,
   // Exact "true" only. Direct-to-storage stays off until Storage + scanner lifecycle is confirmed.
   documentDirectUploadEnabled: String(process.env.DOCUMENT_DIRECT_UPLOAD_ENABLED ?? '').trim().toLowerCase() === 'true',
-  // Exact "true" only. Secure client document intake stays closed until scanner + Storage are confirmed.
+  // Exact "true" only. Client Operations intake. Antivirus is not this flag.
   clientSecureDocumentIntakeEnabled:
     String(process.env.CLIENT_SECURE_DOCUMENT_INTAKE_ENABLED ?? '').trim().toLowerCase() === 'true',
-  // Explicit org UUID only. Server-side content-review intake without ClamAV. Not a public switch.
-  clientSecureIntakeContentReviewOrgId: (() => {
-    const value = String(process.env.CLIENT_SECURE_INTAKE_CONTENT_REVIEW_ORG_ID ?? '').trim().toLowerCase();
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-      ? value
-      : null;
-  })(),
   documentProcessingWorkerMode: (() => {
     const value = String(process.env.DOCUMENT_PROCESSING_WORKER_MODE ?? 'embedded').trim().toLowerCase();
     if (value === 'standalone' || value === 'disabled') return value;

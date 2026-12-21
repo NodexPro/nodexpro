@@ -7,6 +7,11 @@ import {
   CLIENT_SECURE_DOCUMENT_INTAKE_PATH,
   parseClientSecureIntakeSearch,
 } from '../src/pages/client-secure-document-intake.pure.ts';
+import {
+  blobTypeForPreview,
+  mimeFromFilename,
+  safeDownloadFilename,
+} from '../src/lib/open-storage-file-blob.pure.ts';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -52,10 +57,27 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /collect\.sendMore/);
   assert.match(page, /INTAKE_POLL_MAX_ATTEMPTS/);
   assert.match(page, /isIntakeFileTerminalStatus/);
+  assert.match(page, /stillScanning/);
+  assert.doesNotMatch(page, /setWaitingOnScan\(true\)/);
+  const blobPure = readFileSync(join(dir, '../src/lib/open-storage-file-blob.pure.ts'), 'utf8');
+  assert.match(blobPure, /application\/pdf/);
+  assert.match(tab, /onOpenFile\(file.file_asset_id, true, file.file_name\)/);
+  assert.match(tab, /nx-annual-received-folder-wrap/);
+  assert.match(page, /stillScanning/);
   const types = readFileSync(join(dir, '../src/components/annual-tab-types.ts'), 'utf8');
   assert.match(types, /open_client_secure_document_intake/);
   assert.match(types, /close_client_secure_document_intake/);
   const registry = readFileSync(join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'), 'utf8');
   assert.match(registry, /unread_intake_batches/);
   assert.match(registry, /nx-co-sheet__folder-unread/);
+});
+
+test('preview blob uses real document MIME so PDF viewers are not given octet-stream', () => {
+  assert.equal(mimeFromFilename('letter.PDF'), 'application/pdf');
+  assert.equal(mimeFromFilename('scan.JPEG'), 'image/jpeg');
+  assert.equal(mimeFromFilename('sheet.xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(blobTypeForPreview('application/octet-stream', 'report.pdf'), 'application/pdf');
+  assert.equal(blobTypeForPreview('application/pdf', 'report.pdf'), 'application/pdf');
+  assert.equal(safeDownloadFilename('', 'document'), 'document');
+  assert.equal(safeDownloadFilename('invoice.xlsx'), 'invoice.xlsx');
 });
