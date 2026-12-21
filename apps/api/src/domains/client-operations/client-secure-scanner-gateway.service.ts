@@ -17,7 +17,9 @@ import {
   CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS,
   CLIENT_SECURE_INTAKE_SIGNED_URL_SEC,
   CLIENT_SECURE_SCANNER_IDENTITY,
+  CONTENT_REVIEW_SCAN_KIND,
   claimedObjectIdentityMatches,
+  intakeFinalScanStatus,
   intakeSyntheticAllowlistPath,
   intakeKindToTabScope,
   intakeWorkPeriodKey,
@@ -73,13 +75,20 @@ async function mintGetUrl(bucket: string, key: string): Promise<string | null> {
 }
 
 async function claimScanJobRow(
-  rpcName: 'client_secure_intake_claim_next_scan' | 'client_secure_intake_claim_next_fixture_scan',
+  rpcName:
+    | 'client_secure_intake_claim_next_scan'
+    | 'client_secure_intake_claim_next_fixture_scan'
+    | 'client_secure_intake_claim_next_content_review_scan',
   excludeOrgs: string[],
+  organizationId?: string | null,
 ): Promise<ScannerClaimedJob | null> {
   const claimed = await supabaseAdmin.rpc(rpcName, {
     p_lock_ms: CLIENT_SECURE_INTAKE_SCAN_LOCK_MS,
     p_max_attempts: CLIENT_SECURE_INTAKE_SCAN_MAX_ATTEMPTS,
     p_exclude_orgs: excludeOrgs,
+    ...(rpcName === 'client_secure_intake_claim_next_content_review_scan'
+      ? { p_organization_id: organizationId }
+      : {}),
   });
   if (claimed.error) {
     if (isMissingRpc(claimed.error)) return null;
@@ -134,6 +143,14 @@ export async function claimScannerJob(excludeOrgs: string[]): Promise<ScannerCla
 
 export async function claimFixtureScannerJob(excludeOrgs: string[]): Promise<ScannerClaimedJob | null> {
   return claimScanJobRow('client_secure_intake_claim_next_fixture_scan', excludeOrgs);
+}
+
+export async function claimContentReviewScannerJob(
+  organizationId: string,
+  excludeOrgs: string[],
+): Promise<ScannerClaimedJob | null> {
+  if (!organizationId) return null;
+  return claimScanJobRow('client_secure_intake_claim_next_content_review_scan', excludeOrgs, organizationId);
 }
 
 export async function touchScannerLease(input: {
@@ -216,6 +233,7 @@ export async function finalizeScannerJob(input: {
   byteSize: number;
   fileName: string;
   mime: string;
+  antivirusPerformed?: boolean;
 }): Promise<{ processed: true; duplicate: boolean; received_file_id: string | null } | { skipped: true }> {
   const digest = String(input.sha256 ?? '').trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(digest)) return { skipped: true };
@@ -317,6 +335,8 @@ export async function finalizeScannerJob(input: {
     organizationOwnerIntakeFixture,
     ownerAuthorizedIntakeTest,
   });
+  const antivirusPerformed = input.antivirusPerformed === true && !ownerFixture;
+  const scanStatus = intakeFinalScanStatus(antivirusPerformed);
 
   let folderQuery = supabaseAdmin
     .from('client_secure_document_received_folders')
@@ -353,7 +373,7 @@ export async function finalizeScannerJob(input: {
         file_size: input.byteSize,
         uploaded_by: null,
         access_level: 'organization',
-        scan_status: ownerFixture ? 'not_configured' : 'clean',
+        scan_status: scanStatus,
       })
       .select('id')
       .single();
@@ -410,7 +430,13 @@ export async function finalizeScannerJob(input: {
       payload: {
         client_id: intakeRow.client_id,
         file_asset_id: fileAssetId,
-        scanner: ownerFixture ? 'synthetic_fixture' : CLIENT_SECURE_SCANNER_IDENTITY,
+        scanner: ownerFixture
+          ? 'synthetic_fixture'
+          : antivirusPerformed
+            ? CLIENT_SECURE_SCANNER_IDENTITY
+            : CONTENT_REVIEW_SCAN_KIND,
+        antivirus_performed: antivirusPerformed,
+        scan_status: scanStatus,
       },
     });
   }

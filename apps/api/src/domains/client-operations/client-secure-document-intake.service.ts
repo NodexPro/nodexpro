@@ -31,11 +31,15 @@ import {
   CLIENT_SECURE_INTAKE_MAX_LINK_BYTES,
   CLIENT_SECURE_INTAKE_SESSION_TTL_MS,
   CLIENT_SECURE_INTAKE_UPLOAD_TTL_MS,
+  CONTENT_REVIEW_SCAN_KIND,
+  contentReviewIntakeDisclaimer,
+  contentReviewOrgMatches,
   identitiesMatchStoredTaxId,
   intakeActivationEnabled,
   intakeKindToTabScope,
   intakeReportTitle,
   intakeSyntheticAllowlistPath,
+  isContentReviewReceivedDownloadable,
   ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
   parseIntakeToken,
@@ -46,7 +50,6 @@ import {
 } from './client-secure-document-intake.pure.js';
 import {
   AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
-  OWNER_INTAKE_FIXTURE_FILES,
   OWNER_INTAKE_FIXTURE_ORG_NAME,
   OWNER_INTAKE_FIXTURE_SCAN_KIND,
   REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND,
@@ -72,7 +75,7 @@ export type ClientSecureIntakePublicAggregate = {
   accepted_files: Array<{ file_name: string; byte_size: number; duplicate: boolean }>;
   session_files: Array<{ file_name: string; byte_size: number; status: string }>;
   test_mode: boolean;
-  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | null;
+  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | typeof CONTENT_REVIEW_SCAN_KIND | null;
   scan_disclaimer: { he: string; en: string; ru: string } | null;
 };
 
@@ -90,6 +93,7 @@ export type ClientReceivedDocumentsSection = {
   show_empty_files: boolean;
   ack_on_open: boolean;
   intake_command: 'open_client_secure_document_intake' | 'close_client_secure_document_intake';
+  intake_reopen: boolean;
   files: Array<{
     id: string;
     file_asset_id: string;
@@ -106,7 +110,7 @@ export type ClientReceivedDocumentsSection = {
   intake_test_authorized: boolean;
   can_authorize_intake_test: boolean;
   intake_test_command: typeof AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND | typeof REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
-  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | null;
+  scan_kind: typeof OWNER_INTAKE_FIXTURE_SCAN_KIND | typeof CONTENT_REVIEW_SCAN_KIND | null;
   scan_disclaimer: { he: string; en: string; ru: string } | null;
   test_files: Array<{
     file_name: string;
@@ -161,16 +165,6 @@ function mapIntakeRow(raw: Record<string, unknown> | null | undefined): IntakeRo
 function canAuthorizeIntakeTest(ctx: RequestContext): boolean {
   const role = ctx.membership?.roleCode;
   return role === 'owner' || role === 'admin';
-}
-
-function intakeTestFiles() {
-  return OWNER_INTAKE_FIXTURE_FILES.map((file) => ({
-    file_name: file.file_name,
-    mime: file.mime,
-    sha256: file.sha256,
-    content_base64: file.bytes.toString('base64'),
-    byte_size: file.bytes.length,
-  }));
 }
 
 type LinkRow = {
@@ -232,13 +226,22 @@ function emptyPublicAggregate(state: ClientSecureIntakePublicAggregate['state'])
   };
 }
 
+function isContentReviewOrg(orgId: string): boolean {
+  return contentReviewOrgMatches(orgId, config.clientSecureIntakeContentReviewOrgId);
+}
+
 async function intakePathOpen(intake: IntakeRow): Promise<boolean> {
   return ownerIntakePublicPathOpen({
     ownerFixture: intake.owner_fixture === true,
     organizationOwnerIntakeFixture: intake.organization_owner_intake_fixture === true,
     ownerAuthorizedIntakeTest: intake.owner_authorized_intake_test === true,
     productionGateOpen: await productionIntakeGateOpen(),
+    contentReviewOrg: isContentReviewOrg(intake.organization_id),
   });
+}
+
+export function clientSecureIntakeContentReviewEnabled(orgId: string): boolean {
+  return isContentReviewOrg(orgId);
 }
 
 export function isClientSecureDocumentIntakeUiEnabled(): boolean {
@@ -426,6 +429,20 @@ function applyFixturePublicLabels(
   };
 }
 
+function applyContentReviewPublicLabels(
+  aggregate: ClientSecureIntakePublicAggregate,
+  intake: IntakeRow,
+): ClientSecureIntakePublicAggregate {
+  if (aggregate.scan_kind === OWNER_INTAKE_FIXTURE_SCAN_KIND) return aggregate;
+  if (!isContentReviewOrg(intake.organization_id)) return aggregate;
+  return {
+    ...aggregate,
+    test_mode: false,
+    scan_kind: CONTENT_REVIEW_SCAN_KIND,
+    scan_disclaimer: contentReviewIntakeDisclaimer(),
+  };
+}
+
 async function buildPublicAggregate(input: {
   intake: IntakeRow;
   link: LinkRow;
@@ -434,7 +451,8 @@ async function buildPublicAggregate(input: {
 }): Promise<ClientSecureIntakePublicAggregate> {
   if (!input.gateOpen) {
     const branding = await loadOfficePublicBranding(input.intake.organization_id);
-    return applyFixturePublicLabels(
+    return applyContentReviewPublicLabels(
+    applyFixturePublicLabels(
       {
         ...emptyPublicAggregate('unavailable'),
         office_name: branding.officeName,
@@ -442,17 +460,22 @@ async function buildPublicAggregate(input: {
         report_title: titlesFor(input.intake),
       },
       input.intake,
-    );
+    ),
+    input.intake,
+  );
   }
   if (input.link.status !== 'active' || input.intake.status !== 'open') {
     const branding = await loadOfficePublicBranding(input.intake.organization_id);
-    return applyFixturePublicLabels(
-      {
-        ...emptyPublicAggregate('closed'),
-        office_name: branding.officeName,
-        office_logo_data_url: branding.logoDataUrl,
-        report_title: titlesFor(input.intake),
-      },
+    return applyContentReviewPublicLabels(
+      applyFixturePublicLabels(
+        {
+          ...emptyPublicAggregate('closed'),
+          office_name: branding.officeName,
+          office_logo_data_url: branding.logoDataUrl,
+          report_title: titlesFor(input.intake),
+        },
+        input.intake,
+      ),
       input.intake,
     );
   }
@@ -461,21 +484,24 @@ async function buildPublicAggregate(input: {
   const sessionFiles = input.session
     ? await loadSessionFiles(input.session.id, input.intake.organization_id)
     : { session_files: [], accepted_files: [] };
-  return applyFixturePublicLabels(
-    {
-      aggregate_key: 'client_secure_document_intake',
-      state: sessionActive ? 'ready' : 'identify',
-      office_name: branding.officeName,
-      office_logo_data_url: branding.logoDataUrl,
-      report_title: titlesFor(input.intake),
-      limits: emptyPublicAggregate('identify').limits,
-      session_active: sessionActive,
-      accepted_files: sessionFiles.accepted_files,
-      session_files: sessionFiles.session_files,
-      test_mode: false,
-      scan_kind: null,
-      scan_disclaimer: null,
-    },
+  return applyContentReviewPublicLabels(
+    applyFixturePublicLabels(
+      {
+        aggregate_key: 'client_secure_document_intake',
+        state: sessionActive ? 'ready' : 'identify',
+        office_name: branding.officeName,
+        office_logo_data_url: branding.logoDataUrl,
+        report_title: titlesFor(input.intake),
+        limits: emptyPublicAggregate('identify').limits,
+        session_active: sessionActive,
+        accepted_files: sessionFiles.accepted_files,
+        session_files: sessionFiles.session_files,
+        test_mode: false,
+        scan_kind: null,
+        scan_disclaimer: null,
+      },
+      input.intake,
+    ),
     input.intake,
   );
 }
@@ -874,12 +900,13 @@ export async function loadClientReceivedDocumentsSection(input: {
     viewed_through_at: null,
     viewed_through_id: null,
     intake_open: false,
-    can_manage_intake: input.canEdit && isClientSecureDocumentIntakeUiEnabled(),
+    can_manage_intake: input.canEdit,
     can_ack: false,
     unread_visible: false,
     show_empty_files: true,
     ack_on_open: false,
     intake_command: 'open_client_secure_document_intake',
+    intake_reopen: false,
     files: [],
     assign_targets: input.canEdit ? input.assignTargets : [],
     test_mode: false,
@@ -910,36 +937,23 @@ export async function loadClientReceivedDocumentsSection(input: {
     input.scope === 'annual_report'
       ? folderQuery.eq('tax_year', input.taxYear)
       : folderQuery.eq('capital_instance_id', input.capitalInstanceId);
-  const [intakeResult, folderResult, clientResult, productionReady] = await Promise.all([
+  const [intakeResult, folderResult] = await Promise.all([
     intakeQuery.maybeSingle(),
     folderQuery.maybeSingle(),
-    supabaseAdmin
-      .from('clients')
-      .select('owner_authorized_intake_test')
-      .eq('organization_id', input.orgId)
-      .eq('id', input.clientId)
-      .maybeSingle(),
-    isClientSecureDocumentIntakeProductionReady(),
   ]);
-  const authorized = (clientResult.data as { owner_authorized_intake_test?: boolean } | null)?.owner_authorized_intake_test === true;
-  empty.intake_test_authorized = authorized;
-  empty.can_authorize_intake_test =
-    input.canEdit &&
-    canAuthorizeIntakeTest(input.ctx) &&
-    (!productionReady || authorized);
-  empty.intake_test_command = authorized
-    ? REVOKE_CLIENT_SECURE_INTAKE_TEST_COMMAND
-    : AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
-  empty.can_manage_intake = input.canEdit && (productionReady || authorized);
-  if (authorized) {
-    empty.test_mode = true;
-    empty.scan_kind = OWNER_INTAKE_FIXTURE_SCAN_KIND;
-    empty.scan_disclaimer = ownerIntakeFixtureDisclaimer();
-    empty.test_files = intakeTestFiles();
+  empty.can_authorize_intake_test = false;
+  empty.intake_test_authorized = false;
+  empty.intake_test_command = AUTHORIZE_CLIENT_SECURE_INTAKE_TEST_COMMAND;
+  empty.can_manage_intake = input.canEdit;
+  empty.test_files = [];
+  if (isContentReviewOrg(input.orgId)) {
+    empty.scan_kind = CONTENT_REVIEW_SCAN_KIND;
+    empty.scan_disclaimer = contentReviewIntakeDisclaimer();
   }
   if (intakeResult.error && isSupabaseMissingTableError(intakeResult.error)) return empty;
   if (folderResult.error && isSupabaseMissingTableError(folderResult.error)) return empty;
   if (intakeResult.data) empty.intake_open = String((intakeResult.data as { status?: string }).status) === 'open';
+  empty.intake_reopen = Boolean(intakeResult.data) && !empty.intake_open;
   empty.intake_command = empty.intake_open
     ? 'close_client_secure_document_intake'
     : 'open_client_secure_document_intake';
@@ -1012,6 +1026,7 @@ export async function loadClientReceivedDocumentsSection(input: {
     intake_command: empty.intake_open
       ? 'close_client_secure_document_intake'
       : 'open_client_secure_document_intake',
+    intake_reopen: empty.intake_reopen,
     files: rows,
     assign_targets: input.canEdit ? input.assignTargets : [],
     test_mode: empty.test_mode,
@@ -1033,10 +1048,6 @@ export async function setClientSecureDocumentIntakeOpen(input: {
   open: boolean;
 }): Promise<void> {
   if (input.open) {
-    const authorized = await clientHasOwnerAuthorizedIntakeTest(input.orgId, input.clientId);
-    if (!(await productionIntakeGateOpen()) && !authorized) {
-      throw serviceUnavailable('Document intake is not available');
-    }
     await ensureClientSecureDocumentIntakeLink({
       orgId: input.orgId,
       clientId: input.clientId,
@@ -1148,6 +1159,61 @@ export async function loadReceivedFileAssetForAssign(input: {
     .maybeSingle();
   if (error || !data) throw notFound('Received document not found');
   return { file_asset_id: String((data as { file_asset_id: string }).file_asset_id) };
+}
+
+export async function loadClientSecureDocumentIntakeIsOpen(input: {
+  orgId: string;
+  clientId: string;
+  scope: AnnualTabScope;
+  taxYear: number | null;
+}): Promise<boolean> {
+  let query = supabaseAdmin
+    .from('client_secure_document_intakes')
+    .select('status')
+    .eq('organization_id', input.orgId)
+    .eq('client_id', input.clientId)
+    .eq('tab_scope', input.scope);
+  if (input.scope === 'annual_report') {
+    query = query.eq('tax_year', input.taxYear);
+  } else {
+    try {
+      query = query.eq('capital_instance_id', await loadOpenCapitalInstanceId(input.orgId, input.clientId));
+    } catch {
+      return false;
+    }
+  }
+  const { data } = await query.maybeSingle();
+  return String((data as { status?: string } | null)?.status ?? '') === 'open';
+}
+
+export async function loadClientSecureIntakeRegistryUnread(
+  orgId: string,
+  userId: string,
+): Promise<Map<string, number>> {
+  const unread = new Map<string, number>();
+  if (!orgId || !userId) return unread;
+  const { data, error } = await supabaseAdmin.rpc('client_secure_intake_registry_unread', {
+    p_organization_id: orgId,
+    p_user_id: userId,
+  });
+  if (error || !data || typeof data !== 'object') return unread;
+  for (const [clientId, count] of Object.entries(data as Record<string, unknown>)) {
+    const value = Number(count);
+    if (clientId && Number.isFinite(value) && value > 0) unread.set(clientId, value);
+  }
+  return unread;
+}
+
+export function receivedIntakeFileMayOpen(input: {
+  orgId: string;
+  scanStatus: string | null | undefined;
+  receivedFile: boolean;
+}): boolean {
+  return isContentReviewReceivedDownloadable({
+    scanStatus: input.scanStatus,
+    contentReviewOrg: isContentReviewOrg(input.orgId),
+    receivedFile: input.receivedFile,
+  });
 }
 
 export async function clientHasOwnerAuthorizedIntakeTest(orgId: string, clientId: string): Promise<boolean> {

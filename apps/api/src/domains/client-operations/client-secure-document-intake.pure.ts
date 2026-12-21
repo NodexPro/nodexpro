@@ -98,11 +98,65 @@ export function buildClientSecureIntakeUrl(publicBaseUrl: string | null | undefi
   }
 }
 
+export const CONTENT_REVIEW_SCAN_KIND = 'antivirus_not_performed' as const;
+
+const CONTENT_REVIEW_ORG_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function parseContentReviewOrgId(raw: string | null | undefined): string | null {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!CONTENT_REVIEW_ORG_UUID.test(value)) return null;
+  return value;
+}
+
+export function contentReviewOrgMatches(
+  orgId: string | null | undefined,
+  envOrgId: string | null | undefined,
+): boolean {
+  const org = parseContentReviewOrgId(orgId);
+  const allowed = parseContentReviewOrgId(envOrgId);
+  return Boolean(org && allowed && org === allowed);
+}
+
+export function contentReviewIntakeDisclaimer(): { he: string; en: string; ru: string } {
+  return {
+    he: 'קבצים אלה התקבלו לאחר בדיקת פורמט, מבנה, גודל ושלמות. בדיקת אנטי־וירוס לא בוצעה.',
+    en: 'These files were accepted after format, structure, size, and integrity checks. Antivirus scanning was not performed.',
+    ru: 'Файлы приняты после проверки формата, структуры, размера и целостности. Антивирусная проверка не выполнялась.',
+  };
+}
+
+/** Mint /collect only when intake is open and either ClamAV is ready or this is the content-review org. */
 export function shouldMintClientSecureIntakeCollectHref(input: {
   productionReady: boolean;
-  intakeTestAuthorized: boolean;
+  intakeOpen: boolean;
+  contentReviewOrg: boolean;
 }): boolean {
-  return input.productionReady === true || input.intakeTestAuthorized === true;
+  if (input.intakeOpen !== true) return false;
+  return input.productionReady === true || input.contentReviewOrg === true;
+}
+
+export function intakeFinalScanStatus(antivirusPerformed: boolean): 'clean' | 'not_configured' {
+  return antivirusPerformed === true ? 'clean' : 'not_configured';
+}
+
+export function isContentReviewReceivedDownloadable(input: {
+  scanStatus: string | null | undefined;
+  contentReviewOrg: boolean;
+  receivedFile: boolean;
+}): boolean {
+  if (input.contentReviewOrg !== true || input.receivedFile !== true) return false;
+  return String(input.scanStatus ?? '') === 'not_configured';
+}
+
+export function isIntakeUploadTerminalStatus(status: string): boolean {
+  return status === 'accepted' || status === 'duplicate' || status === 'failed' || status === 'rejected' || status === 'error';
+}
+
+export function intakeResultPollBackoffMs(attempt: number): number {
+  const steps = [1000, 2000, 3000, 5000, 8000];
+  const index = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
+  return steps[Math.min(index, steps.length - 1)] ?? 8000;
 }
 
 /** Authorized/production emails must use /collect. /mail is compose-only fallback when collect is not minted. */
@@ -298,36 +352,30 @@ export function ownerIntakeFixtureBound(input: {
 export function intakeSyntheticAllowlistPath(input: {
   intakeOwnerFixture: boolean;
   organizationOwnerIntakeFixture: boolean;
-  ownerAuthorizedIntakeTest: boolean;
+  ownerAuthorizedIntakeTest?: boolean;
 }): boolean {
-  if (ownerIntakeFixtureBound({
+  void input.ownerAuthorizedIntakeTest;
+  return ownerIntakeFixtureBound({
     intakeOwnerFixture: input.intakeOwnerFixture,
     organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
-  })) {
-    return true;
-  }
-  if (input.intakeOwnerFixture !== input.organizationOwnerIntakeFixture) return false;
-  return (
-    input.ownerAuthorizedIntakeTest === true
-    && input.intakeOwnerFixture === false
-    && input.organizationOwnerIntakeFixture === false
-  );
+  });
 }
 
 export function ownerIntakePublicPathOpen(input: {
   ownerFixture: boolean;
   organizationOwnerIntakeFixture: boolean;
-  ownerAuthorizedIntakeTest: boolean;
+  ownerAuthorizedIntakeTest?: boolean;
   productionGateOpen: boolean;
+  contentReviewOrg?: boolean;
 }): boolean {
   if (input.ownerFixture !== input.organizationOwnerIntakeFixture) return false;
-  return (
-    intakeSyntheticAllowlistPath({
-      intakeOwnerFixture: input.ownerFixture,
-      organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
-      ownerAuthorizedIntakeTest: input.ownerAuthorizedIntakeTest,
-    }) || input.productionGateOpen === true
-  );
+  if (input.productionGateOpen === true) return true;
+  if (input.contentReviewOrg === true && input.ownerFixture === false) return true;
+  return intakeSyntheticAllowlistPath({
+    intakeOwnerFixture: input.ownerFixture,
+    organizationOwnerIntakeFixture: input.organizationOwnerIntakeFixture,
+    ownerAuthorizedIntakeTest: input.ownerAuthorizedIntakeTest === true,
+  });
 }
 
 export function parseOwnerFixtureAllowlist(envList: string | null | undefined): string[] {
@@ -339,11 +387,14 @@ export function parseOwnerFixtureAllowlist(envList: string | null | undefined): 
 
 export const OWNER_INTAKE_FIXTURE_SCAN_KIND = 'synthetic_fixture' as const;
 
-export function sessionFileStatusFromUpload(status: string): 'queued' | 'scanning' | 'accepted' | 'duplicate' | 'failed' {
+export function sessionFileStatusFromUpload(
+  status: string,
+): 'queued' | 'scanning' | 'accepted' | 'duplicate' | 'rejected' | 'failed' {
   if (status === 'pending_upload') return 'queued';
   if (status === 'scanning') return 'scanning';
   if (status === 'accepted') return 'accepted';
   if (status === 'duplicate') return 'duplicate';
+  if (status === 'rejected') return 'rejected';
   return 'failed';
 }
 

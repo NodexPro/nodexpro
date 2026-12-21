@@ -13,6 +13,8 @@ import {
 } from '../../shared/supabase-errors.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
+import { isFileAssetDownloadable } from '../../shared/document-malware-scan.pure.js';
+import { documentScanRequired } from '../../shared/document-malware-scan.service.js';
 import { scheduleAnnualWorkEventMapping } from './client-operations-work-engine-bridge.js';
 import {
   applyAnnualDocumentCommandAtomic,
@@ -41,6 +43,7 @@ import {
   ackClientReceivedDocuments,
   loadClientReceivedDocumentsSection,
   loadReceivedFileAssetForAssign,
+  receivedIntakeFileMayOpen,
   setClientSecureDocumentIntakeOpen,
   setOwnerAuthorizedIntakeTestClient,
   type ClientReceivedDocumentsSection,
@@ -3184,7 +3187,26 @@ export async function getAnnualReportDocumentFileOpenUrl(
   if (error || !fileAsset || (fileAsset as { organization_id?: string }).organization_id !== orgId) {
     throw forbidden('File not found');
   }
-  assertFileAssetDownloadable((fileAsset as { scan_status?: string | null }).scan_status);
+  const scanStatus = (fileAsset as { scan_status?: string | null }).scan_status;
+  if (!isFileAssetDownloadable(scanStatus, documentScanRequired())) {
+    const { data: received } = await supabaseAdmin
+      .from('client_secure_document_received_files')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('client_id', clientId)
+      .eq('file_asset_id', fileAssetId)
+      .limit(1)
+      .maybeSingle();
+    if (
+      !receivedIntakeFileMayOpen({
+        orgId,
+        scanStatus,
+        receivedFile: Boolean(received),
+      })
+    ) {
+      assertFileAssetDownloadable(scanStatus);
+    }
+  }
   await ensureAnnualBucket();
   const { data: signed, error: se } = await supabaseAdmin.storage
     .from(BUCKET)

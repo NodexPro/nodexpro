@@ -33,9 +33,10 @@ import { printableReportLang } from './client-operations-printable-reports.pure.
 import { loadLinkedOfficeLogoBytes } from '../organization-settings/organization-settings.service.js';
 import { getPlatformPublicUrlForInvite } from '../../shared/owner-email-provider-config.service.js';
 import {
-  clientHasOwnerAuthorizedIntakeTest,
+  clientSecureIntakeContentReviewEnabled,
   ensureClientSecureDocumentIntakeLink,
   isClientSecureDocumentIntakeProductionReady,
+  loadClientSecureDocumentIntakeIsOpen,
 } from './client-secure-document-intake.service.js';
 import {
   buildClientSecureIntakeUrl,
@@ -713,7 +714,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
   scope: AnnualTabScope;
   sendId?: string | null;
 }): Promise<void> {
-  const [sendRow, email, sendingDisabled, branding, portalAvailable, appPublicUrl, productionReady, intakeTestAuthorized] =
+  const [sendRow, email, sendingDisabled, branding, portalAvailable, appPublicUrl, productionReady] =
     await Promise.all([
       loadLatestDocumentListSend(input),
       loadClientEmail(input.orgId, input.clientId),
@@ -722,7 +723,6 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
       loadDocflowPortalAvailable(input.orgId, input.clientId),
       getPlatformPublicUrlForInvite(),
       isClientSecureDocumentIntakeProductionReady(),
-      clientHasOwnerAuthorizedIntakeTest(input.orgId, input.clientId),
     ]);
   if (!email) throw badRequest('client email is required', 'missing_client_email');
   if (sendingDisabled) {
@@ -761,9 +761,16 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
     });
   }
   if (branding.officeEmail) {
+    const intakeOpen = await loadClientSecureDocumentIntakeIsOpen({
+      orgId: input.orgId,
+      clientId: input.clientId,
+      scope: input.scope,
+      taxYear: reportingPeriodYear,
+    });
     const mintCollect = shouldMintClientSecureIntakeCollectHref({
       productionReady,
-      intakeTestAuthorized,
+      intakeOpen,
+      contentReviewOrg: clientSecureIntakeContentReviewEnabled(input.orgId),
     });
     const collectHref = mintCollect
       ? buildClientSecureIntakeUrl(
@@ -775,7 +782,7 @@ export async function sendAnnualClientDocumentListViaEmail(input: {
               scope: input.scope,
               taxYear: reportingPeriodYear,
               actorUserId: input.ctx.user.id,
-              ensureOpen: intakeTestAuthorized && !productionReady,
+              ensureOpen: false,
             })
           ).token,
         )

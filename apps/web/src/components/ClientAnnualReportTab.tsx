@@ -1866,7 +1866,6 @@ function ClientReceivedDocumentsFolder({
   const received = annualTab.client_received_documents;
   const [open, setOpen] = useState(false);
   if (!received) return null;
-  const testFiles = Array.isArray(received.test_files) ? received.test_files : [];
 
   const toggle = () => {
     const next = !open;
@@ -1892,56 +1891,21 @@ function ClientReceivedDocumentsFolder({
             disabled={busy}
             onClick={() => onCommand(received.intake_command, {})}
           >
-            {received.intake_open ? t('clientOperations.annual.closeIntake') : t('clientOperations.annual.openIntake')}
+            {received.intake_open
+              ? t('clientOperations.annual.closeIntake')
+              : received.intake_reopen
+                ? t('clientOperations.annual.reopenIntake')
+                : t('clientOperations.annual.openIntake')}
           </button>
         ) : null}
       </div>
       <p className="nx-annual-dash">
         {received.intake_open ? t('clientOperations.annual.intakeOpen') : t('clientOperations.annual.intakeClosed')}
       </p>
-      {received.test_mode ? (
+      {received.scan_kind === 'antivirus_not_performed' ? (
         <p className="nx-annual-dash" role="status">
-          {received.scan_disclaimer?.he || t('collect.testBanner')}
+          {received.scan_disclaimer?.he || t('collect.antivirusNotPerformed')}
         </p>
-      ) : null}
-      {received.can_authorize_intake_test && received.intake_test_command ? (
-        <button
-          type="button"
-          className="nx-btn nx-btn-taxes-compact"
-          disabled={busy}
-          onClick={() => onCommand(received.intake_test_command as string, {})}
-        >
-          {received.intake_test_authorized
-            ? t('clientOperations.annual.revokeIntakeTest')
-            : t('clientOperations.annual.authorizeIntakeTest')}
-        </button>
-      ) : null}
-      {received.intake_test_authorized && testFiles.length > 0 ? (
-        <ul className="nx-annual-logical-folder-list">
-          {testFiles.map((file) => (
-            <li key={file.file_name} className="nx-annual-logical-folder-file">
-              <span className="nx-annual-folder-file-name">{file.file_name}</span>
-              <button
-                type="button"
-                className="nx-annual-folder-file-preview"
-                disabled={busy || !file.content_base64 || !file.file_name}
-                onClick={() => {
-                  const raw = String(file.content_base64 ?? '');
-                  if (!raw || !file.file_name) return;
-                  const bytes = Uint8Array.from(atob(raw), (ch) => ch.charCodeAt(0));
-                  const href = URL.createObjectURL(new Blob([bytes], { type: file.mime || 'application/octet-stream' }));
-                  const a = document.createElement('a');
-                  a.href = href;
-                  a.download = file.file_name;
-                  a.click();
-                  URL.revokeObjectURL(href);
-                }}
-              >
-                {t('clientOperations.annual.downloadTestFile')}
-              </button>
-            </li>
-          ))}
-        </ul>
       ) : null}
       {received.folder_visible ? (
         <ul className="nx-annual-logical-folder-list">

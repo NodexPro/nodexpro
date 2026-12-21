@@ -19,9 +19,11 @@ import {
   intakeClamVerdictIsClean,
   intakeClamVerdictRejects,
   intakeScanAdapterMode,
+  parseContentReviewOrgId,
   syntheticFixtureScanVerdict,
 } from './client-secure-document-intake.pure.js';
 import {
+  claimContentReviewScannerJob,
   claimFixtureScannerJob,
   claimScannerJob,
   finalizeScannerJob,
@@ -30,6 +32,7 @@ import {
   touchScannerLease,
   type ScannerClaimedJob,
 } from './client-secure-scanner-gateway.service.js';
+import { loadScannerHeartbeatReady } from './client-secure-scanner-heartbeat.read.js';
 import { ownerIntakeFixtureAllowlist } from './owner-intake-fixture.pure.js';
 
 const KINDS = [...CLIENT_SECURE_INTAKE_ALLOWED_KINDS];
@@ -48,6 +51,17 @@ function syntheticAllowed(): boolean {
     nodeEnv: config.nodeEnv,
     syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
   }) === 'synthetic';
+}
+
+function contentReviewOrgId(): string | null {
+  return parseContentReviewOrgId(config.clientSecureIntakeContentReviewOrgId);
+}
+
+function liveAntivirusPerformed(): boolean {
+  return intakeScanAdapterMode({
+    nodeEnv: config.nodeEnv,
+    syntheticFlag: process.env.CLIENT_SECURE_INTAKE_SYNTHETIC_FIXTURES,
+  }) === 'live';
 }
 
 async function scanFixtureBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
@@ -82,7 +96,7 @@ async function scanBuffer(buf: Buffer): Promise<'clean' | 'reject' | 'skip'> {
 
 async function processOne(
   job: ScannerClaimedJob,
-  scan: 'live' | 'fixture' = 'live',
+  scan: 'live' | 'fixture' | 'content_review' = 'live',
 ): Promise<'processed' | 'skipped' | 'dead'> {
   if (!(await touchScannerLease({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token }))) {
     return 'skipped';
@@ -114,11 +128,13 @@ async function processOne(
     await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
     return 'dead';
   }
-  const scanned = await (scan === 'fixture' ? scanFixtureBuffer(buf) : scanBuffer(buf));
-  if (scanned === 'skip') return 'skipped';
-  if (scanned === 'reject') {
-    await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
-    return 'dead';
+  if (scan !== 'content_review') {
+    const scanned = await (scan === 'fixture' ? scanFixtureBuffer(buf) : scanBuffer(buf));
+    if (scanned === 'skip') return 'skipped';
+    if (scanned === 'reject') {
+      await rejectScannerJob({ organizationId: job.organization_id, uploadId: job.id, lease: job.processing_lease_token });
+      return 'dead';
+    }
   }
   const finalized = await finalizeScannerJob({
     organizationId: job.organization_id,
@@ -128,6 +144,7 @@ async function processOne(
     byteSize: buf.length,
     fileName: guarded.fileName,
     mime: guarded.mime,
+    antivirusPerformed: scan === 'live' && liveAntivirusPerformed(),
   });
   if ('skipped' in finalized) return 'skipped';
   return 'processed';
@@ -146,6 +163,7 @@ export function startClientSecureIntakeScanWorker(): void {
           await processClientSecureIntakeScanJobs();
         }
         await processOwnerFixtureIntakeScanJobs();
+        await processContentReviewIntakeScanJobs();
       } catch {
         /* fail-closed: retry next tick */
       } finally {
@@ -165,6 +183,9 @@ export async function processClientSecureIntakeScanJobs(): Promise<{ processed: 
     return { processed: 0, skipped: 0, dead: 0 };
   }
   const seenOrgs: string[] = [];
+  const reviewOrg = contentReviewOrgId();
+  const productionReady = reviewOrg ? await loadScannerHeartbeatReady() : true;
+  if (reviewOrg && !productionReady) seenOrgs.push(reviewOrg);
   let processed = 0;
   let skipped = 0;
   let dead = 0;
@@ -190,6 +211,26 @@ export async function processOwnerFixtureIntakeScanJobs(): Promise<{ processed: 
     if (!job) break;
     seenOrgs.push(job.organization_id);
     const result = await processOne(job, 'fixture');
+    if (result === 'processed') processed += 1;
+    else if (result === 'dead') dead += 1;
+    else skipped += 1;
+  }
+  return { processed, skipped, dead };
+}
+
+export async function processContentReviewIntakeScanJobs(): Promise<{ processed: number; skipped: number; dead: number }> {
+  const organizationId = contentReviewOrgId();
+  if (!organizationId) return { processed: 0, skipped: 0, dead: 0 };
+  if (await loadScannerHeartbeatReady()) return { processed: 0, skipped: 0, dead: 0 };
+  const seenOrgs: string[] = [];
+  let processed = 0;
+  let skipped = 0;
+  let dead = 0;
+  for (let i = 0; i < CLIENT_SECURE_INTAKE_FAIR_BATCH; i += 1) {
+    const job = await claimContentReviewScannerJob(organizationId, seenOrgs);
+    if (!job) break;
+    seenOrgs.push(job.organization_id);
+    const result = await processOne(job, 'content_review');
     if (result === 'processed') processed += 1;
     else if (result === 'dead') dead += 1;
     else skipped += 1;

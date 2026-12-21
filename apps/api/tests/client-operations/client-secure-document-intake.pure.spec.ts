@@ -16,6 +16,10 @@ import {
   ownerIntakePublicPathOpen,
   resolveDocumentListEmailHref,
   shouldMintClientSecureIntakeCollectHref,
+  contentReviewOrgMatches,
+  intakeFinalScanStatus,
+  isContentReviewReceivedDownloadable,
+  parseContentReviewOrgId,
   parseOwnerFixtureAllowlist,
   intakeScanAdapterMode,
   intakeWorkItemCoalesceKey,
@@ -49,11 +53,27 @@ test('intake links are opaque, separate from /mail compose, and bind no client P
   assert.equal(buildClientSecureIntakeUrl('www.nodexpro.com', 'abcDEF_-123'), '');
   assert.equal(buildClientSecureIntakeUrl('https:www.nodexpro.com', 'abcDEF_-123'), '');
   assert.equal(
-    shouldMintClientSecureIntakeCollectHref({ productionReady: false, intakeTestAuthorized: true }),
+    shouldMintClientSecureIntakeCollectHref({
+      productionReady: false,
+      intakeOpen: true,
+      contentReviewOrg: true,
+    }),
     true,
   );
   assert.equal(
-    shouldMintClientSecureIntakeCollectHref({ productionReady: false, intakeTestAuthorized: false }),
+    shouldMintClientSecureIntakeCollectHref({
+      productionReady: false,
+      intakeOpen: true,
+      contentReviewOrg: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldMintClientSecureIntakeCollectHref({
+      productionReady: true,
+      intakeOpen: false,
+      contentReviewOrg: true,
+    }),
     false,
   );
   assert.deepEqual(
@@ -191,7 +211,46 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
       organizationOwnerIntakeFixture: false,
       ownerAuthorizedIntakeTest: true,
     }),
+    false,
+  );
+  assert.equal(intakeFinalScanStatus(false), 'not_configured');
+  assert.equal(intakeFinalScanStatus(true), 'clean');
+  assert.equal(
+    parseContentReviewOrgId('11111111-1111-4111-8111-111111111111'),
+    '11111111-1111-4111-8111-111111111111',
+  );
+  assert.equal(parseContentReviewOrgId('not-a-uuid'), null);
+  assert.equal(
+    contentReviewOrgMatches('11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111'),
     true,
+  );
+  assert.equal(
+    contentReviewOrgMatches('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'),
+    false,
+  );
+  assert.equal(
+    isContentReviewReceivedDownloadable({
+      scanStatus: 'not_configured',
+      contentReviewOrg: true,
+      receivedFile: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isContentReviewReceivedDownloadable({
+      scanStatus: 'clean',
+      contentReviewOrg: true,
+      receivedFile: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isContentReviewReceivedDownloadable({
+      scanStatus: 'not_configured',
+      contentReviewOrg: false,
+      receivedFile: true,
+    }),
+    false,
   );
   assert.equal(
     intakeSyntheticAllowlistPath({
@@ -224,6 +283,15 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
       organizationOwnerIntakeFixture: false,
       ownerAuthorizedIntakeTest: true,
       productionGateOpen: false,
+    }),
+    false,
+  );
+  assert.equal(
+    ownerIntakePublicPathOpen({
+      ownerFixture: false,
+      organizationOwnerIntakeFixture: false,
+      productionGateOpen: false,
+      contentReviewOrg: true,
     }),
     true,
   );

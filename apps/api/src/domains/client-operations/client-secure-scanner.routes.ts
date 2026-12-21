@@ -109,6 +109,7 @@ clientSecureScannerRoutes.post(
         byteSize: body.byte_size,
         fileName: body.file_name,
         mime: body.mime,
+        antivirusPerformed: true,
       });
       return res.json({ ok: true, result });
     } catch (e) {

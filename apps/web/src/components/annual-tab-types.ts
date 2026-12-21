@@ -351,6 +351,7 @@ export type AnnualTabModel = {
     show_empty_files: boolean;
     ack_on_open: boolean;
     intake_command: 'open_client_secure_document_intake' | 'close_client_secure_document_intake';
+    intake_reopen?: boolean;
     files: Array<{
       id: string;
       file_asset_id: string;

@@ -265,6 +265,7 @@ import {
 } from './client-operations-reporting-dashboard.service.js';
 import { loadSelfEmployedNiMonthSettings } from './client-operations-self-employed-ni-month.service.js';
 import { loadClientOperationsRegistryFactsRpc } from './client-operations-registry-facts.rpc.js';
+import { loadClientSecureIntakeRegistryUnread } from './client-secure-document-intake.service.js';
 import { loadClientOperationsRegistryChromeFactsRpc } from './client-operations-registry-chrome-facts.rpc.js';
 import {
   defaultWorkspaceScopeKind,
@@ -294,6 +295,7 @@ export type ClientOperationsRegistryRow = {
   row_work_state?: 'active' | 'inactive';
   work_cells_enabled?: boolean;
   folder_enabled?: boolean;
+  unread_intake_batches?: number;
   row_tone?: 'active' | 'inactive';
   tax_id: string | null;
   business_type: string | null;
@@ -1489,6 +1491,15 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
               }),
           ),
         );
+  const intakeUnreadPromise = settled(
+    timed(
+      'intake_registry_unread',
+      bootMs,
+      viewerUserId
+        ? loadClientSecureIntakeRegistryUnread(orgId, viewerUserId)
+        : Promise.resolve(new Map<string, number>()),
+    ),
+  );
   const reportingRulesetPromise = settled(
     timed(
       'organization_active_ruleset',
@@ -1757,6 +1768,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const rpcFacts = await registryFactsPromise;
   if (rpcFacts) markStage('registry_facts_rpc', setupMs);
   else markStage('registry_facts_rpc_fallback', setupMs);
+  const intakeUnreadByClient = await intakeUnreadPromise;
   const paymentFactsEarlyP =
     rpcFacts && rpcFacts.clients.length
       ? loadTaxObligationPaymentFactsForClients({
@@ -2917,6 +2929,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const workEnabled = workPresentation.work_cells_enabled;
     const labeled = {
       ...mergedRow,
+      unread_intake_batches: intakeUnreadByClient.get(c.id) ?? 0,
       cells: { ...mergedRow.cells, handler: assignedEmployees.display ?? '—' },
       assigned_employees: assignedEmployees,
       cell_label_keys: {

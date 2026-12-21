@@ -4,7 +4,11 @@ import { ApiError, apiJsonPublic, userFacingApiMessage } from '../api/client';
 import { useI18n } from '../i18n/I18nProvider';
 import { putFileToSignedUploadUrl } from '../lib/document-direct-upload.client';
 import {
+  CONTENT_REVIEW_SCAN_KIND,
+  INTAKE_POLL_MAX_ATTEMPTS,
   formatIntakeFileSize,
+  intakeResultPollBackoffMs,
+  isIntakeFileTerminalStatus,
   parseClientSecureIntakeSearch,
 } from './client-secure-document-intake.pure';
 import { ClientDocumentPublicShell } from './ClientDocumentPublicShell';
@@ -34,8 +38,9 @@ type IntakeAggregate = {
 type LocalFile = {
   id: string;
   file: File;
-  status: 'queued' | 'uploading' | 'scanning' | 'accepted' | 'duplicate' | 'failed';
+  status: 'queued' | 'uploading' | 'scanning' | 'accepted' | 'duplicate' | 'rejected' | 'failed' | 'error';
   progress: number;
+  reason?: string;
 };
 
 const SESSION_HEADER = 'X-Client-Intake-Session';
@@ -57,6 +62,7 @@ export function ClientSecureDocumentIntakePage() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [waitingOnScan, setWaitingOnScan] = useState(false);
   const dragRef = useRef(false);
 
   const load = async (token: string, session: string | null) => {
@@ -167,36 +173,54 @@ export function ClientSecureDocumentIntakePage() {
               ? 'duplicate'
               : remote?.status === 'accepted'
                 ? 'accepted'
-                : remote?.status === 'failed'
-                  ? 'failed'
-                  : 'scanning';
+                : remote?.status === 'rejected'
+                  ? 'rejected'
+                  : remote?.status === 'failed'
+                    ? 'failed'
+                    : 'scanning';
           setFiles((prev) =>
             prev.map((row) => (row.id === local.id ? { ...row, status: nextStatus } : row)),
           );
         } catch (e) {
           setFiles((prev) =>
-            prev.map((row) => (row.id === local.id ? { ...row, status: 'failed' } : row)),
+            prev.map((row) =>
+              row.id === local.id
+                ? { ...row, status: 'failed', reason: userFacingApiMessage(e, lang) }
+                : row,
+            ),
           );
           await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
-          throw e;
         }
       }
       if (parsed && sessionToken) {
-        for (let n = 0; n < 15; n += 1) {
+        setWaitingOnScan(true);
+        for (let n = 0; n < INTAKE_POLL_MAX_ATTEMPTS; n += 1) {
           const next = await load(parsed.token, sessionToken);
-          const pending = (next.session_files ?? []).some((row) => row.status === 'scanning' || row.status === 'queued');
+          const pending = (next.session_files ?? []).some(
+            (row) => row.status === 'scanning' || row.status === 'queued',
+          );
           setFiles((prev) =>
             prev.map((row) => {
               const remote = (next.session_files ?? []).find((item) => item.file_name === row.file.name);
               if (!remote) return row;
-              if (remote.status === 'accepted' || remote.status === 'duplicate' || remote.status === 'failed') {
-                return { ...row, status: remote.status };
+              if (isIntakeFileTerminalStatus(remote.status)) {
+                return {
+                  ...row,
+                  status: remote.status as LocalFile['status'],
+                  reason:
+                    remote.status === 'rejected' || remote.status === 'failed'
+                      ? t('collect.rejectReason')
+                      : row.reason,
+                };
               }
               return row;
             }),
           );
-          if (!pending) break;
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+          if (!pending) {
+            setWaitingOnScan(false);
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, intakeResultPollBackoffMs(n)));
         }
       }
     } catch (e) {
@@ -206,8 +230,52 @@ export function ClientSecureDocumentIntakePage() {
     }
   };
 
+  const recheck = async () => {
+    if (!parsed || !sessionToken || busy) return;
+    setBusy(true);
+    setWaitingOnScan(true);
+    try {
+      for (let n = 0; n < 6; n += 1) {
+        const next = await load(parsed.token, sessionToken);
+        const pending = (next.session_files ?? []).some(
+          (row) => row.status === 'scanning' || row.status === 'queued',
+        );
+        setFiles((prev) =>
+          prev.map((row) => {
+            const remote = (next.session_files ?? []).find((item) => item.file_name === row.file.name);
+            if (!remote || !isIntakeFileTerminalStatus(remote.status)) return row;
+            return { ...row, status: remote.status as LocalFile['status'] };
+          }),
+        );
+        if (!pending) {
+          setWaitingOnScan(false);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, intakeResultPollBackoffMs(n)));
+      }
+    } catch (e) {
+      setError(userFacingApiMessage(e, lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const title = aggregate ? reportTitle(aggregate, lang) : t('collect.title');
-  const allDone = files.length > 0 && files.every((row) => row.status === 'accepted' || row.status === 'duplicate');
+  const pending = files.some(
+    (row) => row.status === 'queued' || row.status === 'uploading' || row.status === 'scanning',
+  );
+  const acceptedCount = files.filter((row) => row.status === 'accepted' || row.status === 'duplicate').length;
+  const rejectedCount = files.filter(
+    (row) => row.status === 'failed' || row.status === 'rejected' || row.status === 'error',
+  ).length;
+  const allTerminal = files.length > 0 && files.every((row) => isIntakeFileTerminalStatus(row.status));
+  const showSuccess = allTerminal && acceptedCount > 0 && !pending;
+  const scanDisclaimer =
+    lang === 'en'
+      ? aggregate?.scan_disclaimer?.en
+      : lang === 'ru'
+        ? aggregate?.scan_disclaimer?.ru
+        : aggregate?.scan_disclaimer?.he;
 
   return (
     <ClientDocumentPublicShell testId="client-secure-intake">
@@ -218,13 +286,13 @@ export function ClientSecureDocumentIntakePage() {
           <p className="nx-collect__office">{aggregate?.office_name || 'NodexPro'}</p>
         </div>
         <h1 className="nx-collect__title">{title}</h1>
-        {aggregate?.test_mode ? (
+        {aggregate?.scan_kind === CONTENT_REVIEW_SCAN_KIND ? (
+          <p className="nx-collect__review" role="status">
+            {scanDisclaimer || t('collect.antivirusNotPerformed')}
+          </p>
+        ) : aggregate?.test_mode ? (
           <p className="nx-collect__test" role="status">
-            {lang === 'en'
-              ? aggregate.scan_disclaimer?.en || t('collect.testBanner')
-              : lang === 'ru'
-                ? aggregate.scan_disclaimer?.ru || t('collect.testBanner')
-                : aggregate.scan_disclaimer?.he || t('collect.testBanner')}
+            {scanDisclaimer || t('collect.testBanner')}
           </p>
         ) : null}
         {!parsed || aggregate?.state === 'invalid' ? <p className="nx-collect__lead">{t('collect.invalid')}</p> : null}
@@ -264,7 +332,53 @@ export function ClientSecureDocumentIntakePage() {
           </>
         ) : null}
 
-        {aggregate?.state === 'ready' ? (
+        {aggregate?.state === 'ready' && showSuccess ? (
+          <div className="nx-collect__success" role="status">
+            <span className="nx-collect__success-mark" aria-hidden="true">
+              ✓
+            </span>
+            <h2 className="nx-collect__success-title">{t('collect.successTitle')}</h2>
+            <p className="nx-collect__success-count">
+              {t('collect.acceptedCount').replace('{{n}}', String(acceptedCount))}
+              {rejectedCount > 0
+                ? ` · ${t('collect.rejectedCount').replace('{{n}}', String(rejectedCount))}`
+                : ''}
+            </p>
+            <ul className="nx-collect__files">
+              {files.map((row) => (
+                <li key={row.id} className="nx-collect__file">
+                  <span>
+                    {row.status === 'accepted' || row.status === 'duplicate' ? (
+                      <span className="nx-collect__file-ok" aria-hidden="true">
+                        ✓
+                      </span>
+                    ) : null}
+                    {row.file.name} · {formatIntakeFileSize(row.file.size)} · {t(`collect.status.${row.status}`)}
+                    {row.status === 'rejected' || row.status === 'failed' || row.status === 'error'
+                      ? ` — ${row.reason || t('collect.rejectReason')}`
+                      : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="nx-collect__actions">
+              <button
+                type="button"
+                className="nx-glass-btn nx-glass-btn--purple"
+                disabled={busy}
+                onClick={() => {
+                  setFiles([]);
+                  setComment('');
+                  setWaitingOnScan(false);
+                }}
+              >
+                {t('collect.sendMore')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {aggregate?.state === 'ready' && !showSuccess ? (
           <>
             <div
               className="nx-collect__drop"
@@ -292,7 +406,15 @@ export function ClientSecureDocumentIntakePage() {
               {files.map((row) => (
                 <li key={row.id} className="nx-collect__file">
                   <span>
+                    {row.status === 'accepted' || row.status === 'duplicate' ? (
+                      <span className="nx-collect__file-ok" aria-hidden="true">
+                        ✓
+                      </span>
+                    ) : null}
                     {row.file.name} · {formatIntakeFileSize(row.file.size)} · {t(`collect.status.${row.status}`)}
+                    {row.status === 'rejected' || row.status === 'failed' || row.status === 'error'
+                      ? ` — ${row.reason || t('collect.rejectReason')}`
+                      : ''}
                   </span>
                   {row.status === 'queued' ? (
                     <button
@@ -310,6 +432,11 @@ export function ClientSecureDocumentIntakePage() {
                 </li>
               ))}
             </ul>
+            {waitingOnScan && pending ? (
+              <p className="nx-collect__lead" role="status">
+                {t('collect.stillChecking')}
+              </p>
+            ) : null}
             <label className="nx-collect__field">
               {t('collect.comment')}
               <textarea
@@ -324,32 +451,22 @@ export function ClientSecureDocumentIntakePage() {
               <button
                 type="button"
                 className="nx-glass-btn nx-glass-btn--purple"
-                disabled={busy || files.length === 0 || allDone}
+                disabled={busy || files.length === 0 || pending}
                 onClick={() => void send()}
               >
                 {t('mailCompose.attachAndSend')}
               </button>
-              {allDone ? (
+              {waitingOnScan && pending ? (
                 <button
                   type="button"
                   className="nx-glass-btn nx-glass-btn--secondary"
                   disabled={busy}
-                  onClick={() => {
-                    setFiles([]);
-                    setComment('');
-                  }}
+                  onClick={() => void recheck()}
                 >
-                  {t('collect.addMore')}
+                  {t('collect.recheck')}
                 </button>
               ) : null}
             </div>
-            {aggregate.accepted_files.length > 0 ? (
-              <ul className="nx-collect__files">
-                {aggregate.accepted_files.map((row) => (
-                  <li key={`${row.file_name}:${row.byte_size}`}>{row.file_name}</li>
-                ))}
-              </ul>
-            ) : null}
           </>
         ) : null}
     </ClientDocumentPublicShell>

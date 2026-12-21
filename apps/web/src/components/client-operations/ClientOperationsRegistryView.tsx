@@ -620,6 +620,7 @@ export type ClientOperationsRegistryRow = {
   row_work_state?: 'active' | 'inactive';
   work_cells_enabled?: boolean;
   folder_enabled?: boolean;
+  unread_intake_batches?: number;
   row_tone?: 'active' | 'inactive';
   assigned_employees?: {
     display: string | null;
@@ -5476,7 +5477,14 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           aria-label={`Open client case ${r.client_name ?? ''}`}
         >
           {/* Unified amber folder (shape preserved) — presentation only, same openClientModal path. */}
-          {isSpreadsheet ? <ClientOperationsFolderIcon /> : '📁'}
+          <span className="nx-co-sheet__folder-wrap">
+            {isSpreadsheet ? <ClientOperationsFolderIcon /> : '📁'}
+            {(r.unread_intake_batches ?? 0) > 0 ? (
+              <span className="nx-co-sheet__folder-unread" aria-label={t('clientOperations.annual.newReceived')}>
+                {r.unread_intake_batches}
+              </span>
+            ) : null}
+          </span>
         </button>
       );
     }

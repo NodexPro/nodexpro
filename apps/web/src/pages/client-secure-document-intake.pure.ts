@@ -1,4 +1,16 @@
 export const CLIENT_SECURE_DOCUMENT_INTAKE_PATH = '/collect';
+export const CONTENT_REVIEW_SCAN_KIND = 'antivirus_not_performed';
+export const INTAKE_POLL_MAX_ATTEMPTS = 20;
+
+export function isIntakeFileTerminalStatus(status: string): boolean {
+  return status === 'accepted' || status === 'duplicate' || status === 'failed' || status === 'rejected' || status === 'error';
+}
+
+export function intakeResultPollBackoffMs(attempt: number): number {
+  const steps = [1000, 2000, 3000, 5000, 8000];
+  const index = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
+  return steps[Math.min(index, steps.length - 1)] ?? 8000;
+}
 
 export function parseClientSecureIntakeSearch(search: string): { token: string } | null {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
