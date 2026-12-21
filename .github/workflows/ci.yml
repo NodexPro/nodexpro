@@ -15,7 +15,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             apps/api/package-lock.json
@@ -63,6 +63,9 @@ jobs:
       - name: Architecture Enforcer
         run: npm run architecture:check
 
+      # Canonical OneDrive/Zentax parity is a local migration-release gate:
+      #   node scripts/check-canonical-zentax-migrations.mjs
+      # GitHub runners do not mount that folder.
       - name: API regression tests (skip live DB / isolation IT)
         working-directory: apps/api
         run: |

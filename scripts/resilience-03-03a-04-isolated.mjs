@@ -6,9 +6,13 @@
  *   NODEXPRO_SQL_IT_URL=postgres://postgres@127.0.0.1:55434/postgres
  */
 import { createRequire } from 'node:module';
-import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  copyRepoMigrationToCanonicalIfAbsent,
+  resolveCanonicalZentaxMigrationsDir,
+} from './canonical-zentax-migrations.lib.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(root, 'apps/api/package.json'));
@@ -17,7 +21,7 @@ const { Client } = require('pg');
 const adminUrl = process.env.NODEXPRO_SQL_IT_URL ?? '';
 const dbName = 'nodexpro_resilience_03_03a_04';
 const templateCandidates = ['nodexpro_resilience_00c_full', 'nodexpro_resilience_00c'];
-const zentaxDir = join('C:', 'Users', 'hatoo', 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations');
+const zentaxDir = resolveCanonicalZentaxMigrationsDir() ?? '';
 const migDir = join(root, 'supabase', 'migrations');
 const reportPath = join(root, 'docs', 'resilience', '03-03a-04-isolated.json');
 
@@ -54,6 +58,7 @@ const report = {
   applied: [],
   proofs: {},
   zentax_copied: [],
+  zentax_copy_blocked: [],
   first_failure: null,
 };
 
@@ -72,10 +77,12 @@ for (const name of [
 ]) {
   const src = join(migDir, name);
   if (!existsSync(src)) throw new Error(`missing ${name}`);
-  if (existsSync(zentaxDir)) {
-    const dest = join(zentaxDir, name);
-    copyFileSync(src, dest);
-    report.zentax_copied.push({ name, dest, bytes: readFileSync(dest).length });
+  if (!existsSync(zentaxDir)) continue;
+  try {
+    const action = copyRepoMigrationToCanonicalIfAbsent(migDir, zentaxDir, name);
+    report.zentax_copied.push({ name, action });
+  } catch (error) {
+    report.zentax_copy_blocked.push({ name, error: error instanceof Error ? error.message : String(error) });
   }
 }
 

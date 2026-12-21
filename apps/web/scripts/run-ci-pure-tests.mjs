@@ -10,11 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = join(fileURLToPath(new URL('..', import.meta.url)));
 const testsRoot = join(root, 'tests');
 
-/** Stale vs Phase 02 observability / invoice CSS. Not changed in Package 4 (97c3392d..HEAD). */
-const PREEXISTING_FAILURES = new Set([
-  'tests/starttime-report-all-changes.pure.spec.ts',
-  'tests/work-engine-invoices-populations-display.pure.spec.ts',
-]);
+/** Empty by design. Failures belong in the test files, not a skip-list. */
+const PREEXISTING_FAILURES = new Set([]);
 
 function listPureSpecs(dir, acc = []) {
   for (const ent of readdirSync(dir, { withFileTypes: true })) {

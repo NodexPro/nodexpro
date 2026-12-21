@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(dir, '../../../..');
@@ -118,16 +123,15 @@ test('session org modules and income overlap org-id listing; catalog seed skippe
   assert.match(entitlement, /catalogFromEmbed/);
 });
 
-test('247 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
+test('247 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('247_client_operations_quick_profile_and_handler_audit.sql', migration247);
+});
+
+test('247 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo(
     '247_client_operations_quick_profile_and_handler_audit.sql',
+    migration247,
   );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration247);
 });

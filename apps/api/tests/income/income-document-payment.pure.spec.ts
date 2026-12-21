@@ -139,13 +139,23 @@ test('payment case response embeds documents list + invoices tab for zero post-c
     ),
     'utf8',
   );
-  const paymentOnAfter = modalSrc.slice(
-    modalSrc.indexOf('<IncomeDocumentRecordPaymentModal'),
-    modalSrc.indexOf('/>', modalSrc.indexOf('<IncomeDocumentRecordPaymentModal')) + 2,
-  );
-  assert.match(paymentOnAfter, /work_engine_invoices_client_documents_by_type_aggregate/);
-  assert.match(paymentOnAfter, /onInvoicesTabRefresh/);
-  assert.doesNotMatch(paymentOnAfter, /loadAggregate/);
-  assert.doesNotMatch(paymentOnAfter, /refreshInvoicesTabFromCommand/);
-  assert.doesNotMatch(paymentOnAfter, /fetchWorkEngine/);
+  const mutationHandlers = [
+    ['const handleEditPreliminary', 'const closeConvertModal'],
+    ['const handleConfirmConvert', 'const handleConfirmCancel'],
+    ['const handleConfirmCancel', 'const handleConfirmReopen'],
+    ['const handleConfirmReopen', 'if (!open || !params) return null'],
+  ].map(([start, end]) => {
+    const from = modalSrc.indexOf(start);
+    const to = modalSrc.indexOf(end);
+    assert.notEqual(from, -1, `missing ${start}`);
+    assert.ok(to > from, `expected ${end} after ${start}`);
+    return modalSrc.slice(from, to);
+  });
+  for (const block of mutationHandlers) {
+    assert.match(block, /work_engine_invoices_client_documents_by_type_aggregate/);
+    assert.match(block, /onInvoicesTabRefresh/);
+    assert.doesNotMatch(block, /void loadAggregate/);
+    assert.doesNotMatch(block, /fetchWorkEngineInvoicesClientDocumentsByTypeAggregate/);
+    assert.doesNotMatch(block, /refreshInvoicesTabFromCommand/);
+  }
 });

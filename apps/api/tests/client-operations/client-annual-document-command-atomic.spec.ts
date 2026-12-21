@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const migration264 = readFileSync(
@@ -107,16 +112,12 @@ test('tenant isolation, RBAC, RLS and audit stay on the command path', () => {
   assert.match(rpcSrc, /workEngineIntakeDedupKey/);
 });
 
-test('264 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '264_apply_annual_document_command_atomic.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration264);
+test('264 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('264_apply_annual_document_command_atomic.sql', migration264);
+});
+
+test('264 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('264_apply_annual_document_command_atomic.sql', migration264);
 });

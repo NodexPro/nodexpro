@@ -69,16 +69,18 @@ test('open cycle draft review command returns dedicated aggregate not setup aggr
   assert.ok(!cycleReviewServiceSource.includes('buildWorkEngineInvoiceRetainerSetupAggregate'));
 });
 
-test('schedule icon click does not switch to retainer tab or refresh setup aggregate', () => {
-  assert.ok(setupModalSource.includes('handleScheduleRowPrimaryAction'));
-  assert.ok(setupModalSource.includes('work_engine_recurring_cycle_draft_review_aggregate'));
+test('schedule row Eye opens preview command and does not switch to retainer tab or refresh setup aggregate', () => {
+  assert.ok(setupModalSource.includes('handleScheduleRowPreviewAction'));
+  assert.ok(setupModalSource.includes('WorkEngineInvoiceRetainerPreviewModal'));
   assert.ok(!setupModalSource.includes('handleOpenGeneratedDraftForReview'));
-  assert.ok(!setupModalSource.includes("setActiveSetupTab('retainer')"));
-  const handlerStart = setupModalSource.indexOf('const handleScheduleRowPrimaryAction');
-  const handlerEnd = setupModalSource.indexOf('const handleGeneratePreview', handlerStart);
+  const handlerStart = setupModalSource.indexOf('const handleScheduleRowPreviewAction');
+  const handlerEnd = setupModalSource.indexOf('const handleSaveDraft', handlerStart);
   const handlerBlock = setupModalSource.slice(handlerStart, handlerEnd);
+  assert.ok(handlerStart >= 0);
+  assert.ok(handlerEnd > handlerStart);
   assert.ok(!handlerBlock.includes('refreshSetupAggregate'));
   assert.ok(!handlerBlock.includes("setActiveSetupTab('retainer')"));
-  assert.ok(handlerBlock.includes("action.command === 'open_next_document_tab'"));
-  assert.ok(handlerBlock.includes("setActiveSetupTab('next_document')"));
+  assert.ok(!handlerBlock.includes("setActiveSetupTab('next_document')"));
+  assert.ok(handlerBlock.includes('executeWorkEngineInvoiceRetainerCommand(action.command'));
+  assert.ok(handlerBlock.includes('setScheduleRowPreviewOpen(true)'));
 });

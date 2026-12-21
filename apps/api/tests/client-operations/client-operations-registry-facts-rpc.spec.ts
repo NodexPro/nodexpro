@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 const dir = dirname(fileURLToPath(import.meta.url));
 const migration = readFileSync(
   join(dir, '../../../../supabase/migrations/239_client_operations_registry_facts_rpc.sql'),
@@ -50,17 +54,16 @@ test('migration 271 extends registry facts with status, inactivity, and closure 
   assert.match(sql, /grant execute on function public\.client_operations_registry_facts[\s\S]*to service_role/);
   assert.match(sql, /revoke all on function public\.client_operations_registry_facts[\s\S]*from anon, authenticated/);
   assert.doesNotMatch(sql, /sheet_kind|work_engine|intakeWorkEvent/i);
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '271_client_operations_registry_facts_perf.sql',
+});
+
+test('271 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/271_client_operations_registry_facts_perf.sql'),
+    'utf8',
   );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), sql);
+  assertCanonicalZentaxMigrationMatchesRepo('271_client_operations_registry_facts_perf.sql', sql);
 });
 
 test('client-search is a slim GET aggregate, not the full registry', () => {

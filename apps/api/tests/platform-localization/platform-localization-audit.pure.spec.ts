@@ -198,8 +198,8 @@ test('UI inventory is not catalog coverage', () => {
   );
   assert.ok(summary.ui_strings_unverified > 0);
   assert.equal(summary.hardcoded_count, 0);
-  assert.equal(summary.ui_strings_inventoried, 446);
-  assert.equal(summary.ui_strings_verified, 443);
+  assert.equal(summary.ui_strings_inventoried, 553);
+  assert.equal(summary.ui_strings_verified, 550);
   assert.equal(summary.ui_strings_unverified, 3);
   assert.equal(
     CLIENT_OPERATIONS_UI_INVENTORY.some((item) => item.verification === 'verified_hardcoded'),

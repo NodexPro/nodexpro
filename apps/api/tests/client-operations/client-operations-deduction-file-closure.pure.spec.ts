@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 import {
   applyIncomeTaxDeductionsFileClosureCell,
   applyNiDeductionsFileClosureCell,
@@ -514,20 +519,14 @@ test('migration 262 is additive, tenant-isolated, and does not rewrite reporting
   assert.match(calendar170, /country_reporting_calendar_entries/);
 });
 
-test('262 file is also expected in the canonical Zentax migrations folder', () => {
-  const worktree = readFileSync(
-    join(dir, '../../../../supabase/migrations/262_client_operations_deduction_file_closure_periods.sql'),
-    'utf8',
-  );
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
+test('262 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('262_client_operations_deduction_file_closure_periods.sql');
+});
+
+test('262 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo(
     '262_client_operations_deduction_file_closure_periods.sql',
   );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), worktree);
 });

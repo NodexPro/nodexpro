@@ -5,11 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const require = createRequire(import.meta.url);
 const { Client } = require('pg') as {
@@ -30,10 +33,6 @@ function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function zentaxPath(name: string): string {
-  return join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations', name);
-}
-
 test('294 is set-based due selection and drops the per-item scalar helper', () => {
   assert.match(migration294, /work_engine_scheduler_due_item_rows/);
   assert.match(migration294, /from public\.work_sla_obligations o/);
@@ -43,12 +42,13 @@ test('294 is set-based due selection and drops the per-item scalar helper', () =
   assert.doesNotMatch(migration294, /create or replace function public\.work_engine_scheduler_item_has_unperformed_action/);
   assert.doesNotMatch(migration294, /has_unperformed_action\(wi/);
   assert.match(migration294, /service_role/);
-  const zentax = zentaxPath('294_work_engine_scheduler_due_claim.sql');
-  if (existsSync(join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations'))) {
-    assert.equal(existsSync(zentax), true, 'canonical 294 must live in the Zentax migrations folder');
-    assert.equal(readFileSync(zentax, 'utf8'), migration294);
-  }
   assert.equal(sha256(migration294).length, 64);
+});
+
+test('294 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('294_work_engine_scheduler_due_claim.sql', migration294);
 });
 
 test('294 live EXPLAIN on isolated local Postgres', { skip: !enabled }, async () => {

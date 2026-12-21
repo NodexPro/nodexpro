@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const pureSource = readFileSync(
@@ -1269,20 +1274,12 @@ test('BUG-012 command aggregate paints submitted_on without created_at month or 
   assert.match(migration263, /client_operations_registry_facts/);
 });
 
-test('263 file is also expected in the canonical Zentax migrations folder', () => {
-  const worktree = readFileSync(
-    join(dir, '../../../../supabase/migrations/263_client_operations_registry_facts_filed_period.sql'),
-    'utf8',
-  );
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '263_client_operations_registry_facts_filed_period.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), worktree);
+test('263 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('263_client_operations_registry_facts_filed_period.sql');
+});
+
+test('263 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('263_client_operations_registry_facts_filed_period.sql');
 });

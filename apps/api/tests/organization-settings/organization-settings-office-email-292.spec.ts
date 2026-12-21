@@ -5,11 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const require = createRequire(import.meta.url);
 const { Client } = require('pg') as {
@@ -38,10 +41,6 @@ function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function zentaxPath(name: string): string {
-  return join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations', name);
-}
-
 test('292 adds office email to organization_settings and PDF reads that column only', () => {
   assert.match(migration292, /add column if not exists email text/);
   assert.match(migration292, /display_email_on_documents boolean not null default true/);
@@ -54,12 +53,13 @@ test('292 adds office email to organization_settings and PDF reads that column o
   assert.doesNotMatch(pdfService, /officeEmail:\s*null/);
   assert.doesNotMatch(pdfService, /from\('users'\)/);
   assert.doesNotMatch(pdfService, /officeEmail:\s*.*clients/);
-  const zentax = zentaxPath('292_organization_settings_office_email.sql');
-  if (existsSync(join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations'))) {
-    assert.equal(existsSync(zentax), true, 'canonical 292 must live in the Zentax migrations folder');
-    assert.equal(readFileSync(zentax, 'utf8'), migration292);
-  }
   assert.equal(sha256(migration292).length, 64);
+});
+
+test('292 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('292_organization_settings_office_email.sql', migration292);
 });
 
 test('292 live SQL on isolated local Postgres', { skip: !enabled }, async () => {

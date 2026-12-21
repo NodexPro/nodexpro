@@ -2394,7 +2394,7 @@ test('reporting dashboard wiring stays presentation-owned: payroll workflow, tax
     obligationsCore.indexOf("case 'mark_obligation_reported'"),
     obligationsCore.indexOf("case 'mark_obligation_reported_and_paid'"),
   );
-  assert.match(markReported, /select\('due_date,obligation_type,status,is_active'\)/);
+  assert.match(markReported, /select\('due_date,obligation_type,status,is_active,period_key'\)/);
   assert.match(markReported, /obRow\.is_active === false/);
 });
 

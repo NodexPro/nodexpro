@@ -5,9 +5,13 @@
  *   NODEXPRO_SQL_IT_URL=postgres://postgres@127.0.0.1:55434/postgres
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  copyRepoMigrationToCanonicalIfAbsent,
+  resolveCanonicalZentaxMigrationsDir,
+} from './canonical-zentax-migrations.lib.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(root, 'apps/api/package.json'));
@@ -16,7 +20,7 @@ const { Client } = require('pg');
 const adminUrl = process.env.NODEXPRO_SQL_IT_URL ?? '';
 const dbName = 'nodexpro_resilience_282_283';
 const templateCandidates = ['nodexpro_resilience_00c_full', 'nodexpro_resilience_00c'];
-const zentaxDir = join('C:', 'Users', 'hatoo', 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations');
+const zentaxDir = resolveCanonicalZentaxMigrationsDir() ?? '';
 const migDir = join(root, 'supabase', 'migrations');
 
 function refuseProduction(value) {
@@ -39,6 +43,7 @@ const report = {
   production_sql: false,
   zentax_dir: zentaxDir,
   zentax_copied: [],
+  zentax_copy_blocked: [],
   applied: [],
   concurrent: {},
   first_failure: null,
@@ -58,13 +63,12 @@ for (const name of [
   '283_delivery_attempts_pending_unique.sql',
   '284_drop_legacy_income_payment_rpc.sql',
 ]) {
-  const src = join(migDir, name);
-  const dest = join(zentaxDir, name);
-  if (!existsSync(zentaxDir)) {
-    throw new Error(`canonical Zentax migrations folder missing: ${zentaxDir}`);
+  try {
+    const action = copyRepoMigrationToCanonicalIfAbsent(migDir, zentaxDir, name);
+    report.zentax_copied.push({ name, action });
+  } catch (error) {
+    report.zentax_copy_blocked.push({ name, error: error instanceof Error ? error.message : String(error) });
   }
-  copyFileSync(src, dest);
-  report.zentax_copied.push({ name, dest, bytes: readFileSync(dest).length });
 }
 
 const sql282 = readFileSync(join(migDir, '282_accounting_invoice_payment_financial_version.sql'), 'utf8');

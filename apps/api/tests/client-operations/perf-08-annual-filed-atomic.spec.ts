@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const migration273 = readFileSync(
@@ -55,18 +60,14 @@ test('273 locks tenant client, serializes concurrent filings, and rolls back on 
   assert.doesNotMatch(fn, /work_items/);
 });
 
-test('273 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '273_apply_annual_report_filed_atomic.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration273);
+test('273 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('273_apply_annual_report_filed_atomic.sql', migration273);
+});
+
+test('273 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('273_apply_annual_report_filed_atomic.sql', migration273);
 });
 
 test('annual filed command fail-closes when 273 is missing and does not stitch PostgREST writes', () => {
@@ -124,17 +125,19 @@ test('274 files obligation and pending work_event in one transaction without edi
   assert.doesNotMatch(m215, /with_filed_event/);
   assert.doesNotMatch(m264, /mark_client_obligation_reported_with_filed_event/);
   assert.match(migration274, /revoke all[\s\S]*persist_pending_work_event_from_envelope[\s\S]*service_role/);
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
+  assertRepoMigrationCheckedIn('274_apply_client_obligation_filed_event_atomic.sql', migration274);
+});
+
+test('274 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo(
     '274_apply_client_obligation_filed_event_atomic.sql',
+    readFileSync(
+      join(dir, '../../../../supabase/migrations/274_apply_client_obligation_filed_event_atomic.sql'),
+      'utf8',
+    ),
   );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration274);
 });
 
 test('VAT/ITA file and mark_reported use 274 so persist failure rolls the obligation back', () => {

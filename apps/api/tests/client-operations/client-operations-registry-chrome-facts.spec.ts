@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -9,6 +9,11 @@ import {
 } from '../../src/domains/client-operations/client-operations-registry-chrome-facts.pure.js';
 import { buildUserPeriodDataCopySourcePeriods } from '../../src/domains/client-operations/client-operations-user-period-data-copy.pure.js';
 import { toClientOperationsUserCellFormattingMap } from '../../src/domains/client-operations/client-operations-cell-presentation.pure.js';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(dir, '../../../..');
@@ -192,16 +197,12 @@ test('handler eligibility codes stay aligned with membership access', () => {
   assert.match(serviceSource, /preloadedUserColumnFacts/);
 });
 
-test('248 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '248_client_operations_registry_chrome_facts.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration248);
+test('248 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('248_client_operations_registry_chrome_facts.sql', migration248);
+});
+
+test('248 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('248_client_operations_registry_chrome_facts.sql', migration248);
 });

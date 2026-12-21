@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,6 +19,11 @@ import {
   sortSubmittedReportRows,
   type HandleReportRow,
 } from '../../src/domains/client-operations/client-operations-printable-reports.pure.js';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  assertRepoMigrationCheckedIn,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(dir, '../../../..');
@@ -59,18 +64,14 @@ test('249 is printable-report facts only and does not rewrite 244-248', () => {
   assert.match(migration248, /client_operations_registry_chrome_facts/);
 });
 
-test('249 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '249_client_operations_printable_report_facts.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration249);
+test('249 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('249_client_operations_printable_report_facts.sql', migration249);
+});
+
+test('249 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('249_client_operations_printable_report_facts.sql', migration249);
 });
 
 test('registry GET does not load printable reports', () => {
@@ -321,16 +322,12 @@ test('250 adds scoped facts, date revisions, and filing-month provenance without
   assert.match(fileService, /filed_in_operational_period_key/);
 });
 
-test('250 file is also expected in the canonical Zentax migrations folder', () => {
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '250_client_operations_printable_report_facts.sql',
-  );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), migration250);
+test('250 file is checked into the repository migrations folder', () => {
+  assertRepoMigrationCheckedIn('250_client_operations_printable_report_facts.sql', migration250);
+});
+
+test('250 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('250_client_operations_printable_report_facts.sql', migration250);
 });

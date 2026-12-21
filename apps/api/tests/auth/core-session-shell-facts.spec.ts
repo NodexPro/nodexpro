@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +8,10 @@ import {
   mapCoreSessionShellFactsJson,
 } from '../../src/domains/auth/core-session-shell-facts.pure.js';
 import { totpFactorIdsFromListed } from '../../src/shared/mfa-session-state.pure.js';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -57,17 +61,16 @@ test('migration 270 is service_role SECURITY DEFINER with live trial_scope and M
   assert.match(sql, /status = 'active'/);
   assert.match(sql, /limit 20/);
   assert.doesNotMatch(sql, /set work_mem/i);
-  const zentax = join(
-    process.env.USERPROFILE ?? '',
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '270_core_session_and_mfa_facts.sql',
+});
+
+test('270 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  const sql = readFileSync(
+    join(dir, '../../../../supabase/migrations/270_core_session_and_mfa_facts.sql'),
+    'utf8',
   );
-  assert.equal(existsSync(zentax), true, `missing canonical copy at ${zentax}`);
-  assert.equal(readFileSync(zentax, 'utf8'), sql);
+  assertCanonicalZentaxMigrationMatchesRepo('270_core_session_and_mfa_facts.sql', sql);
 });
 
 test('auth middleware stashes this-request MFA listed facts for session reuse', () => {

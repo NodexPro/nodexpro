@@ -5,11 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const require = createRequire(import.meta.url);
 const { Client } = require('pg') as {
@@ -49,10 +52,6 @@ function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function zentaxPath(name: string): string {
-  return join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations', name);
-}
-
 test('296 reuses organization_settings.logo_file_asset_id and does not create a second bucket', () => {
   assert.match(migration296, /display_logo_on_documents boolean not null default true/);
   assert.match(migration296, /display_logo_on_emails boolean not null default true/);
@@ -73,12 +72,13 @@ test('296 reuses organization_settings.logo_file_asset_id and does not create a 
   assert.match(annualService, /OFFICE_LOGO_CONTENT_ID/);
   assert.doesNotMatch(annualService, /income_document_branding/);
   assert.doesNotMatch(incomeBranding, /display_logo_on_emails/);
-  const zentax = zentaxPath('296_organization_office_logo_email_branding.sql');
-  if (existsSync(join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations'))) {
-    assert.equal(existsSync(zentax), true, 'canonical 296 must live in the Zentax migrations folder');
-    assert.equal(readFileSync(zentax, 'utf8'), migration296);
-  }
   assert.equal(sha256(migration296).length, 64);
+});
+
+test('296 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('296_organization_office_logo_email_branding.sql', migration296);
 });
 
 test('296 live SQL on isolated local Postgres', { skip: !enabled }, async () => {

@@ -4,11 +4,14 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const require = createRequire(import.meta.url);
 const { Client } = require('pg') as {
@@ -41,19 +44,12 @@ test('293 splits history audit lookup onto indexable predicates', () => {
   assert.match(history, /scoped\(\)\.eq\('entity_id', clientId\)/);
   assert.match(history, /scoped\(\)\.eq\('payload_json->>client_id', clientId\)/);
   assert.doesNotMatch(history, /orFilter/);
-  const zentax = join(
-    homedir(),
-    'OneDrive',
-    'שולחן העבודה',
-    'Zentax',
-    'supabase',
-    'migrations',
-    '293_client_history_audit_lookup_indexes.sql',
-  );
-  if (existsSync(join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations'))) {
-    assert.equal(existsSync(zentax), true, 'canonical 293 must live in the Zentax migrations folder');
-    assert.equal(readFileSync(zentax, 'utf8'), migration293);
-  }
+});
+
+test('293 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('293_client_history_audit_lookup_indexes.sql', migration293);
 });
 
 test('293 live SQL on isolated local Postgres', { skip: !enabled }, async () => {

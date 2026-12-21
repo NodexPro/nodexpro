@@ -4,10 +4,13 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertCanonicalZentaxMigrationMatchesRepo,
+  canonicalZentaxMigrationCheckSkip,
+} from '../helpers/canonical-zentax-migrations.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(dir, '../../../..');
@@ -48,12 +51,12 @@ test('migration 279 is independent of 09A and 278 and persists opaque מזהה �
   );
   assert.doesNotMatch(migration277, /income_software_business_identifier/);
   assert.doesNotMatch(webAccounting, /enterSoftwareWithAssistant|slaHandshake|secure-login-assistant/i);
-  const zentaxDir = join(homedir(), 'OneDrive', 'שולחן העבודה', 'Zentax', 'supabase', 'migrations');
-  if (existsSync(zentaxDir)) {
-    const zentax279 = join(zentaxDir, '279_software_business_identifier.sql');
-    assert.equal(existsSync(zentax279), true, 'canonical 279 must live in the Zentax migrations folder');
-    assert.equal(readFileSync(zentax279, 'utf8'), migration279);
-  }
+});
+
+test('279 file is also expected in the canonical Zentax migrations folder', {
+  skip: canonicalZentaxMigrationCheckSkip(),
+}, () => {
+  assertCanonicalZentaxMigrationMatchesRepo('279_software_business_identifier.sql', migration279);
 });
 
 test('income extra custom fields stay in the save payload even when hidden from the editor', () => {

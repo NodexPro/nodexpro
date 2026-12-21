@@ -1,10 +1,14 @@
 {
   "name": "zentax-architecture-enforcer",
   "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "architecture:check": "node ./scripts/architecture-check.mjs check",
     "architecture:baseline": "node ./scripts/architecture-check.mjs baseline",
     "architecture:report": "node ./scripts/architecture-check.mjs report",
-    "income:web-contract": "node ./scripts/check-income-web-contract.mjs"
+    "income:web-contract": "node ./scripts/check-income-web-contract.mjs",
+    "migrations:check-canonical": "node ./scripts/check-canonical-zentax-migrations.mjs"
   }
 }

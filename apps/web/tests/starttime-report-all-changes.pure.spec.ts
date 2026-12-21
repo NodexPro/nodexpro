@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -27,7 +27,14 @@ test('reportAllChanges / startTime observer is not in NodexPro web source', () =
   assert.ok(files.length > 50);
   for (const file of files) {
     const src = readFileSync(file, 'utf8');
+    const rel = relative(webSrc, file).replaceAll('\\', '/');
     assert.doesNotMatch(src, /reportAllChanges/);
+    if (rel === 'lib/performance-observability.ts') {
+      assert.match(src, /new PerformanceObserver/);
+      assert.match(src, /type: 'longtask'/);
+      assert.doesNotMatch(src, /startTime/);
+      continue;
+    }
     assert.doesNotMatch(src, /new PerformanceObserver/);
   }
 });
