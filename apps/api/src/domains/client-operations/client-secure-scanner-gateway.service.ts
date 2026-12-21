@@ -2,6 +2,7 @@
  * API-side scanner command gateway. Holds service_role. VPS never receives it.
  * Grants the worker a short-lived GET URL for one claimed quarantine object.
  */
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../db/client.js';
 import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { config } from '../../config.js';
@@ -96,6 +97,10 @@ async function claimScanJobRow(
   }
   const row = claimed.data && typeof claimed.data === 'object' ? (claimed.data as Record<string, unknown>) : null;
   if (!row?.id) return null;
+  return completeClaimedScanJob(row);
+}
+
+async function completeClaimedScanJob(row: Record<string, unknown>): Promise<ScannerClaimedJob | null> {
   const bucket = String(row.storage_bucket ?? BUCKET);
   const key = String(row.storage_key ?? '');
   const orgId = String(row.organization_id ?? '');
@@ -150,6 +155,29 @@ export async function claimContentReviewScannerJob(
   organizationId?: string | null,
 ): Promise<ScannerClaimedJob | null> {
   return claimScanJobRow('client_secure_intake_claim_next_content_review_scan', excludeOrgs, organizationId ?? null);
+}
+
+export async function lockScanningUploadForContentReview(input: {
+  organizationId: string;
+  uploadId: string;
+}): Promise<ScannerClaimedJob | null> {
+  const lease = randomUUID();
+  const { data, error } = await supabaseAdmin
+    .from('client_secure_document_intake_uploads')
+    .update({
+      processing_lease_token: lease,
+      processing_locked_at: new Date().toISOString(),
+    })
+    .eq('id', input.uploadId)
+    .eq('organization_id', input.organizationId)
+    .eq('status', 'scanning')
+    .is('processing_lease_token', null)
+    .select(
+      'id, organization_id, intake_id, session_id, file_name, declared_bytes, claimed_mime, comment_text, processing_attempts, processing_lease_token, storage_bucket, storage_key',
+    )
+    .maybeSingle();
+  if (error || !data) return null;
+  return completeClaimedScanJob(data as Record<string, unknown>);
 }
 
 export async function touchScannerLease(input: {

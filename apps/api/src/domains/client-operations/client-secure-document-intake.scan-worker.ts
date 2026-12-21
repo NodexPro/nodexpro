@@ -19,6 +19,7 @@ import {
   intakeClamVerdictIsClean,
   intakeClamVerdictRejects,
   intakeScanAdapterMode,
+  intakeScanWorkerNextDelayMs,
   syntheticFixtureScanVerdict,
 } from './client-secure-document-intake.pure.js';
 import {
@@ -26,6 +27,7 @@ import {
   claimFixtureScannerJob,
   claimScannerJob,
   finalizeScannerJob,
+  lockScanningUploadForContentReview,
   rejectScannerJob,
   sha256Hex,
   touchScannerLease,
@@ -148,29 +150,62 @@ async function processOne(
 let intakeScanTimer: ReturnType<typeof setTimeout> | null = null;
 let intakeScanInFlight = false;
 
+async function runIntakeScanTick(): Promise<boolean> {
+  if (intakeScanInFlight) return false;
+  intakeScanInFlight = true;
+  let hadWork = false;
+  try {
+    const live =
+      localScannerConfigured() || syntheticAllowed()
+        ? await processClientSecureIntakeScanJobs()
+        : { processed: 0, skipped: 0, dead: 0 };
+    const fixture = await processOwnerFixtureIntakeScanJobs();
+    const review = await processContentReviewIntakeScanJobs();
+    hadWork =
+      live.processed + live.dead + fixture.processed + fixture.dead + review.processed + review.dead > 0;
+  } catch {
+    /* fail-closed: retry next tick */
+  } finally {
+    intakeScanInFlight = false;
+  }
+  return hadWork;
+}
+
+function scheduleIntakeScanTick(delayMs: number): void {
+  if (intakeScanTimer) clearTimeout(intakeScanTimer);
+  intakeScanTimer = setTimeout(() => {
+    void (async () => {
+      const hadWork = await runIntakeScanTick();
+      scheduleIntakeScanTick(intakeScanWorkerNextDelayMs(hadWork));
+    })();
+  }, delayMs);
+  intakeScanTimer.unref?.();
+}
+
+export function requestIntakeScanWake(): void {
+  if (intakeScanInFlight) return;
+  scheduleIntakeScanTick(0);
+}
+
+export async function processContentReviewUploadNow(input: {
+  organizationId: string;
+  uploadId: string;
+}): Promise<void> {
+  if (localScannerConfigured() && (await loadScannerHeartbeatReady())) {
+    requestIntakeScanWake();
+    return;
+  }
+  const job = await lockScanningUploadForContentReview(input);
+  if (!job) {
+    requestIntakeScanWake();
+    return;
+  }
+  await processOne(job, 'content_review');
+}
+
 export function startClientSecureIntakeScanWorker(): void {
   if (intakeScanTimer) return;
-  const tick = async () => {
-    if (!intakeScanInFlight) {
-      intakeScanInFlight = true;
-      try {
-        if (localScannerConfigured() || syntheticAllowed()) {
-          await processClientSecureIntakeScanJobs();
-        }
-        await processOwnerFixtureIntakeScanJobs();
-        await processContentReviewIntakeScanJobs();
-      } catch {
-        /* fail-closed: retry next tick */
-      } finally {
-        intakeScanInFlight = false;
-      }
-    }
-    intakeScanTimer = setTimeout(() => {
-      void tick();
-    }, 2000);
-    intakeScanTimer.unref?.();
-  };
-  void tick();
+  scheduleIntakeScanTick(0);
 }
 
 export async function processClientSecureIntakeScanJobs(): Promise<{ processed: number; skipped: number; dead: number }> {
@@ -222,8 +257,7 @@ export async function processContentReviewIntakeScanJobs(): Promise<{ processed:
   let skipped = 0;
   let dead = 0;
   for (let i = 0; i < CLIENT_SECURE_INTAKE_FAIR_BATCH; i += 1) {
-    let job = await claimContentReviewScannerJob(seenOrgs);
-    if (!job) job = await claimScannerJob(seenOrgs);
+    const job = await claimContentReviewScannerJob(seenOrgs);
     if (!job) break;
     seenOrgs.push(job.organization_id);
     const result = await processOne(job, 'content_review');

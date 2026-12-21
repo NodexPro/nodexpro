@@ -7,9 +7,12 @@ import {
   CONTENT_REVIEW_SCAN_KIND,
   INTAKE_POLL_MAX_ATTEMPTS,
   formatIntakeFileSize,
+  intakeAcceptedCountCopy,
+  intakeCollectSelectionStartsSend,
   intakeCollectSendDisabled,
   intakeCollectTransferInFlight,
   intakeResultPollBackoffMs,
+  intakeSessionHasPendingScan,
   isIntakeFileTerminalStatus,
   parseClientSecureIntakeSearch,
 } from './client-secure-document-intake.pure';
@@ -65,32 +68,36 @@ export function ClientSecureDocumentIntakePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dragRef = useRef(false);
+  const sendLockRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bootLoadGenRef = useRef(0);
 
   const load = async (token: string, session: string | null) => {
     const headers: Record<string, string> = {};
     if (session) headers[SESSION_HEADER] = session;
-    const next = await apiJsonPublic<IntakeAggregate>(
+    return apiJsonPublic<IntakeAggregate>(
       `/public/client-secure-intake?t=${encodeURIComponent(token)}`,
       { headers },
     );
-    setAggregate(next);
-    return next;
   };
 
   useEffect(() => {
+    setSessionToken(null);
     if (!parsed) {
       setAggregate(null);
       return;
     }
-    let cancelled = false;
-    void load(parsed.token, sessionToken)
+    const gen = ++bootLoadGenRef.current;
+    void load(parsed.token, null)
+      .then((next) => {
+        if (bootLoadGenRef.current !== gen) return;
+        setAggregate((prev) => (prev?.session_active ? prev : next));
+      })
       .catch(() => {
-        if (!cancelled) setAggregate(null);
+        if (bootLoadGenRef.current !== gen) return;
+        setAggregate((prev) => (prev?.session_active ? prev : null));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [parsed, sessionToken]);
+  }, [parsed]);
 
   const command = async (type: string, payload: Record<string, unknown>) => {
     if (!parsed) throw new Error('missing token');
@@ -109,6 +116,7 @@ export function ClientSecureDocumentIntakePage() {
     setError('');
     try {
       const next = await command('verify_identity', { identity });
+      bootLoadGenRef.current += 1;
       if (next.session_token) setSessionToken(next.session_token);
       setAggregate(next);
     } catch (e) {
@@ -120,6 +128,7 @@ export function ClientSecureDocumentIntakePage() {
   };
 
   const addFiles = (list: FileList | File[]) => {
+    if (intakeCollectSelectionStartsSend()) return;
     const next = Array.from(list).map((file) => ({
       id: `${file.name}:${file.size}:${file.lastModified}`,
       file,
@@ -134,7 +143,8 @@ export function ClientSecureDocumentIntakePage() {
 
   const send = async () => {
     const queued = files.filter((row) => row.status === 'queued');
-    if (busy || queued.length === 0) return;
+    if (sendLockRef.current || busy || queued.length === 0) return;
+    sendLockRef.current = true;
     setBusy(true);
     setError('');
     try {
@@ -148,26 +158,47 @@ export function ClientSecureDocumentIntakePage() {
       });
       setAggregate(begun);
       const uploads = begun.uploads ?? [];
+      const failedPuts = new Set<string>();
+      await Promise.all(
+        uploads.map(async (grant, i) => {
+          const local = queued[i];
+          if (!local) return;
+          setFiles((prev) =>
+            prev.map((row) => (row.id === local.id ? { ...row, status: 'uploading', progress: 0 } : row)),
+          );
+          try {
+            await putFileToSignedUploadUrl(grant.signed_url, local.file, (ratio) => {
+              setFiles((prev) =>
+                prev.map((row) => (row.id === local.id ? { ...row, progress: Math.round(ratio * 100) } : row)),
+              );
+            });
+            setFiles((prev) =>
+              prev.map((row) => (row.id === local.id ? { ...row, status: 'scanning', progress: 100 } : row)),
+            );
+          } catch (e) {
+            failedPuts.add(local.id);
+            setFiles((prev) =>
+              prev.map((row) =>
+                row.id === local.id
+                  ? { ...row, status: 'failed', reason: userFacingApiMessage(e, lang) }
+                  : row,
+              ),
+            );
+            await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
+          }
+        }),
+      );
+      let latest = begun;
       for (let i = 0; i < uploads.length; i += 1) {
         const local = queued[i];
         const grant = uploads[i];
-        if (!local || !grant) continue;
-        setFiles((prev) =>
-          prev.map((row) => (row.id === local.id ? { ...row, status: 'uploading', progress: 0 } : row)),
-        );
+        if (!local || !grant || failedPuts.has(local.id)) continue;
         try {
-          await putFileToSignedUploadUrl(grant.signed_url, local.file, (ratio) => {
-            setFiles((prev) =>
-              prev.map((row) => (row.id === local.id ? { ...row, progress: Math.round(ratio * 100) } : row)),
-            );
-          });
-          setFiles((prev) =>
-            prev.map((row) => (row.id === local.id ? { ...row, status: 'scanning', progress: 100 } : row)),
-          );
           const completed = await command('complete_upload', {
             upload_id: grant.upload_id,
             claimed_mime: local.file.type || null,
           });
+          latest = completed;
           setAggregate(completed);
           const remote = (completed.session_files ?? []).find((item) => item.file_name === local.file.name);
           const nextStatus =
@@ -194,12 +225,11 @@ export function ClientSecureDocumentIntakePage() {
           await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
         }
       }
-      if (parsed && sessionToken) {
+      if (parsed && sessionToken && intakeSessionHasPendingScan(latest.session_files)) {
         for (let n = 0; n < INTAKE_POLL_MAX_ATTEMPTS; n += 1) {
           const next = await load(parsed.token, sessionToken);
-          const pendingScan = (next.session_files ?? []).some(
-            (row) => row.status === 'scanning' || row.status === 'queued',
-          );
+          setAggregate(next);
+          const pendingScan = intakeSessionHasPendingScan(next.session_files);
           setFiles((prev) =>
             prev.map((row) => {
               const remote = (next.session_files ?? []).find((item) => item.file_name === row.file.name);
@@ -224,6 +254,7 @@ export function ClientSecureDocumentIntakePage() {
     } catch (e) {
       setError(userFacingApiMessage(e, lang));
     } finally {
+      sendLockRef.current = false;
       setBusy(false);
     }
   };
@@ -234,9 +265,8 @@ export function ClientSecureDocumentIntakePage() {
     try {
       for (let n = 0; n < 6; n += 1) {
         const next = await load(parsed.token, sessionToken);
-        const pendingScan = (next.session_files ?? []).some(
-          (row) => row.status === 'scanning' || row.status === 'queued',
-        );
+        setAggregate(next);
+        const pendingScan = intakeSessionHasPendingScan(next.session_files);
         setFiles((prev) =>
           prev.map((row) => {
             const remote = (next.session_files ?? []).find((item) => item.file_name === row.file.name);
@@ -338,7 +368,11 @@ export function ClientSecureDocumentIntakePage() {
             </span>
             <h2 className="nx-collect__success-title">{t('collect.successTitle')}</h2>
             <p className="nx-collect__success-count">
-              {t('collect.acceptedCount').replace('{{n}}', String(acceptedCount))}
+              {intakeAcceptedCountCopy({
+                count: acceptedCount,
+                one: t('collect.acceptedCountOne'),
+                many: t('collect.acceptedCount'),
+              })}
               {rejectedCount > 0
                 ? ` · ${t('collect.rejectedCount').replace('{{n}}', String(rejectedCount))}`
                 : ''}
@@ -391,11 +425,14 @@ export function ClientSecureDocumentIntakePage() {
             >
               <p>{t('collect.drop')}</p>
               <input
+                ref={fileInputRef}
                 type="file"
                 multiple
                 accept=".pdf,.jpg,.jpeg,.xlsx,.xls,.docx,.doc"
                 onChange={(e) => {
+                  e.preventDefault();
                   if (e.target.files) addFiles(e.target.files);
+                  e.target.value = '';
                 }}
                 disabled={busy}
               />

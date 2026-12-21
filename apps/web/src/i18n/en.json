@@ -18,6 +18,7 @@
     "antivirusNotPerformed": "These files were accepted after format, structure, size, and integrity checks. Antivirus scanning was not performed.",
     "successTitle": "The documents were sent successfully",
     "acceptedCount": "{{n}} documents accepted",
+    "acceptedCountOne": "1 document accepted",
     "rejectedCount": "{{n}} rejected",
     "rejectReason": "The file was rejected for security or structure reasons.",
     "stillChecking": "Security review is still in progress. Submission is not confirmed until a final result.",

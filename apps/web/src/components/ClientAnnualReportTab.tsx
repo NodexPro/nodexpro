@@ -1504,8 +1504,23 @@ export function ClientAnnualReportTab({
                 </tbody>
               </table>
             </div>
+            <ClientReceivedDocumentsFolder
+              annualTab={annualTab}
+              busy={busy}
+              onCommand={(type, payload) => void postCmd(type, payload)}
+              onOpenFile={(fileAssetId, download, filename) => void openFile(fileAssetId, download, filename)}
+            />
           </section>
-        ) : null}
+        ) : (
+          <section>
+            <ClientReceivedDocumentsFolder
+              annualTab={annualTab}
+              busy={busy}
+              onCommand={(type, payload) => void postCmd(type, payload)}
+              onOpenFile={(fileAssetId, download, filename) => void openFile(fileAssetId, download, filename)}
+            />
+          </section>
+        )}
 
         {annualTab.visibility.show_notes ? (
           <section className="nx-annual-notes-card">
@@ -1531,13 +1546,6 @@ export function ClientAnnualReportTab({
           </section>
         ) : null}
       </div>
-
-      <ClientReceivedDocumentsFolder
-        annualTab={annualTab}
-        busy={busy}
-        onCommand={(type, payload) => void postCmd(type, payload)}
-        onOpenFile={(fileAssetId, download, filename) => void openFile(fileAssetId, download, filename)}
-      />
 
       <AnnualArchiveFolders
         annualTab={annualTab}
@@ -1881,29 +1889,31 @@ function ClientReceivedDocumentsFolder({
   };
 
   return (
-    <section className="nx-annual-logical-folders" data-testid="client-received-documents">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+    <section className="nx-annual-logical-folders nx-annual-received-card" data-testid="client-received-documents">
+      <div className="nx-annual-received-head">
         <h3 className="nx-annual-card-title">{t('clientOperations.annual.receivedFromClient')}</h3>
-        {received.can_manage_intake ? (
-          <button
-            type="button"
-            className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
-            disabled={busy}
-            onClick={() => onCommand(received.intake_command, {})}
-          >
-            {received.intake_open
-              ? t('clientOperations.annual.closeIntake')
-              : received.intake_reopen
-                ? t('clientOperations.annual.reopenIntake')
-                : t('clientOperations.annual.openIntake')}
-          </button>
-        ) : null}
+        <div className="nx-annual-received-toolbar">
+          <p className="nx-annual-received-status">
+            {received.intake_open ? t('clientOperations.annual.intakeOpen') : t('clientOperations.annual.intakeClosed')}
+          </p>
+          {received.can_manage_intake ? (
+            <button
+              type="button"
+              className="nx-btn nx-btn-secondary nx-btn-taxes-compact"
+              disabled={busy}
+              onClick={() => onCommand(received.intake_command, {})}
+            >
+              {received.intake_open
+                ? t('clientOperations.annual.closeIntake')
+                : received.intake_reopen
+                  ? t('clientOperations.annual.reopenIntake')
+                  : t('clientOperations.annual.openIntake')}
+            </button>
+          ) : null}
+        </div>
       </div>
-      <p className="nx-annual-dash">
-        {received.intake_open ? t('clientOperations.annual.intakeOpen') : t('clientOperations.annual.intakeClosed')}
-      </p>
       {received.scan_kind === 'antivirus_not_performed' ? (
-        <p className="nx-annual-dash" role="status">
+        <p className="nx-annual-received-av" role="status">
           {received.scan_disclaimer?.he || t('collect.antivirusNotPerformed')}
         </p>
       ) : null}

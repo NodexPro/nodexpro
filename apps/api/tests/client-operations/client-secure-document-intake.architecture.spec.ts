@@ -70,6 +70,9 @@ test('intake security class, fail-closed scanner, and encrypted PDF rejection', 
   assert.doesNotMatch(intakeSvc, /scanUploadBufferFailClosed/);
   assert.match(intakeSvc, /client_secure_intake_mark_scanning/);
   assert.match(intakeSvc, /loadScannerHeartbeatReady/);
+  assert.match(intakeSvc, /processContentReviewUploadNow/);
+  assert.match(intakeSvc, /Promise\.all/);
+  assert.doesNotMatch(intakeSvc, /requestDocumentProcessingWake/);
   assert.doesNotMatch(intakeSvc, /clean\s*=\s*true/);
   const scanWorker = repo('../../src/domains/client-operations/client-secure-document-intake.scan-worker.ts');
   assert.match(scanWorker, /claimScannerJob/);
@@ -159,6 +162,10 @@ test('owner intake fixture is isolated, Platform Owner only, and does not open t
   assert.match(scanWorker, /processOwnerFixtureIntakeScanJobs/);
   assert.match(scanWorker, /processContentReviewIntakeScanJobs/);
   assert.match(scanWorker, /claimContentReviewScannerJob\(seenOrgs\)/);
+  assert.doesNotMatch(scanWorker, /if \(!job\) job = await claimScannerJob/);
+  assert.match(scanWorker, /requestIntakeScanWake/);
+  assert.match(scanWorker, /intakeScanWorkerNextDelayMs/);
+  assert.match(scanWorker, /processContentReviewUploadNow/);
   assert.match(scanWorker, /content_review/);
   assert.doesNotMatch(scanWorker, /CLIENT_SECURE_INTAKE_CONTENT_REVIEW_ORG_ID/);
   const cfg = repo('../../src/config.ts');

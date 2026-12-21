@@ -25,6 +25,33 @@ export function intakeResultPollBackoffMs(attempt: number): number {
   return steps[Math.min(index, steps.length - 1)] ?? 8000;
 }
 
+/** File picker / drop only queues. Upload starts only from attach-and-send. */
+export function intakeCollectSelectionStartsSend(): false {
+  return false;
+}
+
+export function intakeSessionHasPendingScan(
+  files: Array<{ status: string }> | null | undefined,
+): boolean {
+  return (files ?? []).some(
+    (row) =>
+      row.status === 'scanning' ||
+      row.status === 'queued' ||
+      row.status === 'uploading' ||
+      row.status === 'pending_upload',
+  );
+}
+
+export function intakeAcceptedCountCopy(input: {
+  count: number;
+  one: string;
+  many: string;
+}): string {
+  const n = Number.isFinite(input.count) ? Math.max(0, Math.floor(input.count)) : 0;
+  if (n === 1) return input.one;
+  return input.many.replace(/\{\{n\}\}/g, String(n));
+}
+
 export function parseClientSecureIntakeSearch(search: string): { token: string } | null {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   if (params.get('redirect') || params.get('next') || params.get('url') || params.get('return')) {

@@ -5,8 +5,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CLIENT_SECURE_DOCUMENT_INTAKE_PATH,
+  intakeAcceptedCountCopy,
+  intakeCollectSelectionStartsSend,
   intakeCollectSendDisabled,
   intakeCollectTransferInFlight,
+  intakeSessionHasPendingScan,
   parseClientSecureIntakeSearch,
 } from '../src/pages/client-secure-document-intake.pure.ts';
 import {
@@ -61,13 +64,33 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /isIntakeFileTerminalStatus/);
   assert.match(page, /intakeCollectSendDisabled/);
   assert.match(page, /queued\.length === 0/);
+  assert.match(page, /sendLockRef/);
+  assert.match(page, /intakeCollectSelectionStartsSend/);
+  assert.match(page, /intakeSessionHasPendingScan\(latest\.session_files\)/);
+  assert.doesNotMatch(page, /\[parsed, sessionToken\]/);
   assert.match(page, /putFileToSignedUploadUrl/);
   assert.match(page, /stillScanning/);
   assert.doesNotMatch(page, /setWaitingOnScan\(true\)/);
+  assert.doesNotMatch(page, /addFiles\([^\)]*\);\s*void send\(/);
   const blobPure = readFileSync(join(dir, '../src/lib/open-storage-file-blob.pure.ts'), 'utf8');
   assert.match(blobPure, /application\/pdf/);
   assert.match(tab, /onOpenFile\(file.file_asset_id, true, file.file_name\)/);
   assert.match(tab, /nx-annual-received-folder-wrap/);
+  assert.match(tab, /nx-annual-received-card/);
+  assert.match(tab, /nx-annual-received-toolbar/);
+  assert.match(tab, /assign_client_received_document/);
+  const annualCss = readFileSync(join(dir, '../src/styles/nx-annual-report-tab.css'), 'utf8');
+  assert.match(annualCss, /\.nx-received-unread[\s\S]*border-radius:\s*50%/);
+  assert.match(annualCss, /\.nx-received-unread[\s\S]*background:\s*#17547a/);
+  assert.match(annualCss, /\.nx-received-unread[\s\S]*color:\s*#ffffff/);
+  assert.match(annualCss, /\.nx-annual-received-card \*[\s\S]*font-family:\s*Arial/);
+  const sheetCss = readFileSync(join(dir, '../src/styles/nx-client-operations-spreadsheet.css'), 'utf8');
+  assert.match(sheetCss, /\.nx-co-sheet__folder-unread[\s\S]*border-radius:\s*50%/);
+  assert.match(sheetCss, /\.nx-co-sheet__folder-unread[\s\S]*background:\s*#17547a/);
+  const he = JSON.parse(readFileSync(join(dir, '../src/i18n/he.json'), 'utf8')) as {
+    collect: { acceptedCountOne: string };
+  };
+  assert.equal(he.collect.acceptedCountOne, 'התקבל מסמך אחד');
   assert.match(page, /stillScanning/);
   const types = readFileSync(join(dir, '../src/components/annual-tab-types.ts'), 'utf8');
   assert.match(types, /open_client_secure_document_intake/);
@@ -107,6 +130,25 @@ test('queued PDF is ready to send; uploading or scanning keeps attach-and-send d
     /pending = files\.some\(\s*\(row\) => row\.status === 'queued' \|\| row\.status === 'uploading' \|\| row\.status === 'scanning'/,
   );
   assert.match(page, /disabled=\{sendDisabled\}/);
+  assert.equal(intakeCollectSelectionStartsSend(), false);
+  assert.equal(intakeSessionHasPendingScan([{ status: 'accepted' }]), false);
+  assert.equal(intakeSessionHasPendingScan([{ status: 'scanning' }]), true);
+  assert.equal(
+    intakeAcceptedCountCopy({
+      count: 1,
+      one: 'התקבל מסמך אחד',
+      many: 'התקבלו {{n}} מסמכים',
+    }),
+    'התקבל מסמך אחד',
+  );
+  assert.equal(
+    intakeAcceptedCountCopy({
+      count: 2,
+      one: 'התקבל מסמך אחד',
+      many: 'התקבלו {{n}} מסמכים',
+    }),
+    'התקבלו 2 מסמכים',
+  );
 });
 
 test('preview blob uses real document MIME so PDF viewers are not given octet-stream', () => {

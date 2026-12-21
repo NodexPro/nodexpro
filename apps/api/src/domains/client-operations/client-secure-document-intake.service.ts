@@ -14,7 +14,10 @@ import { supabaseEmbedOne } from '../../shared/supabase-embed.js';
 import { loadScannerHeartbeatReady } from './client-secure-scanner-heartbeat.read.js';
 import { recordSecurityEvent, securitySubjectKey } from '../../shared/security-event.service.js';
 import { sanitizeDocumentUploadFileName } from '../documents/document-direct-upload.pure.js';
-import { requestDocumentProcessingWake } from '../documents/document-processing-wake.js';
+import {
+  processContentReviewUploadNow,
+  requestIntakeScanWake,
+} from './client-secure-document-intake.scan-worker.js';
 import { loadLinkedOfficeLogoBytes } from '../organization-settings/organization-settings.service.js';
 import { resolveOfficeDocumentDisplayName } from '../delivery/office-branded-client-email.pure.js';
 import type { AnnualTabScope } from './client-annual-document-command.rpc.js';
@@ -757,9 +760,14 @@ export async function beginClientSecureIntakeBatch(input: {
   });
   if (reserved.error) throw mapIntakeRpcError(reserved.error.message);
   const itemsRaw = (reserved.data as { items?: Array<{ upload_id: string; storage_key: string; declared_bytes: number }> } | null)?.items ?? [];
+  const signedResults = await Promise.all(
+    itemsRaw.map(async (item) => {
+      const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(item.storage_key, { upsert: false });
+      return { item, signed };
+    }),
+  );
   const items: Array<{ upload_id: string; signed_url: string; storage_key: string; method: 'PUT'; max_bytes: number }> = [];
-  for (const item of itemsRaw) {
-    const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(item.storage_key, { upsert: false });
+  for (const { item, signed } of signedResults) {
     if (signed.error || !signed.data?.signedUrl) {
       await supabaseAdmin.rpc('client_secure_intake_release_upload', {
         p_organization_id: loaded.intake.organization_id,
@@ -819,7 +827,14 @@ export async function completeClientSecureIntakeUpload(input: {
   });
   if (marked.error) throw mapIntakeRpcError(marked.error.message);
   if (marked.data !== true) throw badRequest('Upload is not pending');
-  requestDocumentProcessingWake();
+  if (loaded.intake.owner_fixture === true || loaded.intake.organization_owner_intake_fixture === true) {
+    requestIntakeScanWake();
+  } else {
+    await processContentReviewUploadNow({
+      organizationId: loaded.intake.organization_id,
+      uploadId: row.id,
+    });
+  }
   return buildPublicAggregate({ ...loaded, gateOpen: true });
 }
 

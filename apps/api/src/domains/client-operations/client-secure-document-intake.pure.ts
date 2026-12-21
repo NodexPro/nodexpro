@@ -33,6 +33,13 @@ export const CLIENT_SECURE_CLAM_MAX_FILES = 10_000;
 export const CLIENT_SECURE_CLAM_MAX_SCAN_TIME_MS = 120_000;
 export const CLIENT_SECURE_INTAKE_FILE_PAGE_SIZE = 100;
 export const CLIENT_SECURE_INTAKE_FAIR_BATCH = 4;
+export const CLIENT_SECURE_INTAKE_SCAN_TICK_MS = 2000;
+export const CLIENT_SECURE_INTAKE_SCAN_IDLE_TICK_MS = 15_000;
+
+/** Idle claim backoff only. Does not change HTTP timeouts. */
+export function intakeScanWorkerNextDelayMs(hadWork: boolean): number {
+  return hadWork === true ? CLIENT_SECURE_INTAKE_SCAN_TICK_MS : CLIENT_SECURE_INTAKE_SCAN_IDLE_TICK_MS;
+}
 export const CLIENT_SECURE_INTAKE_SESSION_TTL_MS = 30 * 60 * 1000;
 export const CLIENT_SECURE_INTAKE_UPLOAD_TTL_MS = 15 * 60 * 1000;
 export const CLIENT_SECURE_INTAKE_IDENTITY_ATTEMPTS = 8;
