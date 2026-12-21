@@ -86,8 +86,8 @@ test('BUG-014 PDF guard has no AF* allowlist and still rejects /JS', () => {
 });
 
 test('filed Work Engine persist throws through to the command; mapping is after persist', () => {
-  const filed = bridgeSrc.slice(bridgeSrc.indexOf('export async function emitObligationFiledWorkEvent'));
-  const body = filed.slice(0, filed.indexOf('export async function emitObligationOfficeResponsibilityEndedWorkEvent'));
+  const filed = bridgeSrc.slice(bridgeSrc.indexOf('export async function emitObligationFiledWorkEvent('));
+  const body = filed.slice(0, filed.indexOf('export async function emitObligationFiledWorkEventUnlessAlreadyPersisted'));
   assert.match(body, /const persisted = await persistPendingWorkEventForScheduler/);
   assert.match(body, /scheduleFiledWorkEventMapping/);
   assert.match(bridgeSrc, /void reprocessPendingWorkEventsForOrg/);

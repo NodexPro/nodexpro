@@ -39,6 +39,10 @@ import {
   PLATFORM_EVENT_VAT_DOCUMENTS_MISSING,
 } from '../../shared/platform-event-catalog.js';
 import type { TaxObligationPaymentClassification } from '../accounting-base/accounting-base-tax-obligation-payment.pure.js';
+import {
+  workEnginePeriodKeyForClientOperationsObligation,
+  workEnginePeriodKeyFromCanonicalId,
+} from './client-operations-work-engine-period.pure.js';
 
 const SOURCE_MODULE = 'client_obligations';
 const SOURCE_ENTITY_TYPE = 'client_obligation';
@@ -89,7 +93,11 @@ export async function emitObligationDocumentsMissingIfMapped(
 ): Promise<void> {
   const eventType = mapObligationTypeToWorkEngineEvent(signal.obligationType);
   if (!eventType) return;
-  if (!signal.periodKey) return;
+  const periodKey = workEnginePeriodKeyForClientOperationsObligation({
+    obligationType: signal.obligationType,
+    businessPeriodKey: signal.periodKey,
+  });
+  if (!periodKey) return;
 
   // Deterministic source_entity_id so the Work Engine intake idempotency
   // tuple (org_id, source_module, source_entity_id, event_type, period_key)
@@ -104,7 +112,7 @@ export async function emitObligationDocumentsMissingIfMapped(
       source_entity_type: SOURCE_ENTITY_TYPE,
       source_entity_id: sourceEntityId,
       event_type: eventType,
-      period_key: signal.periodKey,
+      period_key: periodKey,
       occurred_at: new Date().toISOString(),
       schema_version: SCHEMA_VERSION,
       emitted_by_type: 'system',
@@ -140,9 +148,14 @@ async function emitClientOperationsWorkEvent(input: {
   eventType: string;
   sourceEntityId: string;
   periodKey: string;
+  obligationType?: string;
   payload: Record<string, unknown>;
 }): Promise<void> {
-  if (!input.periodKey) return;
+  const periodKey = workEnginePeriodKeyForClientOperationsObligation({
+    obligationType: input.obligationType ?? String(input.payload.obligation_type ?? ''),
+    businessPeriodKey: input.periodKey,
+  });
+  if (!periodKey) return;
   try {
     await intakeWorkEvent({ kind: 'office_request', ctx: input.ctx }, {
       org_id: input.orgId,
@@ -151,7 +164,7 @@ async function emitClientOperationsWorkEvent(input: {
       source_entity_type: SOURCE_ENTITY_TYPE,
       source_entity_id: input.sourceEntityId,
       event_type: input.eventType,
-      period_key: input.periodKey,
+      period_key: periodKey,
       occurred_at: new Date().toISOString(),
       schema_version: SCHEMA_VERSION,
       emitted_by_type: 'system',
@@ -186,11 +199,15 @@ export function buildObligationFiledWorkEventEnvelope(input: {
   periodKey: string;
   canonicalId: string;
 }): Record<string, unknown> {
+  const periodKey = workEnginePeriodKeyForClientOperationsObligation({
+    obligationType: input.obligationType,
+    businessPeriodKey: input.periodKey,
+  });
   const sourceEntityId = `${input.clientId}::${input.canonicalId}::filed`;
   return {
     event_id: randomUUID(),
     event_type: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
-    period_key: input.periodKey,
+    period_key: periodKey,
     source_entity_id: sourceEntityId,
     source_entity_type: SOURCE_ENTITY_TYPE,
     source_module: SOURCE_MODULE,
@@ -200,11 +217,12 @@ export function buildObligationFiledWorkEventEnvelope(input: {
       obligation_id: input.obligationId,
       obligation_type: input.obligationType,
       canonical_id: input.canonicalId,
+      business_period_key: input.periodKey,
     },
     idempotency_key: workEngineIntakeDedupKey(
       sourceEntityId,
       PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
-      input.periodKey,
+      periodKey,
     ),
   };
 }
@@ -225,11 +243,27 @@ export function scheduleFiledWorkEventMapping(input: {
   });
 }
 
+export function scheduleFiledWorkEventIfPresent(input: {
+  orgId: string;
+  clientId: string;
+  workEventId?: string | null;
+}): boolean {
+  const workEventId = String(input.workEventId ?? '').trim();
+  if (!workEventId) return false;
+  scheduleFiledWorkEventMapping({
+    orgId: input.orgId,
+    clientId: input.clientId,
+    workEventId,
+  });
+  return true;
+}
+
 export async function emitObligationFiledWorkEvent(
   input: ObligationFiledWorkEventInput,
 ): Promise<PersistPendingWorkEventResult | null> {
-  if (!input.periodKey) return null;
   const envelope = buildObligationFiledWorkEventEnvelope(input);
+  const periodKey = String(envelope.period_key ?? '').trim();
+  if (!periodKey) return null;
   const persisted = await persistPendingWorkEventForScheduler(
     { kind: 'office_request', ctx: input.ctx },
     {
@@ -239,7 +273,7 @@ export async function emitObligationFiledWorkEvent(
       source_entity_type: SOURCE_ENTITY_TYPE,
       source_entity_id: String(envelope.source_entity_id),
       event_type: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_FILED,
-      period_key: input.periodKey,
+      period_key: periodKey,
       occurred_at: new Date().toISOString(),
       schema_version: SCHEMA_VERSION,
       emitted_by_type: 'system',
@@ -253,6 +287,25 @@ export async function emitObligationFiledWorkEvent(
     workEventId: persisted.work_event_id,
   });
   return persisted;
+}
+
+/**
+ * After an atomic RPC that already inserted work_events, only schedule mapping.
+ * Emit again only when the RPC could not persist (legacy 215 fallback).
+ */
+export async function emitObligationFiledWorkEventUnlessAlreadyPersisted(
+  input: ObligationFiledWorkEventInput & { workEventId?: string | null },
+): Promise<PersistPendingWorkEventResult | null> {
+  if (
+    scheduleFiledWorkEventIfPresent({
+      orgId: input.orgId,
+      clientId: input.clientId,
+      workEventId: input.workEventId,
+    })
+  ) {
+    return null;
+  }
+  return emitObligationFiledWorkEvent(input);
 }
 
 export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {
@@ -271,6 +324,7 @@ export async function emitObligationOfficeResponsibilityEndedWorkEvent(input: {
     eventType: PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_OFFICE_RESPONSIBILITY_ENDED,
     sourceEntityId: `${input.clientId}::${input.obligationType}::${input.periodKey}::office_responsibility_ended`,
     periodKey: input.periodKey,
+    obligationType: input.obligationType,
     payload: {
       obligation_id: input.obligationId,
       obligation_type: input.obligationType,
@@ -292,6 +346,12 @@ export async function emitObligationPaymentWorkEvent(input: {
 }): Promise<void> {
   const outstanding =
     input.paymentClassification === 'outstanding' || input.paymentClassification === 'partially_paid';
+  const obligationType = String(input.canonicalId ?? '').split('::')[0] ?? '';
+  const periodKey = workEnginePeriodKeyFromCanonicalId({
+    canonicalId: input.canonicalId,
+    businessPeriodKey: input.periodKey,
+  });
+  if (!periodKey) return;
   await emitClientOperationsWorkEvent({
     ctx: input.ctx,
     orgId: input.orgId,
@@ -300,7 +360,8 @@ export async function emitObligationPaymentWorkEvent(input: {
       ? PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_PAYMENT_OUTSTANDING
       : PLATFORM_EVENT_CLIENT_OPERATIONS_OBLIGATION_PAYMENT_ATTESTED,
     sourceEntityId: `${input.clientId}::${input.canonicalId}::payment`,
-    periodKey: input.periodKey,
+    periodKey,
+    obligationType,
     payload: {
       obligation_id: input.obligationId,
       canonical_id: input.canonicalId,

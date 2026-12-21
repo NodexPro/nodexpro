@@ -16,8 +16,8 @@ test('PERF-08 notes cell loads period row in parallel with aggregates', () => {
 test('PERF-08 filing Work Engine persist is awaited; mapping stays scheduler-owned', () => {
   const custom = read('../../src/domains/client-operations/client-operations-registry-custom-columns.service.ts');
   const bridge = read('../../src/domains/client-operations/client-obligations-work-engine-bridge.ts');
-  assert.match(custom, /await emitObligationFiledWorkEvent\(/);
-  assert.doesNotMatch(custom, /void emitObligationFiledWorkEvent\(/);
+  assert.match(custom, /await emitObligationFiledWorkEventUnlessAlreadyPersisted\(/);
+  assert.doesNotMatch(custom, /void emitObligationFiledWorkEvent/);
   const filed = bridge.slice(bridge.indexOf('export async function emitObligationFiledWorkEvent'));
   const nextExport = filed.indexOf('\nexport async function ', 1);
   const body = nextExport >= 0 ? filed.slice(0, nextExport) : filed;

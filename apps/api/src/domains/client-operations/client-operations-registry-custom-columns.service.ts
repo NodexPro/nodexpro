@@ -132,7 +132,7 @@ import {
   paymentClassificationIsOutstanding,
 } from '../accounting-base/accounting-base-tax-obligation-payment.pure.js';
 import {
-  emitObligationFiledWorkEvent,
+  emitObligationFiledWorkEventUnlessAlreadyPersisted,
   emitObligationPaymentWorkEvent,
 } from './client-obligations-work-engine-bridge.js';
 import {
@@ -1662,7 +1662,7 @@ export async function executeClientOperationsRegistryCommand(
         operationalPeriodKey,
       });
       if (filed.filed) {
-        await emitObligationFiledWorkEvent({
+        await emitObligationFiledWorkEventUnlessAlreadyPersisted({
           ctx,
           orgId,
           clientId,
@@ -1670,6 +1670,7 @@ export async function executeClientOperationsRegistryCommand(
           obligationType: filed.obligation_type,
           periodKey: filed.period_key,
           canonicalId: `${filed.obligation_type}::${filed.period_key}`,
+          workEventId: filed.work_event_id,
         });
       }
     } else if (
@@ -1693,7 +1694,7 @@ export async function executeClientOperationsRegistryCommand(
         operationalPeriodKey,
       });
       if (filed.filed) {
-        await emitObligationFiledWorkEvent({
+        await emitObligationFiledWorkEventUnlessAlreadyPersisted({
           ctx,
           orgId,
           clientId,
@@ -1701,6 +1702,7 @@ export async function executeClientOperationsRegistryCommand(
           obligationType: 'income_tax_advance',
           periodKey: filed.period_key,
           canonicalId: `income_tax_advance::${filed.period_key}`,
+          workEventId: filed.work_event_id,
         });
       }
     } else {
@@ -1732,15 +1734,6 @@ export async function executeClientOperationsRegistryCommand(
           await executeClientObligationsCommand(ctx, clientId, {
             type: 'mark_obligation_reported',
             payload: { obligation_id: obligationId },
-          });
-          await emitObligationFiledWorkEvent({
-            ctx,
-            orgId,
-            clientId,
-            obligationId,
-            obligationType: String(existing.obligation_type ?? ''),
-            periodKey: String(existing.period_key ?? ''),
-            canonicalId: `${String(existing.obligation_type ?? '')}::${String(existing.period_key ?? '')}`,
           });
         }
       } else if (alreadySubmitted) {
@@ -1793,7 +1786,7 @@ export async function executeClientOperationsRegistryCommand(
         operationalPeriodKey,
       });
       if (filed.filed) {
-        await emitObligationFiledWorkEvent({
+        await emitObligationFiledWorkEventUnlessAlreadyPersisted({
           ctx,
           orgId,
           clientId,
@@ -1801,6 +1794,7 @@ export async function executeClientOperationsRegistryCommand(
           obligationType: filed.obligation_type,
           periodKey: filed.period_key,
           canonicalId: `${filed.obligation_type}::${filed.period_key}`,
+          workEventId: filed.work_event_id,
         });
       }
       if (filed.paid) {
@@ -1859,7 +1853,7 @@ export async function executeClientOperationsRegistryCommand(
         operationalPeriodKey,
       });
       if (filed.filed) {
-        await emitObligationFiledWorkEvent({
+        await emitObligationFiledWorkEventUnlessAlreadyPersisted({
           ctx,
           orgId,
           clientId,
@@ -1869,6 +1863,7 @@ export async function executeClientOperationsRegistryCommand(
           canonicalId: canonicalId.startsWith('income_tax_advance::')
             ? canonicalId
             : `income_tax_advance::${filed.period_key}`,
+          workEventId: filed.work_event_id,
         });
       }
       if (filed.paid) {
@@ -1926,15 +1921,6 @@ export async function executeClientOperationsRegistryCommand(
         await executeClientObligationsCommand(ctx, clientId, {
           type: 'mark_obligation_reported',
           payload: { obligation_id: obligationId },
-        });
-        await emitObligationFiledWorkEvent({
-          ctx,
-          orgId,
-          clientId,
-          obligationId,
-          obligationType,
-          periodKey,
-          canonicalId,
         });
       }
       const existingFacts = await loadTaxObligationPaymentFactsForClients({

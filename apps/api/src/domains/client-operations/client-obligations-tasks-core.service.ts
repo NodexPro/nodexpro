@@ -25,6 +25,7 @@ import { businessDayOfMonth, businessMonthKey, businessPreviousMonthKey, busines
 import {
   buildObligationFiledWorkEventEnvelope,
   emitObligationDocumentsMissingIfMapped,
+  emitObligationFiledWorkEvent,
   emitObligationOfficeResponsibilityEndedWorkEvent,
   scheduleFiledWorkEventMapping,
 } from './client-obligations-work-engine-bridge.js';
@@ -3691,6 +3692,7 @@ export type FilePeriodVatObligationResult = {
   filed: boolean;
   paid: boolean;
   audited?: boolean;
+  work_event_id: string | null;
   previous_status: string | null;
   previous_is_active: boolean | null;
   previous_last_reported_at: string | null;
@@ -3712,6 +3714,7 @@ function mapVatPeriodFileRpcResult(
     filed: row.filed === true,
     paid: row.paid === true,
     audited: row.audited === true,
+    work_event_id: String(row.work_event_id ?? '').trim() || null,
     previous_status: row.previous_status == null ? null : String(row.previous_status),
     previous_is_active:
       typeof row.previous_is_active === 'boolean' ? row.previous_is_active : row.previous_is_active == null ? null : row.previous_is_active !== false,
@@ -4009,6 +4012,13 @@ export async function fileClientOperationsPeriodVatObligation(
       },
     });
   }
+  if (result.filed && result.work_event_id) {
+    scheduleFiledWorkEventMapping({
+      orgId,
+      clientId: input.clientId,
+      workEventId: result.work_event_id,
+    });
+  }
   return result;
 }
 
@@ -4124,6 +4134,13 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
         previous_is_active: result.previous_is_active,
       },
     });
+    if (result.work_event_id) {
+      scheduleFiledWorkEventMapping({
+        orgId,
+        clientId: input.clientId,
+        workEventId: result.work_event_id,
+      });
+    }
   }
   return result;
 }
@@ -4835,6 +4852,22 @@ export async function executeClientObligationsCommand(
           throw badRequest('obligation filing was not recorded', 'OBLIGATION_FILING_NOT_RECORDED');
         }
         throw new AppError(500, PUBLIC_DATABASE_ERROR_MESSAGE, 'OBLIGATION_FILING_FAILED');
+      }
+      const workEventId = String(
+        (marked.data as { work_event_id?: unknown } | null)?.work_event_id ?? '',
+      ).trim();
+      if (workEventId) {
+        scheduleFiledWorkEventMapping({ orgId, clientId, workEventId });
+      } else {
+        await emitObligationFiledWorkEvent({
+          ctx,
+          orgId,
+          clientId,
+          obligationId: id,
+          obligationType,
+          periodKey,
+          canonicalId: `${obligationType}::${periodKey}`,
+        });
       }
       break;
     }

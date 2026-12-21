@@ -20,6 +20,9 @@ import {
   PLATFORM_EVENT_CLIENT_OPERATIONS_VAT_MATERIAL_MISSING,
   type PlatformEventClientOperationsType,
 } from '../../shared/platform-event-catalog.js';
+import { clientOperationsPeriodKey } from './client-operations-work-engine-period.pure.js';
+
+export { clientOperationsPeriodKey } from './client-operations-work-engine-period.pure.js';
 
 const SOURCE_MODULE = 'client_operations';
 const SCHEMA_VERSION = 1;
@@ -42,11 +45,6 @@ export type ClientOperationsMaterialMissingSignal = {
   sourceEntityId: string;
   payloadJson?: Record<string, unknown>;
 };
-
-export function clientOperationsPeriodKey(scope: 'annual_report' | 'capital_declaration' | 'payroll' | 'vat', raw: string): string {
-  const suffix = raw.trim();
-  return `client_operations:${scope}:${suffix}`;
-}
 
 export function annualReportPeriodKey(now: Date = new Date()): string {
   return clientOperationsPeriodKey('annual_report', businessYmd(now).slice(0, 4));
