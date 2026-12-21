@@ -4176,16 +4176,19 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     try {
       for (const file of files) {
         const base64 = await readEvidenceFile(file);
-        await onRegistryCommand({
-          command: 'attach_client_operations_filing_evidence',
-          client_id: liveRow.client_id,
-          obligation_id: reportingCell.obligation_id,
-          evidence_kind: filingEvidenceKind,
-          operational_period_key: boundPeriod,
-          file_base64: base64,
-          file_name: file.name,
-          mime_type: file.type || null,
-        });
+        await onRegistryCommand(
+          {
+            command: 'attach_client_operations_filing_evidence',
+            client_id: liveRow.client_id,
+            obligation_id: reportingCell.obligation_id,
+            evidence_kind: filingEvidenceKind,
+            operational_period_key: boundPeriod,
+            file_base64: base64,
+            file_name: file.name,
+            mime_type: file.type || null,
+          },
+          { requireApplied: true },
+        );
       }
       setEvidenceFeedback({
         tone: 'ok',

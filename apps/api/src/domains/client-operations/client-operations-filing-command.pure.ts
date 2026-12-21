@@ -115,14 +115,69 @@ export function isMissingVatPeriodFileRpc(error: {
   return isMissingNamedPeriodFileRpc(error, 'file_client_operations_period_vat_obligation');
 }
 
+export const ITA_PERIOD_FILE_RPC =
+  'file_client_operations_period_income_tax_advance_obligation';
+export const ITA_PERIOD_FILE_WITH_FILED_EVENT_RPC =
+  'file_client_operations_period_income_tax_advance_obligation_with_filed_event';
+
 export function isMissingItaPeriodFileRpc(error: {
   code?: string | null;
   message?: string | null;
 } | null | undefined): boolean {
-  return isMissingNamedPeriodFileRpc(
-    error,
-    'file_client_operations_period_income_tax_advance_obligation',
-  );
+  return isMissingNamedPeriodFileRpc(error, ITA_PERIOD_FILE_RPC);
+}
+
+const ITA_FILE_FALLBACK_DENIED_CODES = new Set([
+  '57014',
+  '57000',
+  '57P01',
+  '08000',
+  '08001',
+  '08003',
+  '08006',
+  '08P01',
+  '40001',
+  '40P01',
+  '502',
+  '504',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ECONNREFUSED',
+]);
+
+/**
+ * 274 is preferred when present. Production still runs 215 until 274 is applied.
+ * Fallback only for a confirmed missing 274. Never timeout, cancel, connection,
+ * unknown write, or ITA_FILE_* business errors. 215 is a prefix of 274.
+ */
+export function shouldFallbackItaPeriodFileToLegacyRpc(error: {
+  code?: string | null;
+  message?: string | null;
+} | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '');
+  const message = String(error.message ?? '');
+  const combined = `${code} ${message}`;
+  if (ITA_FILE_FALLBACK_DENIED_CODES.has(code)) return false;
+  if (
+    /timeout|timed out|cancel(?:led|ed)?|connection (?:reset|refused|terminated)|econn|etimedout|fetch failed|network error|socket hang up/i.test(
+      combined,
+    )
+  ) {
+    return false;
+  }
+  if (itaPeriodFileRpcBusinessError(message)) return false;
+  const missingShape =
+    isMissingNamedPeriodFileRpc(error, ITA_PERIOD_FILE_WITH_FILED_EVENT_RPC) ||
+    code === '42P01' ||
+    code === 'PGRST205';
+  if (!missingShape) return false;
+  const lower = message.toLowerCase();
+  if (lower.includes('with_filed_event')) return true;
+  if (lower.includes(ITA_PERIOD_FILE_RPC) && !lower.includes('with_filed_event')) {
+    return false;
+  }
+  return true;
 }
 
 function periodFileRpcBusinessError(

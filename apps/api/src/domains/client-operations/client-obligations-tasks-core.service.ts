@@ -17,6 +17,7 @@ import {
   isMissingVatPeriodFileRpc,
   itaPeriodFileRpcBusinessError,
   obligationWritePersisted,
+  shouldFallbackItaPeriodFileToLegacyRpc,
   vatFilingCompensationPlan,
   vatPeriodFileRpcBusinessError,
 } from './client-operations-filing-command.pure.js';
@@ -4068,21 +4069,24 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
   });
 
   const requestedId = String(input.obligationId ?? '').trim() || null;
-  const { data, error } = await supabaseAdmin.rpc(
+  const fileArgs = {
+    p_organization_id: orgId,
+    p_client_id: input.clientId,
+    p_actor_user_id: ctx.user.id,
+    p_period_key: identity.period_key,
+    p_operational_period_key: input.operationalPeriodKey,
+    p_due_date: due,
+    p_obligation_id: requestedId,
+    p_report_date: reportDate,
+    p_now: nowIso,
+    p_pay: pPay,
+    p_canonical_id: pPay ? payCanonicalId : null,
+    p_payment_classification: pPay ? payClassification : null,
+  };
+  let { data, error } = await supabaseAdmin.rpc(
     'file_client_operations_period_income_tax_advance_obligation_with_filed_event',
     {
-      p_organization_id: orgId,
-      p_client_id: input.clientId,
-      p_actor_user_id: ctx.user.id,
-      p_period_key: identity.period_key,
-      p_operational_period_key: input.operationalPeriodKey,
-      p_due_date: due,
-      p_obligation_id: requestedId,
-      p_report_date: reportDate,
-      p_now: nowIso,
-      p_pay: pPay,
-      p_canonical_id: pPay ? payCanonicalId : null,
-      p_payment_classification: pPay ? payClassification : null,
+      ...fileArgs,
       p_work_event: buildObligationFiledWorkEventEnvelope({
         clientId: input.clientId,
         obligationId: requestedId,
@@ -4092,6 +4096,14 @@ export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation(
       }),
     },
   );
+  if (shouldFallbackItaPeriodFileToLegacyRpc(error)) {
+    const legacy = await supabaseAdmin.rpc(
+      'file_client_operations_period_income_tax_advance_obligation',
+      fileArgs,
+    );
+    data = legacy.data;
+    error = legacy.error;
+  }
   if (error) throwItaPeriodFileRpcError(error);
   const result = mapVatPeriodFileRpcResult(data, identity.period_key, 'income_tax_advance');
   if (result.filed) {

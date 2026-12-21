@@ -153,6 +153,8 @@ test('VAT/ITA file and mark_reported use 274 so persist failure rolls the obliga
   const ita = core.slice(core.indexOf('export async function fileClientOperationsPeriodIncomeTaxAdvanceObligation'));
   assert.match(ita, /file_client_operations_period_income_tax_advance_obligation_with_filed_event/);
   assert.match(ita, /p_work_event/);
+  assert.match(ita, /shouldFallbackItaPeriodFileToLegacyRpc/);
+  assert.match(ita, /rpc\(\s*'file_client_operations_period_income_tax_advance_obligation'\s*,/);
   const mark = core.slice(core.indexOf("case 'mark_obligation_reported':"));
   const markBody = mark.slice(0, mark.indexOf("case 'mark_obligation_reported_and_paid':"));
   assert.match(markBody, /MARK_REPORTED_WITH_FILED_EVENT_RPC/);

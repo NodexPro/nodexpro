@@ -3,6 +3,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildFilingActionCommandBody,
   filingActionDisabledReasonKey,
@@ -260,4 +263,24 @@ test('disabled filing buttons expose aggregate or permission reason keys', () =>
     }),
     'clientOperations.registry.reporting.filing.payRequiresFiling',
   );
+});
+
+test('דיווח paperclip reuses attach_client_operations_filing_evidence on the bound obligation period', () => {
+  const view = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
+    'utf8',
+  );
+  const attach = view.slice(
+    view.indexOf('const attachFilingEvidence'),
+    view.indexOf('const attachNiEvidence'),
+  );
+  assert.match(attach, /attach_client_operations_filing_evidence/);
+  assert.match(attach, /requireApplied:\s*true/);
+  assert.match(attach, /obligation_id:\s*reportingCell\.obligation_id/);
+  assert.match(attach, /operational_period_key:\s*boundPeriod/);
+  assert.match(attach, /client_id:\s*liveRow\.client_id/);
+  assert.match(attach, /uploadClientWorkspaceDocument|readEvidenceFile/);
+  assert.match(view, /disabled=\{!canMutate \|\| !hasObligation\}/);
+  assert.match(view, /onClick=\{\(\) => filingEvidenceInputRef\.current\?\.click\(\)\}/);
+  assert.doesNotMatch(attach, /calendar|new Date\(|businessMonthKey/);
 });
