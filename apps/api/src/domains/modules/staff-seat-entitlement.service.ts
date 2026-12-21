@@ -4,7 +4,8 @@
  */
 
 import { supabaseAdmin } from '../../db/client.js';
-import { AppError, badRequest, conflict, forbidden, notFound } from '../../shared/errors.js';
+import { AppError, badRequest, conflict, forbidden, notFound, serviceUnavailable } from '../../shared/errors.js';
+import { classifyRequiredRowRead } from '../../shared/required-row-read.pure.js';
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
 import { assertPlatformOwner } from '../../shared/platform-owner.js';
@@ -31,6 +32,25 @@ export type { StaffSeatEntitlementTruth };
 
 const SEAT_CAPACITY_CODE = 'STAFF_SEAT_CAPACITY_EXCEEDED';
 const SEAT_REDUCTION_CODE = 'STAFF_SEAT_REDUCTION_BLOCKED_BY_CONSUMPTION';
+
+async function assertOrganizationExists(organizationId: string): Promise<void> {
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await supabaseAdmin.from('organizations').select('id').eq('id', organizationId).maybeSingle();
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    error = caught;
+  }
+  const outcome = classifyRequiredRowRead({ data, error });
+  if (outcome === 'unavailable') {
+    throw serviceUnavailable('Organization lookup temporarily unavailable', 'ORGANIZATION_LOOKUP_UNAVAILABLE');
+  }
+  if (outcome === 'missing') {
+    throw badRequest('Organization not found');
+  }
+}
 
 export async function assertModuleEntitled(
   organizationId: string,
@@ -451,12 +471,7 @@ export async function setOrganizationStaffSeatQuantityCommand(
     throw badRequest('purchased_additional_staff_seats must be an integer >= 0', 'INVALID_SEAT_QUANTITY');
   }
 
-  const { data: org } = await supabaseAdmin
-    .from('organizations')
-    .select('id')
-    .eq('id', organizationId)
-    .maybeSingle();
-  if (!org) throw badRequest('Organization not found');
+  await assertOrganizationExists(organizationId);
 
   const before = await resolveStaffSeatEntitlement(organizationId);
 
@@ -609,8 +624,7 @@ export async function setOrganizationStaffSeatTermsCommand(
     throw badRequest('discount_percent must be between 0 and 100', 'INVALID_SEAT_DISCOUNT');
   }
 
-  const { data: org } = await supabaseAdmin.from('organizations').select('id').eq('id', organizationId).maybeSingle();
-  if (!org) throw badRequest('Organization not found');
+  await assertOrganizationExists(organizationId);
 
   const before = await resolveStaffSeatEntitlement(organizationId);
   const { data, error } = await supabaseAdmin.rpc('apply_organization_staff_seat_commercial_terms', {

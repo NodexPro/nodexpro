@@ -23,6 +23,8 @@ test('401 USER_NOT_ACTIVE and generic 401 clear leftover JWT; other errors do no
   assert.equal(shouldClearLocalAuthSession({ status: 500 }), false);
   assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'AUTH_UNAVAILABLE' }), false);
   assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'MFA_FACTS_UNAVAILABLE' }), false);
+  assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'SECURITY_FACTS_UNAVAILABLE' }), false);
+  assert.equal(shouldClearLocalAuthSession({ status: 503, code: 'CIRCUIT_OPEN' }), false);
   assert.equal(shouldClearLocalAuthSession(new Error('network')), false);
   assert.equal(shouldClearLocalAuthSession(null), false);
 });

@@ -18,6 +18,7 @@ import {
   sessionAccessTokenNeedsRefresh,
   shouldRetryFailedRequest,
 } from '../lib/session-auth-failure.pure';
+import { retryAfterSecondsFromSources } from '../lib/session-boot-recovery.pure';
 import { refreshAccessTokenSingleFlight } from '../lib/auth-refresh-coordinator';
 import { abortError, parseHttpJsonText } from '../lib/parse-http-json.pure';
 import {
@@ -216,7 +217,12 @@ function apiErrorFromBody(res: Response, body: Record<string, unknown>): ApiErro
   const { code: _c, message: _m, ...rest } = body;
   void _c;
   void _m;
-  const details = Object.keys(rest).length ? rest : undefined;
+  const retryAfter = retryAfterSecondsFromSources({
+    jsonRetryAfter: rest.retry_after ?? rest.retryAfter ?? body.retry_after ?? body.retryAfter,
+    headerRetryAfter: res.headers.get('Retry-After') ?? res.headers.get('retry-after'),
+  });
+  const details: Record<string, unknown> = { ...rest };
+  if (retryAfter != null) details.retry_after = retryAfter;
   const encryptionFallbackHe =
     'לא ניתן לשמור או להציג פרטי תשלום רגישים: הגדרות האבטחה של השרת אינן מלאות. פנה למנהל המערכת.';
   return new ApiError(
@@ -225,7 +231,7 @@ function apiErrorFromBody(res: Response, body: Record<string, unknown>): ApiErro
       res.statusText,
     code,
     res.status,
-    details,
+    Object.keys(details).length ? details : undefined,
   );
 }
 

@@ -3,8 +3,15 @@ import { createClient } from '@supabase/supabase-js';
 import { config } from '../config.js';
 import { supabaseAdmin } from '../db/client.js';
 import { forbidden, serviceUnavailable, tooManyRequests, unauthorized } from '../shared/errors.js';
-import { classifyAuthGetUserFailure, classifyUserLookupError } from '../shared/auth-error-class.pure.js';
+import {
+  classifyAuthGetUserFailure,
+  classifySecurityFactsFailure,
+  classifyUserLookupError,
+} from '../shared/auth-error-class.pure.js';
 import { noteAuthFailure } from '../shared/independent-diagnostics-counters.js';
+import { getRequestCorrelationId } from './correlation.js';
+import { circuitLoadSnapshot, circuitRetryAfterSeconds } from '../shared/resilience-circuit.service.js';
+import { classifyResilienceFailure } from '../shared/resilience-transport.pure.js';
 import { explicitOrgHeaderDecision } from '../domains/auth/explicit-org-header.pure.js';
 import { recordRequestStageTimings, timedFetch } from '../shared/request-timing.js';
 import type { AppUser, OrgMembership, RequestContext } from '../shared/context.js';
@@ -75,7 +82,12 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
   } catch {
     recordRequestStageTimings({ auth: performance.now() - authStarted });
     noteAuthFailure();
-    next(serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE'));
+    next(
+      serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE', {
+        retry_after: circuitRetryAfterSeconds(),
+        stage: 'get_user',
+      }),
+    );
     return;
   }
   recordRequestStageTimings({ auth: performance.now() - authStarted });
@@ -83,7 +95,12 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
     const kind = classifyAuthGetUserFailure(authError, authUser);
     if (kind === 'unavailable') {
       noteAuthFailure();
-      next(serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE'));
+      next(
+        serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE', {
+          retry_after: circuitRetryAfterSeconds(),
+          stage: 'get_user',
+        }),
+      );
       return;
     }
     next(unauthorized('Invalid or expired token'));
@@ -161,12 +178,48 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
   try {
     securityFacts = await securityFactsPromise;
   } catch (error) {
-    const text = error instanceof Error ? error.message : '';
-    if (/permission|denied|42501/i.test(text)) {
+    const kind = classifySecurityFactsFailure(error);
+    const load = circuitLoadSnapshot();
+    console.warn('[api][SECURITY_FACTS]', {
+      correlation_id: getRequestCorrelationId(req),
+      route: path,
+      stage: 'security_facts',
+      category: kind,
+      failure_class: classifyResilienceFailure(error),
+      duration_ms: Math.round(performance.now() - sessionStarted),
+      circuit_state: load.state,
+      consecutive_failures: load.consecutive_failures,
+      data_plane_opened_at: load.data_plane_opened_at,
+      security_facts_state: load.security_facts_state,
+      security_facts_failures: load.security_facts_failures,
+      opened_at: load.security_facts_opened_at,
+      optional_state: load.optional_state,
+      global_in_flight: load.global_in_flight,
+      tenant_in_flight: load.tenant_in_flight,
+      background_in_flight: load.background_in_flight,
+      queue_depth: load.queued,
+    });
+    if (kind === 'permission') {
       next(error);
       return;
     }
-    next(serviceUnavailable('Security facts temporarily unavailable', 'SECURITY_FACTS_UNAVAILABLE'));
+    noteAuthFailure();
+    const retry_after = circuitRetryAfterSeconds(Date.now(), 'security_facts');
+    if (kind === 'circuit_open') {
+      next(
+        serviceUnavailable('Data plane is recovering. Retry with backoff.', 'CIRCUIT_OPEN', {
+          retry_after,
+          stage: 'security_facts',
+        }),
+      );
+      return;
+    }
+    next(
+      serviceUnavailable('Security facts temporarily unavailable', 'SECURITY_FACTS_UNAVAILABLE', {
+        retry_after,
+        stage: 'security_facts',
+      }),
+    );
     return;
   }
 

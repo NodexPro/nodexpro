@@ -33,6 +33,10 @@ export type IndependentDiagnosticSample = {
   workers: ComponentProbe;
   backup_engine: ComponentProbe;
   circuit_state: string | 'unavailable';
+  circuit_lanes: Record<
+    string,
+    { state: string; failures: number }
+  >;
 };
 
 export function componentProbe(

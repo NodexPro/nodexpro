@@ -58,3 +58,19 @@ export function classifyMfaFactsAvailability(listed: unknown, lookupFailed: bool
   if (listed == null) return 'unavailable';
   return 'known';
 }
+
+export type SecurityFactsFailureClass = 'permission' | 'circuit_open' | 'unavailable';
+
+/** Maps security-facts throws. Permission stays fail-closed. Circuit is not a facts RPC miss. */
+export function classifySecurityFactsFailure(error: unknown): SecurityFactsFailureClass {
+  if (!error || typeof error !== 'object') return 'unavailable';
+  const row = error as { name?: unknown; code?: unknown; message?: unknown };
+  const name = String(row.name ?? '');
+  const code = String(row.code ?? '');
+  const text = `${name} ${code} ${String(row.message ?? '')}`;
+  if (name === 'CircuitOpenError' || code === 'CIRCUIT_OPEN' || /dependency circuit is open/i.test(text)) {
+    return 'circuit_open';
+  }
+  if (/permission|denied|42501/i.test(text)) return 'permission';
+  return 'unavailable';
+}

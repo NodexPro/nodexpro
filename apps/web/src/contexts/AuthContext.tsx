@@ -20,6 +20,17 @@ import {
   shouldRefetchSessionAfterAuthEvent,
 } from '../lib/auth-identity-transition.pure';
 import { classifySessionFetchFailure } from '../lib/onboarding-session-route.pure';
+import {
+  decideSessionBootAttempt,
+  isRetryableSessionBootFailure,
+  nextSessionAutoRetryAllowed,
+  retryAfterSecondsFromSessionError,
+  SESSION_BOOT_TIMER_MAX_MS,
+  sessionBootNotBeforeMs,
+  sessionBootRetryDelayMs,
+  shouldContinueSessionBootRetry,
+  shouldPauseSessionBootRetry,
+} from '../lib/session-boot-recovery.pure';
 import { shouldApplyOfficeSwitchAggregate } from '../lib/org-switch-queue.pure';
 import { deviceSignOutOptions } from '../lib/device-session.pure';
 import {
@@ -155,11 +166,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const orgSwitchLatestRef = useRef<string | null>(null);
   const orgSwitchInFlightRef = useRef<Promise<MeData | null> | null>(null);
+  const sessionRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionRetryAttemptRef = useRef(0);
+  const sessionRetryNotBeforeRef = useRef(0);
+  const sessionRetryFromTimerRef = useRef(false);
+  const sessionAutoRetryAllowedRef = useRef(false);
+  const authStatusRef = useRef(state.status);
+  const refetchMeRef = useRef<(signal?: AbortSignal) => Promise<MeData | null>>(async () => null);
+  const armSessionRetryRef = useRef<(delayMs: number) => void>(() => {});
+  authStatusRef.current = state.status;
+
+  const clearSessionRetryTimer = useCallback(() => {
+    if (sessionRetryTimerRef.current == null) return;
+    clearTimeout(sessionRetryTimerRef.current);
+    sessionRetryTimerRef.current = null;
+  }, []);
 
   const bumpGeneration = useCallback(() => {
     generationRef.current = nextRequestGeneration(generationRef.current);
     inFlightMe.current = null;
-  }, []);
+    sessionRetryAttemptRef.current = 0;
+    sessionRetryNotBeforeRef.current = 0;
+    sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('identity_change');
+    clearSessionRetryTimer();
+  }, [clearSessionRetryTimer]);
 
   const applyAuthenticated = useCallback((me: MeData, authUserId: string | null) => {
     const stored = readTabWorkspace(tabStorage());
@@ -260,6 +290,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [drainOfficeSwitch]);
 
   const refetchMe = useCallback(async (signal?: AbortSignal): Promise<MeData | null> => {
+    if (!sessionRetryFromTimerRef.current) {
+      sessionRetryAttemptRef.current = 0;
+      sessionRetryNotBeforeRef.current = 0;
+      clearSessionRetryTimer();
+    }
+    sessionRetryFromTimerRef.current = false;
     const started = generationRef.current;
     const startedUserId = authUserIdRef.current;
     const stored = readTabWorkspace(tabStorage());
@@ -298,6 +334,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const applied = applyAuthenticated(me, authUserIdRef.current);
         if (!applied) {
           setState((prev) => (prev.status === 'authenticated' ? prev : { status: 'session_error' }));
+        } else {
+          sessionRetryAttemptRef.current = 0;
+          sessionRetryNotBeforeRef.current = 0;
+          sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('success');
+          clearSessionRetryTimer();
         }
         return applied;
       } catch (e) {
@@ -313,6 +354,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const outcome = classifySessionFetchFailure(e);
         if (outcome === 'ignore') return null;
         if (outcome === 'clear_auth') {
+          sessionRetryAttemptRef.current = 0;
+          sessionRetryNotBeforeRef.current = 0;
+          sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('logout');
+          clearSessionRetryTimer();
           if (isLocalDeviceSignOutStarted()) return null;
           beginLocalDeviceSignOut();
           dropAuthenticatedWorkspace();
@@ -325,6 +370,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return null;
         }
         setState({ status: 'session_error' });
+        if (
+          isRetryableSessionBootFailure(e)
+          && shouldContinueSessionBootRetry(sessionRetryAttemptRef.current)
+        ) {
+          sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('retryable_failure');
+          const retryAfterSeconds = retryAfterSecondsFromSessionError(e);
+          const delay = sessionBootRetryDelayMs(
+            sessionRetryAttemptRef.current,
+            retryAfterSeconds,
+          );
+          sessionRetryAttemptRef.current += 1;
+          sessionRetryNotBeforeRef.current = sessionBootNotBeforeMs({
+            now: Date.now(),
+            delayMs: delay,
+            retryAfterSeconds,
+          });
+          const paused = shouldPauseSessionBootRetry({
+            hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+            online: typeof navigator === 'undefined' || navigator.onLine !== false,
+          });
+          if (!paused) armSessionRetryRef.current(delay);
+        } else {
+          sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('final_access_denied');
+          clearSessionRetryTimer();
+        }
         return null;
       }
     })();
@@ -338,7 +408,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (inFlightMe.current?.promise === run) inFlightMe.current = null;
     if (signal?.aborted) return null;
     return result;
-  }, [applyAuthenticated, dropAuthenticatedWorkspace]);
+  }, [applyAuthenticated, clearSessionRetryTimer, dropAuthenticatedWorkspace]);
+  refetchMeRef.current = refetchMe;
 
   const setActiveOrg = useCallback(async (organizationId: string) => {
     await selectActiveOrg(organizationId);
@@ -362,6 +433,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     beginLocalDeviceSignOut();
     endLocalPasswordSwitch();
+    sessionRetryAttemptRef.current = 0;
+    sessionRetryNotBeforeRef.current = 0;
+    sessionAutoRetryAllowedRef.current = nextSessionAutoRetryAllowed('logout');
+    clearSessionRetryTimer();
     authUserIdRef.current = null;
     dropAuthenticatedWorkspace();
     setState({ status: 'unauthenticated' });
@@ -371,7 +446,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // 204 empty body is success; other Core failures still clear this device only.
     }
     await supabase.auth.signOut(deviceSignOutOptions()).catch(() => undefined);
-  }, [dropAuthenticatedWorkspace]);
+  }, [clearSessionRetryTimer, dropAuthenticatedWorkspace]);
+
+  useEffect(() => () => clearSessionRetryTimer(), [clearSessionRetryTimer]);
+
+  useEffect(() => {
+    const arm = (delayMs: number) => {
+      clearSessionRetryTimer();
+      const capped = Math.min(SESSION_BOOT_TIMER_MAX_MS, Math.max(0, Math.floor(delayMs)));
+      sessionRetryTimerRef.current = setTimeout(() => {
+        sessionRetryTimerRef.current = null;
+        if (authStatusRef.current !== 'session_error') return;
+        const decision = decideSessionBootAttempt({
+          hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+          online: typeof navigator === 'undefined' || navigator.onLine !== false,
+          inFlight: Boolean(inFlightMe.current),
+          timerPending: false,
+          notBeforeMs: sessionRetryNotBeforeRef.current,
+          now: Date.now(),
+          retryAllowed: sessionAutoRetryAllowedRef.current,
+        });
+        if (decision.action === 'wait' || decision.action === 'skip') return;
+        if (decision.action === 'schedule') {
+          arm(decision.delayMs);
+          return;
+        }
+        sessionRetryFromTimerRef.current = true;
+        void refetchMeRef.current();
+      }, capped);
+    };
+    armSessionRetryRef.current = arm;
+    const wake = () => {
+      if (authStatusRef.current !== 'session_error') return;
+      const decision = decideSessionBootAttempt({
+        hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+        online: typeof navigator === 'undefined' || navigator.onLine !== false,
+        inFlight: Boolean(inFlightMe.current),
+        timerPending: sessionRetryTimerRef.current != null,
+        notBeforeMs: sessionRetryNotBeforeRef.current,
+        now: Date.now(),
+        retryAllowed: sessionAutoRetryAllowedRef.current,
+      });
+      if (decision.action === 'schedule') {
+        arm(decision.delayMs);
+        return;
+      }
+      if (decision.action !== 'run') return;
+      sessionRetryFromTimerRef.current = true;
+      void refetchMeRef.current();
+    };
+    window.addEventListener('online', wake);
+    window.addEventListener('offline', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      window.removeEventListener('online', wake);
+      window.removeEventListener('offline', wake);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [clearSessionRetryTimer]);
 
   useEffect(() => {
     const ac = new AbortController();

@@ -155,3 +155,14 @@ export function canReusePreloadedSessionShellFacts(input: {
   }
   return false;
 }
+
+/** Optional shell must not reject the session aggregate. Table reads remain the fallback. */
+export async function loadSessionShellFactsSafe(
+  loader: () => Promise<CoreSessionShellFacts | null>,
+): Promise<CoreSessionShellFacts | null> {
+  try {
+    return await loader();
+  } catch {
+    return null;
+  }
+}

@@ -7,12 +7,9 @@ import {
   OWNER_DEGRADATION_ALERT_COOLDOWN_MS,
 } from './resilience-deadlines.pure.js';
 import { classifyHttpProbe } from './availability-state.pure.js';
-import { fetchWithDeadline, isLocalCircuitOpenError } from './fetch-deadline.js';
-import {
-  circuitLoadSnapshot,
-  recordDependencyFailure,
-  recordDependencySuccess,
-} from './resilience-circuit.service.js';
+import { fetchWithDeadline } from './fetch-deadline.js';
+import { circuitLoadSnapshot } from './resilience-circuit.service.js';
+import { runWithoutDataPlaneCircuit } from './request-timing.js';
 import {
   classifyStorageGateway,
   componentProbe,
@@ -200,6 +197,9 @@ async function notifyOwnerEmail(input: {
     `storage=${input.sample.storage.status}`,
     `web=${input.sample.web.status}`,
     `circuit=${input.sample.circuit_state}`,
+    `circuit_lanes=${Object.entries(input.sample.circuit_lanes)
+      .map(([lane, row]) => `${lane}:${row.state}:${row.failures}`)
+      .join(',')}`,
   ].join('\n');
   const result = await sendOwnerResilienceAlertEmail({
     kind: input.kind,
@@ -231,16 +231,14 @@ export async function collectIndependentDiagnosticSample(opts?: {
   const postgresProbe = (async (): Promise<{ ok: boolean | null; ms: number | null; skipped?: boolean }> => {
     const plan = diagnosticDatabasePingPlan(circuit.state);
     if (!plan.ping) return { ok: plan.ok, ms: null, skipped: plan.skipped };
-    if (!opts?.pingDatabase) return { ok: null, ms: null, skipped: true };
+    const pingDatabase = opts?.pingDatabase;
+    if (!pingDatabase) return { ok: null, ms: null, skipped: true };
     const started = performance.now();
     try {
-      const result = await opts.pingDatabase();
+      const result = await runWithoutDataPlaneCircuit(() => pingDatabase());
       const ms = Math.round(performance.now() - started);
-      if (result.ok) recordDependencySuccess();
-      else recordDependencyFailure();
       return { ok: result.ok, ms };
-    } catch (error) {
-      if (!isLocalCircuitOpenError(error)) recordDependencyFailure();
+    } catch {
       return { ok: false, ms: Math.round(performance.now() - started) };
     }
   })();
@@ -349,6 +347,9 @@ export async function collectIndependentDiagnosticSample(opts?: {
       activity(counters.backupLastAt, counters.backupLastOk, 36 * 60 * 60_000),
     ),
     circuit_state: circuit.state,
+    circuit_lanes: Object.fromEntries(
+      Object.entries(circuit.lanes).map(([lane, row]) => [lane, { state: row.state, failures: row.failures }]),
+    ),
   };
   lastSample = sample;
   return sample;

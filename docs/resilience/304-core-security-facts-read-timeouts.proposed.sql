@@ -1,0 +1,53 @@
+-- DO NOT APPLY.
+-- Independent review of PostgreSQL + PostgREST (not a proof of production cancel).
+--
+-- 1. Native PostgreSQL
+--    statement_timeout is measured from the time a client command arrives until
+--    that command completes (official GUC docs). The value that applies is taken
+--    at the start of the interactive command (Tom Lane, 2004–2024).
+--    CREATE/ALTER FUNCTION ... SET applies the GUC at function entry and restores
+--    it at exit. That is not documented as re-arming the already-running command
+--    timer. SET / SET LOCAL inside the function body does not abort the current
+--    CALL/SELECT either.
+--    References:
+--      https://www.postgresql.org/docs/current/runtime-config-client.html
+--        (statement_timeout — measured from command arrival)
+--      https://www.postgresql.org/docs/current/sql-createfunction.html
+--        (SET at function entry / restore at exit)
+--      https://www.postgresql.org/message-id/7211.1171993828@sss.pgh.pa.us (2007)
+--      https://www.postgresql.org/message-id/3812228.1710855629@sss.pgh.pa.us (2024)
+--      https://www.postgresql.org/message-id/114105.1718809113@sss.pgh.pa.us (2024)
+--
+-- 2. PostgREST (12.2+)
+--    Official transaction docs: function SET statement_timeout may be "hoisted"
+--    as a transaction-scoped setting BEFORE the main RPC query, overriding the
+--    impersonated role timeout for that request only, if the name is listed in
+--    db-hoisted-tx-settings (default includes statement_timeout).
+--      https://docs.postgrest.org/en/stable/references/transactions.html
+--        (Hoisted Function Settings)
+--      https://docs.postgrest.org/en/stable/references/configuration.html
+--        (db-hoisted-tx-settings)
+--    Hoist applies only to the REST RPC that PostgREST is executing, not to
+--    nested SQL calls, psql, or a pooler session that never hoists.
+--    Presence of ALTER FUNCTION SET is not proof that this host's PostgREST
+--    version and config actually hoist, or that a hung backend is cancelled
+--    after the Node HTTP abort (4s) vs the role GUC (8s).
+--
+-- 3. This environment
+--    No isolated PostgreSQL/PostgREST was available to measure 1s/3s/10s/30s
+--    cancel. Do not treat this file as a verified cancel mechanism.
+--
+-- Do not ALTER ROLE service_role: financial commands use the same role and a
+-- 20s command ceiling. lock_timeout on writes remains forbidden.
+-- SET on a function also disables SQL inlining (Tom Lane, 2012-05-03).
+--
+-- Hung SQL after HTTP abort remains an open risk until a proven mechanism
+-- exists on the production PostgREST version. That is not this file.
+--
+-- Kept as a rejected proposal so it is not rediscovered as a hotfix.
+
+-- rejected:
+-- alter function public.core_request_security_facts(uuid, uuid) set statement_timeout = '3s';
+-- alter function public.core_request_security_facts(uuid, uuid) set lock_timeout = '2s';
+-- alter function public.core_session_shell_facts(uuid, uuid) set statement_timeout = '3s';
+-- alter function public.core_session_shell_facts(uuid, uuid) set lock_timeout = '2s';

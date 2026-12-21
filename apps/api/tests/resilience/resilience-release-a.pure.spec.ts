@@ -23,12 +23,21 @@ import {
   rewriteDiagnosticsR2EndpointToEu,
 } from '../../src/shared/diagnostics-r2.js';
 import {
+  circuitAllowsFetchAttempt,
   circuitAllowsProbe,
+  circuitLaneFromUrl,
+  circuitRetryAfterSeconds,
   decideSlot,
   emptyCircuitSnapshot,
+  shouldRecordDataPlaneOutcome,
+  shouldRecordDataPlaneSuccess,
   transitionCircuit,
 } from '../../src/shared/resilience-circuit.pure.js';
-import { classifyAuthGetUserFailure, classifyUserLookupError } from '../../src/shared/auth-error-class.pure.js';
+import {
+  classifyAuthGetUserFailure,
+  classifySecurityFactsFailure,
+  classifyUserLookupError,
+} from '../../src/shared/auth-error-class.pure.js';
 import {
   classifyCommandTimeout,
   isUnsafeFinancialRetry,
@@ -218,6 +227,129 @@ test('Auth infrastructure failures are unavailable, not invalid tokens', () => {
   assert.equal(classifyAuthGetUserFailure(null, null), 'invalid');
   assert.equal(classifyUserLookupError({ code: 'PGRST116' }), 'invalid');
   assert.equal(classifyUserLookupError({ code: '57014', message: 'canceling statement' }), 'unavailable');
+  assert.equal(classifySecurityFactsFailure({ name: 'CircuitOpenError', code: 'CIRCUIT_OPEN' }), 'circuit_open');
+  assert.equal(classifySecurityFactsFailure({ message: 'permission denied' }), 'permission');
+  assert.equal(classifySecurityFactsFailure({ message: 'fetch failed' }), 'unavailable');
+  assert.equal(shouldRecordDataPlaneOutcome('auth'), false);
+  assert.equal(shouldRecordDataPlaneOutcome('storage'), false);
+  assert.equal(shouldRecordDataPlaneOutcome('rpc'), true);
+  assert.equal(shouldRecordDataPlaneOutcome('postgrest'), true);
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/rpc/core_session_shell_facts',
+      circuitState: 'closed',
+      lane: 'data_plane',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/rpc/core_session_shell_facts',
+      circuitState: 'closed',
+      lane: 'optional',
+    }),
+    true,
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/core_session_shell_facts', 'POST'),
+    'optional',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/modules?select=id', 'GET'),
+    'data_plane',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/organizations?select=id', 'GET'),
+    'data_plane',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/organizations', 'POST'),
+    'data_plane',
+  );
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/rpc/core_request_security_facts',
+      circuitState: 'closed',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/rpc/client_operations_registry_facts',
+      circuitState: 'closed',
+      lane: 'registry',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/rpc/consume_security_rate_bucket',
+      circuitState: 'closed',
+    }),
+    false,
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/core_request_security_facts'),
+    'security_facts',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/client_operations_registry_facts'),
+    'registry',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/client_operations_case_aux_facts'),
+    'client_case',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/work_engine_scheduler_due_org_ids'),
+    'work_engine',
+  );
+  assert.equal(
+    circuitLaneFromUrl('https://x.supabase.co/rest/v1/rpc/docflow_task_center_metrics'),
+    'docflow',
+  );
+  for (const rpc of [
+    'accounting_base_recompute_summaries',
+    'file_client_operations_period_vat_obligation_filed_audit',
+    'consume_security_rate_bucket',
+    'client_operations_registry_live_replace',
+    'client_operations_registry_live_upsert_one',
+    'apply_client_operations_cell_presentations',
+    'apply_organization_staff_seat_commercial_terms',
+  ]) {
+    assert.equal(
+      circuitLaneFromUrl(`https://x.supabase.co/rest/v1/rpc/${rpc}`),
+      'data_plane',
+    );
+  }
+  assert.equal(
+    shouldRecordDataPlaneSuccess({
+      url: 'https://x.supabase.co/rest/v1/organizations?select=id',
+      circuitState: 'half_open',
+    }),
+    true,
+  );
+  assert.equal(
+    circuitAllowsFetchAttempt({ state: 'half_open', probeHeld: false, insideAdmittedRequest: true }),
+    false,
+  );
+  assert.equal(
+    circuitAllowsFetchAttempt({ state: 'half_open', probeHeld: true, insideAdmittedRequest: false }),
+    true,
+  );
+  assert.equal(
+    circuitAllowsFetchAttempt({ state: 'open', probeHeld: false, insideAdmittedRequest: true }),
+    false,
+  );
+  assert.equal(
+    circuitRetryAfterSeconds({
+      state: 'open',
+      openedAt: 1_000,
+      openMs: 15_000,
+      now: 2_000,
+    }),
+    14,
+  );
 });
 
 test('timed-out financial writes are unknown outcomes and must not auto-retry', () => {
@@ -456,6 +588,7 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(index, /publicLivenessResponse/);
   assert.match(index, /app\.get\('\/api\/v1\/ready'/);
   assert.match(index, /runBoundedReadinessProbe/);
+  assert.match(index, /runWithoutDataPlaneCircuit/);
   assert.doesNotMatch(index, /catch \{\s*recordDependencyFailure\(\);/);
   assert.doesNotMatch(
     index.slice(index.indexOf("app.get('/api/v1/health'"), index.indexOf("app.get('/api/v1/live'")),
@@ -468,6 +601,8 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(auth, /USER_LOOKUP_UNAVAILABLE/);
   assert.match(auth, /MFA_FACTS_UNAVAILABLE/);
   assert.match(auth, /identityBootstrap/);
+  assert.match(auth, /security_facts_opened_at/);
+  assert.match(auth, /failure_class/);
   assert.match(scheduler, /READY_URL/);
   assert.match(scheduler, /falling back to GET \/api\/v1\/health/);
   const diagnostics = readFileSync(join(repoRoot, 'apps/api/src/shared/independent-diagnostics.service.ts'), 'utf8');
@@ -480,7 +615,10 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(diagnostics, /classifyStorageGateway/);
   assert.match(diagnostics, /circuit\.state !== 'open'/);
   assert.match(diagnostics, /diagnosticDatabasePingPlan/);
-  assert.match(diagnostics, /isLocalCircuitOpenError/);
+  assert.match(diagnostics, /runWithoutDataPlaneCircuit/);
+  assert.match(diagnostics, /const pingDatabase = opts\?\.pingDatabase/);
+  assert.doesNotMatch(diagnostics, /recordDependencySuccess\(\)/);
+  assert.doesNotMatch(diagnostics, /recordDependencyFailure\(\)/);
   assert.match(diagnostics, /backupLastOk/);
   assert.doesNotMatch(diagnostics, /backupLastAt != null/);
   assert.doesNotMatch(diagnostics, /ok: true, latencyMs: 0, detail: 'process_up'/);
@@ -554,6 +692,7 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(resilienceHttp, /armRequestWallClock/);
   const apiIndex = readFileSync(join(repoRoot, 'apps/api/src/index.ts'), 'utf8');
   assert.match(apiIndex, /authSessionRequestDeadlineMiddleware/);
+  assert.match(apiIndex, /Retry-After/);
   const requestTiming = readFileSync(join(repoRoot, 'apps/api/src/shared/request-timing.ts'), 'utf8');
   assert.match(requestTiming, /mergeAbortSignals/);
   assert.match(requestTiming, /store\.abort\?\.abort/);

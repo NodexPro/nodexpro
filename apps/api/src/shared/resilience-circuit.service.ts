@@ -10,11 +10,17 @@ import {
   TENANT_IN_FLIGHT_LIMIT,
 } from './resilience-deadlines.pure.js';
 import {
+  circuitAllowsFetchAttempt,
   circuitAllowsProbe,
+  circuitRetryAfterSeconds as retryAfterFromSnapshot,
   decideSlot,
+  CIRCUIT_LANES,
   emptyCircuitSnapshot,
+  isDomainCircuitLane,
+  isProbeOwnedLane,
   noteHalfOpenProbe,
   transitionCircuit,
+  type CircuitLane,
   type CircuitSnapshot,
 } from './resilience-circuit.pure.js';
 import { CircuitOpenError, isLocalCircuitOpenError } from './fetch-deadline.js';
@@ -26,7 +32,13 @@ type Waiter = {
   background: boolean;
 };
 
-type ProbeStore = { held: boolean };
+export type CircuitProbeLease = {
+  lane: CircuitLane;
+  generation: number;
+  released: boolean;
+};
+
+type ProbeStore = { leases: Partial<Record<CircuitLane, CircuitProbeLease>> };
 
 const config = {
   failureThreshold: CIRCUIT_FAILURE_THRESHOLD,
@@ -36,7 +48,15 @@ const config = {
 
 const circuitProbeAls = new AsyncLocalStorage<ProbeStore>();
 
-let snapshot: CircuitSnapshot = emptyCircuitSnapshot();
+const snapshots: Record<CircuitLane, CircuitSnapshot> = {
+  data_plane: emptyCircuitSnapshot(),
+  security_facts: emptyCircuitSnapshot(),
+  optional: emptyCircuitSnapshot(),
+  registry: emptyCircuitSnapshot(),
+  client_case: emptyCircuitSnapshot(),
+  work_engine: emptyCircuitSnapshot(),
+  docflow: emptyCircuitSnapshot(),
+};
 let globalInFlight = 0;
 let backgroundInFlight = 0;
 const tenantInFlight = new Map<string, number>();
@@ -44,9 +64,9 @@ const waiters: Waiter[] = [];
 let lastStateChangeAt = Date.now();
 let admissionTail: Promise<void> = Promise.resolve();
 
-function currentSnapshot(now = Date.now()): CircuitSnapshot {
-  snapshot = transitionCircuit(snapshot, 'tick', now, config);
-  return snapshot;
+function currentSnapshot(lane: CircuitLane = 'data_plane', now = Date.now()): CircuitSnapshot {
+  snapshots[lane] = transitionCircuit(snapshots[lane], 'tick', now, config);
+  return snapshots[lane];
 }
 
 function withAdmission<T>(fn: () => T): Promise<T> {
@@ -97,27 +117,29 @@ function grantFittingWaiter(): void {
   waiter.resolve('ok');
 }
 
-export function getCircuitSnapshot(): CircuitSnapshot {
-  return { ...currentSnapshot() };
+export function getCircuitSnapshot(lane: CircuitLane = 'data_plane'): CircuitSnapshot {
+  return { ...currentSnapshot(lane) };
 }
 
-export function isCircuitProbeHeld(): boolean {
-  return circuitProbeAls.getStore()?.held === true;
+export function isCircuitProbeHeld(lane: CircuitLane = 'data_plane'): boolean {
+  const lease = circuitProbeAls.getStore()?.leases[lane];
+  return Boolean(lease && lease.released !== true);
 }
 
 export function runWithCircuitProbeStore<T>(fn: () => T): T {
-  return circuitProbeAls.run({ held: false }, fn);
+  return circuitProbeAls.run({ leases: {} }, fn);
 }
 
 export function forceCircuitSnapshotForTests(
   next: Omit<CircuitSnapshot, 'generation'> & { generation?: number },
+  lane: CircuitLane = 'data_plane',
 ): void {
-  snapshot = { generation: 0, ...next };
+  snapshots[lane] = { generation: 0, ...next };
   lastStateChangeAt = Date.now();
 }
 
 export function resetResilienceCircuitForTests(): void {
-  snapshot = emptyCircuitSnapshot();
+  for (const lane of CIRCUIT_LANES) snapshots[lane] = emptyCircuitSnapshot();
   globalInFlight = 0;
   backgroundInFlight = 0;
   tenantInFlight.clear();
@@ -130,28 +152,36 @@ export function resetResilienceCircuitForTests(): void {
   admissionTail = Promise.resolve();
 }
 
-export function recordDependencySuccess(generation?: number): void {
-  const state = currentSnapshot();
+export function recordDependencySuccess(generation?: number, lane: CircuitLane = 'data_plane'): void {
+  const state = currentSnapshot(lane);
   if (generation != null && generation !== state.generation) return;
-  snapshot = transitionCircuit(state, 'success', Date.now(), config);
+  snapshots[lane] = transitionCircuit(state, 'success', Date.now(), config);
   lastStateChangeAt = Date.now();
 }
 
 /** Only real dependency attempts. Local CircuitOpenError must not call this. */
-export function recordDependencyFailure(cause?: unknown, generation?: number): void {
+export function recordDependencyFailure(
+  cause?: unknown,
+  generation?: number,
+  lane: CircuitLane = 'data_plane',
+): void {
   if (isLocalCircuitOpenError(cause)) return;
-  const state = currentSnapshot();
+  const state = currentSnapshot(lane);
   if (generation != null && generation !== state.generation) return;
-  snapshot = transitionCircuit(state, 'failure', Date.now(), config);
+  snapshots[lane] = transitionCircuit(state, 'failure', Date.now(), config);
   lastStateChangeAt = Date.now();
 }
 
 export function withCircuitRecoveryProbe<T>(probe: () => Promise<T>): Promise<T> {
   return runWithCircuitProbeStore(async () => {
+    let lease: CircuitProbeLease | null = null;
     const allowed = await withAdmission((): 'ok' | 'denied' => {
       const state = currentSnapshot();
       if (state.state === 'open') return 'denied';
-      if (state.state === 'half_open' && !takeHalfOpenProbe()) return 'denied';
+      if (state.state === 'half_open') {
+        lease = takeHalfOpenProbe('data_plane');
+        if (!lease) return 'denied';
+      }
       return 'ok';
     });
     if (allowed !== 'ok') throw new CircuitOpenError();
@@ -159,7 +189,7 @@ export function withCircuitRecoveryProbe<T>(probe: () => Promise<T>): Promise<T>
       return await probe();
     } finally {
       await withAdmission(() => {
-        releaseHalfOpenProbe();
+        if (lease) releaseHalfOpenProbe(lease);
       });
     }
   });
@@ -167,12 +197,17 @@ export function withCircuitRecoveryProbe<T>(probe: () => Promise<T>): Promise<T>
 
 export async function runBoundedReadinessProbe(ping: () => Promise<boolean>): Promise<boolean> {
   if (isCircuitOpen()) return false;
+  const before = getCircuitSnapshot();
   try {
     return await withCircuitRecoveryProbe(async () => {
       const generation = getCircuitSnapshot().generation;
       const ok = await ping();
-      if (ok) recordDependencySuccess(generation);
-      else recordDependencyFailure(undefined, generation);
+      if (ok) {
+        // CLOSED liveness/readiness 200 must not hide a failing security-facts RPC.
+        if (before.state === 'half_open') recordDependencySuccess(generation);
+      } else {
+        recordDependencyFailure(undefined, generation);
+      }
       return ok;
     });
   } catch (error) {
@@ -194,30 +229,75 @@ export function isBackgroundLoadAllowed(): boolean {
   return true;
 }
 
-export function assertCircuitAllowsTraffic(): void {
-  const state = currentSnapshot();
-  if (state.state === 'closed') return;
-  if (isCircuitProbeHeld()) return;
+export function assertCircuitAllowsTraffic(
+  _insideAdmittedRequest = false,
+  lane: CircuitLane = 'data_plane',
+): CircuitProbeLease | null {
+  const state = currentSnapshot(lane);
+  if (isDomainCircuitLane(lane) && currentSnapshot('data_plane').state === 'open') {
+    throw new CircuitOpenError();
+  }
+  if (state.state === 'closed') return null;
+  if (state.state === 'open') throw new CircuitOpenError();
+  if (isProbeOwnedLane(lane)) {
+    const lease = takeHalfOpenProbe(lane);
+    if (!lease) throw new CircuitOpenError();
+    return lease;
+  }
+  const held = circuitProbeAls.getStore()?.leases.data_plane;
+  if (
+    circuitAllowsFetchAttempt({
+      state: state.state,
+      probeHeld: Boolean(held && held.released !== true),
+      insideAdmittedRequest: false,
+    })
+  ) {
+    return held ?? null;
+  }
   throw new CircuitOpenError();
 }
 
-function takeHalfOpenProbe(): boolean {
-  const state = currentSnapshot();
-  if (state.state === 'open') return false;
-  if (state.state === 'closed') return true;
-  if (!circuitAllowsProbe(state, config)) return false;
-  snapshot = noteHalfOpenProbe(state);
-  const store = circuitProbeAls.getStore();
-  if (store) store.held = true;
-  return true;
+export function releaseSecurityFactsProbe(lease?: CircuitProbeLease | null): void {
+  if (lease) releaseHalfOpenProbe(lease);
 }
 
-function releaseHalfOpenProbe(): void {
+export function circuitRetryAfterSeconds(now = Date.now(), lane: CircuitLane = 'data_plane'): number {
+  const state = currentSnapshot(lane, now);
+  return retryAfterFromSnapshot({
+    state: state.state,
+    openedAt: state.openedAt,
+    openMs: config.openMs,
+    now,
+  });
+}
+
+function takeHalfOpenProbe(lane: CircuitLane = 'data_plane'): CircuitProbeLease | null {
+  const state = currentSnapshot(lane);
+  if (state.state !== 'half_open') return null;
+  if (!circuitAllowsProbe(state, config)) return null;
+  snapshots[lane] = noteHalfOpenProbe(state);
+  const lease: CircuitProbeLease = {
+    lane,
+    generation: snapshots[lane].generation,
+    released: false,
+  };
   const store = circuitProbeAls.getStore();
-  if (!store?.held) return;
-  store.held = false;
-  if (snapshot.state === 'half_open' && snapshot.halfOpenProbes > 0) {
-    snapshot = { ...snapshot, halfOpenProbes: snapshot.halfOpenProbes - 1 };
+  if (store) store.leases[lane] = lease;
+  return lease;
+}
+
+function releaseHalfOpenProbe(lease: CircuitProbeLease): void {
+  if (!lease || lease.released) return;
+  lease.released = true;
+  const store = circuitProbeAls.getStore();
+  if (store?.leases[lease.lane] === lease) {
+    delete store.leases[lease.lane];
+  }
+  const state = snapshots[lease.lane];
+  if (state.generation !== lease.generation) return;
+  if (state.state !== 'half_open') return;
+  if (state.halfOpenProbes > 0) {
+    snapshots[lease.lane] = { ...state, halfOpenProbes: state.halfOpenProbes - 1 };
   }
 }
 
@@ -230,7 +310,7 @@ export async function acquireRequestSlot(input: {
 
   const admitted = await withAdmission(async (): Promise<'run' | 'queued-ok'> => {
     const now = Date.now();
-    const state = currentSnapshot(now);
+    const state = currentSnapshot('data_plane', now);
     if (state.state === 'open') throw new CircuitOpenError();
 
     if (background && backgroundInFlight >= BACKGROUND_IN_FLIGHT_LIMIT) {
@@ -250,8 +330,9 @@ export async function acquireRequestSlot(input: {
       throw Object.assign(new Error('GLOBAL_BULKHEAD'), { code: 'TOO_MANY_REQUESTS', statusCode: 429 });
     }
     if (decision === 'run') {
-      if (state.state === 'half_open' && !isCircuitProbeHeld() && !takeHalfOpenProbe()) {
-        throw new CircuitOpenError();
+      if (state.state === 'half_open' && !isCircuitProbeHeld('data_plane')) {
+        const lease = takeHalfOpenProbe('data_plane');
+        if (!lease) throw new CircuitOpenError();
       }
       reserveSlot({ tenant, background });
       return 'run';
@@ -301,33 +382,97 @@ export async function acquireRequestSlot(input: {
     if (released) return;
     released = true;
     void withAdmission(() => {
-      releaseHalfOpenProbe();
+      const lease = circuitProbeAls.getStore()?.leases.data_plane;
+      if (lease) releaseHalfOpenProbe(lease);
       releaseReserved({ tenant, background });
       grantFittingWaiter();
     });
   };
 }
 
+function openedAtIso(snapshot: CircuitSnapshot): string | null {
+  if (snapshot.state !== 'open' && snapshot.state !== 'half_open') return null;
+  if (snapshot.openedAt == null) return null;
+  return new Date(snapshot.openedAt).toISOString();
+}
+
+type LaneDiagnostics = {
+  state: CircuitSnapshot['state'];
+  failures: number;
+  opened_at: string | null;
+};
+
 export function circuitLoadSnapshot(): {
   state: CircuitSnapshot['state'];
   consecutive_failures: number;
+  security_facts_state: CircuitSnapshot['state'];
+  security_facts_failures: number;
+  optional_state: CircuitSnapshot['state'];
+  optional_failures: number;
+  registry_state: CircuitSnapshot['state'];
+  registry_failures: number;
+  client_case_state: CircuitSnapshot['state'];
+  client_case_failures: number;
+  work_engine_state: CircuitSnapshot['state'];
+  work_engine_failures: number;
+  docflow_state: CircuitSnapshot['state'];
+  docflow_failures: number;
+  lanes: Record<CircuitLane, LaneDiagnostics>;
   global_in_flight: number;
   background_in_flight: number;
   tenant_in_flight: number;
   queued: number;
   last_state_change_at: string;
+  data_plane_opened_at: string | null;
+  security_facts_opened_at: string | null;
+  optional_opened_at: string | null;
+  registry_opened_at: string | null;
+  client_case_opened_at: string | null;
+  work_engine_opened_at: string | null;
+  docflow_opened_at: string | null;
 } {
-  const state = currentSnapshot();
+  const lanes = {} as Record<CircuitLane, LaneDiagnostics>;
+  for (const lane of CIRCUIT_LANES) {
+    const snap = currentSnapshot(lane);
+    lanes[lane] = {
+      state: snap.state,
+      failures: snap.consecutiveFailures,
+      opened_at: openedAtIso(snap),
+    };
+  }
+  const state = lanes.data_plane;
+  const facts = lanes.security_facts;
+  const optional = lanes.optional;
   let tenants = 0;
   for (const count of tenantInFlight.values()) tenants += count;
   return {
     state: state.state,
-    consecutive_failures: state.consecutiveFailures,
+    consecutive_failures: state.failures,
+    security_facts_state: facts.state,
+    security_facts_failures: facts.failures,
+    optional_state: optional.state,
+    optional_failures: optional.failures,
+    registry_state: lanes.registry.state,
+    registry_failures: lanes.registry.failures,
+    client_case_state: lanes.client_case.state,
+    client_case_failures: lanes.client_case.failures,
+    work_engine_state: lanes.work_engine.state,
+    work_engine_failures: lanes.work_engine.failures,
+    docflow_state: lanes.docflow.state,
+    docflow_failures: lanes.docflow.failures,
+    lanes,
     global_in_flight: globalInFlight,
     background_in_flight: backgroundInFlight,
     tenant_in_flight: tenants,
     queued: waiters.length,
     last_state_change_at: new Date(lastStateChangeAt).toISOString(),
+    data_plane_opened_at: state.opened_at,
+    security_facts_opened_at: facts.opened_at,
+    optional_opened_at: optional.opened_at,
+    registry_opened_at: lanes.registry.opened_at,
+    client_case_opened_at: lanes.client_case.opened_at,
+    work_engine_opened_at: lanes.work_engine.opened_at,
+    docflow_opened_at: lanes.docflow.opened_at,
   };
 }
 

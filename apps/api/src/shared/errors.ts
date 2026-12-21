@@ -35,6 +35,10 @@ export function tooManyRequests(message = 'Too many requests. Please try again l
   return new AppError(429, message, code);
 }
 
-export function serviceUnavailable(message = 'Service temporarily unavailable', code = 'SERVICE_UNAVAILABLE') {
-  return new AppError(503, message, code);
+export function serviceUnavailable(
+  message = 'Service temporarily unavailable',
+  code = 'SERVICE_UNAVAILABLE',
+  details?: Record<string, unknown>,
+) {
+  return new AppError(503, message, code, details);
 }

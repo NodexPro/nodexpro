@@ -32,6 +32,26 @@ test.beforeEach(() => {
   resetResilienceCircuitForTests();
 });
 
+test('RES-09 half-open fetch is allowed only for the probe owner', async () => {
+  forceCircuitSnapshotForTests({
+    state: 'half_open',
+    consecutiveFailures: CIRCUIT_FAILURE_THRESHOLD,
+    openedAt: Date.now() - CIRCUIT_OPEN_MS - 50,
+    halfOpenProbes: 0,
+  });
+  assert.throws(() => assertCircuitAllowsTraffic(), CircuitOpenError);
+  assert.throws(() => assertCircuitAllowsTraffic(true), CircuitOpenError);
+  await runWithCircuitProbeStore(async () => {
+    const release = await acquireRequestSlot({ tenantId: 'probe-owner' });
+    assert.doesNotThrow(() => assertCircuitAllowsTraffic());
+    assert.equal(getCircuitSnapshot().halfOpenProbes, 1);
+    await runWithCircuitProbeStore(async () => {
+      await assert.rejects(() => acquireRequestSlot({ tenantId: 'other-office' }), CircuitOpenError);
+    });
+    release();
+  });
+});
+
 test('RES-01 before: recording CircuitOpenError as failure extends openedAt', () => {
   for (let i = 0; i < CIRCUIT_FAILURE_THRESHOLD; i++) recordDependencyFailure();
   const openedAt = getCircuitSnapshot().openedAt;

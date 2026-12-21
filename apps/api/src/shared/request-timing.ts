@@ -53,11 +53,20 @@ import {
   toAbortSignalTimeoutMs,
 } from './fetch-deadline.js';
 import {
+  circuitLaneFromUrl,
+  isProbeOwnedLane,
+  shouldRecordDataPlaneOutcome,
+  shouldRecordDataPlaneSuccess,
+} from './resilience-circuit.pure.js';
+import {
   assertCircuitAllowsTraffic,
   getCircuitSnapshot,
   recordDependencyFailure,
   recordDependencySuccess,
+  releaseSecurityFactsProbe,
+  type CircuitProbeLease,
 } from './resilience-circuit.service.js';
+import { isDependencyTransportFailure } from './resilience-transport.pure.js';
 import { noteCommandDbCalls } from './independent-diagnostics-counters.js';
 
 type TimingStore = {
@@ -103,6 +112,12 @@ function readExistingServerTiming(res: Response): string | undefined {
 }
 
 const storage = new AsyncLocalStorage<TimingStore>();
+const suppressDataPlaneAls = new AsyncLocalStorage<true>();
+
+/** Observer probes must not open or close the user data-plane circuit. */
+export function runWithoutDataPlaneCircuit<T>(fn: () => Promise<T>): Promise<T> {
+  return suppressDataPlaneAls.run(true, fn);
+}
 
 const now = (): number => performance.now();
 
@@ -132,6 +147,15 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
     return String((input as { url?: string }).url ?? '');
   }
   return '';
+}
+
+function requestMethod(input: Parameters<typeof fetch>[0], init?: RequestInit): string {
+  if (init?.method) return String(init.method).toUpperCase();
+  if (input && typeof input === 'object' && 'method' in input) {
+    const method = (input as { method?: string }).method;
+    if (method) return String(method).toUpperCase();
+  }
+  return 'GET';
 }
 
 /**
@@ -169,18 +193,40 @@ export const timedFetch: typeof fetch = async (input, init) => {
     store.templates.set(template, (store.templates.get(template) ?? 0) + 1);
   }
   let attemptGeneration: number | undefined;
+  let circuitStateAtAttempt: 'closed' | 'open' | 'half_open' | undefined;
+  let probeLease: CircuitProbeLease | null = null;
+  const method = requestMethod(input, init);
+  const lane =
+    shouldRecordDataPlaneOutcome(classifyDbCallKind(url)) && suppressDataPlaneAls.getStore() !== true
+      ? circuitLaneFromUrl(url, method)
+      : null;
   try {
-    assertCircuitAllowsTraffic();
-    attemptGeneration = getCircuitSnapshot().generation;
+    if (lane) {
+      probeLease = assertCircuitAllowsTraffic(false, lane);
+      const snap = getCircuitSnapshot(lane);
+      attemptGeneration = snap.generation;
+      circuitStateAtAttempt = snap.state;
+    }
     const response = await fetchWithDeadline(
       input,
       { ...init, signal: mergeAbortSignals([init?.signal, store?.abort?.signal]) },
       deadlineMs,
     );
-    if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
-      recordDependencySuccess(attemptGeneration);
-    } else if (response.status >= 500 || response.status === 429) {
-      recordDependencyFailure(undefined, attemptGeneration);
+    if (lane) {
+      if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
+        if (
+          shouldRecordDataPlaneSuccess({
+            url,
+            method,
+            circuitState: circuitStateAtAttempt ?? 'closed',
+            lane,
+          })
+        ) {
+          recordDependencySuccess(attemptGeneration, lane);
+        }
+      } else if (response.status >= 500 || response.status === 429) {
+        recordDependencyFailure(undefined, attemptGeneration, lane);
+      }
     }
     const sqlMs = parseSqlDurationFromHeaders(response.headers);
     if (store && sqlMs != null) {
@@ -192,11 +238,14 @@ export const timedFetch: typeof fetch = async (input, init) => {
     return response;
   } catch (error) {
     if (error instanceof CircuitOpenError) throw error;
-    if (error instanceof Error && error.name === 'TimeoutError') {
-      recordDependencyFailure(undefined, attemptGeneration);
+    if (lane && isDependencyTransportFailure(error)) {
+      recordDependencyFailure(error, attemptGeneration, lane);
     }
     throw error;
   } finally {
+    if (probeLease && isProbeOwnedLane(lane)) {
+      releaseSecurityFactsProbe(probeLease);
+    }
     if (store) {
       const ms = now() - t0;
       store.calls += 1;

@@ -59,10 +59,11 @@ import {
   authSessionRequestDeadlineMiddleware,
   mapResilienceError,
   resilienceBulkheadMiddleware,
+  retryAfterSecondsFromAppError,
 } from './middleware/resilience-http.js';
 import { startIndependentDiagnostics } from './shared/independent-diagnostics.service.js';
 import { correlationMiddleware, getRequestCorrelationId } from './middleware/correlation.js';
-import { requestTimingMiddleware } from './shared/request-timing.js';
+import { requestTimingMiddleware, runWithoutDataPlaneCircuit } from './shared/request-timing.js';
 import {
   configurePerformanceObservability,
   setAvailabilityPingLoader,
@@ -177,7 +178,7 @@ setAvailabilityPingLoader(pingDatabase);
 
 const corsOptions: cors.CorsOptions = {
   credentials: corsAllowCredentials,
-  exposedHeaders: ['Server-Timing', 'X-Correlation-Id'],
+  exposedHeaders: ['Server-Timing', 'X-Correlation-Id', 'Retry-After'],
   origin: (origin, cb) => {
     // Non-browser requests have no Origin header.
     if (!origin) return cb(null, true);
@@ -206,11 +207,13 @@ app.get('/api/v1/ready', async (_req, res) => {
   // Readiness: bounded PostgreSQL probe. Scheduler must use this, not liveness.
   // Holds the half-open circuit probe so monitoring cannot record CircuitOpenError as a new DB failure.
   const ready = await runBoundedReadinessProbe(async () => {
-    const { error } = await supabaseAdmin
-      .from('organizations')
-      .select('id', { head: true, count: 'exact' })
-      .limit(1);
-    return !error;
+    return runWithoutDataPlaneCircuit(async () => {
+      const { error } = await supabaseAdmin
+        .from('organizations')
+        .select('id', { head: true, count: 'exact' })
+        .limit(1);
+      return !error;
+    });
   });
   const { status, body } = publicReadinessResponse(ready);
   res.status(status).json(body);
@@ -296,6 +299,8 @@ app.use(async (err: unknown, req: express.Request, res: express.Response, _next:
         path: req.path,
       });
     }
+    const retryAfter = retryAfterSecondsFromAppError(err);
+    if (retryAfter > 0) res.setHeader('Retry-After', String(retryAfter));
     return res.status(err.statusCode).json({
       code: err.code ?? 'ERROR',
       message: publicMessage,

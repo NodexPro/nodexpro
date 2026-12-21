@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canReusePreloadedSessionShellFacts,
+  loadSessionShellFactsSafe,
   mapCoreSessionShellFactsJson,
 } from '../../src/domains/auth/core-session-shell-facts.pure.js';
 import { totpFactorIdsFromListed } from '../../src/shared/mfa-session-state.pure.js';
@@ -88,6 +89,7 @@ test('session shell RPC starts beside security facts and is not a leftover seque
   assert.match(auth, /isAuthSessionAggregatePath/);
   assert.match(auth, /sessionShellFactsPromise/);
   assert.match(routes, /canReusePreloadedSessionShellFacts/);
+  assert.match(routes, /loadSessionShellFactsSafe/);
   assert.match(routes, /sessionShellFactsPromise/);
   assert.equal(
     canReusePreloadedSessionShellFacts({
@@ -118,9 +120,29 @@ test('session shell RPC starts beside security facts and is not a leftover seque
 test('session GET uses live shell RPC and still falls back to table reads', () => {
   const src = readFileSync(join(dir, '../../src/domains/auth/auth.routes.ts'), 'utf8');
   assert.match(src, /loadCoreSessionShellFactsRpc/);
+  assert.match(src, /loadSessionShellFactsSafe/);
   assert.match(src, /listUserActiveOrganizationIds/);
   assert.match(src, /preloadedSubscriptions/);
   assert.match(src, /preloadedGrantIds/);
+});
+
+test('rejected optional shell does not block the canonical table fallback', async () => {
+  assert.equal(
+    await loadSessionShellFactsSafe(async () => {
+      throw Object.assign(new Error('Dependency circuit is open'), { name: 'CircuitOpenError' });
+    }),
+    null,
+  );
+  assert.deepEqual(
+    await loadSessionShellFactsSafe(async () => ({
+      user_prefs: { active_organization_id: 'org-1' },
+      organizations: [{ id: 'org-1' }],
+    } as never)),
+    {
+      user_prefs: { active_organization_id: 'org-1' },
+      organizations: [{ id: 'org-1' }],
+    },
+  );
 });
 
 test('MFA onboarding reuses this-request listed factors and account facts RPC', () => {

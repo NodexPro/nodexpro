@@ -14,6 +14,7 @@ import {
   moneyWithVat,
   roleConsumesStaffSeat,
 } from '../../src/domains/modules/staff-seat-entitlement.pure.js';
+import { classifyRequiredRowRead } from '../../src/shared/required-row-read.pure.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const srcRoot = join(__dirname, '../../src');
@@ -255,6 +256,17 @@ test('Stage2 source contract — org-wide seats, grandfather backfill, accept/ro
 
   const stage1Helper = readSrc('domains/memberships/organization-membership-access.ts');
   assert.match(stage1Helper, /mayUseLegacyOrganizationUsersAccessFallback/);
+});
+
+test('required organization read distinguishes technical failure from missing row', () => {
+  assert.equal(classifyRequiredRowRead({ data: { id: 'org-b' } }), 'found');
+  assert.equal(classifyRequiredRowRead({ data: null }), 'missing');
+  assert.equal(classifyRequiredRowRead({ data: null, error: { message: 'circuit open' } }), 'unavailable');
+  const svc = readSrc('domains/modules/staff-seat-entitlement.service.ts');
+  assert.match(svc, /classifyRequiredRowRead/);
+  assert.match(svc, /ORGANIZATION_LOOKUP_UNAVAILABLE/);
+  assert.match(svc, /assertOrganizationExists/);
+  assert.doesNotMatch(svc, /const \{ data: org \} = await supabaseAdmin[\s\S]*if \(!org\) throw badRequest\('Organization not found'\)/);
 });
 
 test('Stage2 live DB A–P seat integrity', async (t) => {
