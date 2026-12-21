@@ -1104,7 +1104,7 @@ test('הצהרת עוסק פטור: Dec and Jan share one annual identity; Novem
   assert.equal(december.canonical_id, 'exempt_declaration::2026');
   assert.equal(january.canonical_id, 'exempt_declaration::2026');
   assert.equal(december.submitted, true);
-  assert.equal(january.submitted, false);
+  assert.equal(january.submitted, true);
   assert.equal(december.payment_applies, false);
   assert.equal(january.payment_applies, false);
   const openDec = buildReportingCellPresentation(
@@ -1171,6 +1171,17 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
   assert.equal(novUnfiledPrior.square, 'active');
   assert.equal(novUnfiledPrior.tooltip_key, tooltip);
 
+  const novFiledFromDecemberClock = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-11',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2026-12-21T12:10:00.000Z',
+  });
+  assert.equal(novFiledFromDecemberClock.tax_year, 2025);
+  assert.equal(novFiledFromDecemberClock.square, 'filed_inactive');
+  assert.equal(novFiledFromDecemberClock.applicable, true);
+  assert.equal(novFiledFromDecemberClock.kpi_counts, true);
+
   const decOpen = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2026-12',
     submitted: false,
@@ -1222,8 +1233,9 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
     has_obligation_fact: true,
     last_reported_at: '2026-12-20',
   });
-  assert.equal(janAfterDecFiling.square, 'none');
-  assert.equal(janAfterDecFiling.applicable, false);
+  assert.equal(janAfterDecFiling.square, 'filed_inactive');
+  assert.equal(janAfterDecFiling.applicable, true);
+  assert.equal(janAfterDecFiling.kpi_counts, true);
 
   const decAfterJanFiling = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2026-12',
@@ -1231,8 +1243,8 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
     has_obligation_fact: true,
     last_reported_at: '2027-01-15',
   });
-  assert.equal(decAfterJanFiling.square, 'historical_inactive');
-  assert.equal(decAfterJanFiling.kpi_counts, false);
+  assert.equal(decAfterJanFiling.square, 'filed_inactive');
+  assert.equal(decAfterJanFiling.kpi_counts, true);
 
   const febAfterJanFiling = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2027-02',
@@ -1240,7 +1252,8 @@ test('הצהרת עוסק פטור: tab square, persist unfiled, historical inac
     has_obligation_fact: true,
     last_reported_at: '2027-01-15',
   });
-  assert.equal(febAfterJanFiling.square, 'none');
+  assert.equal(febAfterJanFiling.square, 'filed_inactive');
+  assert.equal(febAfterJanFiling.applicable, true);
 
   const nextCycle = resolveExemptDeclarationTabPresentation({
     operational_period_key: '2027-12',
@@ -1481,11 +1494,14 @@ test('הצהרת עוסק פטור aggregate: Dec/Jan KPI, filing tabs, historic
   assert.equal(decFiled.submitted, true);
   assert.equal(decFiled.kpi_counts, true);
   assert.equal(decFiled.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(decFiled.filing_detail?.chrome, 'filed_paid');
   assert.equal(decFiled.filing_detail?.openable, false);
   const janAfterDec = paturVatCell('2027-01', filedDecFact, '2027-01-10', '2027-01-31');
-  assert.equal(janAfterDec.applicable, false);
-  assert.equal(janAfterDec.kpi_counts, false);
-  assert.equal(janAfterDec.filing_detail?.declaration_mark, null);
+  assert.equal(janAfterDec.applicable, true);
+  assert.equal(janAfterDec.submitted, true);
+  assert.equal(janAfterDec.kpi_counts, true);
+  assert.equal(janAfterDec.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(janAfterDec.filing_detail?.chrome, 'filed_paid');
 
   const filedJanFact: ClientOperationsReportingFilingFact[] = [
     {
@@ -1500,12 +1516,14 @@ test('הצהרת עוסק פטור aggregate: Dec/Jan KPI, filing tabs, historic
   const janFiled = paturVatCell('2027-01', filedJanFact, '2027-02-01', '2027-01-31');
   assert.equal(janFiled.filing_detail?.declaration_mark?.chrome, 'filed');
   const decHistorical = paturVatCell('2026-12', filedJanFact, '2027-02-01', '2027-01-31');
-  assert.equal(decHistorical.filing_detail?.declaration_mark?.chrome, 'empty');
+  assert.equal(decHistorical.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(decHistorical.filing_detail?.chrome, 'filed_paid');
   assert.equal(decHistorical.filing_detail?.openable, false);
-  assert.equal(decHistorical.kpi_counts, false);
+  assert.equal(decHistorical.kpi_counts, true);
   assert.equal(decHistorical.overdue, false);
   const febAfterJan = paturVatCell('2027-02', filedJanFact, '2027-02-01');
-  assert.equal(febAfterJan.filing_detail?.declaration_mark, null);
+  assert.equal(febAfterJan.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(febAfterJan.filing_detail?.chrome, 'filed_paid');
 
   const kpiDec = buildReportingKpiCards([
     { client_id: 'c1', reporting: buildReportingRowPresentation([
@@ -1585,6 +1603,260 @@ test('הצהרת עוסק פטור aggregate: Dec/Jan KPI, filing tabs, historic
   assert.equal(ni.applicable, true);
   assert.equal(ni.filing_detail, null);
   assert.equal(ni.overdue, false);
+});
+
+test('accountant clock never owns monthly, bimonthly, annual or leftover reporting tabs', () => {
+  const clock = '2026-12-21T12:10:00.000Z';
+  const today = '2026-12-21';
+
+  const monthlyVat = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      vatFrequency: 'monthly',
+      vatType: 'yes',
+      facts: [
+        {
+          obligation_id: 'ob-vat-nov',
+          obligation_type: 'vat_report',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: '2026-12-15',
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: '2026-12-15',
+    }),
+    today,
+  );
+  assert.equal(monthlyVat.canonical_id, 'vat_report::2026-11');
+  assert.equal(monthlyVat.submitted, true);
+  assert.equal(monthlyVat.filing_detail?.chrome, 'filed_unpaid');
+  assert.equal(monthlyVat.filing_detail?.can_report, false);
+
+  const bimonthlyVat = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-10',
+      vatFrequency: 'bi_monthly',
+      vatType: 'yes',
+      facts: [
+        {
+          obligation_id: 'ob-vat-pair',
+          obligation_type: 'vat_report',
+          period_key: '2026-09-10',
+          status: 'reported_and_paid',
+          due_date: '2026-11-16',
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: '2026-11-16',
+      paymentClassification: 'paid_in_full',
+    }),
+    today,
+  );
+  assert.equal(bimonthlyVat.canonical_id, 'vat_report::2026-09-10');
+  assert.equal(bimonthlyVat.submitted, true);
+  assert.equal(bimonthlyVat.filing_detail?.chrome, 'filed_paid');
+  assert.equal(bimonthlyVat.filing_detail?.can_report, false);
+  assert.equal(bimonthlyVat.filing_detail?.can_mark_paid, false);
+
+  const ita = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'income_tax_advance',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      facts: [
+        {
+          obligation_id: 'ob-ita-nov',
+          obligation_type: 'income_tax_advance',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: '2026-12-15',
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: '2026-12-15',
+    }),
+    today,
+  );
+  assert.equal(ita.canonical_id, 'income_tax_advance::2026-11');
+  assert.equal(ita.submitted, true);
+  assert.equal(ita.filing_detail?.chrome, 'filed_unpaid');
+  assert.equal(ita.filing_detail?.can_report, false);
+
+  const itd = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'income_tax_deductions',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      facts: [
+        {
+          obligation_id: 'ob-itd-nov',
+          obligation_type: 'income_tax_deductions',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: null,
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: null,
+    }),
+    today,
+  );
+  assert.equal(itd.canonical_id, 'income_tax_deductions::2026-11');
+  assert.equal(itd.submitted, true);
+
+  const ni = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'national_insurance',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      facts: [
+        {
+          obligation_id: 'ob-ni-nov',
+          obligation_type: 'national_insurance_self_employed_payment',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: null,
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: null,
+    }),
+    today,
+  );
+  assert.equal(ni.submitted, true);
+  assert.equal(ni.filing_detail, null);
+
+  const payroll = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'payroll',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      facts: [
+        {
+          obligation_id: 'ob-pay-nov',
+          obligation_type: 'payroll_data',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: null,
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: null,
+    }),
+    today,
+  );
+  assert.equal(payroll.submitted, true);
+
+  const annual = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'annual',
+      applicable: true,
+      operationalPeriodKey: '2026-05',
+      facts: [
+        {
+          obligation_id: 'ob-annual-2025',
+          obligation_type: 'annual_report',
+          period_key: '2025',
+          status: 'reported',
+          due_date: '2026-05-31',
+          last_reported_at: clock,
+        },
+      ],
+      calendarDueDate: '2026-05-31',
+    }),
+    today,
+  );
+  assert.equal(annual.canonical_id, 'annual_report::2025');
+  assert.equal(annual.submitted, true);
+  assert.equal(annualAppliesToOperationalPeriod({ due_date: '2026-05-31', operational_period_key: '2026-05' }), true);
+  assert.equal(annualAppliesToOperationalPeriod({ due_date: '2026-05-31', operational_period_key: '2026-11' }), false);
+
+  const leftoverPatur = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-11',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: clock,
+  });
+  const originDec = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2026-12',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: clock,
+  });
+  const originJan = resolveExemptDeclarationTabPresentation({
+    operational_period_key: '2027-01',
+    submitted: true,
+    has_obligation_fact: true,
+    last_reported_at: '2026-12-20',
+  });
+  assert.equal(leftoverPatur.square, 'filed_inactive');
+  assert.equal(originDec.square, 'filed_inactive');
+  assert.equal(originJan.square, 'filed_inactive');
+  assert.equal(payrollWorkflowCountsAsSubmitted({ sent_to_employer: true }), true);
+  assert.equal(nationalInsuranceDeductionsPeriodicSubmitted({ reported_102: true, reported_100: true }), true);
+});
+
+test('דיווח on leftover 11.26 הצהרת עוסק פטור confirms from the 2025 identity after a December clock', () => {
+  const cell = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: false,
+      operationalPeriodKey: '2026-11',
+      vatFrequency: 'not_relevant',
+      vatType: 'patur',
+      facts: [
+        {
+          obligation_id: 'ob-exempt-2025',
+          obligation_type: 'exempt_declaration',
+          period_key: '2025',
+          status: 'reported',
+          due_date: null,
+          last_reported_at: '2026-12-21T12:10:00.000Z',
+        },
+      ],
+      calendarDueDate: null,
+    }),
+    '2026-12-21',
+  );
+  assert.equal(cell.canonical_id, 'exempt_declaration::2025');
+  assert.equal(cell.submitted, true);
+  assert.equal(cell.filing_detail?.period_key, '2025');
+  assert.equal(cell.filing_detail?.chrome, 'filed_paid');
+  assert.equal(cell.filing_detail?.declaration_mark?.chrome, 'filed');
+  assert.equal(cell.filing_detail?.can_report, false);
+  assert.equal(cell.filing_detail?.can_report_and_pay, false);
+  assert.equal(cell.filing_detail?.can_mark_paid, false);
+  assert.equal(cell.filing_detail?.openable, false);
+
+  const monthlyVatNov = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'vat',
+      applicable: true,
+      operationalPeriodKey: '2026-11',
+      vatFrequency: 'monthly',
+      vatType: 'yes',
+      facts: [
+        {
+          obligation_id: 'ob-vat-nov',
+          obligation_type: 'vat_report',
+          period_key: '2026-11',
+          status: 'reported',
+          due_date: '2026-12-15',
+          last_reported_at: '2026-12-21T12:10:00.000Z',
+        },
+      ],
+      calendarDueDate: '2026-12-15',
+    }),
+    '2026-12-21',
+  );
+  assert.equal(monthlyVatNov.canonical_id, 'vat_report::2026-11');
+  assert.equal(monthlyVatNov.filing_detail?.chrome, 'filed_unpaid');
+  assert.equal(monthlyVatNov.filing_detail?.can_report, false);
 });
 
 test('הצהרת עוסק פטור and דוח שנתי stay independent: same year key does not close the other', () => {

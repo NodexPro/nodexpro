@@ -138,6 +138,84 @@ test('after דווח only שולם stays enabled; after דווח ושולם ever
   );
 });
 
+test('דיווח on 11.26 binds the selected operational period, not the calendar clock', () => {
+  const body = buildFilingActionCommandBody({
+    action: 'report',
+    clientId: 'from',
+    columnKey: 'vat',
+    obligationId: 'ob-exempt-2025',
+    canonicalId: 'exempt_declaration::2025',
+    operationalPeriodKey: '2026-11',
+    query: { operational_period_key: '2026-11' },
+  });
+  assert.equal(body.command, 'mark_client_operations_obligation_reported');
+  assert.equal(body.kind, 'vat');
+  assert.equal(body.operational_period_key, '2026-11');
+  assert.equal(body.canonical_id, 'exempt_declaration::2025');
+  assert.equal((body.query as { operational_period_key: string }).operational_period_key, '2026-11');
+
+  const ita = buildFilingActionCommandBody({
+    action: 'report',
+    clientId: 'from',
+    columnKey: 'income_tax_advance',
+    obligationId: 'ob-ita-nov',
+    canonicalId: 'income_tax_advance::2026-11',
+    operationalPeriodKey: '2026-11',
+    query: { operational_period_key: '2026-11' },
+  });
+  assert.equal(ita.command, 'mark_client_operations_obligation_reported');
+  assert.equal(ita.operational_period_key, '2026-11');
+  assert.equal(ita.canonical_id, 'income_tax_advance::2026-11');
+
+  const pay = buildFilingActionCommandBody({
+    action: 'paid',
+    clientId: 'from',
+    columnKey: 'vat',
+    obligationId: 'ob-vat-nov',
+    canonicalId: 'vat_report::2026-11',
+    operationalPeriodKey: '2026-11',
+    query: { operational_period_key: '2026-11' },
+  });
+  assert.equal(pay.command, 'confirm_client_operations_obligation_tax_payment');
+  assert.equal(pay.operational_period_key, '2026-11');
+});
+
+test('reopening דיווח after filed chrome disables דווח, דווח ושולם and שולם', () => {
+  assert.equal(
+    filingModalActionEnabled({
+      canMutate: true,
+      action: 'report',
+      can_report: false,
+      can_report_and_pay: false,
+      can_mark_paid: false,
+      hasObligation: true,
+    }),
+    false,
+  );
+  assert.equal(
+    filingModalActionEnabled({
+      canMutate: true,
+      action: 'report_and_pay',
+      can_report: false,
+      can_report_and_pay: false,
+      can_mark_paid: false,
+      hasObligation: true,
+    }),
+    false,
+  );
+  assert.equal(
+    filingModalActionEnabled({
+      canMutate: true,
+      action: 'paid',
+      can_report: false,
+      can_report_and_pay: false,
+      can_mark_paid: false,
+      hasObligation: true,
+    }),
+    false,
+  );
+});
+
 test('דווח without obligation_id is also the income-tax advance command path', () => {
   const body = buildFilingActionCommandBody({
     action: 'report',

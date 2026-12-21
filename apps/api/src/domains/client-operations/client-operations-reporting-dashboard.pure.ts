@@ -21,7 +21,6 @@ import {
   exemptDeclarationInventWithoutFact,
   isVatPaturApplicableForOperationalPeriod,
   osekPaturDeclarationTaxYear,
-  parseOperationalPeriodKey,
 } from './client-operations-operational-period.pure.js';
 
 /** Product warning window (calendar days). Does not change statutory due dates. */
@@ -1657,31 +1656,22 @@ export type ExemptDeclarationTabPresentation = {
   kpi_counts: boolean;
 };
 
-export function reportedInOperationalPeriod(
-  lastReportedAt: string | null | undefined,
-  operationalPeriodKey: string,
-): boolean {
-  const reportedPeriod = String(lastReportedAt ?? '').slice(0, 7);
-  return Boolean(reportedPeriod) && reportedPeriod === operationalPeriodKey;
-}
-
-function operationalPeriodRank(periodKey: string): number | null {
-  const parts = parseOperationalPeriodKey(periodKey) ?? parseReportingPeriodKey(periodKey);
-  if (!parts) return null;
-  return parts.year * 12 + parts.month;
-}
-
 /**
  * Selected-tab presentation for הצהרת עוסק פטור.
  * The square replaces identity פטור; backend never asks the UI to show both.
  * New obligation originates on December Y / January Y+1 only.
  * Other months show a square only when a real unfiled obligation fact exists.
+ *
+ * `last_reported_at` is the accountant clock (display only). It never owns the
+ * operational tab and never cancels a confirmed filing status. Tab membership
+ * is `operational_period_key` + obligation identity; submitted comes from
+ * obligation status.
  */
 export function resolveExemptDeclarationTabPresentation(input: {
   operational_period_key: string;
   submitted: boolean;
   has_obligation_fact: boolean;
-  last_reported_at: string | null | undefined;
+  last_reported_at?: string | null | undefined;
 }): ExemptDeclarationTabPresentation {
   const taxYear = osekPaturDeclarationTaxYear(input.operational_period_key);
   if (taxYear == null) {
@@ -1689,26 +1679,13 @@ export function resolveExemptDeclarationTabPresentation(input: {
   }
   const tooltip_key = CO_UI.reporting.cell.exemptDeclaration;
   const originates = isVatPaturApplicableForOperationalPeriod(input.operational_period_key);
-  const inWindow = originates || input.has_obligation_fact || exemptDeclarationInventWithoutFact(input.operational_period_key);
+  const inWindow =
+    originates || input.has_obligation_fact || exemptDeclarationInventWithoutFact(input.operational_period_key);
   if (!inWindow) {
     return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null, kpi_counts: false };
   }
   if (input.submitted) {
-    if (reportedInOperationalPeriod(input.last_reported_at, input.operational_period_key)) {
-      return { tax_year: taxYear, applicable: true, square: 'filed_inactive', tooltip_key, kpi_counts: true };
-    }
-    const tabRank = operationalPeriodRank(input.operational_period_key);
-    const filedRank = operationalPeriodRank(String(input.last_reported_at ?? '').slice(0, 7));
-    if (tabRank != null && filedRank != null && tabRank > filedRank) {
-      return { tax_year: taxYear, applicable: false, square: 'none', tooltip_key: null, kpi_counts: false };
-    }
-    return {
-      tax_year: taxYear,
-      applicable: true,
-      square: 'historical_inactive',
-      tooltip_key,
-      kpi_counts: false,
-    };
+    return { tax_year: taxYear, applicable: true, square: 'filed_inactive', tooltip_key, kpi_counts: true };
   }
   return { tax_year: taxYear, applicable: true, square: 'active', tooltip_key, kpi_counts: true };
 }

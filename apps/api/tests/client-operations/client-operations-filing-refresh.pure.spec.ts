@@ -122,6 +122,116 @@ test('success is allowed only when the refreshed aggregate chrome matches the ac
   );
 });
 
+test('דיווח / דווח ושולם / שולם confirm from refreshed chrome and leftover 11.26 פטור stays filed', () => {
+  const monthly = {
+    rows: [
+      {
+        client_id: 'from',
+        reporting: {
+          cells: {
+            vat: {
+              obligation_id: 'ob-vat-nov',
+              filing_detail: { chrome: 'filed_unpaid' },
+            },
+            income_tax_advance: {
+              obligation_id: 'ob-ita-nov',
+              filing_detail: { chrome: 'filed_paid' },
+            },
+          },
+        },
+      },
+    ],
+  };
+  assert.equal(
+    filingAggregateConfirmsAction({
+      action: 'report',
+      clientId: 'from',
+      columnKey: 'vat',
+      obligationId: 'ob-vat-nov',
+      aggregate: monthly,
+    }),
+    true,
+  );
+  assert.equal(
+    filingAggregateConfirmsAction({
+      action: 'report_and_pay',
+      clientId: 'from',
+      columnKey: 'income_tax_advance',
+      obligationId: 'ob-ita-nov',
+      aggregate: monthly,
+    }),
+    true,
+  );
+  assert.equal(
+    filingAggregateConfirmsAction({
+      action: 'paid',
+      clientId: 'from',
+      columnKey: 'vat',
+      obligationId: 'ob-vat-nov',
+      aggregate: {
+        rows: [
+          {
+            client_id: 'from',
+            reporting: {
+              cells: {
+                vat: {
+                  obligation_id: 'ob-vat-nov',
+                  filing_detail: { chrome: 'filed_paid' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    filingAggregateConfirmsAction({
+      action: 'report',
+      clientId: 'from',
+      columnKey: 'vat',
+      obligationId: 'ob-exempt-2025',
+      aggregate: {
+        rows: [
+          {
+            client_id: 'from',
+            reporting: {
+              cells: {
+                vat: {
+                  obligation_id: 'ob-exempt-2025',
+                  filing_detail: { chrome: 'filed_paid' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    filingAggregateConfirmsAction({
+      action: 'report',
+      clientId: 'from',
+      columnKey: 'vat',
+      aggregate: {
+        rows: [
+          {
+            client_id: 'from',
+            reporting: {
+              cells: {
+                vat: { filing_detail: { chrome: 'pending' } },
+              },
+            },
+          },
+        ],
+      },
+    }),
+    false,
+  );
+});
+
 test('report confirmation finds chrome by obligation id when the column key is missing after refresh', () => {
   const aggregate = {
     rows: [
@@ -280,4 +390,19 @@ test('mark reported rejects a write that did not update a row', () => {
   assert.match(source, /obligationWritePersisted/);
   assert.match(source, /OBLIGATION_FILING_NOT_RECORDED/);
   assert.match(source, /\.select\('id'\)/);
+});
+
+test('exempt declaration square never compares last_reported_at to the operational tab', () => {
+  const dash = read('../../src/domains/client-operations/client-operations-reporting-dashboard.pure.ts');
+  const fn = dash.slice(
+    dash.indexOf('Selected-tab presentation for הצהרת עוסק פטור'),
+    dash.indexOf('export function vatObligationPeriodKeysForOperationalPeriod'),
+  );
+  assert.doesNotMatch(dash, /export function reportedInOperationalPeriod/);
+  assert.doesNotMatch(fn, /reportedInOperationalPeriod/);
+  assert.doesNotMatch(fn, /slice\(0,\s*7\)/);
+  assert.doesNotMatch(fn, /operationalPeriodRank/);
+  assert.match(fn, /last_reported_at` is the accountant clock/);
+  assert.match(fn, /never cancels a confirmed filing status/);
+  assert.match(fn, /filed_inactive/);
 });
