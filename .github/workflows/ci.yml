@@ -89,8 +89,8 @@ jobs:
         run: |
           mkdir -p artifacts/sbom
           if npm sbom --help >/dev/null 2>&1; then
-            (cd apps/api && npm sbom --omit=dev > ../../artifacts/sbom/api.cdx.json)
-            (cd apps/web && npm sbom --omit=dev > ../../artifacts/sbom/web.cdx.json)
+            (cd apps/api && npm sbom --omit=dev --sbom-format=cyclonedx --package-lock-only > ../../artifacts/sbom/api.cdx.json)
+            (cd apps/web && npm sbom --omit=dev --sbom-format=cyclonedx --package-lock-only > ../../artifacts/sbom/web.cdx.json)
           else
             echo "npm sbom is not supported on this npm version; skipping SBOM generation"
             echo '{"skipped":true,"reason":"npm sbom unavailable"}' > artifacts/sbom/skipped.json
