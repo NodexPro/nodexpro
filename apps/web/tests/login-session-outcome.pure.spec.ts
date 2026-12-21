@@ -250,6 +250,34 @@ test('login session GET started before SIGNED_IN is kept; user switch is discard
     }),
     true,
   );
+  assert.equal(
+    canReuseInFlightSession({
+      inFlightGeneration: 1,
+      currentGeneration: 1,
+      inFlightAuthUserId: 'user-b',
+      currentAuthUserId: 'user-b',
+      inFlightOrganizationId: 'org-a',
+      currentOrganizationId: 'org-a',
+    }),
+    true,
+  );
+  assert.equal(
+    canReuseInFlightSession({
+      inFlightGeneration: 1,
+      currentGeneration: 1,
+      inFlightAuthUserId: 'user-b',
+      currentAuthUserId: 'user-b',
+      inFlightOrganizationId: 'org-a',
+      currentOrganizationId: 'org-b',
+    }),
+    false,
+  );
+  const authSrc = read('../src/contexts/AuthContext.tsx');
+  assert.match(authSrc, /inFlightMe\.current = \{/);
+  assert.match(authSrc, /organizationId: startedOrgId/);
+  assert.doesNotMatch(authSrc, /if \(!signal\) inFlightMe/);
+  assert.match(authSrc, /getBackendActiveOrganizationId/);
+  assert.doesNotMatch(authSrc, /apiJson<MeData>\(AUTH\.session, signal \? \{ signal \} : undefined\)/);
 });
 
 test('login navigates after session without waiting to persist public language', () => {

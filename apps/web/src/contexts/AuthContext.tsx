@@ -2,7 +2,11 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { supabase } from '../lib/supabase';
 import { apiJson } from '../api/client';
 import { AUTH } from '../api/endpoints';
-import { setBackendActiveOrganizationId, bumpWorkspaceGeneration } from '../api/org-context';
+import {
+  setBackendActiveOrganizationId,
+  bumpWorkspaceGeneration,
+  getBackendActiveOrganizationId,
+} from '../api/org-context';
 import {
   canReuseInFlightSession,
   classifyAuthIdentityTransition,
@@ -143,7 +147,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const generationRef = useRef(0);
   const authUserIdRef = useRef<string | null>(null);
   const lastWorkspaceRef = useRef<{ userId: string; orgId: string | null } | null>(null);
-  const inFlightMe = useRef<{ generation: number; userId: string | null; promise: Promise<MeData | null> } | null>(null);
+  const inFlightMe = useRef<{
+    generation: number;
+    userId: string | null;
+    organizationId: string | null;
+    promise: Promise<MeData | null>;
+  } | null>(null);
   const orgSwitchLatestRef = useRef<string | null>(null);
   const orgSwitchInFlightRef = useRef<Promise<MeData | null> | null>(null);
 
@@ -253,29 +262,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refetchMe = useCallback(async (signal?: AbortSignal): Promise<MeData | null> => {
     const started = generationRef.current;
     const startedUserId = authUserIdRef.current;
+    const stored = readTabWorkspace(tabStorage());
+    if (stored && stored.userId === startedUserId) {
+      setBackendActiveOrganizationId(stored.organizationId);
+    }
+    const startedOrgId = getBackendActiveOrganizationId();
     if (
-      !signal
-      && inFlightMe.current
+      inFlightMe.current
       && canReuseInFlightSession({
         inFlightGeneration: inFlightMe.current.generation,
         currentGeneration: started,
         inFlightAuthUserId: inFlightMe.current.userId,
         currentAuthUserId: startedUserId,
+        inFlightOrganizationId: inFlightMe.current.organizationId,
+        currentOrganizationId: startedOrgId,
       })
     ) {
-      return inFlightMe.current.promise;
+      const shared = await inFlightMe.current.promise;
+      if (signal?.aborted) return null;
+      return shared;
     }
     setState((prev) => (prev.status === 'session_error' ? { status: 'loading' } : prev));
     const run = (async () => {
       try {
-        const stored = readTabWorkspace(tabStorage());
-        if (stored && stored.userId === authUserIdRef.current) {
-          setBackendActiveOrganizationId(stored.organizationId);
-        }
-        const me = await apiJson<MeData>(AUTH.session, signal ? { signal } : undefined);
+        const me = await apiJson<MeData>(AUTH.session);
         if (
-          signal?.aborted
-          || isStaleRequestGeneration(started, generationRef.current)
+          isStaleRequestGeneration(started, generationRef.current)
           || isStaleSessionRefetchIdentity({
             startedAuthUserId: startedUserId,
             currentAuthUserId: authUserIdRef.current,
@@ -290,8 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return applied;
       } catch (e) {
         if (
-          signal?.aborted
-          || isStaleRequestGeneration(started, generationRef.current)
+          isStaleRequestGeneration(started, generationRef.current)
           || isStaleSessionRefetchIdentity({
             startedAuthUserId: startedUserId,
             currentAuthUserId: authUserIdRef.current,
@@ -317,9 +328,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
     })();
-    if (!signal) inFlightMe.current = { generation: started, userId: startedUserId, promise: run };
+    inFlightMe.current = {
+      generation: started,
+      userId: startedUserId,
+      organizationId: startedOrgId,
+      promise: run,
+    };
     const result = await run;
-    if (!signal && inFlightMe.current?.promise === run) inFlightMe.current = null;
+    if (inFlightMe.current?.promise === run) inFlightMe.current = null;
+    if (signal?.aborted) return null;
     return result;
   }, [applyAuthenticated, dropAuthenticatedWorkspace]);
 

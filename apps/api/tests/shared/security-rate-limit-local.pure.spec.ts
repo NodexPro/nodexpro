@@ -12,4 +12,6 @@ const src = readFileSync(
 test('API class limiter always consumes the shared bucket — no local allow coalescing', () => {
   assert.match(src, /consume_security_rate_bucket/);
   assert.doesNotMatch(src, /consumeLocalRateQuota|seedLocalRateQuota|allow_local|LOCAL_RATE_COALESCE/);
+  assert.match(src, /shouldOverlapAuthSessionRateLimitWithGetUser/);
+  assert.match(src, /req\.securityRateLimitDecision = decisionPromise/);
 });

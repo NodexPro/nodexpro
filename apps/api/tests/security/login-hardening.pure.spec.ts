@@ -23,6 +23,7 @@ import {
   highRiskLoginChallenge,
   isAuthSessionAggregatePath,
   isHighRiskChallengePath,
+  shouldOverlapAuthSessionRateLimitWithGetUser,
 } from '../../src/shared/login-risk.pure.js';
 import { canDiscloseOfficeIncident, officeAlertDedupeKey, officeAlertRecipients } from '../../src/shared/office-login-alert.pure.js';
 import { safeSecurityPayload } from '../../src/shared/security-event.pure.js';
@@ -197,6 +198,11 @@ test('valid password in a high-risk context requires existing MFA without forcin
   assert.equal(isAuthSessionAggregatePath('/api/v1/auth/me'), true);
   assert.equal(isAuthSessionAggregatePath('/api/v1/auth/logout'), false);
   assert.equal(isAuthSessionAggregatePath('/api/v1/auth/commands/verify_mfa'), false);
+  assert.equal(shouldOverlapAuthSessionRateLimitWithGetUser('/api/v1/auth/session', true), true);
+  assert.equal(shouldOverlapAuthSessionRateLimitWithGetUser('/api/v1/auth/me', true), true);
+  assert.equal(shouldOverlapAuthSessionRateLimitWithGetUser('/api/v1/auth/session', false), false);
+  assert.equal(shouldOverlapAuthSessionRateLimitWithGetUser('/api/v1/auth/logout', true), false);
+  assert.equal(shouldOverlapAuthSessionRateLimitWithGetUser('/api/v1/clients', true), false);
   const routes = read('../../src/domains/auth/auth.routes.ts');
   assert.match(routes, /markHighRiskLoginPending/);
   assert.match(routes, /login_challenge/);

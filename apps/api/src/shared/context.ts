@@ -53,6 +53,11 @@ declare global {
       trustedClientIp?: string | null;
       trustedClientIpDisplay?: string;
       context?: RequestContext;
+      /**
+       * In-flight class rate-bucket for GET /auth/session and /auth/me.
+       * Auth awaits this beside getUser. Not a skip of rate limiting.
+       */
+      securityRateLimitDecision?: Promise<'allow' | 'deny' | 'unavailable'>;
     }
   }
 }

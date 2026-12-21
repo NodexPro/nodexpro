@@ -19,6 +19,20 @@ test('session shell does not wait sequentially on income onboarding then commerc
   assert.match(src, /Promise\.all\(\[[\s\S]*isIncomeOnboardingComplete[\s\S]*loadActiveCommercialModuleCodes/);
 });
 
+test('session GET overlaps class rate-bucket with live getUser and still applies the bucket', () => {
+  const auth = readFileSync(join(root, 'src/middleware/auth.ts'), 'utf8');
+  const security = readFileSync(join(root, 'src/middleware/api-security.ts'), 'utf8');
+  assert.match(security, /consume_security_rate_bucket/);
+  assert.match(security, /shouldOverlapAuthSessionRateLimitWithGetUser/);
+  assert.match(security, /req\.securityRateLimitDecision = decisionPromise/);
+  assert.match(auth, /req\.securityRateLimitDecision/);
+  assert.match(auth, /const getUserPromise = supabaseAuth\.auth\.getUser\(token\)/);
+  assert.match(auth, /const rateDecision = await rateDecisionPromise/);
+  assert.match(auth, /TOO_MANY_REQUESTS/);
+  assert.match(auth, /RATE_LIMIT_UNAVAILABLE/);
+  assert.match(auth, /auth\.getUser\(token\)/);
+});
+
 test('auth session aggregate loads org list, preferences, modules, and income onboarding together', () => {
   const src = readFileSync(join(root, 'src/domains/auth/auth.routes.ts'), 'utf8');
   const auth = readFileSync(join(root, 'src/middleware/auth.ts'), 'utf8');

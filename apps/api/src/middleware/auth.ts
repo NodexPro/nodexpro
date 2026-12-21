@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import { config } from '../config.js';
 import { supabaseAdmin } from '../db/client.js';
-import { forbidden, serviceUnavailable, unauthorized } from '../shared/errors.js';
+import { forbidden, serviceUnavailable, tooManyRequests, unauthorized } from '../shared/errors.js';
 import { classifyAuthGetUserFailure, classifyUserLookupError } from '../shared/auth-error-class.pure.js';
 import { noteAuthFailure } from '../shared/independent-diagnostics-counters.js';
 import { explicitOrgHeaderDecision } from '../domains/auth/explicit-org-header.pure.js';
@@ -49,14 +49,30 @@ export async function authMiddleware(req: Request, res: Response, nextFn: NextFu
 
   // Live GoTrue check every request. A process-local getUser TTL would keep a revoked
   // access token authorized until expiry of that window — logout/revocation must fail closed.
+  // Session aggregate: overlap class rate-bucket (started in api-security) with getUser.
+  // Denied/unavailable buckets still win; getUser result is discarded.
   const authStarted = performance.now();
   let authUser: Awaited<ReturnType<typeof supabaseAuth.auth.getUser>>['data']['user'] = null;
   let authError: Awaited<ReturnType<typeof supabaseAuth.auth.getUser>>['error'] = null;
+  const rateDecisionPromise = req.securityRateLimitDecision ?? Promise.resolve('allow' as const);
+  const getUserPromise = supabaseAuth.auth.getUser(token);
+  void getUserPromise.catch(() => undefined);
+  const rateDecision = await rateDecisionPromise;
+  if (rateDecision === 'deny') {
+    recordRequestStageTimings({ auth: performance.now() - authStarted });
+    next(tooManyRequests('Too many requests. Please wait and try again later.', 'TOO_MANY_REQUESTS'));
+    return;
+  }
+  if (rateDecision === 'unavailable') {
+    recordRequestStageTimings({ auth: performance.now() - authStarted });
+    next(serviceUnavailable('This action is temporarily unavailable', 'RATE_LIMIT_UNAVAILABLE'));
+    return;
+  }
   try {
-    const result = await supabaseAuth.auth.getUser(token);
+    const result = await getUserPromise;
     authUser = result.data.user;
     authError = result.error;
-  } catch (error) {
+  } catch {
     recordRequestStageTimings({ auth: performance.now() - authStarted });
     noteAuthFailure();
     next(serviceUnavailable('Authentication service temporarily unavailable', 'AUTH_UNAVAILABLE'));

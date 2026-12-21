@@ -59,12 +59,17 @@ export function canReuseInFlightSession(input: {
   currentGeneration?: number | null;
   inFlightAuthUserId?: string | null;
   currentAuthUserId?: string | null;
+  inFlightOrganizationId?: string | null;
+  currentOrganizationId?: string | null;
 }): boolean {
   if (input.inFlightGeneration == null || input.currentGeneration == null) return false;
   if (input.inFlightGeneration !== input.currentGeneration) return false;
   const inFlightUser = String(input.inFlightAuthUserId ?? '').trim();
   const currentUser = String(input.currentAuthUserId ?? '').trim();
   if (inFlightUser && currentUser && inFlightUser !== currentUser) return false;
+  const inFlightOrg = String(input.inFlightOrganizationId ?? '').trim();
+  const currentOrg = String(input.currentOrganizationId ?? '').trim();
+  if (inFlightOrg && currentOrg && inFlightOrg !== currentOrg) return false;
   return true;
 }
 

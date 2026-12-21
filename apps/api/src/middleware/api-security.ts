@@ -3,7 +3,53 @@ import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
 import { classifyApiRequest, quotaForSecurityClass, requestExceedsClassSize } from '../shared/api-security.pure.js';
 import { originPullSecretMatches, resolveEdgeTrustedIp, shouldRejectUnprotectedOrigin } from '../shared/trusted-proxy.pure.js';
+import { shouldOverlapAuthSessionRateLimitWithGetUser } from '../shared/login-risk.pure.js';
 import { classifyRateLimitStoreError } from './rate-limit.js';
+
+export type SecurityRateLimitDecision = 'allow' | 'deny' | 'unavailable';
+
+function sendSecurityRateLimitDecision(
+  decision: SecurityRateLimitDecision,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (decision === 'deny') {
+    res.status(429).json({ code: 'TOO_MANY_REQUESTS', message: 'Too many requests. Please wait and try again later.' });
+    return;
+  }
+  if (decision === 'unavailable') {
+    res.status(503).json({ code: 'RATE_LIMIT_UNAVAILABLE', message: 'This action is temporarily unavailable' });
+    return;
+  }
+  next();
+}
+
+async function consumeClassSecurityRateLimit(input: {
+  securityClass: string;
+  raw: string;
+  windowMs: number;
+  max: number;
+  failClosed: boolean;
+}): Promise<SecurityRateLimitDecision> {
+  try {
+    const { supabaseAdmin } = await import('../db/client.js');
+    const rpc = await supabaseAdmin.rpc('consume_security_rate_bucket', {
+      p_key: classBucketKey(input.securityClass, input.raw),
+      p_window_seconds: Math.max(1, Math.ceil(input.windowMs / 1000)),
+      p_max: input.max,
+    });
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as { allowed?: boolean } | null;
+      return row?.allowed === false ? 'deny' : 'allow';
+    }
+    if (classifyRateLimitStoreError(String(rpc.error.message ?? ''), rpc.error.code) === 'unavailable' && input.failClosed) {
+      return 'unavailable';
+    }
+    return 'allow';
+  } catch {
+    return input.failClosed ? 'unavailable' : 'allow';
+  }
+}
 
 function classBucketKey(securityClass: string, raw: string): string {
   return createHash('sha256').update(`api-sec:${securityClass}:${raw}`).digest('hex');
@@ -66,29 +112,20 @@ export function apiSecurityMiddleware() {
     if (securityClass === 'health') return next();
 
     const raw = `${req.trustedClientIp ?? req.ip ?? 'unknown'}:${req.context?.user?.id ?? 'anon'}`;
-    try {
-      const { supabaseAdmin } = await import('../db/client.js');
-      const rpc = await supabaseAdmin.rpc('consume_security_rate_bucket', {
-        p_key: classBucketKey(securityClass, raw),
-        p_window_seconds: Math.max(1, Math.ceil(quota.windowMs / 1000)),
-        p_max: quota.max,
-      });
-      if (!rpc.error) {
-        const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as { allowed?: boolean } | null;
-        if (row?.allowed === false) {
-          return res.status(429).json({ code: 'TOO_MANY_REQUESTS', message: 'Too many requests. Please wait and try again later.' });
-        }
-        return next();
-      }
-      if (classifyRateLimitStoreError(String(rpc.error.message ?? ''), rpc.error.code) === 'unavailable' && quota.failClosed) {
-        return res.status(503).json({ code: 'RATE_LIMIT_UNAVAILABLE', message: 'This action is temporarily unavailable' });
-      }
-    } catch {
-      if (quota.failClosed) {
-        return res.status(503).json({ code: 'RATE_LIMIT_UNAVAILABLE', message: 'This action is temporarily unavailable' });
-      }
+    const authorization = req.headers.authorization;
+    const hasBearerToken = typeof authorization === 'string' && authorization.startsWith('Bearer ');
+    const decisionPromise = consumeClassSecurityRateLimit({
+      securityClass,
+      raw,
+      windowMs: quota.windowMs,
+      max: quota.max,
+      failClosed: quota.failClosed,
+    });
+    if (shouldOverlapAuthSessionRateLimitWithGetUser(path, hasBearerToken)) {
+      req.securityRateLimitDecision = decisionPromise;
+      return next();
     }
-    return next();
+    sendSecurityRateLimitDecision(await decisionPromise, res, next);
   };
 }
 

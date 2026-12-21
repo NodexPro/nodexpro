@@ -40,3 +40,14 @@ export function isAuthSessionAggregatePath(path: string): boolean {
   const value = String(path ?? '').split('?')[0] ?? '';
   return /\/auth\/(me|session)$/.test(value);
 }
+
+/**
+ * Overlap class rate-bucket with live getUser on the session aggregate only.
+ * Rate limiting still decides the response. A denied bucket never returns a session.
+ */
+export function shouldOverlapAuthSessionRateLimitWithGetUser(
+  path: string,
+  hasBearerToken: boolean,
+): boolean {
+  return hasBearerToken === true && isAuthSessionAggregatePath(path);
+}
