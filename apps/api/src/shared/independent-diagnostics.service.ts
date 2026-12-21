@@ -7,16 +7,16 @@ import {
   OWNER_DEGRADATION_ALERT_COOLDOWN_MS,
 } from './resilience-deadlines.pure.js';
 import { classifyHttpProbe } from './availability-state.pure.js';
-import { fetchWithDeadline } from './fetch-deadline.js';
+import { fetchWithDeadline, isLocalCircuitOpenError } from './fetch-deadline.js';
 import {
   circuitLoadSnapshot,
-  isCircuitOpen,
   recordDependencyFailure,
   recordDependencySuccess,
 } from './resilience-circuit.service.js';
 import {
   classifyStorageGateway,
   componentProbe,
+  diagnosticDatabasePingPlan,
   heartbeatActivity,
   ownerInternalDownReasons,
   recoveryAlertReasons,
@@ -228,9 +228,10 @@ export async function collectIndependentDiagnosticSample(opts?: {
   const storageUrl = `${config.supabaseUrl.replace(/\/$/, '')}/storage/v1/bucket`;
   const webUrl = resolveDiagnosticsWebUrl(process.env);
 
-  const postgresProbe = (async (): Promise<{ ok: boolean | null; ms: number | null }> => {
-    if (isCircuitOpen()) return { ok: false, ms: null };
-    if (!opts?.pingDatabase) return { ok: null, ms: null };
+  const postgresProbe = (async (): Promise<{ ok: boolean | null; ms: number | null; skipped?: boolean }> => {
+    const plan = diagnosticDatabasePingPlan(circuit.state);
+    if (!plan.ping) return { ok: plan.ok, ms: null, skipped: plan.skipped };
+    if (!opts?.pingDatabase) return { ok: null, ms: null, skipped: true };
     const started = performance.now();
     try {
       const result = await opts.pingDatabase();
@@ -238,8 +239,8 @@ export async function collectIndependentDiagnosticSample(opts?: {
       if (result.ok) recordDependencySuccess();
       else recordDependencyFailure();
       return { ok: result.ok, ms };
-    } catch {
-      recordDependencyFailure();
+    } catch (error) {
+      if (!isLocalCircuitOpenError(error)) recordDependencyFailure();
       return { ok: false, ms: Math.round(performance.now() - started) };
     }
   })();
@@ -310,8 +311,8 @@ export async function collectIndependentDiagnosticSample(opts?: {
     postgres: componentProbe('postgres', {
       ok: postgresOk,
       latencyMs: postgresMs,
-      detail: postgresOk == null ? 'unavailable' : postgresOk ? 'ok' : 'down',
-      skipped: postgresOk == null && !opts?.pingDatabase,
+      detail: postgres.skipped ? 'unavailable' : postgresOk == null ? 'unavailable' : postgresOk ? 'ok' : 'down',
+      skipped: Boolean(postgres.skipped) || (postgresOk == null && !opts?.pingDatabase),
     }),
     auth: probeFromHttpKind(
       'auth',

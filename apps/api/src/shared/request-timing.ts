@@ -54,6 +54,7 @@ import {
 } from './fetch-deadline.js';
 import {
   assertCircuitAllowsTraffic,
+  getCircuitSnapshot,
   recordDependencyFailure,
   recordDependencySuccess,
 } from './resilience-circuit.service.js';
@@ -167,17 +168,19 @@ export const timedFetch: typeof fetch = async (input, init) => {
     const template = toRouteTemplate(url.replace(/^https?:\/\/[^/]+/i, ''));
     store.templates.set(template, (store.templates.get(template) ?? 0) + 1);
   }
+  let attemptGeneration: number | undefined;
   try {
     assertCircuitAllowsTraffic();
+    attemptGeneration = getCircuitSnapshot().generation;
     const response = await fetchWithDeadline(
       input,
       { ...init, signal: mergeAbortSignals([init?.signal, store?.abort?.signal]) },
       deadlineMs,
     );
     if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
-      recordDependencySuccess();
+      recordDependencySuccess(attemptGeneration);
     } else if (response.status >= 500 || response.status === 429) {
-      recordDependencyFailure();
+      recordDependencyFailure(undefined, attemptGeneration);
     }
     const sqlMs = parseSqlDurationFromHeaders(response.headers);
     if (store && sqlMs != null) {
@@ -190,7 +193,7 @@ export const timedFetch: typeof fetch = async (input, init) => {
   } catch (error) {
     if (error instanceof CircuitOpenError) throw error;
     if (error instanceof Error && error.name === 'TimeoutError') {
-      recordDependencyFailure();
+      recordDependencyFailure(undefined, attemptGeneration);
     }
     throw error;
   } finally {

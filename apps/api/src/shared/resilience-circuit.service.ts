@@ -17,7 +17,7 @@ import {
   transitionCircuit,
   type CircuitSnapshot,
 } from './resilience-circuit.pure.js';
-import { CircuitOpenError } from './fetch-deadline.js';
+import { CircuitOpenError, isLocalCircuitOpenError } from './fetch-deadline.js';
 
 type Waiter = {
   resolve: (value: 'ok' | 'reject') => void;
@@ -109,8 +109,10 @@ export function runWithCircuitProbeStore<T>(fn: () => T): T {
   return circuitProbeAls.run({ held: false }, fn);
 }
 
-export function forceCircuitSnapshotForTests(next: CircuitSnapshot): void {
-  snapshot = { ...next };
+export function forceCircuitSnapshotForTests(
+  next: Omit<CircuitSnapshot, 'generation'> & { generation?: number },
+): void {
+  snapshot = { generation: 0, ...next };
   lastStateChangeAt = Date.now();
 }
 
@@ -128,15 +130,57 @@ export function resetResilienceCircuitForTests(): void {
   admissionTail = Promise.resolve();
 }
 
-export function recordDependencySuccess(): void {
-  snapshot = transitionCircuit(currentSnapshot(), 'success', Date.now(), config);
+export function recordDependencySuccess(generation?: number): void {
+  const state = currentSnapshot();
+  if (generation != null && generation !== state.generation) return;
+  snapshot = transitionCircuit(state, 'success', Date.now(), config);
   lastStateChangeAt = Date.now();
 }
 
 /** Only real dependency attempts. Local CircuitOpenError must not call this. */
-export function recordDependencyFailure(): void {
-  snapshot = transitionCircuit(currentSnapshot(), 'failure', Date.now(), config);
+export function recordDependencyFailure(cause?: unknown, generation?: number): void {
+  if (isLocalCircuitOpenError(cause)) return;
+  const state = currentSnapshot();
+  if (generation != null && generation !== state.generation) return;
+  snapshot = transitionCircuit(state, 'failure', Date.now(), config);
   lastStateChangeAt = Date.now();
+}
+
+export function withCircuitRecoveryProbe<T>(probe: () => Promise<T>): Promise<T> {
+  return runWithCircuitProbeStore(async () => {
+    const allowed = await withAdmission((): 'ok' | 'denied' => {
+      const state = currentSnapshot();
+      if (state.state === 'open') return 'denied';
+      if (state.state === 'half_open' && !takeHalfOpenProbe()) return 'denied';
+      return 'ok';
+    });
+    if (allowed !== 'ok') throw new CircuitOpenError();
+    try {
+      return await probe();
+    } finally {
+      await withAdmission(() => {
+        releaseHalfOpenProbe();
+      });
+    }
+  });
+}
+
+export async function runBoundedReadinessProbe(ping: () => Promise<boolean>): Promise<boolean> {
+  if (isCircuitOpen()) return false;
+  try {
+    return await withCircuitRecoveryProbe(async () => {
+      const generation = getCircuitSnapshot().generation;
+      const ok = await ping();
+      if (ok) recordDependencySuccess(generation);
+      else recordDependencyFailure(undefined, generation);
+      return ok;
+    });
+  } catch (error) {
+    if (isLocalCircuitOpenError(error)) return false;
+    const generation = getCircuitSnapshot().generation;
+    recordDependencyFailure(error, generation);
+    return false;
+  }
 }
 
 export function isCircuitOpen(): boolean {
@@ -256,8 +300,8 @@ export async function acquireRequestSlot(input: {
   return () => {
     if (released) return;
     released = true;
-    releaseHalfOpenProbe();
     void withAdmission(() => {
+      releaseHalfOpenProbe();
       releaseReserved({ tenant, background });
       grantFittingWaiter();
     });

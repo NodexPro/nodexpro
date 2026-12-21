@@ -54,11 +54,7 @@ import {
   logPdfEngineStartupProbe,
 } from './domains/income/income-document-pdf-browser.service.js';
 import { publicLivenessResponse, publicReadinessResponse } from './shared/public-health.pure.js';
-import {
-  isCircuitOpen,
-  recordDependencyFailure,
-  recordDependencySuccess,
-} from './shared/resilience-circuit.service.js';
+import { runBoundedReadinessProbe } from './shared/resilience-circuit.service.js';
 import {
   authSessionRequestDeadlineMiddleware,
   mapResilienceError,
@@ -208,24 +204,14 @@ app.get('/api/v1/live', (_req, res) => {
 
 app.get('/api/v1/ready', async (_req, res) => {
   // Readiness: bounded PostgreSQL probe. Scheduler must use this, not liveness.
-  if (isCircuitOpen()) {
-    const { status, body } = publicReadinessResponse(false);
-    res.status(status).json(body);
-    return;
-  }
-  let ready = false;
-  try {
+  // Holds the half-open circuit probe so monitoring cannot record CircuitOpenError as a new DB failure.
+  const ready = await runBoundedReadinessProbe(async () => {
     const { error } = await supabaseAdmin
       .from('organizations')
       .select('id', { head: true, count: 'exact' })
       .limit(1);
-    ready = !error;
-    if (ready) recordDependencySuccess();
-    else recordDependencyFailure();
-  } catch {
-    recordDependencyFailure();
-    ready = false;
-  }
+    return !error;
+  });
   const { status, body } = publicReadinessResponse(ready);
   res.status(status).json(body);
 });

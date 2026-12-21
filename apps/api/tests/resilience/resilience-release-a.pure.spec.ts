@@ -38,6 +38,7 @@ import { publicLivenessResponse, publicReadinessResponse, schedulerShouldPost } 
 import {
   classifyStorageGateway,
   componentProbe,
+  diagnosticDatabasePingPlan,
   heartbeatActivity,
   ownerInternalDownReasons,
   platformHealthFromIndependentProbe,
@@ -76,15 +77,29 @@ test('circuit opens after consecutive failures, half-opens, and bulkhead rejects
   snap = transitionCircuit(snap, 'failure', 2, config);
   snap = transitionCircuit(snap, 'failure', 3, config);
   assert.equal(snap.state, 'open');
+  assert.equal(snap.generation, 1);
+  const openedAt = snap.openedAt;
+  snap = transitionCircuit(snap, 'failure', 50, config);
+  assert.equal(snap.state, 'open');
+  assert.equal(snap.openedAt, openedAt);
+  assert.equal(snap.generation, 1);
   assert.equal(circuitAllowsProbe(snap, config), false);
   snap = transitionCircuit(snap, 'tick', 2000, config);
   assert.equal(snap.state, 'half_open');
+  assert.equal(snap.generation, 1);
   assert.equal(circuitAllowsProbe(snap, config), true);
   snap = transitionCircuit(snap, 'success', 2001, config);
   assert.equal(snap.state, 'closed');
+  assert.equal(snap.generation, 2);
   assert.equal(decideSlot({ inFlight: 12, limit: 12, queued: 8, queueLimit: 8 }), 'reject');
   assert.equal(decideSlot({ inFlight: 11, limit: 12, queued: 0, queueLimit: 8 }), 'run');
   assert.equal(decideSlot({ inFlight: 12, limit: 12, queued: 0, queueLimit: 8 }), 'queue');
+});
+
+test('diagnostic DB ping skips half_open so monitoring does not steal the recovery probe', () => {
+  assert.deepEqual(diagnosticDatabasePingPlan('closed'), { ping: true, ok: null, skipped: false });
+  assert.deepEqual(diagnosticDatabasePingPlan('open'), { ping: false, ok: false, skipped: false });
+  assert.deepEqual(diagnosticDatabasePingPlan('half_open'), { ping: false, ok: null, skipped: true });
 });
 
 test('admission is floor(PostgREST budget 12 / instance count), not 40/12', () => {
@@ -440,11 +455,14 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   const scheduler = readFileSync(join(repoRoot, '.github/workflows/work-engine-scheduler.yml'), 'utf8');
   assert.match(index, /publicLivenessResponse/);
   assert.match(index, /app\.get\('\/api\/v1\/ready'/);
+  assert.match(index, /runBoundedReadinessProbe/);
+  assert.doesNotMatch(index, /catch \{\s*recordDependencyFailure\(\);/);
   assert.doesNotMatch(
     index.slice(index.indexOf("app.get('/api/v1/health'"), index.indexOf("app.get('/api/v1/live'")),
     /from\('organizations'\)/,
   );
   assert.match(timing, /fetchWithDeadline/);
+  assert.match(timing, /attemptGeneration/);
   assert.match(timing, /AbortSignal \/ HTTP abort is not a PostgreSQL cancel/);
   assert.match(auth, /AUTH_UNAVAILABLE/);
   assert.match(auth, /USER_LOOKUP_UNAVAILABLE/);
@@ -461,6 +479,8 @@ test('health handler is liveness; ready is bounded; timedFetch uses deadlines; g
   assert.match(diagnostics, /storage\/v1\/bucket/);
   assert.match(diagnostics, /classifyStorageGateway/);
   assert.match(diagnostics, /circuit\.state !== 'open'/);
+  assert.match(diagnostics, /diagnosticDatabasePingPlan/);
+  assert.match(diagnostics, /isLocalCircuitOpenError/);
   assert.match(diagnostics, /backupLastOk/);
   assert.doesNotMatch(diagnostics, /backupLastAt != null/);
   assert.doesNotMatch(diagnostics, /ok: true, latencyMs: 0, detail: 'process_up'/);

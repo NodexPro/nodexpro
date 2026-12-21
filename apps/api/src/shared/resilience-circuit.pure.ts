@@ -13,10 +13,11 @@ export type CircuitSnapshot = {
   consecutiveFailures: number;
   openedAt: number | null;
   halfOpenProbes: number;
+  generation: number;
 };
 
-export function emptyCircuitSnapshot(): CircuitSnapshot {
-  return { state: 'closed', consecutiveFailures: 0, openedAt: null, halfOpenProbes: 0 };
+export function emptyCircuitSnapshot(generation = 0): CircuitSnapshot {
+  return { state: 'closed', consecutiveFailures: 0, openedAt: null, halfOpenProbes: 0, generation };
 }
 
 export function transitionCircuit(
@@ -27,24 +28,40 @@ export function transitionCircuit(
 ): CircuitSnapshot {
   if (event === 'tick' && current.state === 'open' && current.openedAt != null) {
     if (now - current.openedAt >= config.openMs) {
-      return { state: 'half_open', consecutiveFailures: current.consecutiveFailures, openedAt: current.openedAt, halfOpenProbes: 0 };
+      return {
+        state: 'half_open',
+        consecutiveFailures: current.consecutiveFailures,
+        openedAt: current.openedAt,
+        halfOpenProbes: 0,
+        generation: current.generation,
+      };
     }
   }
   if (event === 'success') {
-    return emptyCircuitSnapshot();
+    return emptyCircuitSnapshot(current.generation + 1);
   }
   if (event === 'failure') {
+    if (current.state === 'open') {
+      return current;
+    }
     if (current.state === 'half_open') {
       return {
         state: 'open',
         consecutiveFailures: current.consecutiveFailures + 1,
         openedAt: now,
         halfOpenProbes: 0,
+        generation: current.generation + 1,
       };
     }
     const failures = current.consecutiveFailures + 1;
     if (failures >= config.failureThreshold) {
-      return { state: 'open', consecutiveFailures: failures, openedAt: now, halfOpenProbes: 0 };
+      return {
+        state: 'open',
+        consecutiveFailures: failures,
+        openedAt: now,
+        halfOpenProbes: 0,
+        generation: current.generation + 1,
+      };
     }
     return { ...current, consecutiveFailures: failures };
   }

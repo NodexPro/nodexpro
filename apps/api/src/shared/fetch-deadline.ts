@@ -19,6 +19,13 @@ export class CircuitOpenError extends Error {
   }
 }
 
+export function isLocalCircuitOpenError(error: unknown): boolean {
+  if (error instanceof CircuitOpenError) return true;
+  if (!error || typeof error !== 'object') return false;
+  const row = error as { name?: string; code?: string };
+  return row.name === 'CircuitOpenError' || row.code === 'CIRCUIT_OPEN';
+}
+
 export function mergeAbortSignals(signals: Array<AbortSignal | undefined | null>): AbortSignal {
   const live = signals.filter((signal): signal is AbortSignal => Boolean(signal));
   if (live.length === 0) {

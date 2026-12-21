@@ -85,6 +85,16 @@ export function resolveDiagnosticsWebUrl(env: {
   return first ? first.replace(/\/$/, '') : null;
 }
 
+export function diagnosticDatabasePingPlan(circuitState: string): {
+  ping: boolean;
+  ok: boolean | null;
+  skipped: boolean;
+} {
+  if (circuitState === 'closed') return { ping: true, ok: null, skipped: false };
+  if (circuitState === 'open') return { ping: false, ok: false, skipped: false };
+  return { ping: false, ok: null, skipped: true };
+}
+
 export function ownerInternalDownReasons(input: {
   postgres: ProbeStatus;
   auth: ProbeStatus;
