@@ -5,12 +5,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CLIENT_SECURE_DOCUMENT_INTAKE_PATH,
+  INTAKE_COLLECT_PUT_CONCURRENCY,
   intakeAcceptedCountCopy,
   intakeCollectSelectionStartsSend,
   intakeCollectSendDisabled,
   intakeCollectTransferInFlight,
   intakeSessionHasPendingScan,
   parseClientSecureIntakeSearch,
+  runIntakeCollectPool,
 } from '../src/pages/client-secure-document-intake.pure.ts';
 import {
   blobTypeForPreview,
@@ -66,8 +68,14 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(page, /queued\.length === 0/);
   assert.match(page, /sendLockRef/);
   assert.match(page, /intakeCollectSelectionStartsSend/);
-  assert.match(page, /intakeSessionHasPendingScan\(latest\.session_files\)/);
+  assert.match(page, /runIntakeCollectPool/);
+  assert.match(page, /INTAKE_COLLECT_PUT_CONCURRENCY/);
+  assert.match(page, /needsPoll \|\| intakeSessionHasPendingScan\(latest\.session_files\)/);
   assert.doesNotMatch(page, /\[parsed, sessionToken\]/);
+  assert.doesNotMatch(
+    page,
+    /complete_upload[\s\S]*abort_upload/,
+  );
   assert.match(page, /putFileToSignedUploadUrl/);
   assert.match(page, /stillScanning/);
   assert.doesNotMatch(page, /setWaitingOnScan\(true\)/);
@@ -100,7 +108,7 @@ test('collect page is Deep Ocean, session-in-memory, and separate from /mail', (
   assert.match(registry, /nx-co-sheet__folder-unread/);
 });
 
-test('queued PDF is ready to send; uploading or scanning keeps attach-and-send disabled', () => {
+test('queued PDF is ready to send; uploading or scanning keeps attach-and-send disabled', async () => {
   assert.equal(intakeCollectTransferInFlight('queued'), false);
   assert.equal(intakeCollectTransferInFlight('uploading'), true);
   assert.equal(intakeCollectTransferInFlight('scanning'), true);
@@ -149,6 +157,19 @@ test('queued PDF is ready to send; uploading or scanning keeps attach-and-send d
     }),
     'התקבלו 2 מסמכים',
   );
+  assert.equal(INTAKE_COLLECT_PUT_CONCURRENCY, 4);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const seen: number[] = [];
+  await runIntakeCollectPool([1, 2, 3, 4, 5], 2, async (item) => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    seen.push(item);
+    await new Promise((resolve) => setTimeout(resolve, 8));
+    inFlight -= 1;
+  });
+  assert.deepEqual(seen.slice().sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+  assert.equal(maxInFlight <= 2, true);
 });
 
 test('preview blob uses real document MIME so PDF viewers are not given octet-stream', () => {

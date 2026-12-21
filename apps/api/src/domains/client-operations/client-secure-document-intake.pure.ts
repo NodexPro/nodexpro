@@ -35,10 +35,31 @@ export const CLIENT_SECURE_INTAKE_FILE_PAGE_SIZE = 100;
 export const CLIENT_SECURE_INTAKE_FAIR_BATCH = 4;
 export const CLIENT_SECURE_INTAKE_SCAN_TICK_MS = 2000;
 export const CLIENT_SECURE_INTAKE_SCAN_IDLE_TICK_MS = 15_000;
+/** Small files only. Max 10 MB download stays on the worker so complete_upload cannot hit the HTTP wall. */
+export const CLIENT_SECURE_INTAKE_INLINE_CONTENT_REVIEW_MAX_BYTES = 1 * 1024 * 1024;
 
 /** Idle claim backoff only. Does not change HTTP timeouts. */
 export function intakeScanWorkerNextDelayMs(hadWork: boolean): number {
   return hadWork === true ? CLIENT_SECURE_INTAKE_SCAN_TICK_MS : CLIENT_SECURE_INTAKE_SCAN_IDLE_TICK_MS;
+}
+
+export function intakeScanWorkerHadWork(input: {
+  processed: number;
+  skipped: number;
+  dead: number;
+}): boolean {
+  return input.processed + input.skipped + input.dead > 0;
+}
+
+export function shouldInlineIntakeContentReview(input: {
+  declaredBytes: number;
+  ownerFixture: boolean;
+}): boolean {
+  if (input.ownerFixture === true) return false;
+  const bytes = Number(input.declaredBytes);
+  if (!Number.isFinite(bytes) || bytes <= 0) return false;
+  if (bytes > CLIENT_SECURE_INTAKE_MAX_FILE_BYTES) return false;
+  return bytes <= CLIENT_SECURE_INTAKE_INLINE_CONTENT_REVIEW_MAX_BYTES;
 }
 export const CLIENT_SECURE_INTAKE_SESSION_TTL_MS = 30 * 60 * 1000;
 export const CLIENT_SECURE_INTAKE_UPLOAD_TTL_MS = 15 * 60 * 1000;

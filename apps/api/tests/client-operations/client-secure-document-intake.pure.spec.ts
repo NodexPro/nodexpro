@@ -19,7 +19,9 @@ import {
   contentReviewOrgMatches,
   intakeFinalScanStatus,
   isContentReviewReceivedDownloadable,
+  intakeScanWorkerHadWork,
   intakeScanWorkerNextDelayMs,
+  shouldInlineIntakeContentReview,
   parseContentReviewOrgId,
   parseOwnerFixtureAllowlist,
   intakeScanAdapterMode,
@@ -255,6 +257,20 @@ test('50 received files coalesce to one Work Engine key and scanner stays fail-c
   );
   assert.equal(intakeScanWorkerNextDelayMs(true), 2000);
   assert.equal(intakeScanWorkerNextDelayMs(false), 15_000);
+  assert.equal(intakeScanWorkerHadWork({ processed: 0, skipped: 1, dead: 0 }), true);
+  assert.equal(intakeScanWorkerHadWork({ processed: 0, skipped: 0, dead: 0 }), false);
+  assert.equal(
+    shouldInlineIntakeContentReview({ declaredBytes: 70_300, ownerFixture: false }),
+    true,
+  );
+  assert.equal(
+    shouldInlineIntakeContentReview({ declaredBytes: 10 * 1024 * 1024, ownerFixture: false }),
+    false,
+  );
+  assert.equal(
+    shouldInlineIntakeContentReview({ declaredBytes: 70_300, ownerFixture: true }),
+    false,
+  );
   assert.equal(
     intakeSyntheticAllowlistPath({
       intakeOwnerFixture: false,

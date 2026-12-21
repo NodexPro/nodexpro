@@ -30,6 +30,7 @@ import {
   CLIENT_SECURE_INTAKE_MAX_BATCH_BYTES,
   CLIENT_SECURE_INTAKE_MAX_BATCH_FILES,
   CLIENT_SECURE_INTAKE_FILE_PAGE_SIZE,
+  CLIENT_SECURE_INTAKE_FAIR_BATCH,
   CLIENT_SECURE_INTAKE_MAX_FILE_BYTES,
   CLIENT_SECURE_INTAKE_MAX_LINK_BYTES,
   CLIENT_SECURE_INTAKE_SESSION_TTL_MS,
@@ -45,6 +46,7 @@ import {
   ownerIntakeFixtureBound,
   ownerIntakePublicPathOpen,
   parseIntakeToken,
+  shouldInlineIntakeContentReview,
   sessionFileStatusFromUpload,
   tabScopeToIntakeKind,
   validateIntakeBatchQuota,
@@ -760,12 +762,23 @@ export async function beginClientSecureIntakeBatch(input: {
   });
   if (reserved.error) throw mapIntakeRpcError(reserved.error.message);
   const itemsRaw = (reserved.data as { items?: Array<{ upload_id: string; storage_key: string; declared_bytes: number }> } | null)?.items ?? [];
-  const signedResults = await Promise.all(
-    itemsRaw.map(async (item) => {
-      const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(item.storage_key, { upsert: false });
-      return { item, signed };
-    }),
-  );
+  const signedResults: Array<{
+    item: { upload_id: string; storage_key: string; declared_bytes: number };
+    signed: { error: { message?: string } | null; data: { signedUrl?: string } | null };
+  }> = [];
+  for (let offset = 0; offset < itemsRaw.length; offset += CLIENT_SECURE_INTAKE_FAIR_BATCH) {
+    const chunk = itemsRaw.slice(offset, offset + CLIENT_SECURE_INTAKE_FAIR_BATCH);
+    signedResults.push(
+      ...(await Promise.all(
+        chunk.map(async (item) => {
+          const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(item.storage_key, {
+            upsert: false,
+          });
+          return { item, signed };
+        }),
+      )),
+    );
+  }
   const items: Array<{ upload_id: string; signed_url: string; storage_key: string; method: 'PUT'; max_bytes: number }> = [];
   for (const { item, signed } of signedResults) {
     if (signed.error || !signed.data?.signedUrl) {
@@ -827,13 +840,24 @@ export async function completeClientSecureIntakeUpload(input: {
   });
   if (marked.error) throw mapIntakeRpcError(marked.error.message);
   if (marked.data !== true) throw badRequest('Upload is not pending');
-  if (loaded.intake.owner_fixture === true || loaded.intake.organization_owner_intake_fixture === true) {
-    requestIntakeScanWake();
+  const ownerFixture =
+    loaded.intake.owner_fixture === true || loaded.intake.organization_owner_intake_fixture === true;
+  if (
+    shouldInlineIntakeContentReview({
+      declaredBytes: row.declared_bytes,
+      ownerFixture,
+    })
+  ) {
+    try {
+      await processContentReviewUploadNow({
+        organizationId: loaded.intake.organization_id,
+        uploadId: row.id,
+      });
+    } catch {
+      requestIntakeScanWake();
+    }
   } else {
-    await processContentReviewUploadNow({
-      organizationId: loaded.intake.organization_id,
-      uploadId: row.id,
-    });
+    requestIntakeScanWake();
   }
   return buildPublicAggregate({ ...loaded, gateOpen: true });
 }

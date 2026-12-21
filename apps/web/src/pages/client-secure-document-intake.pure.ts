@@ -1,6 +1,7 @@
 export const CLIENT_SECURE_DOCUMENT_INTAKE_PATH = '/collect';
 export const CONTENT_REVIEW_SCAN_KIND = 'antivirus_not_performed';
 export const INTAKE_POLL_MAX_ATTEMPTS = 20;
+export const INTAKE_COLLECT_PUT_CONCURRENCY = 4;
 
 export function isIntakeFileTerminalStatus(status: string): boolean {
   return status === 'accepted' || status === 'duplicate' || status === 'failed' || status === 'rejected' || status === 'error';
@@ -67,4 +68,24 @@ export function formatIntakeFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} KB`;
   return `${Math.round(bytes / (1024 * 102.4)) / 10} MB`;
+}
+
+export async function runIntakeCollectPool<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  let next = 0;
+  const pump = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      if (item === undefined) continue;
+      await worker(item, index);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, () => pump()));
 }

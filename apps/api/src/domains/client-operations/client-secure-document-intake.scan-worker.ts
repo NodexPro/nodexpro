@@ -19,6 +19,7 @@ import {
   intakeClamVerdictIsClean,
   intakeClamVerdictRejects,
   intakeScanAdapterMode,
+  intakeScanWorkerHadWork,
   intakeScanWorkerNextDelayMs,
   syntheticFixtureScanVerdict,
 } from './client-secure-document-intake.pure.js';
@@ -149,6 +150,7 @@ async function processOne(
 
 let intakeScanTimer: ReturnType<typeof setTimeout> | null = null;
 let intakeScanInFlight = false;
+let intakeScanWakePending = false;
 
 async function runIntakeScanTick(): Promise<boolean> {
   if (intakeScanInFlight) return false;
@@ -162,7 +164,7 @@ async function runIntakeScanTick(): Promise<boolean> {
     const fixture = await processOwnerFixtureIntakeScanJobs();
     const review = await processContentReviewIntakeScanJobs();
     hadWork =
-      live.processed + live.dead + fixture.processed + fixture.dead + review.processed + review.dead > 0;
+      intakeScanWorkerHadWork(live) || intakeScanWorkerHadWork(fixture) || intakeScanWorkerHadWork(review);
   } catch {
     /* fail-closed: retry next tick */
   } finally {
@@ -176,14 +178,19 @@ function scheduleIntakeScanTick(delayMs: number): void {
   intakeScanTimer = setTimeout(() => {
     void (async () => {
       const hadWork = await runIntakeScanTick();
-      scheduleIntakeScanTick(intakeScanWorkerNextDelayMs(hadWork));
+      const immediate = intakeScanWakePending;
+      intakeScanWakePending = false;
+      scheduleIntakeScanTick(immediate ? 0 : intakeScanWorkerNextDelayMs(hadWork));
     })();
   }, delayMs);
   intakeScanTimer.unref?.();
 }
 
 export function requestIntakeScanWake(): void {
-  if (intakeScanInFlight) return;
+  if (intakeScanInFlight) {
+    intakeScanWakePending = true;
+    return;
+  }
   scheduleIntakeScanTick(0);
 }
 
@@ -191,16 +198,21 @@ export async function processContentReviewUploadNow(input: {
   organizationId: string;
   uploadId: string;
 }): Promise<void> {
-  if (localScannerConfigured() && (await loadScannerHeartbeatReady())) {
+  try {
+    if (localScannerConfigured() && (await loadScannerHeartbeatReady())) {
+      requestIntakeScanWake();
+      return;
+    }
+    const job = await lockScanningUploadForContentReview(input);
+    if (!job) {
+      requestIntakeScanWake();
+      return;
+    }
+    const result = await processOne(job, 'content_review');
+    if (result !== 'processed') requestIntakeScanWake();
+  } catch {
     requestIntakeScanWake();
-    return;
   }
-  const job = await lockScanningUploadForContentReview(input);
-  if (!job) {
-    requestIntakeScanWake();
-    return;
-  }
-  await processOne(job, 'content_review');
 }
 
 export function startClientSecureIntakeScanWorker(): void {

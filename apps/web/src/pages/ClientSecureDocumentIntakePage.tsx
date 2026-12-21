@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { putFileToSignedUploadUrl } from '../lib/document-direct-upload.client';
 import {
   CONTENT_REVIEW_SCAN_KIND,
+  INTAKE_COLLECT_PUT_CONCURRENCY,
   INTAKE_POLL_MAX_ATTEMPTS,
   formatIntakeFileSize,
   intakeAcceptedCountCopy,
@@ -15,6 +16,7 @@ import {
   intakeSessionHasPendingScan,
   isIntakeFileTerminalStatus,
   parseClientSecureIntakeSearch,
+  runIntakeCollectPool,
 } from './client-secure-document-intake.pure';
 import { ClientDocumentPublicShell } from './ClientDocumentPublicShell';
 
@@ -159,36 +161,35 @@ export function ClientSecureDocumentIntakePage() {
       setAggregate(begun);
       const uploads = begun.uploads ?? [];
       const failedPuts = new Set<string>();
-      await Promise.all(
-        uploads.map(async (grant, i) => {
-          const local = queued[i];
-          if (!local) return;
+      await runIntakeCollectPool(uploads, INTAKE_COLLECT_PUT_CONCURRENCY, async (grant, i) => {
+        const local = queued[i];
+        if (!local) return;
+        setFiles((prev) =>
+          prev.map((row) => (row.id === local.id ? { ...row, status: 'uploading', progress: 0 } : row)),
+        );
+        try {
+          await putFileToSignedUploadUrl(grant.signed_url, local.file, (ratio) => {
+            setFiles((prev) =>
+              prev.map((row) => (row.id === local.id ? { ...row, progress: Math.round(ratio * 100) } : row)),
+            );
+          });
           setFiles((prev) =>
-            prev.map((row) => (row.id === local.id ? { ...row, status: 'uploading', progress: 0 } : row)),
+            prev.map((row) => (row.id === local.id ? { ...row, status: 'scanning', progress: 100 } : row)),
           );
-          try {
-            await putFileToSignedUploadUrl(grant.signed_url, local.file, (ratio) => {
-              setFiles((prev) =>
-                prev.map((row) => (row.id === local.id ? { ...row, progress: Math.round(ratio * 100) } : row)),
-              );
-            });
-            setFiles((prev) =>
-              prev.map((row) => (row.id === local.id ? { ...row, status: 'scanning', progress: 100 } : row)),
-            );
-          } catch (e) {
-            failedPuts.add(local.id);
-            setFiles((prev) =>
-              prev.map((row) =>
-                row.id === local.id
-                  ? { ...row, status: 'failed', reason: userFacingApiMessage(e, lang) }
-                  : row,
-              ),
-            );
-            await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
-          }
-        }),
-      );
+        } catch (e) {
+          failedPuts.add(local.id);
+          setFiles((prev) =>
+            prev.map((row) =>
+              row.id === local.id
+                ? { ...row, status: 'failed', reason: userFacingApiMessage(e, lang) }
+                : row,
+            ),
+          );
+          await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
+        }
+      });
       let latest = begun;
+      let needsPoll = false;
       for (let i = 0; i < uploads.length; i += 1) {
         const local = queued[i];
         const grant = uploads[i];
@@ -211,21 +212,22 @@ export function ClientSecureDocumentIntakePage() {
                   : remote?.status === 'failed'
                     ? 'failed'
                     : 'scanning';
+          if (nextStatus === 'scanning') needsPoll = true;
           setFiles((prev) =>
             prev.map((row) => (row.id === local.id ? { ...row, status: nextStatus } : row)),
           );
-        } catch (e) {
+        } catch {
+          needsPoll = true;
           setFiles((prev) =>
-            prev.map((row) =>
-              row.id === local.id
-                ? { ...row, status: 'failed', reason: userFacingApiMessage(e, lang) }
-                : row,
-            ),
+            prev.map((row) => (row.id === local.id ? { ...row, status: 'scanning', progress: 100 } : row)),
           );
-          await command('abort_upload', { upload_id: grant.upload_id }).catch(() => undefined);
         }
       }
-      if (parsed && sessionToken && intakeSessionHasPendingScan(latest.session_files)) {
+      if (
+        parsed &&
+        sessionToken &&
+        (needsPoll || intakeSessionHasPendingScan(latest.session_files))
+      ) {
         for (let n = 0; n < INTAKE_POLL_MAX_ATTEMPTS; n += 1) {
           const next = await load(parsed.token, sessionToken);
           setAggregate(next);
