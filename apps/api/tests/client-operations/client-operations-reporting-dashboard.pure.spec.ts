@@ -16,7 +16,9 @@ import {
   buildReportingKpiCards,
   applyOfficeInactiveReportingPresentation,
   buildReportingRowPresentation,
+  nationalInsuranceDeductionsPeriodicDueDate,
   nationalInsuranceDeductionsPeriodicSubmitted,
+  NATIONAL_INSURANCE_DEDUCTIONS_PERIODIC_DUE_DAY,
   payrollWorkflowCountsAsSubmitted,
   resolveAnnualReportKpiFact,
   resolveCapitalDeclarationKpiFact,
@@ -39,6 +41,7 @@ import {
   reportingKindAffectsRowTone,
   reportingKindIsInformational,
   reportingRowToneIncompleteCells,
+  operationalReportingFilterFacetFromReporting,
   REPORTING_ROW_TONE_PAINT_COLUMN_KEYS,
   resolvePreviousPeriodVatCalendarDue,
   resolveReportingCellTone,
@@ -2640,6 +2643,8 @@ test('reporting dashboard wiring stays presentation-owned: payroll workflow, tax
   );
   assert.match(dashboardService, /payrollWorkflowCountsAsSubmitted/);
   assert.match(dashboardService, /nationalInsuranceDeductionsPeriodicSubmitted/);
+  assert.match(dashboardService, /nationalInsuranceDeductionsPeriodicDueDate/);
+  assert.doesNotMatch(dashboardService, /resolveNationalInsuranceDeductionsDueDate/);
   assert.match(dashboardService, /taxByClient/);
   assert.match(dashboardService, /resolvePreviousPeriodVatCalendarDue/);
   assert.doesNotMatch(dashboardService, /material_brought/);
@@ -3211,6 +3216,620 @@ test('inactive unfiled historical VAT is reportable; submitted/paid/N/A stay pre
     }),
     false,
   );
+});
+
+function niDedCell(input: {
+  period: string;
+  today: string;
+  reported_102?: boolean;
+  reported_100?: boolean;
+  applicable?: boolean;
+}): ReturnType<typeof buildReportingCellPresentation> {
+  const applicable = input.applicable !== false;
+  return buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'national_insurance_deductions',
+      applicable,
+      submittedOverride: nationalInsuranceDeductionsPeriodicSubmitted({
+        reported_102: input.reported_102 ?? false,
+        reported_100: input.reported_100 ?? false,
+      }),
+      operationalPeriodKey: input.period,
+      facts: [],
+      calendarDueDate: applicable ? nationalInsuranceDeductionsPeriodicDueDate(input.period) : null,
+    }),
+    input.today,
+  );
+}
+
+test('locked invariants: VAT windows, unknown deadline, ITD warning, NI 126, payroll, עצמאי', () => {
+  assert.equal(CLIENT_OPERATIONS_REPORTING_WARNING_DAYS, 4);
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: '2026-11-20', today: TODAY }), 'neutral_open');
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: '2026-11-19', today: TODAY }), 'warning');
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: '2026-11-16', today: TODAY }), 'urgent');
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: TODAY, today: TODAY }), 'urgent');
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: '2026-11-14', today: TODAY }), 'overdue');
+  assert.equal(resolveReportingCellTone({ applicable: true, submitted: false, due_date: null, today: TODAY }), 'unknown');
+  assert.equal(isAuthoritativeLegalOverdue(null, TODAY), false);
+  assert.equal(reportingKindAffectsRowTone('payroll'), false);
+  assert.equal(reportingKindIsInformational('national_insurance'), true);
+  assert.equal(nationalInsuranceDeductionsPeriodicSubmitted({ reported_102: false, reported_100: false }), false);
+  const itdEve = buildReportingCellPresentation(
+    buildReportingCellInputFromFacts({
+      kind: 'income_tax_deductions',
+      applicable: true,
+      submittedOverride: false,
+      operationalPeriodKey: '2026-11',
+      facts: [],
+      calendarDueDate: '2026-12-15',
+    }),
+    '2026-12-14',
+  );
+  assert.equal(itdEve.tone, 'urgent');
+  assert.equal(itdEve.overdue, false);
+});
+
+test('NI 100/102 due is the 15th of the month after the selected tab, not Date.now() or Reporting Calendar', () => {
+  assert.equal(NATIONAL_INSURANCE_DEDUCTIONS_PERIODIC_DUE_DAY, 15);
+  assert.equal(nationalInsuranceDeductionsPeriodicDueDate('2026-10'), '2026-11-15');
+  assert.equal(nationalInsuranceDeductionsPeriodicDueDate('2026-11'), '2026-12-15');
+  assert.equal(nationalInsuranceDeductionsPeriodicDueDate('2026-12'), '2027-01-15');
+  assert.equal(nationalInsuranceDeductionsPeriodicDueDate('2027-01'), '2027-02-15');
+  assert.equal(nationalInsuranceDeductionsPeriodicDueDate('not-a-period'), null);
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const dashboardService = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-reporting-dashboard.service.ts'),
+    'utf8',
+  );
+  const calendarResolver = readFileSync(
+    join(dir, '../../src/domains/country-pack/reporting-calendar-resolver.service.ts'),
+    'utf8',
+  );
+  const tasksCore = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-obligations-tasks-core.service.ts'),
+    'utf8',
+  );
+  assert.match(dashboardService, /nationalInsuranceDeductionsPeriodicDueDate/);
+  assert.doesNotMatch(dashboardService, /resolveNationalInsuranceDeductionsDueDate/);
+  assert.match(calendarResolver, /national_insurance_not_in_tax_authority_calendar/);
+  assert.match(tasksCore, /doneDay <= 15/);
+});
+
+test('14.12 tab 11.26 empty 100/102 does not add a colour warning; 15.12 paints the row red', () => {
+  const empty11 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-11',
+  );
+  assert.equal(empty11.cells.national_insurance_deductions?.tone, 'unknown');
+  assert.equal(empty11.row_tone, 'neutral');
+  const empty14 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-14',
+  );
+  assert.equal(empty14.cells.national_insurance_deductions?.tone, 'unknown');
+  assert.equal(empty14.cells.national_insurance_deductions?.overdue, false);
+  assert.equal(empty14.row_tone, 'neutral');
+  const empty15 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(empty15.cells.national_insurance_deductions?.tone, 'overdue');
+  assert.equal(empty15.row_tone, 'overdue');
+  const only100 = niDedCell({ period: '2026-11', today: '2026-12-15', reported_100: true, reported_102: false });
+  const only102 = niDedCell({ period: '2026-11', today: '2026-12-15', reported_100: false, reported_102: true });
+  assert.equal(only100.tone, 'overdue');
+  assert.equal(only102.tone, 'overdue');
+  assert.equal(
+    buildReportingRowPresentation(
+      [
+        buildReportingCellInputFromFacts({
+          kind: 'national_insurance_deductions',
+          applicable: true,
+          submittedOverride: nationalInsuranceDeductionsPeriodicSubmitted({
+            reported_102: false,
+            reported_100: true,
+          }),
+          operationalPeriodKey: '2026-11',
+          facts: [],
+          calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+        }),
+      ],
+      '2026-12-15',
+    ).row_tone,
+    'overdue',
+  );
+  assert.equal(
+    buildReportingRowPresentation(
+      [
+        buildReportingCellInputFromFacts({
+          kind: 'national_insurance_deductions',
+          applicable: true,
+          submittedOverride: nationalInsuranceDeductionsPeriodicSubmitted({
+            reported_102: true,
+            reported_100: false,
+          }),
+          operationalPeriodKey: '2026-11',
+          facts: [],
+          calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+        }),
+      ],
+      '2026-12-15',
+    ).row_tone,
+    'overdue',
+  );
+});
+
+test('both 100/102 marked: NI red cause clears; complete sinks; other overdue stays red', () => {
+  const vatPaid = cell({
+    kind: 'vat',
+    submitted: true,
+    payment_classification: 'paid_in_full',
+  });
+  const niClosed = buildReportingCellInputFromFacts({
+    kind: 'national_insurance_deductions',
+    applicable: true,
+    submittedOverride: true,
+    operationalPeriodKey: '2026-11',
+    facts: [],
+    calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+  });
+  const complete = buildReportingRowPresentation([vatPaid, niClosed], '2026-12-15');
+  assert.equal(complete.cells.national_insurance_deductions?.tone, 'submitted');
+  assert.equal(complete.row_tone, 'complete');
+  const vatOverdue = cell({
+    kind: 'vat',
+    submitted: false,
+    due_date: '2026-11-16',
+  });
+  const stillRed = buildReportingRowPresentation([vatOverdue, niClosed], '2026-12-15');
+  assert.equal(stillRed.row_tone, 'overdue');
+  const niOpen = buildReportingCellInputFromFacts({
+    kind: 'national_insurance_deductions',
+    applicable: true,
+    submittedOverride: false,
+    operationalPeriodKey: '2026-11',
+    facts: [],
+    calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+  });
+  const vatDoneNiOpen = buildReportingRowPresentation([vatPaid, niOpen], '2026-12-15');
+  assert.equal(vatDoneNiOpen.cells.vat?.filing_detail?.chrome, 'filed_paid');
+  assert.equal(vatDoneNiOpen.row_tone, 'overdue');
+  const overdueRow = { client_id: 'overdue', client_name: 'א', reporting: vatDoneNiOpen };
+  const completeRow = { client_id: 'done', client_name: 'ב', reporting: complete };
+  const ordered = [completeRow, overdueRow].sort(compareReportingPriorityRows);
+  assert.deepEqual(
+    ordered.map((r) => r.client_id),
+    ['overdue', 'done'],
+  );
+});
+
+test('tab 12.26 is not red before 15.01; year rollover and tab independence hold', () => {
+  const decBefore = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-12',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-12'),
+      }),
+    ],
+    '2026-12-22',
+  );
+  assert.equal(decBefore.row_tone, 'neutral');
+  const decOnDue = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-12',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-12'),
+      }),
+    ],
+    '2027-01-15',
+  );
+  assert.equal(decOnDue.row_tone, 'overdue');
+  const novOnDec15 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  const octOnDec15 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-10',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-10'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(novOnDec15.row_tone, 'overdue');
+  assert.equal(octOnDec15.row_tone, 'overdue');
+  assert.equal(decBefore.row_tone, 'neutral');
+  const octClosed = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: true,
+        operationalPeriodKey: '2026-10',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-10'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(octClosed.row_tone, 'complete');
+  assert.equal(novOnDec15.row_tone, 'overdue');
+});
+
+test('closed client and inapplicable 100/102 do not take the new NI red rule', () => {
+  const open = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  const closed = applyOfficeInactiveReportingPresentation(open, true);
+  assert.equal(closed.row_tone, 'none');
+  assert.equal(closed.open_overdue_count, 0);
+  const na = niDedCell({ period: '2026-11', today: '2026-12-15', applicable: false });
+  assert.equal(na.tone, 'not_applicable');
+  assert.equal(buildReportingRowPresentation([na], '2026-12-15').row_tone, 'none');
+});
+
+test('unclosed 11.26 100/102 keep selected-tab red and feed existing previous-period debt', () => {
+  const nov = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-16',
+  );
+  assert.equal(nov.row_tone, 'overdue');
+  const previous = buildPreviousIncompletePeriods({
+    selected_period_key: '2026-12',
+    facts: [
+      {
+        period_key: '2026-11',
+        navigate_period_key: '2026-11',
+        kind: 'month',
+        applicable_incomplete: true,
+        overdue: isAuthoritativeLegalOverdue(nationalInsuranceDeductionsPeriodicDueDate('2026-11'), '2026-12-16'),
+      },
+      {
+        period_key: '2026-10',
+        navigate_period_key: '2026-10',
+        kind: 'month',
+        applicable_incomplete: true,
+        overdue: isAuthoritativeLegalOverdue(nationalInsuranceDeductionsPeriodicDueDate('2026-10'), '2026-12-16'),
+      },
+    ],
+  });
+  assert.equal(previous.incomplete_count, 2);
+  assert.equal(previous.overdue_count, 2);
+  const onDueDay = isAuthoritativeLegalOverdue(nationalInsuranceDeductionsPeriodicDueDate('2026-11'), '2026-12-15');
+  assert.equal(onDueDay, false);
+  const settled = buildPreviousIncompletePeriods({
+    selected_period_key: '2026-12',
+    facts: [
+      {
+        period_key: '2026-11',
+        navigate_period_key: '2026-11',
+        kind: 'month',
+        applicable_incomplete: false,
+        overdue: false,
+      },
+    ],
+  });
+  assert.equal(settled.incomplete_count, 0);
+  assert.equal(settled.overdue_count, 0);
+});
+
+test('דיווח filter uses reporting applicable/submitted counts, not row_tone or due dates', () => {
+  const allDone = buildReportingRowPresentation(
+    [
+      cell({ kind: 'vat', submitted: true, payment_classification: 'paid_in_full' }),
+      cell({ kind: 'income_tax_advance', submitted: true, payment_classification: 'paid_in_full' }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(allDone).status, 'reported');
+  assert.equal(allDone.row_tone, 'complete');
+
+  const oneOpen = buildReportingRowPresentation(
+    [
+      cell({ kind: 'vat', submitted: true, payment_classification: 'paid_in_full' }),
+      cell({ kind: 'income_tax_advance', submitted: false }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(oneOpen).status, 'not_reported');
+
+  const severalOpen = buildReportingRowPresentation(
+    [
+      cell({ kind: 'vat', submitted: false }),
+      cell({ kind: 'income_tax_advance', submitted: false }),
+      cell({ kind: 'income_tax_deductions', submitted: false, due_date: '2026-11-16' }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(severalOpen).status, 'not_reported');
+
+  const noneApplicable = buildReportingRowPresentation(
+    [
+      cell({ kind: 'payroll', submitted: false }),
+      cell({ kind: 'national_insurance', submitted: false }),
+      cell({ kind: 'vat', applicable: false, submitted: false }),
+    ],
+    TODAY,
+  );
+  assert.equal(noneApplicable.applicable_count, 0);
+  assert.equal(operationalReportingFilterFacetFromReporting(noneApplicable).status, 'not_applicable');
+  assert.deepEqual(operationalReportingFilterFacetFromReporting(noneApplicable).participating_columns, []);
+
+  const filedUnpaid = buildReportingRowPresentation(
+    [cell({ kind: 'vat', submitted: true, payment_classification: 'outstanding' })],
+    TODAY,
+  );
+  assert.equal(filedUnpaid.row_tone, 'payment_outstanding');
+  assert.equal(operationalReportingFilterFacetFromReporting(filedUnpaid).status, 'reported');
+
+  const beforeDue = buildReportingRowPresentation(
+    [cell({ kind: 'vat', submitted: false, due_date: '2026-11-20' })],
+    TODAY,
+  );
+  assert.equal(beforeDue.row_tone, 'neutral');
+  assert.equal(operationalReportingFilterFacetFromReporting(beforeDue).status, 'not_reported');
+});
+
+test('דיווח filter follows 100/102 monthly completion and ignores the 15th colour window', () => {
+  const unmarked14 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-14',
+  );
+  assert.equal(unmarked14.row_tone, 'neutral');
+  assert.equal(operationalReportingFilterFacetFromReporting(unmarked14).status, 'not_reported');
+
+  const unmarked15 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(unmarked15.row_tone, 'overdue');
+  assert.equal(operationalReportingFilterFacetFromReporting(unmarked15).status, 'not_reported');
+
+  const only100 = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: nationalInsuranceDeductionsPeriodicSubmitted({
+          reported_102: false,
+          reported_100: true,
+        }),
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-14',
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(only100).status, 'not_reported');
+
+  const bothMarked = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: true,
+        submittedOverride: nationalInsuranceDeductionsPeriodicSubmitted({
+          reported_102: true,
+          reported_100: true,
+        }),
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: nationalInsuranceDeductionsPeriodicDueDate('2026-11'),
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(bothMarked).status, 'reported');
+
+  const inapplicableNi = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'national_insurance_deductions',
+        applicable: false,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-11',
+        facts: [],
+        calendarDueDate: null,
+      }),
+    ],
+    '2026-12-15',
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(inapplicableNi).status, 'not_applicable');
+});
+
+test('דיווח filter is selected-tab only: bimonthly gaps, tab independence, previous-period debts ignored', () => {
+  const bimonthlyOdd = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: false,
+        operationalPeriodKey: '2026-09',
+        vatFrequency: 'bi_monthly',
+        facts: [],
+        calendarDueDate: null,
+      }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(bimonthlyOdd).status, 'not_applicable');
+
+  const bimonthlyEvenOpen = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        submittedOverride: false,
+        operationalPeriodKey: '2026-10',
+        vatFrequency: 'bi_monthly',
+        facts: [],
+        calendarDueDate: '2026-11-16',
+      }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(bimonthlyEvenOpen).status, 'not_reported');
+
+  const bimonthlyEvenFiled = buildReportingRowPresentation(
+    [
+      buildReportingCellInputFromFacts({
+        kind: 'vat',
+        applicable: true,
+        submittedOverride: true,
+        paymentClassification: 'paid_in_full',
+        operationalPeriodKey: '2026-10',
+        vatFrequency: 'bi_monthly',
+        facts: [],
+        calendarDueDate: '2026-11-16',
+      }),
+    ],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(bimonthlyEvenFiled).status, 'reported');
+
+  const tab10 = buildReportingRowPresentation(
+    [cell({ kind: 'vat', submitted: true, payment_classification: 'paid_in_full', canonical_id: 'vat::2026-10' })],
+    TODAY,
+  );
+  const tab11 = buildReportingRowPresentation(
+    [cell({ kind: 'vat', submitted: false, canonical_id: 'vat::2026-11' })],
+    TODAY,
+  );
+  assert.equal(operationalReportingFilterFacetFromReporting(tab10).status, 'reported');
+  assert.equal(operationalReportingFilterFacetFromReporting(tab11).status, 'not_reported');
+
+  const currentFiled = buildReportingRowPresentation(
+    [cell({ kind: 'vat', submitted: true, payment_classification: 'paid_in_full' })],
+    TODAY,
+  );
+  const previous = buildPreviousIncompletePeriods({
+    selected_period_key: '2026-12',
+    facts: [
+      {
+        period_key: '2026-11',
+        navigate_period_key: '2026-11',
+        kind: 'month',
+        applicable_incomplete: true,
+        overdue: true,
+      },
+    ],
+  });
+  assert.equal(previous.incomplete_count, 1);
+  assert.equal(operationalReportingFilterFacetFromReporting(currentFiled).status, 'reported');
+});
+
+test('דיווח filter attach overwrites paint-token facets from reporting facts', () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const dashboardService = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-reporting-dashboard.service.ts'),
+    'utf8',
+  );
+  const filterPure = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-registry-filters.pure.ts'),
+    'utf8',
+  );
+  const dashboardPure = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.ts'),
+    'utf8',
+  );
+  const facetFn = dashboardPure.slice(
+    dashboardPure.indexOf('export function operationalReportingFilterFacetFromReporting'),
+    dashboardPure.indexOf('export function applyOfficeInactiveReportingPresentation'),
+  );
+  assert.match(dashboardService, /operationalReportingFilterFacetFromReporting/);
+  assert.match(dashboardService, /operational_reporting: operationalFacet\.status/);
+  assert.match(filterPure, /operationalReportingFilterFacetFromReporting/);
+  assert.match(facetFn, /applicable_count/);
+  assert.match(facetFn, /submitted_count/);
+  assert.doesNotMatch(facetFn, /row_tone/);
+  assert.doesNotMatch(facetFn, /due_date/);
+  assert.doesNotMatch(facetFn, /manual_cell_statuses/);
+  assert.doesNotMatch(facetFn, /previousPeriod|previous_period/);
 });
 
 

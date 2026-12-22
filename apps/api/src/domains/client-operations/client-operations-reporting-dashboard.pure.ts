@@ -642,6 +642,8 @@ export function resolveReportingCellTone(input: {
   not_applicable_terminal?: boolean;
   due_date: string | null;
   today: string;
+  /** VAT/ITA/ITD keep the 4-day product warning. NI 100/102 do not. */
+  skip_product_warning_window?: boolean;
 }): ClientOperationsReportingCellTone {
   if (input.not_applicable_terminal || !input.applicable) return 'not_applicable';
   if (input.submitted) return 'submitted';
@@ -650,6 +652,10 @@ export function resolveReportingCellTone(input: {
   const days = calendarDaysUntilDue(due, input.today);
   if (days == null) return 'unknown';
   if (days < 0) return 'overdue';
+  if (input.skip_product_warning_window) {
+    if (days === 0) return 'overdue';
+    return 'unknown';
+  }
   if (days <= 1) return 'urgent';
   if (days <= CLIENT_OPERATIONS_REPORTING_WARNING_DAYS) return 'warning';
   return 'neutral_open';
@@ -717,6 +723,7 @@ export function buildReportingCellPresentation(
     not_applicable_terminal: input.not_applicable_terminal,
     due_date: informational || historicalSquare ? null : input.due_date,
     today,
+    skip_product_warning_window: input.kind === 'national_insurance_deductions',
   });
   const applicable = input.applicable && !input.not_applicable_terminal;
   const kpiCounts = input.kpi_counts != null ? input.kpi_counts : applicable;
@@ -906,6 +913,44 @@ export function buildReportingRowPresentation(
     applicable_count: applicable.length,
     submitted_count: applicable.filter((c) => c.submitted).length,
     cells,
+  };
+}
+
+/**
+ * דיווח filter (דווח / לא דווח) — selected-tab filing applicability + submitted
+ * counts already computed by buildReportingRowPresentation.
+ *
+ * Not row_tone (due window / payment wash), not Excel paint tokens, not
+ * previous-period debts, not informational עצמאי.
+ */
+export function operationalReportingFilterFacetFromReporting(
+  reporting: {
+    applicable_count: number;
+    submitted_count: number;
+    cells?: Record<
+      string,
+      {
+        column_key?: string;
+        kind: ClientOperationsReportingObligationKind;
+        applicable: boolean;
+      }
+    >;
+  } | null | undefined,
+): {
+  status: 'reported' | 'not_reported' | 'not_applicable';
+  participating_columns: string[];
+} {
+  const applicableCount = Number(reporting?.applicable_count ?? 0);
+  const submittedCount = Number(reporting?.submitted_count ?? 0);
+  const participating = Object.values(reporting?.cells ?? {})
+    .filter((cell) => cell.applicable && reportingKindAffectsRowTone(cell.kind))
+    .map((cell) => cell.column_key ?? REPORTING_KIND_COLUMN_KEY[cell.kind]);
+  if (applicableCount <= 0) {
+    return { status: 'not_applicable', participating_columns: [] };
+  }
+  return {
+    status: submittedCount >= applicableCount ? 'reported' : 'not_reported',
+    participating_columns: participating,
   };
 }
 
@@ -1953,6 +1998,27 @@ export function incomeTaxAdvancesCalendarKey(): string {
 
 export function incomeTaxDeductionsCalendarKey(): string {
   return incomeTaxDeductionsObligationKey();
+}
+
+/**
+ * Periodic 100/102 due day. Same cutoff already used for NI deductions
+ * paid_on_time vs paid_late. Not Reporting Calendar (NI is refused there).
+ */
+export const NATIONAL_INSURANCE_DEDUCTIONS_PERIODIC_DUE_DAY = 15;
+
+/** 15th of the month after the selected tab period (YYYY-MM), independent of Date.now(). */
+export function nationalInsuranceDeductionsPeriodicDueDate(
+  operationalPeriodKey: string,
+): string | null {
+  const match = PERIOD_KEY_RE.exec(String(operationalPeriodKey ?? '').trim());
+  if (!match) return null;
+  let year = Number(match[1]);
+  let month = Number(match[2]) + 1;
+  if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(NATIONAL_INSURANCE_DEDUCTIONS_PERIODIC_DUE_DAY).padStart(2, '0')}`;
 }
 
 export function annualAppliesToOperationalPeriod(input: {

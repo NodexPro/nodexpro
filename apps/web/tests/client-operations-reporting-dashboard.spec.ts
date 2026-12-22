@@ -37,6 +37,8 @@ test('registry GET carries KPI filter; dashboard comes from aggregate only', () 
   assert.match(pageSource, /reportingDashboard=\{reportingDashboard\}/);
   assert.match(viewSource, /data-testid="client-operations-reporting-dashboard"/);
   assert.doesNotMatch(viewSource, /CLIENT_OPERATIONS_REPORTING_WARNING_DAYS/);
+  assert.doesNotMatch(viewSource, /NATIONAL_INSURANCE_DEDUCTIONS_PERIODIC_DUE_DAY/);
+  assert.doesNotMatch(viewSource, /nationalInsuranceDeductionsPeriodicDueDate/);
   assert.doesNotMatch(viewSource, /days_until_due\s*[<>=]/);
   assert.doesNotMatch(pageSource, /open_overdue_count\s*\+/);
 });

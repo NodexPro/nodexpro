@@ -284,7 +284,7 @@ test('14 — / enabled!==true never means פטור', () => {
   assert.doesNotMatch(filterPureSource, /formatIncomeTaxAdvanceRegistryFrequencyDisplayHe/);
 });
 
-test('15 operational דיווח does not inspect CSS color — uses manual_cell_statuses', () => {
+test('15 operational דיווח does not inspect CSS color — reporting facts beat paint tokens', () => {
   const participating = resolveOperationalReportingFilterFacet({
     period_applicability: {
       vat_applicable: true,
@@ -305,6 +305,7 @@ test('15 operational דיווח does not inspect CSS color — uses manual_cell_
     ['vat', 'income_tax_advance', 'income_tax_deductions', 'national_insurance', 'national_insurance_deductions'],
   );
   assert.doesNotMatch(filterPureSource, /getComputedStyle|backgroundColor|#22c55e|#16a34a/);
+  assert.doesNotMatch(filterPureSource, /row_tone/);
   const notReported = resolveOperationalReportingFilterFacet({
     period_applicability: { vat_applicable: true },
     manual_cell_statuses: { vat: { status: 'ready' } },
@@ -315,6 +316,48 @@ test('15 operational דיווח does not inspect CSS color — uses manual_cell_
     manual_cell_statuses: {},
   });
   assert.equal(nA.status, 'not_applicable');
+
+  const filedDespiteEmptyPaint = resolveOperationalReportingFilterFacet({
+    period_applicability: {
+      vat_applicable: true,
+      national_insurance_applicable: true,
+    },
+    manual_cell_statuses: { vat: { status: 'ready' } },
+    reporting: {
+      applicable_count: 1,
+      submitted_count: 1,
+      cells: {
+        vat: { column_key: 'vat', kind: 'vat', applicable: true },
+        national_insurance: { column_key: 'national_insurance', kind: 'national_insurance', applicable: true },
+      },
+    },
+  });
+  assert.equal(filedDespiteEmptyPaint.status, 'reported');
+  assert.deepEqual(filedDespiteEmptyPaint.participating_columns, ['vat']);
+
+  const unfiledDespiteGreenPaint = resolveOperationalReportingFilterFacet({
+    period_applicability: { vat_applicable: true },
+    manual_cell_statuses: { vat: { status: 'completed' } },
+    reporting: {
+      applicable_count: 1,
+      submitted_count: 0,
+      cells: { vat: { column_key: 'vat', kind: 'vat', applicable: true } },
+    },
+  });
+  assert.equal(unfiledDespiteGreenPaint.status, 'not_reported');
+
+  const noObligations = resolveOperationalReportingFilterFacet({
+    period_applicability: { national_insurance_applicable: true },
+    manual_cell_statuses: {},
+    reporting: {
+      applicable_count: 0,
+      submitted_count: 0,
+      cells: {
+        national_insurance: { column_key: 'national_insurance', kind: 'national_insurance', applicable: true },
+      },
+    },
+  });
+  assert.equal(noObligations.status, 'not_applicable');
 });
 
 test('16 each filter independently', () => {
@@ -636,5 +679,70 @@ test('33 comma-separated query remains compatible with a single token', () => {
       reporting_type: 'vat_monthly,vat_bimonthly',
     }),
     true,
+  );
+});
+
+test('דיווח דווח and לא דווח match reporting facets and exclude not_applicable; AND with other filters', () => {
+  const reported = facets({ operational_reporting: 'reported', payroll: 'has_payroll' });
+  const notReported = facets({ operational_reporting: 'not_reported', payroll: 'has_payroll' });
+  const none = facets({ operational_reporting: 'not_applicable', payroll: 'has_payroll' });
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(reported, { ...allActive(), operational_reporting: 'reported' }),
+    true,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(notReported, { ...allActive(), operational_reporting: 'reported' }),
+    false,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(none, { ...allActive(), operational_reporting: 'reported' }),
+    false,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(notReported, { ...allActive(), operational_reporting: 'not_reported' }),
+    true,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(reported, { ...allActive(), operational_reporting: 'not_reported' }),
+    false,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(none, { ...allActive(), operational_reporting: 'not_reported' }),
+    false,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(reported, {
+      ...allActive(),
+      operational_reporting: 'reported',
+      payroll: 'has_payroll',
+    }),
+    true,
+  );
+  assert.equal(
+    rowMatchesClientOperationsBusinessFilters(reported, {
+      ...allActive(),
+      operational_reporting: 'reported',
+      payroll: 'no_payroll',
+    }),
+    false,
+  );
+  const rows = [
+    { client_id: 'reported', filter_facets: reported },
+    { client_id: 'open', filter_facets: notReported },
+    { client_id: 'none', filter_facets: none },
+  ];
+  assert.deepEqual(
+    applyClientOperationsRegistryBusinessFilters(rows, {
+      ...allActive(),
+      operational_reporting: 'reported',
+    }).map((row) => row.client_id),
+    ['reported'],
+  );
+  assert.deepEqual(
+    applyClientOperationsRegistryBusinessFilters(rows, {
+      ...allActive(),
+      operational_reporting: 'not_reported',
+    }).map((row) => row.client_id),
+    ['open'],
   );
 });

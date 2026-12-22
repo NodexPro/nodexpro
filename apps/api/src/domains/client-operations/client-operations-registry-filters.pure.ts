@@ -4,8 +4,9 @@
  * VIEW/FILTER over existing CO aggregate truth — not a second domain model.
  * Filter changes are READ/query params (not write commands).
  *
- * `operational_reporting` (UI label דיווח) = operational manual-cell completion
- * for applicable reporting columns — NOT statutory filing confirmation.
+ * `operational_reporting` (UI label דיווח) = selected-tab reporting
+ * applicable_count / submitted_count after presentation attach.
+ * Seed before attach may still use period_applicability + paint tokens.
  */
 
 import type { MaterialCells } from './client-operations-operational-period.pure.js';
@@ -13,6 +14,7 @@ import {
   registryFilterLabelKey,
   registryFilterOptionLabelKey,
 } from './client-operations-ui-labels.pure.js';
+import { operationalReportingFilterFacetFromReporting } from './client-operations-reporting-dashboard.pure.js';
 
 /** Hebrew profile values — same as client-operations-client-core / ALLOWED_BUSINESS_TYPES. */
 const BUSINESS_TYPE_OSEK_PATUR = 'עוסק פטור';
@@ -75,7 +77,7 @@ export type ClientOperationsReportingTypeFacet =
   | 'income_tax_deductions_semiannual';
 
 export type ClientOperationsRegistryRowFilterFacets = {
-  /** Operational דיווח — manual_cell_statuses.completed on applicable reporting columns. */
+  /** Operational דיווח — reporting applicable/submitted on the selected tab. */
   operational_reporting: ClientOperationsOperationalReportingFilterStatus;
   /** Exact participating column keys for this row (subset of canonical list). */
   operational_reporting_participating_columns: ClientOperationsOperationalReportingFilterColumnKey[];
@@ -242,8 +244,9 @@ export function resolveMaterialFilterFacet(
 }
 
 /**
- * Operational דיווח facet from manual_cell_statuses + period applicability.
- * Uses backend status tokens only — never CSS/color.
+ * Operational דיווח facet.
+ * Production uses reporting applicable/submitted counts (selected tab only).
+ * Paint-token seed is only the pre-presentation fallback — never CSS/color.
  */
 export function resolveOperationalReportingFilterFacet(input: {
   period_applicability?: {
@@ -254,10 +257,33 @@ export function resolveOperationalReportingFilterFacet(input: {
     national_insurance_deductions_applicable?: boolean;
   } | null;
   manual_cell_statuses?: Record<string, { status?: string | null } | undefined> | null;
+  reporting?: {
+    applicable_count: number;
+    submitted_count: number;
+    cells?: Record<
+      string,
+      {
+        column_key?: string;
+        kind: 'vat' | 'income_tax_advance' | 'payroll' | 'national_insurance' | 'income_tax_deductions' | 'national_insurance_deductions' | 'annual';
+        applicable: boolean;
+      }
+    >;
+  } | null;
 }): {
   status: ClientOperationsOperationalReportingFilterStatus;
   participating_columns: ClientOperationsOperationalReportingFilterColumnKey[];
 } {
+  if (input.reporting) {
+    const mapped = operationalReportingFilterFacetFromReporting(input.reporting);
+    const allowed = new Set<string>(CLIENT_OPERATIONS_OPERATIONAL_REPORTING_FILTER_COLUMN_KEYS);
+    return {
+      status: mapped.status,
+      participating_columns: mapped.participating_columns.filter(
+        (key): key is ClientOperationsOperationalReportingFilterColumnKey => allowed.has(key),
+      ),
+    };
+  }
+
   const app = input.period_applicability ?? {};
   const applicabilityByColumn: Record<ClientOperationsOperationalReportingFilterColumnKey, boolean> =
     {

@@ -46,7 +46,9 @@ import {
   pickVatObligationFactForFrequency,
   payrollWorkflowCountsAsSubmitted,
   payrollWorkflowIsNotRelevant,
+  nationalInsuranceDeductionsPeriodicDueDate,
   nationalInsuranceDeductionsPeriodicSubmitted,
+  operationalReportingFilterFacetFromReporting,
   type ClientOperationsPreviousPeriodFact,
   type ClientOperationsReportingFilingFact,
   type ClientOperationsReportingPreviousPeriods,
@@ -63,6 +65,11 @@ import {
   shouldKeepObligationFactForRegistryDashboard,
 } from './client-operations-registry-load.pure.js';
 import { incomeTaxDeductionsObligationCoversOperationalPeriod } from './client-operations-income-tax-deductions-handling.pure.js';
+import {
+  CLIENT_OPERATIONS_OPERATIONAL_REPORTING_FILTER_COLUMN_KEYS,
+  type ClientOperationsOperationalReportingFilterColumnKey,
+  type ClientOperationsRegistryRowFilterFacets,
+} from './client-operations-registry-filters.pure.js';
 
 function assertQueryError(error: { message?: string } | null, description: string): void {
   if (error) throw new AppError(500, error.message || description, 'SUPABASE_ERROR');
@@ -414,6 +421,7 @@ type RegistryReportingRow = {
   };
   reporting?: ClientOperationsReportingRowPresentation;
   reporting_kpi?: ReportingKpiClientFacts;
+  filter_facets?: ClientOperationsRegistryRowFilterFacets;
 };
 
 export type PayrollWorkflowKpiState = {
@@ -608,7 +616,9 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
         submittedOverride: niDedSubmitted,
         operationalPeriodKey: input.selectedPeriodKey,
         facts: input.facts,
-        calendarDueDate: null,
+        calendarDueDate: niDedApplicable
+          ? nationalInsuranceDeductionsPeriodicDueDate(input.selectedPeriodKey)
+          : null,
       }),
     ),
     withPayment(
@@ -652,7 +662,19 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
     obligationStatus: niFact?.status ?? null,
     monthSettings: input.niMonthSettings ?? [],
   });
-  return { ...input.row, reporting, reporting_kpi, national_insurance_operations };
+  const operationalFacet = operationalReportingFilterFacetFromReporting(reporting);
+  const allowedReportingColumns = new Set<string>(CLIENT_OPERATIONS_OPERATIONAL_REPORTING_FILTER_COLUMN_KEYS);
+  const filter_facets = input.row.filter_facets
+    ? {
+        ...input.row.filter_facets,
+        operational_reporting: operationalFacet.status,
+        operational_reporting_participating_columns: operationalFacet.participating_columns.filter(
+          (key): key is ClientOperationsOperationalReportingFilterColumnKey =>
+            allowedReportingColumns.has(key),
+        ),
+      }
+    : input.row.filter_facets;
+  return { ...input.row, reporting, reporting_kpi, national_insurance_operations, filter_facets };
 }
 
 export function buildPreviousPeriodFactsFromLoad(input: {
@@ -744,10 +766,12 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       submitted: Boolean(itd?.reported),
       due: input.load.calendarDueByKey.get(calendarDueMapKey(incomeTaxDeductionsCalendarKey(), periodKey)) ?? null,
     });
+    const niDedApplicablePrev =
+      Boolean(snap.national_insurance_deductions_applicable) && !niDed?.not_relevant;
     checks.push({
-      applicable: Boolean(snap.national_insurance_deductions_applicable) && !niDed?.not_relevant,
+      applicable: niDedApplicablePrev,
       submitted: Boolean(niDed?.reported_102 && niDed?.reported_100),
-      due: null,
+      due: niDedApplicablePrev ? nationalInsuranceDeductionsPeriodicDueDate(periodKey) : null,
     });
 
     const incomplete = checks.filter((c) => c.applicable && !c.submitted);

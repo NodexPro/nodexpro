@@ -50,6 +50,10 @@ test('no frontend business filtering / inference', () => {
   assert.doesNotMatch(viewSource, /if\s*\(\s*income_tax/);
   assert.doesNotMatch(viewSource, /background.*green|getComputedStyle|#22c55e|#16a34a/i);
   assert.doesNotMatch(pageSource, /rows\.filter\s*\(/);
+  assert.doesNotMatch(viewSource, /operationalReportingFilterFacetFromReporting/);
+  assert.doesNotMatch(viewSource, /filter_operational_reporting[\s\S]{0,200}row_tone/);
+  assert.doesNotMatch(viewSource, /applicable_count\s*[<>=]/);
+  assert.doesNotMatch(viewSource, /submitted_count\s*[<>=]/);
 });
 
 test('filter query params forwarded on registry GET', () => {
