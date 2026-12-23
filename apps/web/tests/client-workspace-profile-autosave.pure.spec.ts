@@ -324,6 +324,228 @@ test('leave guard covers pending, saving, dirty, and failed saves only', () => {
   assert.equal(clientProfileNeedsLeaveGuard({ status: 'idle', error: null }, true), true);
 });
 
+function incompleteCard(over: Partial<ClientProfileDraft> = {}): ClientProfileDraft {
+  return sample({ phone: '', email: '', business_type: 'עוסק פטור', ...over });
+}
+
+function tick(ms = 15): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+test('missing-contact error then typing a phone autosaves the current draft', async () => {
+  const sent: string[] = [];
+  const saver = createClientProfileAutosaver({
+    initial: sample({ phone: '', email: '', business_type: '' }),
+    debounceMs: 0,
+    save: async (draft) => {
+      sent.push(draft.phone);
+    },
+    onState: () => undefined,
+  });
+  saver.change(incompleteCard({ phone: '', email: '' }));
+  assert.equal(await saver.flush(), false);
+  assert.equal(saver.getState().status, 'error');
+  assert.match(String(saver.getState().error), /טלפון או אימייל/);
+  assert.equal(validateClientProfileDraft(incompleteCard({ phone: '0501111111' })).ok, true);
+
+  saver.change(incompleteCard({ phone: '0501111111' }));
+  await tick();
+  assert.deepEqual(sent, ['0501111111']);
+  assert.equal(saver.getState().status, 'saved');
+  assert.equal(saver.getLatest().phone, '0501111111');
+});
+
+test('missing-contact error then typing an email autosaves the current draft', async () => {
+  const sent: Array<{ email: string; phone: string }> = [];
+  const saver = createClientProfileAutosaver({
+    initial: sample({ phone: '', email: '', business_type: '' }),
+    debounceMs: 0,
+    save: async (draft) => {
+      sent.push({ email: draft.email, phone: draft.phone });
+    },
+    onState: () => undefined,
+  });
+  saver.change(incompleteCard());
+  assert.equal(await saver.flush(), false);
+  saver.change(incompleteCard({ email: 'a@b.c' }));
+  await tick();
+  assert.deepEqual(sent, [{ email: 'a@b.c', phone: '' }]);
+  assert.equal(saver.getState().status, 'saved');
+});
+
+test('retry after fixing contact posts the current draft, not the failed snapshot', async () => {
+  const sent: string[] = [];
+  const saver = createClientProfileAutosaver({
+    initial: sample({ phone: '', email: '', business_type: '' }),
+    debounceMs: 800,
+    save: async (draft) => {
+      sent.push(`${draft.phone}|${draft.email}|${draft.business_type}`);
+    },
+    onState: () => undefined,
+  });
+  saver.change(incompleteCard());
+  assert.equal(await saver.flush(), false);
+  saver.change(incompleteCard({ phone: '0502222222' }));
+  assert.equal(validateClientProfileDraft(saver.getLatest()).ok, true);
+  assert.equal(await saver.flush(), true);
+  assert.deepEqual(sent, ['0502222222||עוסק פטור']);
+  assert.equal(saver.getState().status, 'saved');
+});
+
+test('a second validation error still allows a later successful save', async () => {
+  const sent: string[] = [];
+  const saver = createClientProfileAutosaver({
+    initial: sample({ phone: '', email: '', business_type: '' }),
+    debounceMs: 0,
+    save: async (draft) => {
+      sent.push(draft.phone);
+    },
+    onState: () => undefined,
+  });
+  saver.change(incompleteCard());
+  assert.equal(await saver.flush(), false);
+  saver.change(incompleteCard({ business_type: 'עוסק מורשה' }));
+  assert.equal(await saver.flush(), false);
+  assert.equal(saver.getState().status, 'error');
+  saver.change(incompleteCard({ business_type: 'עוסק מורשה', phone: '0503333333' }));
+  assert.equal(await saver.flush(), true);
+  assert.deepEqual(sent, ['0503333333']);
+});
+
+test('changing סוג עסק to עוסק פטור on a valid card saves through update_profile payload', async () => {
+  const payloads: ReturnType<typeof buildClientProfileUpdatePayload>[] = [];
+  const saver = createClientProfileAutosaver({
+    initial: sample(),
+    debounceMs: 0,
+    save: async (draft) => {
+      payloads.push(buildClientProfileUpdatePayload(draft));
+    },
+    onState: () => undefined,
+  });
+  saver.change(sample({ business_type: 'עוסק פטור' }));
+  assert.equal(await saver.flush(), true);
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0]?.business_type, 'עוסק פטור');
+  assert.equal(payloads[0]?.phone, '0500000000');
+  assert.match(panelSrc, /moduleClientOperationsUpdateClientProfile/);
+});
+
+test('unexpected pump exception does not leave an unhandled rejection', async () => {
+  const rejections: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    rejections.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let saves = 0;
+    const saver = createClientProfileAutosaver({
+      initial: sample(),
+      debounceMs: 0,
+      save: async () => {
+        saves += 1;
+      },
+      onConfirmed: () => {
+        throw new Error('unexpected confirm');
+      },
+      onState: () => undefined,
+    });
+    saver.change(sample({ phone: '0509999999' }));
+    assert.equal(await saver.flush(), false);
+    assert.equal(saver.getState().status, 'error');
+    assert.equal(saves, 1);
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    assert.equal(rejections.length, 0);
+    saver.change(sample({ phone: '0509999998' }));
+    assert.equal(await saver.flush(), false);
+    assert.equal(saves, 2);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('network error then retry saves the same current draft', async () => {
+  const sent: string[] = [];
+  let fail = true;
+  const saver = createClientProfileAutosaver({
+    initial: sample(),
+    debounceMs: 0,
+    save: async (draft) => {
+      if (fail) throw new Error('network');
+      sent.push(draft.phone);
+    },
+    onState: () => undefined,
+  });
+  saver.change(sample({ phone: '0508888888' }));
+  assert.equal(await saver.flush(), false);
+  assert.equal(saver.getState().error, 'network');
+  fail = false;
+  assert.equal(await saver.flush(), true);
+  assert.deepEqual(sent, ['0508888888']);
+  assert.equal(saver.getState().status, 'saved');
+});
+
+test('rapid successive edits serialize one command at a time and keep the latest draft', async () => {
+  const sent: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const saver = createClientProfileAutosaver({
+    initial: sample(),
+    debounceMs: 0,
+    save: async (draft) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      sent.push(draft.phone);
+      await tick(20);
+      inFlight -= 1;
+    },
+    onState: () => undefined,
+  });
+  saver.change(sample({ phone: '0501111111' }));
+  const first = saver.flush();
+  saver.change(sample({ phone: '0502222222' }));
+  saver.change(sample({ phone: '0503333333' }));
+  assert.equal(await first, true);
+  assert.equal(maxInFlight, 1);
+  assert.equal(sent.at(-1), '0503333333');
+  assert.equal(saver.getLatest().phone, '0503333333');
+  assert.equal(saver.getState().status, 'saved');
+});
+
+test('a new client or office autosaver does not inherit another draft or error state', async () => {
+  const sentA: string[] = [];
+  const a = createClientProfileAutosaver({
+    initial: sample({ phone: '', email: '', business_type: '' }),
+    debounceMs: 0,
+    save: async (draft) => {
+      sentA.push(draft.phone);
+    },
+    onState: () => undefined,
+  });
+  a.change(incompleteCard());
+  assert.equal(await a.flush(), false);
+  a.change(incompleteCard({ phone: '0501111111' }));
+
+  const b = createClientProfileAutosaver({
+    initial: sample({ client_name: 'משרד ב', phone: '0520000000', email: '', business_type: 'חברה' }),
+    debounceMs: 0,
+    save: async () => undefined,
+    onState: () => undefined,
+  });
+  assert.equal(b.getState().status, 'idle');
+  assert.equal(b.getState().error, null);
+  assert.equal(b.getLatest().phone, '0520000000');
+  assert.equal(b.getLatest().client_name, 'משרד ב');
+  assert.equal(b.isDirty(), false);
+  assert.notEqual(a.getLatest().phone, b.getLatest().phone);
+  assert.equal(shouldIgnoreStaleProfileResponse('client-a', 'client-b'), true);
+  assert.match(panelSrc, /\[workspace\.client\.id\]/);
+  assert.match(panelSrc, /resetFromServer/);
+});
+
 test('switching clients ignores a stale aggregate and keeps the newer local draft', async () => {
   const confirmed: string[] = [];
   const sent: string[] = [];

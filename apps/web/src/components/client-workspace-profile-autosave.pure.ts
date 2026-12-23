@@ -235,14 +235,20 @@ export function createClientProfileAutosaver(options: {
 
   const pump = (): Promise<boolean> => {
     if (pumping) return pumping;
-    pumping = (async () => {
+    let release!: (ok: boolean) => void;
+    const gate = new Promise<boolean>((resolve) => {
+      release = resolve;
+    });
+    pumping = gate;
+    void (async () => {
+      let ok = false;
       try {
         while (dirty()) {
           const sent = cloneDraft(latest);
           const valid = validateClientProfileDraft(sent);
           if (!valid.ok) {
             emit({ status: 'error', error: valid.messageHe, missingKeys: valid.missingKeys });
-            return false;
+            return;
           }
           emit({ status: 'saving', error: null });
           try {
@@ -252,7 +258,7 @@ export function createClientProfileAutosaver(options: {
               status: 'error',
               error: e instanceof Error && e.message ? e.message : 'Failed to save',
             });
-            return false;
+            return;
           }
           if (decideAfterProfileSave(sent, latest) === 'keep_local_and_resave') {
             // Keep pumping leftover drafts after dispose so Close / client-switch
@@ -263,12 +269,18 @@ export function createClientProfileAutosaver(options: {
           if (!disposed) options.onConfirmed?.(sent);
         }
         if (!disposed) emit({ status: 'saved', error: null });
-        return true;
+        ok = true;
+      } catch (e) {
+        emit({
+          status: 'error',
+          error: e instanceof Error && e.message ? e.message : 'Failed to save',
+        });
       } finally {
-        pumping = null;
+        if (pumping === gate) pumping = null;
+        release(ok);
       }
     })();
-    return pumping;
+    return gate;
   };
 
   const schedule = () => {
