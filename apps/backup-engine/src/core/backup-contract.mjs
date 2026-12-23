@@ -143,6 +143,9 @@ export function componentsFromInventory(inventory, extras = {}) {
     no_unsupported: undumped.length === 0 && !(inventory.errors || []).length,
     consistency: Boolean(consistency.ok) || Boolean(extras.dryRun && inventory.consistency?.ok),
     mfa_decrypt: mfaDecryptOk,
+    content_mismatch_count: Number(consistency.content_mismatch_count ?? 0),
+    missing_file_count: Number(consistency.missing_file_count ?? 0),
+    skipped_downloads: Number(consistency.skipped_downloads ?? 0),
     gaps,
   };
 }

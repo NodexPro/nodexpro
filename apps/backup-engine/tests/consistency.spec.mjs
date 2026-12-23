@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   catalogFingerprint,
   evaluateBackupConsistency,
+  normalizeEtag,
 } from '../src/core/consistency.mjs';
 import { completenessGaps, componentsFromInventory } from '../src/core/backup-contract.mjs';
 import { engineStatusFrom } from '../src/dump.mjs';
@@ -217,6 +218,154 @@ test('JWT is not required for COMPLETE when MFA factor count is zero', () => {
   };
   assert.deepEqual(completenessGaps(inventory), []);
   assert.equal(engineStatusFrom(componentsFromInventory(inventory, { git_bundle: true })), 'COMPLETE');
+});
+
+function completeInventory(pair, extras = {}) {
+  return {
+    schemas: {
+      public: { dump_exit_code: 0, dump_bytes: 10 },
+      auth: { dump_exit_code: 0, dump_bytes: 8 },
+      storage: { dump_exit_code: 0, dump_bytes: 11 },
+    },
+    queries: {
+      storage_objects: String(pair.objects_before ?? 1),
+      storage_objects_after: String(pair.objects_after ?? 1),
+      storage_bucket_names: 'client-files',
+      auth_mfa_factors: '0',
+    },
+    storage_copy: { 'client-files': { exit_code: 0, files: pair.copied_count ?? pair.copied_files?.length ?? 1, skipped: pair.skipped_downloads ?? 0 } },
+    ...pair,
+    secrets_envelope: {
+      encrypted_file: 'x',
+      present: ['CLIENT_DATA_ENCRYPTION_KEY', 'SENSITIVE_ACCESS_CODE_PEPPER', 'LEGAL_IDENTITY_HASH_SALT'],
+      missing: [],
+    },
+    discovery: { undumped: [] },
+    errors: [],
+    ...extras,
+  };
+}
+
+test('quoted catalog ETag matches the same unquoted download ETag', () => {
+  const quoted = '"c5e8c553235d9af30ef4f6e280790b92"';
+  const catalog = [file({ meta_etag: quoted })];
+  const pair = consistentPair(catalog, {
+    copied_files: [copiedFrom(catalog[0], { etag: quoted.replaceAll('"', '') })],
+  });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.catalog_match, true);
+  assert.equal(report.content_match, true);
+  assert.equal(report.ok, true);
+  assert.equal(report.content_mismatch_count, 0);
+  assert.equal(report.missing_file_count, 0);
+  assert.equal(report.skipped_downloads, 0);
+  const components = componentsFromInventory(completeInventory(pair, { consistency: report }), { git_bundle: true });
+  assert.equal(engineStatusFrom(components), 'COMPLETE');
+  assert.equal(components.content_mismatch_count, 0);
+  assert.doesNotMatch(JSON.stringify(components), /c5e8c553235d9af30ef4f6e280790b92/);
+});
+
+test('truly different ETags stay PARTIAL', () => {
+  const catalog = [file({ meta_etag: '"etag-old"' })];
+  const pair = consistentPair(catalog, {
+    copied_files: [copiedFrom(catalog[0], { etag: '"etag-new"' })],
+  });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.content_match, false);
+  assert.equal(report.content_mismatch_count, 1);
+  assert.equal(report.ok, false);
+  const components = componentsFromInventory(completeInventory(pair, { consistency: report }), { git_bundle: true });
+  assert.equal(engineStatusFrom(components), 'PARTIAL');
+  assert.equal(components.content_mismatch_count, 1);
+  assert.ok(completenessGaps(completeInventory(pair, { consistency: report })).includes('storage_content_mismatch'));
+});
+
+test('missing catalog file stays PARTIAL', () => {
+  const catalog = [file()];
+  const pair = consistentPair(catalog, { copied_files: [], copied_count: 0 });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.catalog_match, false);
+  assert.equal(report.missing_file_count, 1);
+  assert.equal(report.ok, false);
+  const inventory = completeInventory(pair, {
+    consistency: report,
+    storage_copy: { 'client-files': { exit_code: 0, files: 0, skipped: 0 } },
+  });
+  const components = componentsFromInventory(inventory, { git_bundle: true });
+  assert.equal(engineStatusFrom(components), 'PARTIAL');
+  assert.equal(components.missing_file_count, 1);
+  assert.ok(completenessGaps(inventory).includes('storage_catalog_copy_mismatch'));
+  assert.doesNotMatch(JSON.stringify({
+    content_mismatch_count: components.content_mismatch_count,
+    missing_file_count: components.missing_file_count,
+    skipped_downloads: components.skipped_downloads,
+  }), /doc\.pdf/);
+});
+
+test('download skip stays PARTIAL', () => {
+  const catalog = [file()];
+  const pair = consistentPair(catalog, {
+    copied_files: [copiedFrom(catalog[0], { skipped: true, bytes: 0, etag: '', sha256: '' })],
+    skipped_downloads: 1,
+    copied_count: 0,
+  });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.ok, false);
+  assert.equal(report.skipped_downloads, 1);
+  assert.equal(report.missing_file_count, 1);
+  const inventory = completeInventory(pair, {
+    consistency: report,
+    storage_copy: { 'client-files': { exit_code: 0, files: 0, skipped: 1 } },
+  });
+  const components = componentsFromInventory(inventory, { git_bundle: true });
+  assert.equal(engineStatusFrom(components), 'PARTIAL');
+  assert.equal(components.skipped_downloads, 1);
+  assert.ok(completenessGaps(inventory).includes('storage_catalog_copy_mismatch'));
+});
+
+test('catalog change during backup stays PARTIAL', () => {
+  const catalog = [file({ updated_at: 't1' })];
+  const live = [file({ updated_at: 't2' })];
+  const pair = consistentPair(catalog, { live_fingerprint: catalogFingerprint(live) });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.live_catalog_match, false);
+  assert.equal(report.ok, false);
+  const inventory = completeInventory(pair, { consistency: report });
+  assert.equal(engineStatusFrom(componentsFromInventory(inventory, { git_bundle: true })), 'PARTIAL');
+  assert.ok(completenessGaps(inventory).includes('storage_catalog_changed'));
+});
+
+test('matching quoted ETags do not hide other completeness gaps', () => {
+  const quoted = '"etag-same"';
+  const catalog = [file({ meta_etag: quoted })];
+  const pair = consistentPair(catalog, {
+    copied_files: [copiedFrom(catalog[0], { etag: 'etag-same' })],
+  });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.content_match, true);
+  const inventory = completeInventory(pair, {
+    consistency: report,
+    secrets_envelope: {
+      encrypted_file: 'x',
+      present: [],
+      missing: ['CLIENT_DATA_ENCRYPTION_KEY', 'SENSITIVE_ACCESS_CODE_PEPPER', 'LEGAL_IDENTITY_HASH_SALT'],
+    },
+  });
+  const gaps = completenessGaps(inventory);
+  assert.ok(gaps.some((gap) => gap.startsWith('missing_required_secret:')));
+  assert.equal(engineStatusFrom(componentsFromInventory(inventory, { git_bundle: true })), 'PARTIAL');
+});
+
+test('weak ETag is not treated as the same strong ETag', () => {
+  assert.notEqual(normalizeEtag('W/"abc"'), normalizeEtag('"abc"'));
+  const catalog = [file({ meta_etag: '"abc"' })];
+  const report = evaluateBackupConsistency(
+    consistentPair(catalog, {
+      copied_files: [copiedFrom(catalog[0], { etag: 'W/"abc"' })],
+    }),
+  );
+  assert.equal(report.content_match, false);
+  assert.equal(report.ok, false);
 });
 
 test('existing MFA factors without JWT secret are not COMPLETE', () => {

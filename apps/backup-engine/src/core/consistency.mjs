@@ -27,6 +27,15 @@ export function copiedKey(row) {
   return `${row.bucket ?? ''}/${row.name ?? ''}`;
 }
 
+/** Unwrap one pair of surrounding quotes. Do not strip inner characters or map weak (W/) to strong. */
+export function normalizeEtag(value) {
+  const raw = String(value ?? '').trim();
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    return raw.slice(1, -1);
+  }
+  return raw;
+}
+
 export function evaluateBackupConsistency(input = {}) {
   const snapshotId = String(input.snapshot_id ?? '').trim();
   const catalog = Array.isArray(input.snapshot_catalog) ? input.snapshot_catalog : [];
@@ -51,7 +60,7 @@ export function evaluateBackupConsistency(input = {}) {
     if (row.meta_size && Number(row.meta_size) > 0 && Number(file.bytes) !== Number(row.meta_size)) {
       contentMismatches.push({ key: copiedKey(row), reason: 'size' });
     }
-    if (row.meta_etag && file.etag && String(file.etag) !== String(row.meta_etag)) {
+    if (row.meta_etag && file.etag && normalizeEtag(file.etag) !== normalizeEtag(row.meta_etag)) {
       contentMismatches.push({ key: copiedKey(row), reason: 'etag' });
     }
     if (row.id && file.id && String(file.id) !== String(row.id)) {
@@ -100,6 +109,8 @@ export function evaluateBackupConsistency(input = {}) {
     content_mismatches: contentMismatches,
     missing_document_refs: missingRefs,
     skipped_downloads: skipped,
+    content_mismatch_count: contentMismatches.length,
+    missing_file_count: missingFiles.length,
     count_only_match: Boolean(countOnly),
     count_only_is_sufficient: false,
     ok,

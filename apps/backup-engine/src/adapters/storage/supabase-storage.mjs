@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { normalizeEtag } from '../../core/consistency.mjs';
 import { DEFAULT_STORAGE_BUCKETS, PRODUCTION_REF } from '../../core/constants.mjs';
 
 export async function listStorageBuckets(base, headers) {
@@ -120,7 +121,7 @@ async function copyBucket(base, headers, bucket, localDir, prefix) {
           skipped: false,
           bytes: buf.length,
           sha256: createHash('sha256').update(buf).digest('hex'),
-          etag: String(fileRes.headers.get('etag') || item.metadata?.eTag || item.metadata?.etag || '').replaceAll('"', ''),
+          etag: normalizeEtag(fileRes.headers.get('etag') || item.metadata?.eTag || item.metadata?.etag || ''),
         });
       }
     }

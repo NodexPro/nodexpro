@@ -105,6 +105,9 @@ export function buildManifest(inventory) {
           live_catalog_match: inventory.consistency.live_catalog_match === true,
           document_refs_match: inventory.consistency.document_refs_match === true,
           count_only_is_sufficient: false,
+          content_mismatch_count: Number(inventory.consistency.content_mismatch_count ?? 0),
+          missing_file_count: Number(inventory.consistency.missing_file_count ?? 0),
+          skipped_downloads: Number(inventory.consistency.skipped_downloads ?? 0),
         }
       : undefined,
     secret_classes: envelope.classes
