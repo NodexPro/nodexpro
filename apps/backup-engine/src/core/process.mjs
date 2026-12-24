@@ -45,13 +45,21 @@ export function fileSha256Hex(path) {
 }
 
 export function dumpClientEnv(pgEnv) {
-  const extra = '-c statement_timeout=0 -c lock_timeout=0';
+  const extra = '-c statement_timeout=0 -c lock_timeout=0 -c TimeZone=UTC -c DateStyle=ISO';
   const current = String(pgEnv?.PGOPTIONS ?? '').trim();
   return {
     ...process.env,
     ...pgEnv,
+    PAGER: '',
+    PSQL_PAGER: '',
     PGOPTIONS: current ? `${current} ${extra}` : extra,
   };
+}
+
+const PSQL_UNALIGNED = ['-X', '--no-password', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'];
+
+export function psqlUnalignedArgs(sql) {
+  return [...PSQL_UNALIGNED, '-c', sql];
 }
 
 export function isRetryableDumpError(error) {
@@ -65,10 +73,22 @@ export function summarizeDumpError(schema, result) {
 }
 
 export async function psqlCount(pgEnv, sql) {
-  const out = await runCommand('psql', ['--no-password', '-tA', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+  const out = await runCommand('psql', psqlUnalignedArgs(sql), {
     env: dumpClientEnv(pgEnv),
   });
   if (out.code !== 0) return 'error';
   const first = out.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   return first || 'error';
+}
+
+/** Full stdout JSON/text. Do not take the first line only — catalog json_agg is not a count. */
+export async function psqlJsonQuery(pgEnv, sql) {
+  const out = await runCommand('psql', psqlUnalignedArgs(sql), {
+    env: dumpClientEnv(pgEnv),
+  });
+  if (out.code !== 0) {
+    const err = sanitizeDumpStderr(out.stderr || out.stdout || '');
+    throw new Error(err || 'psql json query failed');
+  }
+  return String(out.stdout || '').trim();
 }

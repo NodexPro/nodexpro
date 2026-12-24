@@ -17,6 +17,7 @@ import {
   fileSize,
   isRetryableDumpError,
   psqlCount,
+  psqlJsonQuery,
   runCommand,
   summarizeDumpError,
 } from '../../core/process.mjs';
@@ -357,8 +358,15 @@ export async function countStorageObjects(pgEnv) {
 
 export async function readStorageCatalog(pgEnv) {
   const columnsCsv = await psqlCount(pgEnv, STORAGE_COLUMNS_SQL);
-  const raw = await psqlCount(pgEnv, storageCatalogSelectSql(columnsCsv));
-  return parseJsonQuery(raw, []);
+  if (!columnsCsv || columnsCsv === 'error') {
+    throw new Error('storage.objects column discovery failed');
+  }
+  const raw = await psqlJsonQuery(pgEnv, storageCatalogSelectSql(columnsCsv));
+  const parsed = parseJsonQuery(raw, null);
+  if (!Array.isArray(parsed)) {
+    throw new Error('storage catalog JSON parse failed');
+  }
+  return parsed;
 }
 
 export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
@@ -407,11 +415,18 @@ export async function dumpPostgresSchemas(workDir, pgEnv, input = {}) {
   let snapshot = null;
   let snapshotId = '';
   try {
+    if (!columnsCsv || columnsCsv === 'error') {
+      throw new Error('storage.objects column discovery failed');
+    }
     snapshot = createSnapshotSession(pgEnv);
     snapshotId = await snapshot.start();
     emitStage(input, `STAGE=dump.snapshot id_set=${snapshotId ? '1' : '0'}`);
     const catalogRaw = await snapshot.query(storageCatalogSelectSql(columnsCsv));
-    inventory.snapshot_catalog = parseJsonQuery(catalogRaw, []);
+    const snapshotCatalog = parseJsonQuery(catalogRaw, null);
+    if (!Array.isArray(snapshotCatalog)) {
+      throw new Error('snapshot catalog JSON parse failed');
+    }
+    inventory.snapshot_catalog = snapshotCatalog;
     inventory.snapshot_id = snapshotId;
     inventory.snapshot_fingerprint = catalogFingerprint(inventory.snapshot_catalog);
     try {

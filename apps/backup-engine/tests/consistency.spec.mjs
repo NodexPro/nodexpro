@@ -323,6 +323,19 @@ test('download skip stays PARTIAL', () => {
   assert.ok(completenessGaps(inventory).includes('storage_catalog_copy_mismatch'));
 });
 
+test('empty live catalog against a real snapshot is storage_catalog_changed, not COMPLETE', () => {
+  const catalog = [file()];
+  const pair = consistentPair(catalog, { live_fingerprint: catalogFingerprint([]) });
+  const report = evaluateBackupConsistency(pair);
+  assert.equal(report.live_catalog_match, false);
+  assert.equal(report.count_only_match, true);
+  assert.equal(report.count_only_is_sufficient, false);
+  assert.equal(report.ok, false);
+  const inventory = completeInventory(pair, { consistency: report });
+  assert.ok(completenessGaps(inventory).includes('storage_catalog_changed'));
+  assert.equal(engineStatusFrom(componentsFromInventory(inventory, { git_bundle: true })), 'PARTIAL');
+});
+
 test('catalog change during backup stays PARTIAL', () => {
   const catalog = [file({ updated_at: 't1' })];
   const live = [file({ updated_at: 't2' })];

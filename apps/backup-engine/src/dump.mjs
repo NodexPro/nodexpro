@@ -218,7 +218,9 @@ export async function createLogicalArchive(input) {
     try {
       liveCatalog = await readStorageCatalog(pgEnv);
     } catch {
+      // Fail-closed: empty live catalog cannot match a real snapshot fingerprint.
       liveCatalog = [];
+      inventory.warnings.push('live storage catalog read failed');
     }
     const skippedDownloads = Object.values(inventory.storage_copy || {}).reduce(
       (sum, row) => sum + Number(row.skipped || 0),

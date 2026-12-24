@@ -128,7 +128,7 @@ where n.nspname = 'storage' and c.relname = 'objects' and a.attnum > 0 and not a
 export function storageCatalogSelectSql(columnsCsv) {
   const has = new Set(String(columnsCsv || '').split(',').map((name) => name.trim()).filter(Boolean));
   if (!has.has('id') && !has.has('bucket_id')) {
-    return `select '[]'`;
+    throw new Error('storage.objects catalog columns unavailable');
   }
   const nameExpr = has.has('name') ? 'o.name' : `''`;
   const updatedExpr = has.has('updated_at') ? 'coalesce(o.updated_at::text, \'\')' : `''`;
