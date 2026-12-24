@@ -1070,11 +1070,30 @@
   display: none !important;
 }
 
+/* Agreement editor: size to full form; cap only at the viewport, not the short overview card. */
 .nx-fees-agreement-editor-modal {
-  min-height: 0;
-  max-height: 100%;
+  width: min(1120px, calc(100vw - 48px));
   height: auto;
+  max-height: calc(100dvh - 32px);
+  min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.nx-fees-agreement-editor-modal .nx-modal-header,
+.nx-fees-agreement-editor-modal .nx-modal-footer {
+  flex-shrink: 0;
+}
+
+.nx-fees-agreement-editor-modal .nx-fees-editor-modal-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: none;
 }
 
 .nx-fees-modal-hint {

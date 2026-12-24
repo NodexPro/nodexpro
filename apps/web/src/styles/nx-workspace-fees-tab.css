@@ -215,21 +215,38 @@
   margin: 0 0 16px;
 }
 
+/*
+ * Workspace uses transform + height:auto + overflow:hidden. After the overview
+ * cards were collapsed, that box is short, so a nested position:fixed overlay
+ * (containing block = transformed workspace) and max-height:100% shrink the
+ * editor to the card. Drop the transform only while this overlay is open so
+ * the overlay is viewport-fixed; size the dialog to content, capped by dvh.
+ */
+.nx-modal.nx-workspace-modal:has(.nx-fees-agreement-editor-overlay),
+.nx-modal-overlay > .nx-modal.nx-workspace-modal:has(.nx-fees-agreement-editor-overlay) {
+  transform: none;
+}
+
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-modal-overlay.nx-fees-agreement-editor-overlay {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
   align-items: center;
   justify-content: center;
-  padding: 12px 16px;
-  overflow: hidden;
+  padding: 16px;
+  overflow: auto;
   box-sizing: border-box;
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal {
   width: min(1120px, 100%);
-  max-width: 100%;
+  max-width: calc(100vw - 32px);
   min-width: 0;
   min-height: 0;
   height: auto;
-  max-height: 100%;
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -242,11 +259,12 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal .nx-fees-editor-modal-body {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   max-height: none;
   overflow-x: hidden;
   overflow-y: auto;
+  overflow-anchor: none;
 }
 
 @media (max-width: 768px) {
@@ -257,6 +275,7 @@
 
   .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal {
     width: 100%;
-    max-height: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 16px);
   }
 }

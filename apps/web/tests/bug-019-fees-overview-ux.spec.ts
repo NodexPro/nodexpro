@@ -46,9 +46,23 @@ test('BUG-019 fees editor keeps header, close, and save visible while body scrol
   assert.match(feesSrc, /nx-fees-agreement-editor-overlay/);
   assert.match(feesSrc, /className="nx-modal-close"/);
   assert.match(feesSrc, /clientOperations\.save/);
+  assert.match(feesSrc, /feesEditorBodyRef/);
+  assert.match(feesSrc, /scrollTo\(0, 0\)/);
+  assert.match(
+    feesCss,
+    /\.nx-fees-agreement-editor-modal \{[\s\S]*max-height:\s*calc\(100dvh - 32px\)/,
+  );
   assert.match(
     workspaceFeesCss,
-    /\.nx-fees-agreement-editor-modal \{[\s\S]*max-height:\s*100%[\s\S]*overflow:\s*hidden/,
+    /:has\(\.nx-fees-agreement-editor-overlay\)[\s\S]*transform:\s*none/,
+  );
+  assert.match(
+    workspaceFeesCss,
+    /\.nx-fees-agreement-editor-modal \{[\s\S]*max-height:\s*calc\(100dvh - 32px\)[\s\S]*overflow:\s*hidden/,
+  );
+  assert.doesNotMatch(
+    workspaceFeesCss,
+    /\.nx-ws-fees \.nx-fees-agreement-editor-modal \{[\s\S]*max-height:\s*100%/,
   );
   assert.match(
     workspaceFeesCss,
@@ -60,8 +74,10 @@ test('BUG-019 fees editor keeps header, close, and save visible while body scrol
   );
   assert.match(
     workspaceFeesCss,
-    /\.nx-fees-agreement-editor-modal \.nx-fees-editor-modal-body \{[\s\S]*max-height:\s*none[\s\S]*overflow-y:\s*auto/,
+    /\.nx-fees-agreement-editor-modal \.nx-fees-editor-modal-body \{[\s\S]*flex:\s*0 1 auto[\s\S]*max-height:\s*none[\s\S]*overflow-y:\s*auto/,
   );
+  assert.match(feesCss, /width:\s*min\(1120px/);
+  assert.match(workspaceFeesCss, /width:\s*min\(1120px/);
 });
 
 test('BUG-019 does not change fees commands, payroll/history editors, or nested dialog contract', () => {

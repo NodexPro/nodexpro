@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiJson, userFacingApiMessage } from '../api/client';
 import { moduleClientOperationsCase, moduleClientOperationsFeesCommands } from '../api/endpoints';
 import { useI18n } from '../i18n/I18nProvider';
@@ -610,6 +610,7 @@ export function ClientFeesTab({
   const [feesEditOpen, setFeesEditOpen] = useState(false);
   const [fxDialog, setFxDialog] = useState<null | { scope: 'inc' | 'cust'; line: Record<string, unknown>; currencyCode: string }>(null);
   const [fxRateDraft, setFxRateDraft] = useState('');
+  const feesEditorBodyRef = useRef<HTMLDivElement | null>(null);
 
   const v = feesTab.visibility;
   const canEdit = feesTab.permissions.can_edit;
@@ -635,6 +636,11 @@ export function ClientFeesTab({
   useEffect(() => {
     setRecentHistoryExpanded(false);
   }, [feesTab.read_model_version, feesTab.agreement_id]);
+
+  useEffect(() => {
+    if (!feesEditOpen) return;
+    feesEditorBodyRef.current?.scrollTo(0, 0);
+  }, [feesEditOpen]);
 
   useEffect(() => {
     if (!fxDialog) {
@@ -1048,7 +1054,7 @@ export function ClientFeesTab({
                 ×
               </button>
             </div>
-            <div className="nx-modal-body nx-fees-editor-modal-body">
+            <div className="nx-modal-body nx-fees-editor-modal-body" ref={feesEditorBodyRef}>
               {feesTab.edit_modal.save_hint_he ? (
                 <p className="nx-fees-modal-hint">
                   {localizeSystemLabel(t, feesTab.edit_modal.save_hint_key, feesTab.edit_modal.save_hint_he)}
