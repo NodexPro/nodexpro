@@ -14,6 +14,7 @@ import {
   backupDayStartIso,
   backupGrowthWarning,
   backupStoragePolicy,
+  backupComponentsFromCompleteRun,
   backupToneForEngine,
   backupToneForIntegrity,
   backupToneForRunStatus,
@@ -23,17 +24,20 @@ import {
   BACKUP_CRON_SCHEDULE,
   decideAutomaticBackupCycle,
   decideRenderCronTrigger,
+  emptyBackupComponents,
   isAgentJobCommand,
   isAutomaticBackupRun,
   isBackupEngineFresh,
   isBackupEngineReadyForCommands,
   isBackupMissed,
   isBackupNonceReplay,
+  isBackupSystemNotice,
   isBackupTimestampFresh,
   isCloudBackupEngineLabel,
   isOwnerBackupCommand,
   nextDailyRunIso,
   parseDailyAt,
+  presentOwnerBackupStatus,
   restoreReadinessFromLimitations,
   sanitizeBackupReport,
   type OwnerBackupCommand,
@@ -72,10 +76,25 @@ export type OwnerBackupRecoveryAggregate = {
   aggregate_key: 'owner_backup_recovery_aggregate';
   schema_ready: boolean;
   overall: { status: string; tone: string; label: string };
-  last_success: { at: string | null; duration_sec: number | null; archive_bytes: number | null; storage_file_count: number | null };
+  last_success: {
+    at: string | null;
+    duration_sec: number | null;
+    archive_bytes: number | null;
+    storage_file_count: number | null;
+    has_complete: boolean;
+    tone: string;
+    label: string;
+  };
+  last_attempt: {
+    at: string | null;
+    status: string | null;
+    tone: string;
+    error_text: string | null;
+    label: string;
+  };
   schedule: { daily_at: string; timezone: string; next_run_at: string };
-  components: Record<string, { ok: boolean; tone: string }>;
-  integrity: { status: string; tone: string };
+  components: Record<string, { ok: boolean; tone: string; label: string }>;
+  integrity: { status: string; tone: string; label: string };
   ssd: { status: string; tone: string; last_synced_at: string | null; label: string };
   engine: { available: boolean; tone: string; last_seen_at: string | null; label: string; kind: string };
   restore_readiness: { code: string; tone: string; label: string };
@@ -85,7 +104,7 @@ export type OwnerBackupRecoveryAggregate = {
   allowed_actions: ReturnType<typeof allowedActionsForBackup>;
   pairing?: { code: string; expires_at: string; engine_token?: string };
   cloud_store: { status: string; tone: string; label: string; object_key: string | null };
-  missed: { missed: boolean; tone: string; label: string };
+  missed: { missed: boolean; tone: string; label: string; at: string | null };
   storage_policy: ReturnType<typeof backupStoragePolicy>;
   cost_forecast: ReturnType<typeof backupCostForecast>;
   growth_warning: ReturnType<typeof backupGrowthWarning>;
@@ -94,6 +113,7 @@ export type OwnerBackupRecoveryAggregate = {
     attempts_used: number;
     attempts_max: number;
     poll: string;
+    tone: string;
     label: string;
   };
 };
@@ -141,9 +161,13 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
   const dailyAt = String(settings.data?.daily_at ?? '02:30:00').slice(0, 5);
   const timezone = String(settings.data?.timezone ?? 'Asia/Jerusalem');
   const history = (runs.data ?? []) as Array<Record<string, unknown>>;
-  const last = history[0] ?? null;
-  const lastSuccess = history.find((row) => String(row.status) === 'COMPLETE') ?? null;
-  const components = (last?.components && typeof last.components === 'object' ? last.components : {}) as Record<string, unknown>;
+  const presented = presentOwnerBackupStatus({ history, nowMs: now });
+  const lastSuccess = presented.last_complete;
+  const lastAttempt = presented.last_attempt;
+  const completeComponents =
+    lastSuccess?.components && typeof lastSuccess.components === 'object' && !Array.isArray(lastSuccess.components)
+      ? (lastSuccess.components as Record<string, unknown>)
+      : {};
   const openJobs = jobs.data ?? [];
   const pending = openJobs[0] ?? null;
   const nowDate = new Date(now);
@@ -179,50 +203,54 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
     kitBytes: lastSuccess ? Number((lastSuccess as { kit_bytes?: number }).kit_bytes ?? 0) : 0,
   });
   const growth = backupGrowthWarning({ gbMonth: forecast.gb_month, autoDelete: backupStoragePolicy().auto_delete });
-  const overallStatus = last ? String(last.status) : 'unknown';
   const restore = restoreReadinessFromLimitations(OPEN_RESTORE_LIMITATIONS);
   const lastCompleteAt = lastSuccess ? String(lastSuccess.finished_at ?? lastSuccess.started_at ?? '') : null;
-  const missed = isBackupMissed({ lastCompleteAt, nowMs: now });
-  const r2Verified = components.r2_verified === true;
-  const r2Key = typeof last?.archive_name === 'string' ? String(last.archive_name) : null;
+  const r2Verified = lastSuccess ? completeComponents.r2_verified === true : false;
+  const r2Key = lastSuccess && typeof lastSuccess.archive_name === 'string' ? String(lastSuccess.archive_name) : null;
   const onlineNow = isBackupEngineFresh(lastSeen, now, cloud ? 20 * 60_000 : ENGINE_FRESH_MS);
+  const integrityStatus = lastSuccess ? String(lastSuccess.integrity_status ?? 'unknown') : 'none';
+  const ssdStatus = lastSuccess ? String(lastSuccess.ssd_status ?? 'ABSENT') : 'ABSENT';
 
   return {
     aggregate_key: 'owner_backup_recovery_aggregate',
     schema_ready: true,
-    overall: {
-      status: overallStatus,
-      tone: backupToneForRunStatus(overallStatus),
-      label: last ? `Last run ${overallStatus}` : 'No backup run recorded yet',
-    },
+    overall: presented.overall,
     last_success: {
-      at: lastSuccess ? String(lastSuccess.finished_at ?? lastSuccess.started_at ?? '') : null,
+      at: lastCompleteAt,
       duration_sec: lastSuccess ? Number(lastSuccess.duration_sec ?? 0) : null,
       archive_bytes: lastSuccess ? Number(lastSuccess.archive_bytes ?? 0) : null,
       storage_file_count: lastSuccess ? Number(lastSuccess.storage_file_count ?? 0) : null,
+      has_complete: Boolean(lastSuccess),
+      tone: lastSuccess ? 'ok' : 'unknown',
+      label: presented.last_success_label,
+    },
+    last_attempt: {
+      at: lastAttempt ? String(lastAttempt.finished_at ?? lastAttempt.started_at ?? '') : null,
+      status: lastAttempt ? String(lastAttempt.status ?? 'unknown') : null,
+      tone: lastAttempt ? backupToneForRunStatus(String(lastAttempt.status ?? '')) : 'unknown',
+      error_text: lastAttempt?.error_text ? String(lastAttempt.error_text) : null,
+      label: presented.last_attempt_label,
     },
     schedule: {
       daily_at: dailyAt,
       timezone,
       next_run_at: nextDailyRunIso({ dailyAt, timezoneOffsetMinutes: JERUSALEM_OFFSET_MINUTES, now: new Date(now) }),
     },
-    components: {
-      postgres: componentView(components.postgres),
-      auth: componentView(components.auth),
-      storage: componentView(components.storage_files ?? components.storage_schema),
-      git: componentView(components.git_bundle),
-      config: componentView(components.secrets_envelope ?? components.config),
-      secrets: componentView(components.secrets_envelope),
-    },
+    components: lastSuccess ? backupComponentsFromCompleteRun(completeComponents) : emptyBackupComponents(),
     integrity: {
-      status: last ? String(last.integrity_status ?? 'unknown') : 'unknown',
-      tone: backupToneForIntegrity(last ? String(last.integrity_status ?? 'unknown') : 'unknown'),
+      status: integrityStatus,
+      tone: backupToneForIntegrity(lastSuccess ? integrityStatus : 'unknown'),
+      label: lastSuccess
+        ? `Integrity ${integrityStatus} on complete archive at ${lastCompleteAt ?? 'unknown'}.`
+        : 'No complete archive — integrity is not available.',
     },
     ssd: {
-      status: last ? String(last.ssd_status ?? 'ABSENT') : 'ABSENT',
-      tone: backupToneForSsd(last ? String(last.ssd_status ?? 'ABSENT') : 'ABSENT'),
-      last_synced_at: last?.ssd_synced_at ? String(last.ssd_synced_at) : null,
-      label: last ? ssdLabel(String(last.ssd_status ?? 'ABSENT')) : 'SSD status unknown — no run recorded',
+      status: ssdStatus,
+      tone: lastSuccess ? backupToneForSsd(ssdStatus) : 'unknown',
+      last_synced_at: lastSuccess?.ssd_synced_at ? String(lastSuccess.ssd_synced_at) : null,
+      label: lastSuccess
+        ? `${ssdLabel(ssdStatus)} (complete archive at ${lastCompleteAt ?? 'unknown'}).`
+        : 'No complete archive — SSD status is not available.',
     },
     engine: {
       available: engineAvailable,
@@ -235,21 +263,27 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
     pending_job: pending
       ? { id: String(pending.id), command: String(pending.command), status: String(pending.status), created_at: String(pending.created_at) }
       : null,
-    history: history.map((row) => ({
-      id: row.id,
-      started_at: row.started_at,
-      finished_at: row.finished_at,
-      duration_sec: row.duration_sec,
-      status: row.status,
-      status_tone: backupToneForRunStatus(String(row.status ?? '')),
-      integrity_status: row.integrity_status,
-      ssd_status: row.ssd_status,
-      archive_name: row.archive_name,
-      archive_bytes: row.archive_bytes,
-      storage_file_count: row.storage_file_count,
-      error_text: row.error_text,
-      warnings: row.warnings,
-    })),
+    history: history.map((row) => {
+      const notice = isBackupSystemNotice(row);
+      const status = String(row.status ?? '');
+      return {
+        id: row.id,
+        started_at: row.started_at,
+        finished_at: row.finished_at,
+        duration_sec: row.duration_sec,
+        status: row.status,
+        row_kind: notice ? 'notice' : 'archive',
+        display_status: notice ? 'MISSED_WINDOW' : status,
+        status_tone: notice ? 'warning' : backupToneForRunStatus(status),
+        integrity_status: row.integrity_status,
+        ssd_status: row.ssd_status,
+        archive_name: row.archive_name,
+        archive_bytes: row.archive_bytes,
+        storage_file_count: row.storage_file_count,
+        error_text: row.error_text,
+        warnings: row.warnings,
+      };
+    }),
     limitations: OPEN_RESTORE_LIMITATIONS.map((row) => ({ code: row.code, label: row.label })),
     allowed_actions: allowedActionsForBackup({
       engineAvailable,
@@ -257,20 +291,16 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
       pendingJob: Boolean(pending),
     }),
     cloud_store: {
-      status: r2Verified ? 'verified' : last ? 'unknown' : 'unknown',
-      tone: r2Verified ? 'ok' : last ? 'unknown' : 'unknown',
+      status: r2Verified ? 'verified' : lastSuccess ? 'unknown' : 'unknown',
+      tone: r2Verified ? 'ok' : lastSuccess ? 'unknown' : 'unknown',
       label: r2Verified
         ? 'Cloudflare R2 EU copy verified after upload'
-        : last
-          ? 'Cloudflare R2 copy is not verified on the last run'
-          : 'No R2 copy recorded yet',
+        : lastSuccess
+          ? 'Cloudflare R2 copy is not verified on the last complete archive'
+          : 'No complete archive — R2 copy is not available.',
       object_key: r2Key,
     },
-    missed: {
-      missed,
-      tone: missed ? 'error' : 'ok',
-      label: missed ? 'Scheduled backup window was missed.' : 'No missed backup window.',
-    },
+    missed: presented.missed,
     storage_policy: backupStoragePolicy(),
     cost_forecast: forecast,
     growth_warning: growth,
@@ -279,6 +309,7 @@ export async function buildOwnerBackupRecoveryAggregate(ctx: RequestContext): Pr
       attempts_used: autoDecision.attempt,
       attempts_max: BACKUP_AUTO_ATTEMPTS_MAX,
       poll: BACKUP_CRON_SCHEDULE,
+      tone: autoDecision.cycle_closed ? 'ok' : 'warning',
       label: autoDecision.cycle_closed
         ? `Automatic cycle closed for today (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts).`
         : `Automatic cycle open (${autoDecision.reason}; ${autoDecision.attempt}/${BACKUP_AUTO_ATTEMPTS_MAX} attempts). Cron ${BACKUP_CRON_SCHEDULE} UTC once daily.`,
@@ -292,17 +323,19 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
     aggregate_key: 'owner_backup_recovery_aggregate',
     schema_ready: false,
     overall: { status: 'unknown', tone: 'unknown', label: 'Backup Recovery schema is not applied' },
-    last_success: { at: null, duration_sec: null, archive_bytes: null, storage_file_count: null },
-    schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem', next_run_at: nextDailyRunIso({ dailyAt: '02:30', timezoneOffsetMinutes: JERUSALEM_OFFSET_MINUTES, now: new Date() }) },
-    components: {
-      postgres: { ok: false, tone: 'unknown' },
-      auth: { ok: false, tone: 'unknown' },
-      storage: { ok: false, tone: 'unknown' },
-      git: { ok: false, tone: 'unknown' },
-      config: { ok: false, tone: 'unknown' },
-      secrets: { ok: false, tone: 'unknown' },
+    last_success: {
+      at: null,
+      duration_sec: null,
+      archive_bytes: null,
+      storage_file_count: null,
+      has_complete: false,
+      tone: 'unknown',
+      label: 'No complete archive recorded.',
     },
-    integrity: { status: 'unknown', tone: 'unknown' },
+    last_attempt: { at: null, status: null, tone: 'unknown', error_text: null, label: 'No archive creation attempt recorded.' },
+    schedule: { daily_at: '02:30', timezone: 'Asia/Jerusalem', next_run_at: nextDailyRunIso({ dailyAt: '02:30', timezoneOffsetMinutes: JERUSALEM_OFFSET_MINUTES, now: new Date() }) },
+    components: emptyBackupComponents(),
+    integrity: { status: 'none', tone: 'unknown', label: 'No complete archive — integrity is not available.' },
     ssd: { status: 'ABSENT', tone: 'unknown', last_synced_at: null, label: 'SSD status unknown' },
     engine: { available: false, tone: 'unknown', last_seen_at: null, label: 'Backup Engine is not available', kind: 'unknown' },
     restore_readiness: restore,
@@ -314,7 +347,7 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
     ],
     allowed_actions: allowedActionsForBackup({ engineAvailable: false, schemaReady: false, pendingJob: false }),
     cloud_store: { status: 'unknown', tone: 'unknown', label: 'No R2 copy recorded yet', object_key: null },
-    missed: { missed: false, tone: 'unknown', label: 'Backup Recovery schema is not applied' },
+    missed: { missed: false, tone: 'unknown', label: 'Backup Recovery schema is not applied', at: null },
     storage_policy: backupStoragePolicy(),
     cost_forecast: backupCostForecast({ archiveBytes: 0, kitBytes: 0 }),
     growth_warning: backupGrowthWarning({ gbMonth: 0, autoDelete: false }),
@@ -323,6 +356,7 @@ function unavailableAggregate(): OwnerBackupRecoveryAggregate {
       attempts_used: 0,
       attempts_max: BACKUP_AUTO_ATTEMPTS_MAX,
       poll: BACKUP_CRON_SCHEDULE,
+      tone: 'unknown',
       label: 'Backup Recovery schema is not applied',
     },
   };
@@ -351,12 +385,6 @@ function engineLabel(input: { cloud: boolean; onlineNow: boolean; registered: bo
   if (input.cloud) return 'Backup Engine (Render Cron, Frankfurt) is registered';
   if (input.onlineNow) return 'Backup Engine is online';
   return 'Backup Engine is offline';
-}
-
-function componentView(value: unknown): { ok: boolean; tone: 'ok' | 'error' | 'unknown' } {
-  if (value === true) return { ok: true, tone: 'ok' };
-  if (value === false) return { ok: false, tone: 'error' };
-  return { ok: false, tone: 'unknown' };
 }
 
 function ssdLabel(status: string): string {

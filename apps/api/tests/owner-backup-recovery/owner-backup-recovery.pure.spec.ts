@@ -17,16 +17,20 @@ import {
   parseDailyAt,
   restoreReadinessFromLimitations,
   sanitizeBackupReport,
+  backupComponentsFromCompleteRun,
   backupCostForecast,
   backupGrowthWarning,
   backupStoragePolicy,
   decideAutomaticBackupCycle,
   decideRenderCronTrigger,
   isAutomaticBackupRun,
+  isBackupArchiveAttempt,
   isBackupEngineReadyForCommands,
   isBackupMissed,
+  isBackupSystemNotice,
   isCloudBackupEngineLabel,
   isDailyWindowOpen,
+  presentOwnerBackupStatus,
   BACKUP_AUTO_ATTEMPTS_MAX,
   BACKUP_CRON_SCHEDULE,
   RENDER_CRON_API_KEY_POLICY,
@@ -158,6 +162,126 @@ test('one automatic cycle per day regardless of COMPLETE PARTIAL FAILED', () => 
     }).reason,
     'manual_pending',
   );
+});
+
+test('owner backup presentation splits COMPLETE, archive attempt, cycle, and MISSED notice', () => {
+  const now = Date.parse('2026-12-24T09:00:00.000Z');
+  const complete = {
+    id: 'c1',
+    started_at: '2026-12-24T05:50:00.000Z',
+    finished_at: '2026-12-24T06:20:00.000Z',
+    status: 'COMPLETE',
+    integrity_status: 'verified',
+    ssd_status: 'ABSENT',
+    storage_file_count: 144,
+    components: { postgres: true, auth: true, storage_files: true, git_bundle: true, secrets_envelope: true, trigger: 'manual' },
+    job_id: 'job-manual',
+  };
+  const notice = {
+    id: 'n1',
+    started_at: '2026-12-24T06:36:13.000Z',
+    finished_at: '2026-12-24T06:36:13.000Z',
+    status: 'FAILED',
+    error_text: 'MISSED_BACKUP_WINDOW',
+    components: { trigger: 'notice' },
+  };
+  const realFailed = {
+    id: 'f1',
+    started_at: '2026-12-24T07:00:00.000Z',
+    finished_at: '2026-12-24T07:01:00.000Z',
+    status: 'FAILED',
+    error_text: 'ENGINE_FAILED',
+    components: { trigger: 'automatic' },
+    job_id: 'job-auto',
+  };
+  const partial = {
+    id: 'p1',
+    started_at: '2026-12-23T00:40:00.000Z',
+    finished_at: '2026-12-23T01:00:00.000Z',
+    status: 'PARTIAL',
+    components: { trigger: 'automatic', postgres: true },
+    job_id: 'job-partial',
+  };
+
+  assert.equal(isBackupSystemNotice(notice), true);
+  assert.equal(isBackupArchiveAttempt(notice), false);
+  assert.equal(isBackupArchiveAttempt(complete), true);
+  assert.equal(isAutomaticBackupRun({ error_text: 'MISSED_BACKUP_WINDOW', job_id: null }), false);
+
+  const completePlusNotice = presentOwnerBackupStatus({ history: [notice, complete], nowMs: now });
+  assert.equal(completePlusNotice.last_complete?.id, 'c1');
+  assert.equal(completePlusNotice.last_attempt?.id, 'c1');
+  assert.equal(completePlusNotice.overall.status, 'COMPLETE');
+  assert.equal(completePlusNotice.overall.tone, 'ok');
+  assert.equal(completePlusNotice.missed.missed, true);
+  assert.equal(completePlusNotice.missed.tone, 'warning');
+  assert.match(completePlusNotice.missed.label, /not an archive result/);
+  assert.match(completePlusNotice.last_success_label, /2026-12-24T06:20:00.000Z/);
+
+  const laterComplete = {
+    ...complete,
+    id: 'c2',
+    started_at: '2026-12-24T08:00:00.000Z',
+    finished_at: '2026-12-24T08:30:00.000Z',
+  };
+  const completeAfterNotice = presentOwnerBackupStatus({ history: [laterComplete, notice, complete], nowMs: now });
+  assert.equal(completeAfterNotice.overall.status, 'COMPLETE');
+  assert.equal(completeAfterNotice.missed.missed, false);
+  assert.equal(completeAfterNotice.last_complete?.id, 'c2');
+
+  const completePlusFailed = presentOwnerBackupStatus({ history: [realFailed, notice, complete], nowMs: now });
+  assert.equal(completePlusFailed.last_complete?.id, 'c1');
+  assert.equal(completePlusFailed.last_attempt?.id, 'f1');
+  assert.equal(completePlusFailed.overall.status, 'FAILED');
+  assert.equal(completePlusFailed.overall.tone, 'error');
+  assert.match(completePlusFailed.overall.label, /FAILED after complete archive/);
+  assert.notEqual(completePlusFailed.overall.tone, 'ok');
+
+  const onlyPartial = presentOwnerBackupStatus({ history: [partial], nowMs: now });
+  assert.equal(onlyPartial.last_complete, null);
+  assert.equal(onlyPartial.last_attempt?.id, 'p1');
+  assert.equal(onlyPartial.overall.status, 'PARTIAL');
+  assert.match(onlyPartial.last_success_label, /No complete archive recorded/);
+  assert.match(onlyPartial.overall.label, /No complete archive/);
+
+  const empty = presentOwnerBackupStatus({ history: [], nowMs: now });
+  assert.equal(empty.last_complete, null);
+  assert.equal(empty.last_attempt, null);
+  assert.equal(empty.overall.status, 'none');
+  assert.equal(empty.overall.tone, 'unknown');
+  assert.match(empty.overall.label, /No complete backup archive recorded/);
+  assert.equal(empty.missed.missed, false);
+
+  const completeComponents = backupComponentsFromCompleteRun(complete.components);
+  assert.equal(completeComponents.postgres.ok, true);
+  assert.equal(completeComponents.postgres.label, 'ok');
+  assert.equal(completeComponents.storage.ok, true);
+  const noticeComponents = backupComponentsFromCompleteRun(notice.components);
+  assert.equal(noticeComponents.postgres.ok, false);
+  assert.equal(noticeComponents.postgres.label, 'unavailable');
+});
+
+test('BUG-020 presentation does not rewrite missed notices, schedule, heartbeat, or COMPLETE criteria', () => {
+  const service = readFileSync(join(dir, '../../src/domains/owner-backup-recovery/owner-backup-recovery.service.ts'), 'utf8');
+  const ui = readFileSync(join(dir, '../../../web/src/pages/OwnerBackupRecoverySection.tsx'), 'utf8');
+  const pure = readFileSync(join(dir, '../../src/domains/owner-backup-recovery/owner-backup-recovery.pure.ts'), 'utf8');
+  const runner = readFileSync(join(dir, '../../../backup-engine/src/run.mjs'), 'utf8');
+  assert.match(service, /presentOwnerBackupStatus/);
+  assert.match(service, /backupComponentsFromCompleteRun/);
+  assert.match(service, /error_text: 'MISSED_BACKUP_WINDOW'/);
+  assert.match(service, /components: \{ trigger: 'notice' \}/);
+  assert.match(service, /if \(missed\) \{\s*await notifyOwnerBackupEvent\('missed'/);
+  assert.doesNotMatch(service, /\.from\('platform_backup_runs'\)\s*\.delete\(/);
+  assert.doesNotMatch(service, /const last = history\[0\]/);
+  assert.match(pure, /BACKUP_CRON_SCHEDULE = '30 0 \* \* \*'/);
+  assert.match(service, /integrity_status === 'verified'/);
+  assert.match(ui, /last_attempt/);
+  assert.match(ui, /display_status/);
+  assert.match(ui, /components\?\.\[key\]\?\.label/);
+  assert.doesNotMatch(ui, /ok \? 'ok' : 'not ok'/);
+  assert.doesNotMatch(ui, /status === 'COMPLETE'/);
+  assert.doesNotMatch(ui, /MISSED_BACKUP_WINDOW/);
+  assert.doesNotMatch(runner, /due \|\| missed/);
 });
 
 test('stale claimed automatic job retries up to 3 then notifies and stops', () => {

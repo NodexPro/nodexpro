@@ -207,3 +207,56 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* BUG-019 — fees agreement editor chrome only; payroll/history keep .nx-fees-editor-modal. */
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-overview {
+  width: 100%;
+  max-width: none;
+  margin: 0 0 16px;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-modal-overlay.nx-fees-agreement-editor-overlay {
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal {
+  width: min(1120px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal .nx-modal-header,
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal .nx-modal-footer {
+  flex-shrink: 0;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal .nx-fees-editor-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media (max-width: 768px) {
+  .nx-modal.nx-workspace-modal .nx-ws-fees .nx-modal-overlay.nx-fees-agreement-editor-overlay {
+    padding: 8px;
+    align-items: stretch;
+  }
+
+  .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-editor-modal {
+    width: 100%;
+    max-height: 100%;
+  }
+}

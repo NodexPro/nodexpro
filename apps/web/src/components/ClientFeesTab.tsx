@@ -879,52 +879,50 @@ export function ClientFeesTab({
             </span>
           </p>
 
+          {v.show_agreement_details ? (
+            <div className="nx-fees-card nx-fees-agreement-overview">
+              <FeesWorkspaceBlockHeader
+                title={localizeSystemLabel(t, feesTab.agreement_summary.card_title_key, feesTab.agreement_summary.card_title_he)}
+                chip={
+                  feesTab.agreement_summary.status_chip ? (
+                    <span className="nx-fees-status-chip">
+                      {localizeSystemLabel(
+                        t,
+                        feesTab.agreement_summary.status_chip.label_key,
+                        feesTab.agreement_summary.status_chip.label_he,
+                      )}
+                    </span>
+                  ) : null
+                }
+                canEdit={canEdit}
+                onEdit={openFeesModal}
+              />
+              <AgreementSummaryDisplay feesTab={feesTab} />
+            </div>
+          ) : null}
+
+          {v.show_agreement_details && showLines ? (
+            <div className="nx-fees-card nx-fees-overview-hidden" hidden aria-hidden="true">
+              <FeesWorkspaceBlockHeader
+                title={localizeSystemLabel(t, incEd.section_title_key, incEd.section_title_he)}
+                canEdit={false}
+              />
+              <ServicesDisplayTable feesTab={feesTab} section={feesTab.included_services} kind="built_in" />
+            </div>
+          ) : null}
+
+          {v.show_agreement_details && showLines ? (
+            <div className="nx-fees-card nx-fees-overview-hidden" hidden aria-hidden="true">
+              <FeesWorkspaceBlockHeader
+                title={localizeSystemLabel(t, custEd.section_title_key, custEd.section_title_he)}
+                canEdit={false}
+              />
+              <ServicesDisplayTable feesTab={feesTab} section={feesTab.custom_services} kind="custom" />
+            </div>
+          ) : null}
+
           <div className="nx-fees-grid">
             <div className="nx-fees-main-col" >
-              {v.show_agreement_details ? (
-                <div className="nx-fees-card">
-                  <FeesWorkspaceBlockHeader
-                    title={localizeSystemLabel(t, feesTab.agreement_summary.card_title_key, feesTab.agreement_summary.card_title_he)}
-                    chip={
-                      feesTab.agreement_summary.status_chip ? (
-                        <span className="nx-fees-status-chip">
-                          {localizeSystemLabel(
-                            t,
-                            feesTab.agreement_summary.status_chip.label_key,
-                            feesTab.agreement_summary.status_chip.label_he,
-                          )}
-                        </span>
-                      ) : null
-                    }
-                    canEdit={canEdit}
-                    onEdit={openFeesModal}
-                  />
-                  <AgreementSummaryDisplay feesTab={feesTab} />
-                </div>
-              ) : null}
-
-              {v.show_agreement_details && showLines ? (
-                <div className="nx-fees-card">
-                  <FeesWorkspaceBlockHeader
-                    title={localizeSystemLabel(t, incEd.section_title_key, incEd.section_title_he)}
-                    canEdit={canEdit}
-                    onEdit={openFeesModal}
-                  />
-                  <ServicesDisplayTable feesTab={feesTab} section={feesTab.included_services} kind="built_in" />
-                </div>
-              ) : null}
-
-              {v.show_agreement_details && showLines ? (
-                <div className="nx-fees-card">
-                  <FeesWorkspaceBlockHeader
-                    title={localizeSystemLabel(t, custEd.section_title_key, custEd.section_title_he)}
-                    canEdit={canEdit}
-                    onEdit={openFeesModal}
-                  />
-                  <ServicesDisplayTable feesTab={feesTab} section={feesTab.custom_services} kind="custom" />
-                </div>
-              ) : null}
-
               {v.show_agreement_details && v.show_price_history ? (
                 <div className="nx-fees-card" id={feesTab.price_history.section_anchor_id}>
                   <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">
@@ -972,22 +970,18 @@ export function ClientFeesTab({
 
               {v.show_agreement_details && v.show_discount_block ? (
                 <div className="nx-fees-card nx-fees-card--side">
-                  <FeesWorkspaceBlockHeader
-                    title={localizeSystemLabel(t, feesTab.discount_card.card_title_key, feesTab.discount_card.card_title_he) || editModalSectionTitle(feesTab, 'fees_discount', t)}
-                    canEdit={canEdit}
-                    onEdit={openFeesModal}
-                  />
+                  <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">
+                    {localizeSystemLabel(t, feesTab.discount_card.card_title_key, feesTab.discount_card.card_title_he) || editModalSectionTitle(feesTab, 'fees_discount', t)}
+                  </h3>
                   <DiscountCardDisplay card={feesTab.discount_card} />
                 </div>
               ) : null}
 
               {v.show_agreement_details && v.show_renew_section ? (
                 <div className="nx-fees-card nx-fees-card--side">
-                  <FeesWorkspaceBlockHeader
-                    title={localizeSystemLabel(t, feesTab.renewal.card_title_key, feesTab.renewal.card_title_he)}
-                    canEdit={canEdit}
-                    onEdit={openFeesModal}
-                  />
+                  <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">
+                    {localizeSystemLabel(t, feesTab.renewal.card_title_key, feesTab.renewal.card_title_he)}
+                  </h3>
                   <RenewalSummaryDisplay renewal={feesTab.renewal} />
                 </div>
               ) : null}
@@ -1038,14 +1032,14 @@ export function ClientFeesTab({
       {feesEditOpen && canEdit ? (
         <>
           <div
-            className="nx-modal-overlay"
+            className="nx-modal-overlay nx-fees-agreement-editor-overlay"
             role="presentation"
             dir={lang === 'he' ? 'rtl' : 'ltr'}
             onClick={(e) => {
               if (e.target === e.currentTarget && !saveBusy && !fxDialog) setFeesEditOpen(false);
             }}
           >
-          <div className="nx-modal nx-fees-editor-modal" role="dialog" aria-modal="true" dir={lang === 'he' ? 'rtl' : 'ltr'} onClick={(e) => e.stopPropagation()}>
+          <div className="nx-modal nx-fees-editor-modal nx-fees-agreement-editor-modal" role="dialog" aria-modal="true" dir={lang === 'he' ? 'rtl' : 'ltr'} onClick={(e) => e.stopPropagation()}>
             <div className="nx-modal-header">
               <div className="nx-modal-title-wrap">
                 <h2 className="nx-modal-title">{t('clientOperations.fees.editFees')}</h2>

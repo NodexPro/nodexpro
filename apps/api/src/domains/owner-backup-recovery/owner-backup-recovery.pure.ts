@@ -158,16 +158,177 @@ export function isDailyWindowOpen(input: {
   return localMs >= windowStart;
 }
 
+export const BACKUP_MISSED_WINDOW_ERROR = 'MISSED_BACKUP_WINDOW';
+
+export type BackupHistoryRow = {
+  id?: unknown;
+  job_id?: unknown;
+  started_at?: unknown;
+  finished_at?: unknown;
+  duration_sec?: unknown;
+  status?: unknown;
+  integrity_status?: unknown;
+  ssd_status?: unknown;
+  ssd_synced_at?: unknown;
+  archive_name?: unknown;
+  archive_bytes?: unknown;
+  storage_file_count?: unknown;
+  error_text?: unknown;
+  components?: unknown;
+};
+
+function backupRowComponents(row: BackupHistoryRow | null | undefined): Record<string, unknown> {
+  return row?.components && typeof row.components === 'object' && !Array.isArray(row.components)
+    ? (row.components as Record<string, unknown>)
+    : {};
+}
+
+export function isBackupSystemNotice(row: {
+  error_text?: unknown;
+  components?: unknown;
+  trigger?: unknown;
+}): boolean {
+  if (String(row.error_text ?? '') === BACKUP_MISSED_WINDOW_ERROR) return true;
+  const trigger = String(row.trigger ?? backupRowComponents(row).trigger ?? '');
+  return trigger === 'notice';
+}
+
+export function isBackupArchiveAttempt(row: {
+  error_text?: unknown;
+  components?: unknown;
+  trigger?: unknown;
+}): boolean {
+  return !isBackupSystemNotice(row);
+}
+
 export function isAutomaticBackupRun(row: {
   trigger?: string | null;
   job_id?: string | null;
   error_text?: string | null;
+  components?: unknown;
 }): boolean {
-  if (String(row.error_text ?? '') === 'MISSED_BACKUP_WINDOW') return false;
-  const trigger = String(row.trigger ?? '');
+  if (isBackupSystemNotice(row)) return false;
+  const trigger = String(row.trigger ?? backupRowComponents(row).trigger ?? '');
   if (trigger === 'manual' || trigger === 'notice') return false;
   if (trigger === 'automatic') return true;
   return !row.job_id;
+}
+
+export function backupComponentView(value: unknown): { ok: boolean; tone: BackupTone; label: string } {
+  if (value === true) return { ok: true, tone: 'ok', label: 'ok' };
+  if (value === false) return { ok: false, tone: 'error', label: 'not ok' };
+  return { ok: false, tone: 'unknown', label: 'unavailable' };
+}
+
+export function backupComponentsFromCompleteRun(
+  components: Record<string, unknown> | null | undefined,
+): Record<string, { ok: boolean; tone: BackupTone; label: string }> {
+  const source = components && typeof components === 'object' ? components : {};
+  return {
+    postgres: backupComponentView(source.postgres),
+    auth: backupComponentView(source.auth),
+    storage: backupComponentView(source.storage_files ?? source.storage_schema),
+    git: backupComponentView(source.git_bundle),
+    config: backupComponentView(source.secrets_envelope ?? source.config),
+    secrets: backupComponentView(source.secrets_envelope),
+  };
+}
+
+export function emptyBackupComponents(): Record<string, { ok: boolean; tone: BackupTone; label: string }> {
+  return backupComponentsFromCompleteRun(null);
+}
+
+function backupRunAt(row: BackupHistoryRow | null | undefined): string | null {
+  if (!row) return null;
+  const finished = String(row.finished_at ?? '').trim();
+  if (finished) return finished;
+  const started = String(row.started_at ?? '').trim();
+  return started || null;
+}
+
+export type OwnerBackupPresentation = {
+  last_complete: BackupHistoryRow | null;
+  last_attempt: BackupHistoryRow | null;
+  missed_notice: BackupHistoryRow | null;
+  overall: { status: string; tone: BackupTone; label: string };
+  last_success_label: string;
+  last_attempt_label: string;
+  missed: { missed: boolean; tone: BackupTone; label: string; at: string | null };
+};
+
+export function presentOwnerBackupStatus(input: {
+  history: BackupHistoryRow[];
+  nowMs: number;
+}): OwnerBackupPresentation {
+  const lastComplete = input.history.find((row) => isBackupArchiveAttempt(row) && String(row.status) === 'COMPLETE') ?? null;
+  const lastAttempt = input.history.find((row) => isBackupArchiveAttempt(row)) ?? null;
+  const missedNotice = input.history.find((row) => isBackupSystemNotice(row)) ?? null;
+  const completeAt = backupRunAt(lastComplete);
+  const staleMissed = isBackupMissed({ lastCompleteAt: completeAt, nowMs: input.nowMs });
+  const noticeAt = backupRunAt(missedNotice);
+  const noticeAfterComplete =
+    missedNotice != null &&
+    (!lastComplete || String(missedNotice.started_at ?? '') > String(lastComplete.finished_at ?? lastComplete.started_at ?? ''));
+  const currentNotice = noticeAfterComplete ? missedNotice : null;
+  const missedPresent = Boolean(currentNotice) || staleMissed;
+  const missed: OwnerBackupPresentation['missed'] = missedPresent
+    ? {
+        missed: true,
+        tone: 'warning',
+        at: currentNotice ? noticeAt : null,
+        label: currentNotice
+          ? `Scheduled backup window notice at ${noticeAt ?? 'unknown'} (not an archive result).`
+          : 'Scheduled backup window was missed.',
+      }
+    : { missed: false, tone: 'ok', at: null, label: 'No missed backup window notice.' };
+
+  const lastSuccessLabel = lastComplete
+    ? `Complete archive at ${completeAt ?? 'unknown'}.`
+    : 'No complete archive recorded.';
+  const attemptAt = backupRunAt(lastAttempt);
+  const attemptStatus = lastAttempt ? String(lastAttempt.status ?? 'unknown') : null;
+  const lastAttemptLabel = lastAttempt
+    ? `Last archive attempt ${attemptStatus} at ${attemptAt ?? 'unknown'}.`
+    : 'No archive creation attempt recorded.';
+
+  let overall: OwnerBackupPresentation['overall'];
+  if (!lastComplete && !lastAttempt) {
+    overall = { status: 'none', tone: 'unknown', label: 'No complete backup archive recorded.' };
+  } else if (!lastComplete) {
+    overall = {
+      status: attemptStatus ?? 'none',
+      tone: backupToneForRunStatus(attemptStatus),
+      label: `No complete archive. ${lastAttemptLabel}`,
+    };
+  } else if (lastAttempt && lastAttempt !== lastComplete && String(lastAttempt.status) === 'FAILED') {
+    overall = {
+      status: 'FAILED',
+      tone: 'error',
+      label: `Last archive attempt FAILED after complete archive at ${completeAt ?? 'unknown'}.`,
+    };
+  } else if (lastAttempt && lastAttempt !== lastComplete && String(lastAttempt.status) === 'PARTIAL') {
+    overall = {
+      status: 'PARTIAL',
+      tone: 'warning',
+      label: `Last archive attempt PARTIAL. Last complete archive at ${completeAt ?? 'unknown'}.`,
+    };
+  } else {
+    overall = {
+      status: 'COMPLETE',
+      tone: 'ok',
+      label: lastSuccessLabel,
+    };
+  }
+
+  return {
+    last_complete: lastComplete,
+    last_attempt: lastAttempt,
+    missed_notice: missedNotice,
+    overall,
+    last_success_label: lastSuccessLabel,
+    last_attempt_label: lastAttemptLabel,
+    missed,
+  };
 }
 
 export function automaticIdempotencyKey(now: Date, timezoneOffsetMinutes = 120): string {

@@ -1059,6 +1059,24 @@
   overflow-y: auto;
 }
 
+.nx-fees-agreement-overview {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  margin: 0 0 16px;
+}
+
+.nx-fees-overview-hidden {
+  display: none !important;
+}
+
+.nx-fees-agreement-editor-modal {
+  min-height: 0;
+  max-height: 100%;
+  height: auto;
+  overflow: hidden;
+}
+
 .nx-fees-modal-hint {
   font-size: 13px;
   color: #64748b;

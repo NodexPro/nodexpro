@@ -9,10 +9,19 @@ type Aggregate = {
   aggregate_key?: string;
   schema_ready?: boolean;
   overall?: { status?: string; tone?: Tone; label?: string };
-  last_success?: { at?: string | null; duration_sec?: number | null; archive_bytes?: number | null; storage_file_count?: number | null };
+  last_success?: {
+    at?: string | null;
+    duration_sec?: number | null;
+    archive_bytes?: number | null;
+    storage_file_count?: number | null;
+    has_complete?: boolean;
+    tone?: Tone;
+    label?: string;
+  };
+  last_attempt?: { at?: string | null; status?: string | null; tone?: Tone; error_text?: string | null; label?: string };
   schedule?: { daily_at?: string; timezone?: string; next_run_at?: string };
-  components?: Record<string, { ok?: boolean; tone?: Tone }>;
-  integrity?: { status?: string; tone?: Tone };
+  components?: Record<string, { ok?: boolean; tone?: Tone; label?: string }>;
+  integrity?: { status?: string; tone?: Tone; label?: string };
   ssd?: { status?: string; tone?: Tone; last_synced_at?: string | null; label?: string };
   engine?: { available?: boolean; tone?: Tone; last_seen_at?: string | null; label?: string; kind?: string };
   restore_readiness?: { code?: string; tone?: Tone; label?: string };
@@ -22,11 +31,18 @@ type Aggregate = {
   allowed_actions?: Action[];
   pairing?: { code?: string; expires_at?: string; engine_token?: string };
   cloud_store?: { status?: string; tone?: Tone; label?: string; object_key?: string | null };
-  missed?: { missed?: boolean; tone?: Tone; label?: string };
+  missed?: { missed?: boolean; tone?: Tone; label?: string; at?: string | null };
   storage_policy?: { keep_days?: number; auto_delete?: boolean; label?: string };
   cost_forecast?: { total_usd?: number; label?: string };
   growth_warning?: { tone?: Tone; label?: string };
-  automatic_cycle?: { cycle_closed?: boolean; attempts_used?: number; attempts_max?: number; poll?: string; label?: string };
+  automatic_cycle?: {
+    cycle_closed?: boolean;
+    attempts_used?: number;
+    attempts_max?: number;
+    poll?: string;
+    tone?: Tone;
+    label?: string;
+  };
 };
 
 const TONE_BG: Record<Tone, string> = {
@@ -133,12 +149,14 @@ export function OwnerBackupRecoverySection() {
 
       <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginBottom: 16 }}>
         <StatusCard title="Overall" tone={toneOf(aggregate?.overall?.tone)} text={aggregate?.overall?.label ?? '—'} />
+        <StatusCard title="Last complete archive" tone={toneOf(aggregate?.last_success?.tone)} text={aggregate?.last_success?.label ?? '—'} />
+        <StatusCard title="Last archive attempt" tone={toneOf(aggregate?.last_attempt?.tone)} text={aggregate?.last_attempt?.label ?? '—'} />
         <StatusCard title="Backup Engine" tone={toneOf(aggregate?.engine?.tone)} text={aggregate?.engine?.label ?? '—'} />
-        <StatusCard title="Integrity" tone={toneOf(aggregate?.integrity?.tone)} text={aggregate?.integrity?.status ?? 'unknown'} />
+        <StatusCard title="Integrity" tone={toneOf(aggregate?.integrity?.tone)} text={aggregate?.integrity?.label ?? aggregate?.integrity?.status ?? 'unknown'} />
         <StatusCard title="SSD" tone={toneOf(aggregate?.ssd?.tone)} text={aggregate?.ssd?.label ?? 'SSD status unknown'} />
         <StatusCard title="Cloudflare R2" tone={toneOf(aggregate?.cloud_store?.tone)} text={aggregate?.cloud_store?.label ?? '—'} />
         <StatusCard title="Missed window" tone={toneOf(aggregate?.missed?.tone)} text={aggregate?.missed?.label ?? '—'} />
-        <StatusCard title="Automatic cycle" tone={aggregate?.automatic_cycle?.cycle_closed ? 'ok' : 'warning'} text={aggregate?.automatic_cycle?.label ?? '—'} />
+        <StatusCard title="Automatic cycle" tone={toneOf(aggregate?.automatic_cycle?.tone)} text={aggregate?.automatic_cycle?.label ?? '—'} />
         <StatusCard title="R2 growth" tone={toneOf(aggregate?.growth_warning?.tone)} text={aggregate?.growth_warning?.label ?? '—'} />
         <StatusCard title="Restore readiness" tone={toneOf(aggregate?.restore_readiness?.tone)} text={aggregate?.restore_readiness?.label ?? '—'} />
       </div>
@@ -147,7 +165,11 @@ export function OwnerBackupRecoverySection() {
         <tbody>
           <tr>
             <th>Last successful backup</th>
-            <td>{aggregate?.last_success?.at ?? '—'}</td>
+            <td>{aggregate?.last_success?.label ?? aggregate?.last_success?.at ?? '—'}</td>
+          </tr>
+          <tr>
+            <th>Last archive attempt</th>
+            <td>{aggregate?.last_attempt?.label ?? '—'}</td>
           </tr>
           <tr>
             <th>Next scheduled run</th>
@@ -192,11 +214,14 @@ export function OwnerBackupRecoverySection() {
         </tbody>
       </table>
 
-      <h2 className="nx-owner-modules__title" style={{ fontSize: 16 }}>Components</h2>
+      <h2 className="nx-owner-modules__title" style={{ fontSize: 16 }}>
+        Components of last complete archive
+      </h2>
+      <p className="nx-owner-modules__subtitle">{aggregate?.last_success?.label ?? '—'}</p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {['postgres', 'auth', 'storage', 'git', 'config', 'secrets'].map((key) => (
           <Badge key={key} tone={toneOf(aggregate?.components?.[key]?.tone)}>
-            {`${key}: ${aggregate?.components?.[key]?.ok ? 'ok' : 'not ok'}`}
+            {`${key}: ${aggregate?.components?.[key]?.label ?? 'unavailable'}`}
           </Badge>
         ))}
       </div>
@@ -252,7 +277,7 @@ export function OwnerBackupRecoverySection() {
               <tr key={String(row.id)}>
                 <td>{String(row.started_at ?? '—')}</td>
                 <td>
-                  <Badge tone={toneOf(row.status_tone)}>{String(row.status ?? '—')}</Badge>
+                  <Badge tone={toneOf(row.status_tone)}>{String(row.display_status ?? row.status ?? '—')}</Badge>
                 </td>
                 <td>{String(row.integrity_status ?? '—')}</td>
                 <td>{String(row.ssd_status ?? '—')}</td>
