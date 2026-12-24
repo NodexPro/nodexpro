@@ -5,6 +5,7 @@ import type { RequestContext } from '../../shared/context.js';
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
 import { addTimelineEvent, TIMELINE_SOURCE, TIMELINE_EVENTS } from './timeline.service.js';
+import { newClientFileAttachNeedsUpload } from './entity-file-links.pure.js';
 
 const ENTITY_TYPE_CLIENT = 'client';
 
@@ -95,48 +96,46 @@ export async function attachFileToClient(
     const { data: file } = await supabaseAdmin.from('file_assets').select('id').eq('id', fileAssetId).eq('organization_id', orgId).single();
     if (!file) throw forbidden('File not found');
   } else {
-    const fileName = body.file_name?.trim();
-    if (!fileName) throw badRequest('file_name is required when file_asset_id is not provided');
-    const storageKey = `${orgId}/${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    let fileSize = body.file_size ?? null;
-    let detectedMime: string | null = null;
-    let scanStatus: string | undefined;
-
-    if (body.file_base64) {
-      await ensureBucketExists();
-      if (typeof body.file_base64 !== 'string') throw badRequest('Invalid file_base64');
-      if (body.file_base64.length > MAX_CLIENT_FILE_BASE64_LENGTH) {
-        throw badRequest(`File too large. Max ${MAX_CLIENT_FILE_SIZE / 1024 / 1024}MB`);
-      }
-      const buf = Buffer.from(body.file_base64, 'base64');
-      const guarded = await requireGuardedUpload({
-        buf,
-        fileName,
-        claimedMime: body.mime_type,
-        maxBytes: MAX_CLIENT_FILE_SIZE,
-      });
-      fileSize = buf.length;
-      detectedMime = guarded.mime;
-      scanStatus = guarded.scanStatus;
-      const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET_CLIENT_FILES).upload(storageKey, buf, {
-        contentType: guarded.mime,
-        upsert: false,
-      });
-      if (uploadError) throw new Error('Failed to upload file to storage');
+    const attachGuard = newClientFileAttachNeedsUpload(body);
+    if (!attachGuard.ok) {
+      throw badRequest(
+        attachGuard.reason === 'file_name_required'
+          ? 'file_name is required when file_asset_id is not provided'
+          : 'file_base64 is required when file_asset_id is not provided',
+      );
     }
+    const fileName = body.file_name!.trim();
+    const storageKey = `${orgId}/${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (body.file_base64!.length > MAX_CLIENT_FILE_BASE64_LENGTH) {
+      throw badRequest(`File too large. Max ${MAX_CLIENT_FILE_SIZE / 1024 / 1024}MB`);
+    }
+    const buf = Buffer.from(body.file_base64!, 'base64');
+    const guarded = await requireGuardedUpload({
+      buf,
+      fileName,
+      claimedMime: body.mime_type,
+      maxBytes: MAX_CLIENT_FILE_SIZE,
+    });
+    await ensureBucketExists();
+    const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET_CLIENT_FILES).upload(storageKey, buf, {
+      contentType: guarded.mime,
+      upsert: false,
+    });
+    if (uploadError) throw new Error('Failed to upload file to storage');
 
     const { data: newFile, error: fileError } = await supabaseAdmin
       .from('file_assets')
       .insert({
         organization_id: orgId,
         storage_provider: 'supabase',
+        storage_bucket: BUCKET_CLIENT_FILES,
         storage_key: storageKey,
         file_name: fileName,
-        mime_type: detectedMime,
-        file_size: fileSize,
+        mime_type: guarded.mime,
+        file_size: buf.length,
         uploaded_by: ctx.user.id,
         access_level: 'organization',
-        ...(scanStatus ? { scan_status: scanStatus } : {}),
+        scan_status: guarded.scanStatus,
       })
       .select('id')
       .single();

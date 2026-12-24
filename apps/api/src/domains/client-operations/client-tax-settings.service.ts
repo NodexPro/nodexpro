@@ -55,6 +55,11 @@ import {
   type IncomeTaxAdvanceHandling,
 } from './client-operations-income-tax-advance-handling.pure.js';
 import {
+  deriveIncomeTaxAdvanceUiSelection as deriveIncomeTaxAdvanceUiSelectionFromTruth,
+  resolveIncomeTaxAdvanceStatusToProfile as resolveIncomeTaxAdvanceStatusToProfileFromTruth,
+  type IncomeTaxAdvanceUiSelection,
+} from './client-tax-income-advance-selection.pure.js';
+import {
   persistIncomeTaxFileNumber,
   resolveIncomeTaxFileNumberDisplay,
 } from './client-operations-income-tax-file-number.pure.js';
@@ -216,10 +221,11 @@ async function getClientOperationalProfileSlice(
 function deriveIncomeTaxAdvanceUiSelection(
   r: ClientTaxSettingsRow,
   profileAdvanceStatus: string | null
-): 'choose' | 'yes' | 'no' {
-  if (r.income_tax_advance_enabled) return 'yes';
-  if ((profileAdvanceStatus ?? '').trim() === 'לא') return 'no';
-  return 'choose';
+): IncomeTaxAdvanceUiSelection {
+  return deriveIncomeTaxAdvanceUiSelectionFromTruth({
+    income_tax_advance_enabled: r.income_tax_advance_enabled,
+    profileAdvanceStatus,
+  });
 }
 
 function deriveIncomeTaxDeductionsUiSelection(
@@ -233,21 +239,15 @@ function deriveIncomeTaxDeductionsUiSelection(
 
 function resolveIncomeTaxAdvanceStatusToProfile(
   next: ClientTaxSettingsRow,
-  selectionInBody: 'choose' | 'yes' | 'no' | undefined
+  selectionInBody: IncomeTaxAdvanceUiSelection | undefined
 ): string | null | undefined {
-  if (next.income_tax_advance_enabled) {
-    if (isIncomeTaxAdvanceExternalHandling(next.income_tax_advance_handling)) {
-      if (next.income_tax_advance_percent != null) return 'כן';
-      return undefined;
-    }
-    if (next.income_tax_advance_percent != null && next.income_tax_advance_frequency) {
-      return 'כן';
-    }
-    return undefined;
-  }
-  if (selectionInBody === 'no') return 'לא';
-  if (selectionInBody === 'choose') return null;
-  return undefined;
+  return resolveIncomeTaxAdvanceStatusToProfileFromTruth({
+    income_tax_advance_enabled: next.income_tax_advance_enabled,
+    income_tax_advance_percent: next.income_tax_advance_percent,
+    income_tax_advance_frequency: next.income_tax_advance_frequency,
+    income_tax_advance_handling: next.income_tax_advance_handling,
+    selectionInBody,
+  });
 }
 
 /** מסנכרן client_operational_profiles.income_tax_advance_status לרשימה הראשית (מקדמות / לא / בחר). */
@@ -255,10 +255,12 @@ async function syncIncomeTaxAdvanceStatusToProfile(
   orgId: string,
   clientId: string,
   next: ClientTaxSettingsRow,
-  selectionInBody: 'choose' | 'yes' | 'no' | undefined
+  selectionInBody: IncomeTaxAdvanceUiSelection | undefined,
+  currentStatus: string | null
 ): Promise<void> {
   const status = resolveIncomeTaxAdvanceStatusToProfile(next, selectionInBody);
   if (status === undefined) return;
+  if ((currentStatus ?? null) === status) return;
 
   await supabaseAdmin
     .from('client_operational_profiles')
@@ -1688,11 +1690,31 @@ export async function updateClientTaxSettings(
       }),
     );
   }
+  if (!obligation_identity_changed) {
+    postWrite.push(
+      syncIncomeTaxAdvanceStatusToProfile(
+        orgId,
+        clientId,
+        savedRow,
+        body.income_tax_advance_ui_selection,
+        profileAdvanceStatus,
+      ),
+    );
+  }
   await Promise.all(postWrite);
 
   if (options?.skipReadback) {
+    const resolvedAdvanceStatus = resolveIncomeTaxAdvanceStatusToProfile(
+      savedRow,
+      body.income_tax_advance_ui_selection,
+    );
     return {
-      settings: rowToPublic(savedRow, profileAdvanceStatus, profileDeductionsStatus, null),
+      settings: rowToPublic(
+        savedRow,
+        resolvedAdvanceStatus !== undefined ? resolvedAdvanceStatus : profileAdvanceStatus,
+        profileDeductionsStatus,
+        null,
+      ),
       ui: buildTaxUi(savedRow, businessType, profileDeductionsStatus),
       obligation_identity_changed,
       needs_period_reconcile,
