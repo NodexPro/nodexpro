@@ -908,7 +908,7 @@ export function ClientFeesTab({
           ) : null}
 
           {v.show_agreement_details && showLines ? (
-            <div className="nx-fees-card nx-fees-overview-hidden" hidden aria-hidden="true">
+            <div className="nx-fees-card nx-fees-overview-services">
               <FeesWorkspaceBlockHeader
                 title={localizeSystemLabel(t, incEd.section_title_key, incEd.section_title_he)}
                 canEdit={false}
@@ -918,7 +918,7 @@ export function ClientFeesTab({
           ) : null}
 
           {v.show_agreement_details && showLines ? (
-            <div className="nx-fees-card nx-fees-overview-hidden" hidden aria-hidden="true">
+            <div className="nx-fees-card nx-fees-overview-services">
               <FeesWorkspaceBlockHeader
                 title={localizeSystemLabel(t, custEd.section_title_key, custEd.section_title_he)}
                 canEdit={false}
@@ -927,29 +927,10 @@ export function ClientFeesTab({
             </div>
           ) : null}
 
-          <div className="nx-fees-grid">
+          <div className="nx-fees-grid nx-fees-overview-lower">
             <div className="nx-fees-main-col" >
-              {v.show_agreement_details && v.show_price_history ? (
-                <div className="nx-fees-card" id={feesTab.price_history.section_anchor_id}>
-                  <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">
-                    {localizeSystemLabel(t, feesTab.price_history.card_title_key, feesTab.price_history.card_title_he)}
-                  </h3>
-                  <FeesPriceHistoryChart
-                    chart={feesTab.price_history.chart}
-                    onChartViewRequest={async (mode) => {
-                      const out = await apiJson<ClientOperationsCaseResponse>(
-                        moduleClientOperationsCase(clientId, { fees_price_chart_view: mode })
-                      );
-                      onCaseUpdated(out);
-                    }}
-                  />
-                </div>
-              ) : null}
-            </div>
-
-            <aside className="nx-fees-side-col" >
               {v.show_agreement_details && v.show_financial_summary ? (
-                <div className="nx-fees-card nx-fees-card--side nx-fees-rail--financial">
+                <div className="nx-fees-card nx-fees-rail--financial">
                   <h3 className="nx-fees-card-title nx-fees-card-title--strict">
                     {localizeSystemLabel(t, feesTab.financial_summary.card_title_key, feesTab.financial_summary.card_title_he)}
                   </h3>
@@ -974,6 +955,25 @@ export function ClientFeesTab({
                 </div>
               ) : null}
 
+              {v.show_agreement_details && v.show_price_history ? (
+                <div className="nx-fees-card" id={feesTab.price_history.section_anchor_id}>
+                  <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">
+                    {localizeSystemLabel(t, feesTab.price_history.card_title_key, feesTab.price_history.card_title_he)}
+                  </h3>
+                  <FeesPriceHistoryChart
+                    chart={feesTab.price_history.chart}
+                    onChartViewRequest={async (mode) => {
+                      const out = await apiJson<ClientOperationsCaseResponse>(
+                        moduleClientOperationsCase(clientId, { fees_price_chart_view: mode })
+                      );
+                      onCaseUpdated(out);
+                    }}
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <aside className="nx-fees-side-col" >
               {v.show_agreement_details && v.show_discount_block ? (
                 <div className="nx-fees-card nx-fees-card--side">
                   <h3 className="nx-fees-card-title nx-fees-card-title--strict nx-fees-workspace-block-title-only">

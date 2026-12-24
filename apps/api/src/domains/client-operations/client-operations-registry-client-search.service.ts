@@ -8,6 +8,7 @@
 import { supabaseAdmin } from '../../db/client.js';
 import { forbidden } from '../../shared/errors.js';
 import type { RequestContext } from '../../shared/context.js';
+import { registryTaxIdSearchNeedles } from './client-operations-registry-presentation.pure.js';
 import { resolveClientOperationsWorkspaceScopeFromContext } from './client-operations-workspace.service.js';
 
 export type ClientOperationsRegistryClientSearchMatch = {
@@ -28,6 +29,18 @@ function searchNeedle(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80);
+}
+
+/** PostgREST .or() values must be double-quoted when they contain filter metacharacters. */
+function quotePostgrestFilterValue(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** One tax_id filter: original needle plus leading-zero-insensitive digit variants. */
+function taxIdIlikeOrFilter(q: string): string {
+  return registryTaxIdSearchNeedles(q)
+    .map((needle) => `tax_id.ilike.${quotePostgrestFilterValue(`%${needle}%`)}`)
+    .join(',');
 }
 
 function mapHit(row: { id?: string; display_name?: string | null; tax_id?: string | null }): ClientOperationsRegistryClientSearchMatch | null {
@@ -61,6 +74,7 @@ export async function searchClientOperationsRegistryClients(
   if (assignedOnlyIds && assignedOnlyIds.length === 0) return { q, matches: [] };
 
   const pattern = `%${q}%`;
+  const taxOr = taxIdIlikeOrFilter(q);
   let byName = supabaseAdmin
     .from('clients')
     .select('id, display_name, tax_id')
@@ -74,7 +88,7 @@ export async function searchClientOperationsRegistryClients(
     .select('id, display_name, tax_id')
     .eq('organization_id', orgId)
     .eq('is_archived', false)
-    .ilike('tax_id', pattern)
+    .or(taxOr)
     .order('display_name', { ascending: true })
     .limit(25);
   if (assignedOnlyIds) {

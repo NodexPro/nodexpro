@@ -92,6 +92,7 @@ test('search matching remains backend post-filter over client_name + cells (incl
     presentationPure,
     /if \(\(r\.client_name \?\? ''\)\.toLowerCase\(\)\.includes\(q\)\) return true;/,
   );
+  assert.match(presentationPure, /registryTaxIdMatchesSearchQuery\(r\.cells\.tax_id, q\)/);
   assert.match(
     presentationPure,
     /return Object\.values\(r\.cells\)\.some\(\(v\) => v\.toLowerCase\(\)\.includes\(q\)\);/,

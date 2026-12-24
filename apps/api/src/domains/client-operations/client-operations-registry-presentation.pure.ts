@@ -772,6 +772,53 @@ export function compareRegistryRowsForOperationalPeriod<
   return a.client_id.localeCompare(b.client_id);
 }
 
+/** Digits only. Compare-only — does not rewrite stored תעודת זהות. */
+export function registryTaxIdSearchDigits(value: string): string {
+  return String(value ?? '').replace(/\D/g, '');
+}
+
+/** Leading zeros stripped for search comparison only. All-zeros → `0`. */
+export function registryTaxIdSearchDigitsWithoutLeadingZeros(value: string): string {
+  const digits = registryTaxIdSearchDigits(value);
+  if (!digits) return '';
+  return digits.replace(/^0+/, '') || '0';
+}
+
+/**
+ * Tax-ID search compare: raw substring, digit substring, then leading-zero-insensitive
+ * digit substring. Never mutates stored tax_id / uniqueness / validation.
+ */
+export function registryTaxIdMatchesSearchQuery(taxId: string | null | undefined, query: string): boolean {
+  const hay = String(taxId ?? '').toLowerCase();
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return false;
+  if (hay.includes(q)) return true;
+  const hayDigits = registryTaxIdSearchDigits(hay);
+  const qDigits = registryTaxIdSearchDigits(q);
+  if (!hayDigits || !qDigits) return false;
+  if (hayDigits.includes(qDigits)) return true;
+  return registryTaxIdSearchDigitsWithoutLeadingZeros(hayDigits).includes(
+    registryTaxIdSearchDigitsWithoutLeadingZeros(qDigits),
+  );
+}
+
+/** Distinct needles for the existing tax_id ilike query (original + digit + stripped). */
+export function registryTaxIdSearchNeedles(query: string): string[] {
+  const q = String(query ?? '').trim();
+  if (!q) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    out.push(value);
+  };
+  add(q);
+  add(registryTaxIdSearchDigits(q));
+  add(registryTaxIdSearchDigitsWithoutLeadingZeros(q));
+  return out;
+}
+
 export function applyRegistryQueryToRows<
   T extends {
     client_id: string;
@@ -791,6 +838,7 @@ export function applyRegistryQueryToRows<
   if (q) {
     out = out.filter((r) => {
       if ((r.client_name ?? '').toLowerCase().includes(q)) return true;
+      if (registryTaxIdMatchesSearchQuery(r.cells.tax_id, q)) return true;
       return Object.values(r.cells).some((v) => v.toLowerCase().includes(q));
     });
   }

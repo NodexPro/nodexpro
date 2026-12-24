@@ -33,6 +33,9 @@
   max-width: 1200px;
   margin: 0 auto;
   padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* Physical LTR: column 1 = left ~66% main, column 2 = right ~33% side */
@@ -40,7 +43,7 @@
   direction: ltr;
   display: grid;
   grid-template-columns: 2fr 1fr;
-  gap: 16px;
+  gap: 10px;
   align-items: start;
 }
 
@@ -54,7 +57,7 @@
   direction: rtl;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -62,7 +65,7 @@
   direction: rtl;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -72,7 +75,7 @@
   background: #f9fafb;
   border: 1px solid #dbe3ee;
   border-radius: 12px;
-  padding: 16px;
+  padding: 12px 14px;
 }
 
 .nx-fees-tab-shell .nx-fees-card {
@@ -84,7 +87,7 @@
 }
 
 .nx-fees-card--side {
-  padding: 16px;
+  padding: 12px 14px;
 }
 
 .nx-fees-card-title {
@@ -95,7 +98,7 @@
 }
 
 .nx-fees-card-title--strict {
-  margin: 0;
+  margin: 0 0 8px;
 }
 
 .nx-fees-card-head {
@@ -759,7 +762,7 @@
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  min-height: 148px;
+  min-height: 96px;
   padding: 0 2px;
   width: max-content;
   min-width: 100%;
@@ -911,7 +914,7 @@
 .nx-fees-empty {
   font-size: 13px;
   color: #94a3b8;
-  padding: 12px 0;
+  padding: 4px 0;
 }
 
 .nx-fees-inp {
@@ -1063,11 +1066,39 @@
   width: 100%;
   max-width: none;
   box-sizing: border-box;
-  margin: 0 0 16px;
+  margin: 0;
 }
 
-.nx-fees-overview-hidden {
-  display: none !important;
+.nx-fees-agreement-overview .nx-fees-summary-lines {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 22px;
+}
+
+.nx-fees-agreement-overview .nx-fees-summary-line {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0;
+  border-bottom: none;
+}
+
+.nx-fees-overview-services {
+  width: 100%;
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .nx-fees-agreement-overview .nx-fees-summary-lines {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .nx-fees-agreement-overview .nx-fees-summary-lines {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Agreement editor: size to full form; cap only at the viewport, not the short overview card. */

@@ -92,10 +92,12 @@ test('PERF-08 annual access checks before schema probes', () => {
 test('PERF-16 registry remote search is two parallel queries merged name-first to 25', () => {
   const src = read('src/domains/client-operations/client-operations-registry-client-search.service.ts');
   assert.match(src, /\.ilike\('display_name', pattern\)/);
-  assert.match(src, /\.ilike\('tax_id', pattern\)/);
+  assert.match(src, /registryTaxIdSearchNeedles/);
+  assert.match(src, /\.or\(taxOr\)/);
   assert.match(src, /Promise\.all\(\[byName, byTax\]\)/);
   assert.match(src, /\.limit\(25\)/);
   assert.match(src, /matches\.length >= 25/);
+  assert.doesNotMatch(src, /for \(const .+ of .+\.matches/);
 });
 
 test('PERF-17/18 SLA batch preloads items, policies, members', () => {

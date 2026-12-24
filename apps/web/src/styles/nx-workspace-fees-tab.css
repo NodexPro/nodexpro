@@ -56,12 +56,13 @@
     radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
     radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
     linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%);
-  border: 1px solid rgba(210, 238, 255, 0.5);
-  border-radius: 14px;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  border-radius: 16px;
   box-shadow:
     0 0 0 1px rgba(70, 213, 255, 0.14),
     0 8px 18px rgba(8, 38, 82, 0.12),
     inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  padding: 12px 14px;
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-card.nx-fees-rail--financial,
@@ -70,7 +71,7 @@
     radial-gradient(ellipse at 12% 0%, rgba(51, 116, 147, 0.34), transparent 58%),
     radial-gradient(ellipse at 90% 108%, rgba(19, 191, 208, 0.18), transparent 50%),
     linear-gradient(180deg, rgba(23, 84, 122, 0.38) 0%, rgba(16, 45, 73, 0.44) 100%);
-  border: 1px solid rgba(210, 238, 255, 0.5);
+  border: 1px solid rgba(54, 169, 198, 0.62);
   box-shadow:
     0 0 0 1px rgba(70, 213, 255, 0.14),
     0 8px 18px rgba(8, 38, 82, 0.12),
@@ -98,14 +99,16 @@
   min-height: 32px;
   padding: 6px 10px;
   box-sizing: border-box;
-  border-radius: 10px;
+  border-radius: 11px;
   color: #ffffff;
-  font-weight: 600;
+  font-weight: 500;
   background:
     radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
     linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
   border: 1px solid rgba(54, 169, 198, 0.58);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(19, 191, 208, 0.04);
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-status-chip {
@@ -184,17 +187,11 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-excel-cell--amount,
-.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-excel-row:nth-child(even) .nx-fees-excel-cell--amount {
-  background:
-    radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
-    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
-  color: #ffffff;
-}
-
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-excel-row:nth-child(even) .nx-fees-excel-cell--amount,
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-excel-row--total .nx-fees-excel-cell--amount {
   background:
     radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
-    linear-gradient(180deg, rgba(54, 169, 198, 0.28) 0%, rgba(19, 191, 208, 0.16) 100%);
+    linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
   color: #ffffff;
 }
 
@@ -212,7 +209,16 @@
 .nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-agreement-overview {
   width: 100%;
   max-width: none;
-  margin: 0 0 16px;
+  margin: 0;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-grid {
+  gap: 10px;
+}
+
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-main-col,
+.nx-modal.nx-workspace-modal .nx-ws-fees .nx-fees-side-col {
+  gap: 10px;
 }
 
 /*

@@ -17,21 +17,29 @@ const workspaceFeesCss = read('../src/styles/nx-workspace-fees-tab.css');
 const nestedCss = read('../src/styles/nx-workspace-nested-dialogs.css');
 const payrollSrc = read('../src/components/ClientPayrollTab.tsx');
 const historySrc = read('../src/components/ClientHistoryTab.tsx');
+const taxesCss = read('../src/styles/nx-workspace-taxes-tab.css');
+const profileCss = read('../src/styles/nx-workspace-modal-premium.css');
 
-test('BUG-019 overview keeps one full-width הסכם שכ״ט section and one editor pencil', () => {
+test('BUG-019 overview keeps one full-width compact הסכם שכ״ט section and one editor pencil', () => {
   assert.match(feesSrc, /nx-fees-card nx-fees-agreement-overview/);
   assert.match(feesSrc, /onEdit=\{openFeesModal\}/);
   assert.equal((feesSrc.match(/onEdit=\{openFeesModal\}/g) ?? []).length, 1);
   assert.match(feesCss, /\.nx-fees-agreement-overview \{[\s\S]*width:\s*100%/);
-  assert.match(feesCss, /\.nx-fees-overview-hidden \{[\s\S]*display:\s*none/);
+  assert.match(feesCss, /\.nx-fees-agreement-overview \.nx-fees-summary-lines \{[\s\S]*grid-template-columns:\s*repeat\(3/);
   assert.match(workspaceFeesCss, /\.nx-fees-agreement-overview \{[\s\S]*width:\s*100%/);
 });
 
-test('BUG-019 hides included/extra overview cards without dropping editor sections or display components', () => {
-  assert.match(feesSrc, /nx-fees-overview-hidden/);
+test('BUG-019 returns included/extra services to the middle of the overview', () => {
+  assert.match(feesSrc, /nx-fees-overview-services/);
+  assert.doesNotMatch(feesSrc, /nx-fees-overview-hidden/);
+  assert.doesNotMatch(feesCss, /nx-fees-overview-hidden/);
   assert.match(feesSrc, /function ServicesDisplayTable/);
   assert.match(feesSrc, /section=\{feesTab\.included_services\}/);
   assert.match(feesSrc, /section=\{feesTab\.custom_services\}/);
+  const includedAt = feesSrc.indexOf('section={feesTab.included_services}');
+  const customAt = feesSrc.indexOf('section={feesTab.custom_services}');
+  const lowerAt = feesSrc.indexOf('nx-fees-overview-lower');
+  assert.ok(includedAt > 0 && customAt > includedAt && lowerAt > customAt);
   assert.match(feesSrc, /id="fees-modal-inc"/);
   assert.match(feesSrc, /id="fees-modal-cust"/);
   assert.match(feesSrc, /id="fees-modal-discount"/);
@@ -39,6 +47,33 @@ test('BUG-019 hides included/extra overview cards without dropping editor sectio
   assert.match(feesSrc, /add_fee_service_line/);
   assert.match(feesSrc, /add_custom_fee_service_line/);
   assert.match(feesSrc, /update_fee_agreement/);
+});
+
+test('BUG-019 keeps compact financial blocks below services without a discarded layout', () => {
+  assert.match(feesSrc, /nx-fees-grid nx-fees-overview-lower/);
+  const financialAt = feesSrc.indexOf('feesTab.financial_summary.card_title_key');
+  const priceAt = feesSrc.indexOf('feesTab.price_history.section_anchor_id');
+  const servicesAt = feesSrc.indexOf('nx-fees-overview-services');
+  assert.ok(servicesAt > 0 && financialAt > servicesAt && priceAt > financialAt);
+  assert.match(feesCss, /\.nx-fees-container \{[\s\S]*gap:\s*10px/);
+  assert.match(feesCss, /\.nx-fees-grid \{[\s\S]*gap:\s*10px/);
+});
+
+test('BUG-019 reuses client-card glass tokens and does not invent a saturated cyan rail', () => {
+  assert.match(
+    profileCss,
+    /radial-gradient\(ellipse at 12% 0%, rgba\(51, 116, 147, 0\.34\), transparent 58%\)/,
+  );
+  assert.match(
+    workspaceFeesCss,
+    /radial-gradient\(ellipse at 12% 0%, rgba\(51, 116, 147, 0\.34\), transparent 58%\)/,
+  );
+  assert.match(workspaceFeesCss, /border:\s*1px solid rgba\(54, 169, 198, 0\.62\)/);
+  assert.doesNotMatch(
+    workspaceFeesCss,
+    /linear-gradient\(180deg, rgba\(54, 169, 198, 0\.28\) 0%, rgba\(19, 191, 208, 0\.16\) 100%\)/,
+  );
+  assert.doesNotMatch(taxesCss, /nx-fees-agreement-overview/);
 });
 
 test('BUG-019 fees editor keeps header, close, and save visible while body scrolls', () => {

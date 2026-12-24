@@ -30,6 +30,20 @@ export function normalizeClientOperationsSearchText(value: string | null | undef
     .toLocaleLowerCase();
 }
 
+/** Compare-only. Same leading-zero-insensitive tax-id match as registry post-filter. */
+export function clientOperationsTaxIdMatchesSearchQuery(taxId: string | null | undefined, query: string): boolean {
+  const hay = String(taxId ?? '').toLowerCase();
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return false;
+  if (hay.includes(q)) return true;
+  const hayDigits = hay.replace(/\D/g, '');
+  const qDigits = q.replace(/\D/g, '');
+  if (!hayDigits || !qDigits) return false;
+  if (hayDigits.includes(qDigits)) return true;
+  const strip = (digits: string) => digits.replace(/^0+/, '') || '0';
+  return strip(hayDigits).includes(strip(qDigits));
+}
+
 export type ClientOperationsSearchIndexEntry = {
   client_id: string;
   client_name: string;
@@ -75,7 +89,10 @@ export function matchClientOperationsRegistrySuggestionsFromIndex(
     if (!row.client_id) continue;
     const nameHit = row.nameNorm.includes(q);
     const cellHit = row.cellNorms.find((cell) => cell.norm.includes(q))?.raw ?? null;
-    const taxHit = !nameHit && !cellHit && row.taxNorm.includes(q);
+    const taxHit =
+      !nameHit &&
+      !cellHit &&
+      (row.taxNorm.includes(q) || clientOperationsTaxIdMatchesSearchQuery(row.tax_id, q));
     if (!nameHit && !cellHit && !taxHit) continue;
     const identifier = cellHit || (taxHit ? row.tax_id : row.tax_id && row.tax_id !== row.client_name ? row.tax_id : null);
     const query = row.client_name || cellHit || (taxHit ? row.tax_id : '');
