@@ -1049,6 +1049,13 @@ export function assertClientTaxSettingsBodyEnums(body: UpdateClientTaxSettingsBo
     throw badRequest('Invalid vat_type');
   }
   if (
+    body.vat_type === 'yes' &&
+    body.vat_frequency !== undefined &&
+    body.vat_frequency === 'not_relevant'
+  ) {
+    throw badRequest('מע״מ = כן אינו מאפשר תדירות לא רלוונטי');
+  }
+  if (
     body.vat_frequency !== undefined &&
     body.vat_frequency != null &&
     !ALLOW.vat_frequency.has(body.vat_frequency)

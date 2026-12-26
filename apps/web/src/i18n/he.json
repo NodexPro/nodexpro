@@ -1276,6 +1276,7 @@
     "hasDeductionsFileNoReport": "יש תיק ניכויים — אין דיווח בחודש זה",
     "incomeTaxDeductionsExternalHandling": "טיפול חיצוני",
     "incomeTaxAdvancesExternalHandling": "טיפול חיצוני",
+    "vatExternalHandling": "טיפול חיצוני",
     "saveOutcomeUnknown": "השמירה עדיין לא אושרה. נסו שוב או בדקו את התוצאה לפני סגירה.",
     "notRequiredThisMonth": " — לא נדרש החודש",
     "quickCard": "כרטיס מהיר",

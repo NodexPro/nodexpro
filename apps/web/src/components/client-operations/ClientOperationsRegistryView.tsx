@@ -24,6 +24,7 @@ import {
 } from '../../lib/client-operations-checkbox-optimistic.pure';
 import { localizeSystemLabel } from '../../lib/co-display-label.pure';
 import { registryIncomeTaxAdvanceShowsExternalSquare } from '../../lib/client-operations-ita-external-cell.pure';
+import { registryVatShowsExternalSquare } from '../../lib/client-operations-vat-external-cell.pure';
 import {
   clientOperationsRegistryRowWashClass,
   isClientOperationsOfficeInactiveRow,
@@ -3103,6 +3104,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     if (!canEdit || !onRegistryCommand || !statusPaintMode) return false;
     if (columnKey === 'folder' || columnKey === 'client_name') return false;
     if (columnKey === 'income_tax_advance' && registryIncomeTaxAdvanceShowsExternalSquare(row)) return false;
+    if (columnKey === 'vat' && registryVatShowsExternalSquare(row)) return false;
     const cap = row.manual_cell_statuses?.[columnKey];
     if (!cap) return false;
     const nextStatus: ManualStatusPaintIntent =
@@ -5700,6 +5702,20 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             const configured = Boolean(
               stream.cell?.configured ?? stream.cell?.applicable,
             );
+            if (stream.key === 'vat' && stream.cell?.handling === 'external') {
+              const title = t(stream.cell.title_key || 'clientOperations.vatExternalHandling');
+              return (
+                <span
+                  key={stream.key}
+                  className="nx-co-sheet__vat-external nx-co-sheet__material-slot is-na nx-co-sheet__plain-dash"
+                  data-testid="client-operations-vat-external-material-dash"
+                  title={title}
+                  aria-label={`${t('clientOperations.material')} ${stream.labelHe} — ${clientLabel} — ${periodLabel} — ${title}`}
+                >
+                  —
+                </span>
+              );
+            }
             if (!configured) {
               return (
                 <span
@@ -6006,6 +6022,23 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     // (CSS `is-not-applicable` may still dim filing-due semantics separately.)
     const reportingCell = r.reporting?.cells?.[col.key];
     const filingDetail = reportingCell?.filing_detail;
+    if (col.key === 'vat' && registryVatShowsExternalSquare(r)) {
+      const title = t(
+        r.material_cells?.vat?.title_key ||
+          r.cell_label_keys?.vat ||
+          'clientOperations.vatExternalHandling',
+      );
+      return (
+        <span
+          className="nx-co-sheet__vat-external nx-co-sheet__material-slot is-na nx-co-sheet__plain-dash"
+          data-testid="client-operations-vat-external-square"
+          title={title}
+          aria-label={title}
+        >
+          —
+        </span>
+      );
+    }
     if (col.key === 'income_tax_advance' && registryIncomeTaxAdvanceShowsExternalSquare(r)) {
       const title = t(
         r.material_cells?.income_tax_advance?.title_key ||
@@ -6482,6 +6515,9 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                         column.key === 'income_tax_advance' &&
                         registryIncomeTaxAdvanceShowsExternalSquare(row)
                       ) {
+                        return;
+                      }
+                      if (column.key === 'vat' && registryVatShowsExternalSquare(row)) {
                         return;
                       }
                       // Paint mode owns the gesture — child controls must not toggle/edit.

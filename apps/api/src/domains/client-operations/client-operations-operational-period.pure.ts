@@ -19,6 +19,10 @@ import {
   INCOME_TAX_ADVANCE_EXTERNAL_TITLE_KEY,
   isIncomeTaxAdvanceExternalHandling,
 } from './client-operations-income-tax-advance-handling.pure.js';
+import {
+  VAT_EXTERNAL_TITLE_KEY,
+  isVatExternalHandling,
+} from './client-operations-vat-handling.pure.js';
 
 export const OPERATIONAL_PERIOD_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -495,6 +499,7 @@ export type RegistryObligationSemantics = {
     due: boolean;
     vat_type: string | null;
     vat_frequency: string | null;
+    handling: 'office' | 'external';
   };
   income_tax_advance: {
     configured: boolean;
@@ -590,6 +595,8 @@ export function resolveRegistryObligationSemantics(input: {
   live: OperationalPeriodSnapshotInputs;
   snapshot?: ObligationSnapshotConfiguration | null;
   business_type?: string | null;
+  /** ADDITIVE: VAT טיפול חיצוני for this operational tab only. Omitted = office (production). */
+  vatHandling?: string | null;
 }): RegistryObligationSemantics {
   const historical = input.periodKey < input.openPeriodKey && input.snapshot != null;
   const snap = input.snapshot ?? null;
@@ -616,8 +623,10 @@ export function resolveRegistryObligationSemantics(input: {
     vat_type: vatType,
     vat_frequency: vatFrequency,
   });
+  const vatHandling = isVatExternalHandling(input.vatHandling) ? 'external' : 'office';
   const vatDue =
     vatConfigured &&
+    vatHandling !== 'external' &&
     resolveVatApplicabilityForOperationalPeriod({
       vat_type: vatType,
       vat_frequency: vatFrequency,
@@ -730,6 +739,7 @@ export function resolveRegistryObligationSemantics(input: {
       due: vatDue,
       vat_type: vatType,
       vat_frequency: vatFrequency,
+      handling: vatHandling,
     },
     income_tax_advance: {
       configured: advanceConfigured,
@@ -953,14 +963,25 @@ export function resolveMaterialBroughtForPeriod(input: {
   vat_applicable?: boolean;
   vat_configured?: boolean;
   vat_due?: boolean;
+  handling?: string | null;
 }): ObligationCheckboxCell {
+  const external = isVatExternalHandling(input.handling);
   const configured =
     input.vat_configured ??
     // Legacy callers passed only vat_applicable (= due). Treat due as configured for compat.
     Boolean(input.vat_due ?? input.vat_applicable);
-  const due = Boolean(input.vat_due ?? input.vat_applicable);
+  const due = external ? false : Boolean(input.vat_due ?? input.vat_applicable);
   const completed = resolveMaterialCompletion(input);
-  return buildObligationCheckboxCell({ configured, due, completed });
+  const cell = buildObligationCheckboxCell({ configured, due, completed });
+  if (!external) return cell;
+  return {
+    ...cell,
+    due: false,
+    applicable: false,
+    editable: false,
+    handling: 'external',
+    title_key: VAT_EXTERNAL_TITLE_KEY,
+  };
 }
 
 /**

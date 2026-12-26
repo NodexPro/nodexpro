@@ -76,6 +76,11 @@ import {
   vatObligationPeriodKeysForOperationalPeriod,
 } from './client-operations-reporting-dashboard.pure.js';
 import { canonicalVatFromBusinessType, isOsekPaturBusinessType } from './vat-divuach.js';
+import {
+  isoDateOnlyOrNull,
+  shouldSkipVatOfficeWorkForHandling,
+  type VatHandlingRevision,
+} from './client-operations-vat-handling.pure.js';
 import { canManuallyConfirmFiling } from './client-operations-filing-evidence.pure.js';
 import {
   loadSelfEmployedNiMonthSettings,
@@ -2790,8 +2795,27 @@ function parseDeductionFileClosureRows(
   return out;
 }
 
+async function loadVatHandlingRevisionsForClient(
+  orgId: string,
+  clientId: string,
+): Promise<VatHandlingRevision[]> {
+  const { data, error } = await supabaseAdmin
+    .from('client_vat_handling_revisions')
+    .select('effective_from_period_key, handling')
+    .eq('organization_id', orgId)
+    .eq('client_id', clientId);
+  if (error) {
+    if (isSupabaseMissingTableError(error, 'client_vat_handling_revisions')) return [];
+    throw new AppError(500, error.message ?? 'vat handling revisions read failed', 'SUPABASE_ERROR');
+  }
+  return ((data ?? []) as Array<{ effective_from_period_key?: string; handling?: string }>).map((row) => ({
+    effective_from_period_key: String(row.effective_from_period_key ?? ''),
+    handling: row.handling === 'external' ? 'external' : 'office',
+  }));
+}
+
 async function buildRelevantObligations(orgId: string, clientId: string, now: Date): Promise<RelevantObligationInput[]> {
-  const [{ data: profRow }, { data: taxRow }, { data: clientRow }, intervalRes, deductionClosureRes] = await Promise.all([
+  const [{ data: profRow }, { data: taxRow }, { data: clientRow }, intervalRes, deductionClosureRes, vatHandlingRevisions] = await Promise.all([
     supabaseAdmin
       .from('client_operational_profiles')
       .select('business_type,payroll_flag,material_brought_flag,salary_data_received_flag,income_data_received_flag')
@@ -2822,6 +2846,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       .select('file_kind, from_period_key, to_period_key')
       .eq('organization_id', orgId)
       .eq('client_id', clientId),
+    loadVatHandlingRevisionsForClient(orgId, clientId),
   ]);
 
   const p = (profRow ?? {}) as Record<string, unknown>;
@@ -2851,6 +2876,14 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
   if (String(t.vat_type ?? '') === 'yes') {
     const vatFrequency = String(t.vat_frequency ?? '');
     const operationalPeriodKey = businessPreviousMonthKey(now);
+    if (
+      shouldSkipVatOfficeWorkForHandling({
+        periodKey: operationalPeriodKey,
+        revisions: vatHandlingRevisions,
+      })
+    ) {
+      // ADDITIVE: טיפול חיצוני for this period — do not invent office VAT work.
+    } else {
     const identity = vatFilingPeriodIdentityForOperationalPeriod({
       vat_frequency: vatFrequency,
       operational_period_key: operationalPeriodKey,
@@ -2885,6 +2918,7 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
           };
         })(),
       );
+    }
     }
   }
 
@@ -3301,7 +3335,7 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
     description_he: string | null;
     priority_score: number;
     priority_level: string;
-    due_at: string;
+    due_at: string | null;
   }> = [];
   const inserts: Array<Record<string, unknown>> = [];
   const insertedSourceActionPatches: Array<{ source_id: string; action: string }> = [];
@@ -3322,7 +3356,8 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
       !Boolean(p.material_brought_flag) || !Boolean(p.salary_data_received_flag) || !Boolean(p.income_data_received_flag);
     const priorityScore = computePriorityScore(status, String(ob.obligation_type), hasMissingData);
     const priorityLevel = scoreToLevel(priorityScore);
-    const dueDate = String(ob.due_date);
+    const dueDay = isoDateOnlyOrNull(ob.due_date);
+    const due_at = dueDay ? `${dueDay}T00:00:00.000Z` : null;
     const { task_type, title_he, action } = taskTypeByState(status, String(ob.obligation_type));
     const key = `${obId}::${task_type}`;
     const existing = taskByProblem.get(key);
@@ -3343,7 +3378,7 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
         description_he: (ob.blocking_reason as string | null) ?? null,
         priority_score: priorityScore,
         priority_level: priorityLevel,
-        due_at: `${dueDate}T00:00:00.000Z`,
+        due_at,
       });
       continue;
     }
@@ -3359,7 +3394,7 @@ async function syncTasksFromObligations(orgId: string, clientId: string, now: Da
       description_he: action,
       priority_score: priorityScore,
       priority_level: priorityLevel,
-      due_at: `${dueDate}T00:00:00.000Z`,
+      due_at,
       status: 'open',
       resolved_at: null,
     });

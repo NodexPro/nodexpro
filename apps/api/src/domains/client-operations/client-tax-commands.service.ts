@@ -16,6 +16,17 @@ import {
   type UpdateClientTaxSettingsBody,
 } from './client-tax-settings.service.js';
 import { recomputeClientObligationsAndTasks } from './client-obligations-tasks-core.service.js';
+import {
+  applyVatHandlingRegistrationCommand,
+  vatHandlingForClientPeriod,
+  loadVatHandlingRevisionsForClients,
+} from './client-operations-vat-handling.service.js';
+import {
+  isForbiddenManualYesNotRelevant,
+  isVatUiExternalFrequency,
+  vatRegistrationNeedsHandlingRpc,
+} from './client-operations-vat-handling.pure.js';
+import { assertCanAccessClientFromContext } from './organization-client-access.js';
 import { reconcileCurrentOpenPeriodApplicabilitySnapshotForClient } from './client-operations-operational-period.service.js';
 import { clientOperationsStageTimer, logClientOperationsTiming } from './client-operations-command-timing.js';
 import type { RegistryQueryInput } from './client-operations-registry-presentation.pure.js';
@@ -172,6 +183,81 @@ export async function executeTaxTabCommand(
     return outClosed;
   }
   const partial = sliceCommandPayload(type, body.payload);
+  if (
+    type === 'update_tax_vat_registration' &&
+    isForbiddenManualYesNotRelevant({
+      vat_type: typeof partial.vat_type === 'string' ? partial.vat_type : null,
+      vat_frequency: typeof partial.vat_frequency === 'string' ? partial.vat_frequency : null,
+    })
+  ) {
+    throw badRequest('מע״מ = כן אינו מאפשר תדירות לא רלוונטי');
+  }
+  const payloadPeriod =
+    typeof body.payload?.operational_period_key === 'string'
+      ? body.payload.operational_period_key.trim()
+      : '';
+  const handlingPeriodKey = selectedPeriodKey ?? (payloadPeriod || null);
+  if (type === 'update_tax_vat_registration') {
+    const orgIdForHandling = ctx.organizationId;
+    if (orgIdForHandling) {
+      await assertCanAccessClientFromContext(ctx, clientId);
+      const revisions = await loadVatHandlingRevisionsForClients(orgIdForHandling, [clientId]);
+      const currentHandling = vatHandlingForClientPeriod(
+        revisions,
+        clientId,
+        handlingPeriodKey ?? '',
+      );
+      if (
+        vatRegistrationNeedsHandlingRpc({
+          vatType: typeof partial.vat_type === 'string' ? partial.vat_type : null,
+          uiFrequency: typeof partial.vat_frequency === 'string' ? partial.vat_frequency : null,
+          selectedPeriodKey: handlingPeriodKey,
+          currentHandling,
+        })
+      ) {
+        if (!handlingPeriodKey) {
+          throw badRequest('operational_period_key must be YYYY-MM');
+        }
+        await applyVatHandlingRegistrationCommand(ctx, clientId, {
+          vat_type: typeof partial.vat_type === 'string' ? partial.vat_type : null,
+          vat_frequency: typeof partial.vat_frequency === 'string' ? partial.vat_frequency : null,
+          vat_due_type: typeof partial.vat_due_type === 'string' ? partial.vat_due_type : null,
+          operational_period_key: handlingPeriodKey,
+        });
+        timer.mark('vat_handling_patch');
+        const feesPvHandling = parseFeesPriceChartView(body.fees_price_chart_view);
+        const optsHandling: ClientOperationsCaseReadOptions = {
+          feesPriceChartView: feesPvHandling,
+          operationalPeriodKey: handlingPeriodKey,
+        };
+        const [caseHandling, registryHandling] = await Promise.all([
+          getClientOperationsCase(ctx, clientId, optsHandling),
+          registryQuery
+            ? refreshClientOperationsRegistryAfterMutation(ctx, registryQuery, {
+                mutatedClientId: clientId,
+              })
+            : Promise.resolve(undefined),
+        ]);
+        timer.mark('refreshed_aggregates');
+        const outHandling = registryHandling
+          ? { ...caseHandling, client_operations_registry: registryHandling }
+          : caseHandling;
+        logClientOperationsTiming({
+          event: 'tax_tab_command',
+          command: type,
+          duration_ms: timer.elapsedMs(),
+          stage_timings: timer.timings(),
+          organization_id: ctx.organizationId ?? null,
+          result: 'success',
+          http_status: 200,
+        });
+        return outHandling;
+      }
+    }
+  }
+  if (isVatUiExternalFrequency(typeof partial.vat_frequency === 'string' ? partial.vat_frequency : null)) {
+    throw badRequest('operational_period_key must be YYYY-MM');
+  }
   assertClientTaxSettingsBodyEnums(partial);
   const updated = await updateClientTaxSettings(ctx, clientId, partial, { skipReadback: true });
   timer.mark('update_tax_settings');

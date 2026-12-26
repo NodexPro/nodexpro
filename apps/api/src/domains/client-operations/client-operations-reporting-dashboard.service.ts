@@ -408,6 +408,7 @@ type RegistryReportingRow = {
     national_insurance_deductions_applicable: boolean;
   };
   material_cells?: {
+    vat?: { handling?: string | null };
     income_tax_advance?: { handling?: string | null };
   };
   national_insurance_deductions_cell?: {
@@ -561,6 +562,9 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
         vatType: canonicalVat.vat_type,
         facts: input.facts,
         calendarDueDate: vatDue,
+        kpi_counts:
+          input.row.material_cells?.vat?.handling !== 'external' &&
+          input.row.work_cells_enabled !== false,
       }),
     ),
     withPayment(

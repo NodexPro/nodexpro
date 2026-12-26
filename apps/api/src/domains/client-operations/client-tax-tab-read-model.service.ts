@@ -9,6 +9,7 @@ import type {
   ClientTaxSettingsResponse,
   ClientTaxUiHints,
 } from './client-tax-settings.service.js';
+import { vatFrequencyOptionsForVatType } from './client-operations-vat-handling.pure.js';
 
 export const TAX_TAB_READ_MODEL_VERSION = 5;
 
@@ -281,6 +282,8 @@ function heVatFrequency(v: string | null, frequencyDisabled: boolean): string {
       return 'דו-חודשי';
     case 'not_relevant':
       return 'לא רלוונטי';
+    case 'external':
+      return 'טיפול חיצוני';
     default:
       return '—';
   }
@@ -384,7 +387,8 @@ const PAYMENT_METHOD_OPTIONS: TaxTabEditFieldOption[] = [
 
 function buildVatRegistrationEditModel(
   s: ClientTaxSettingsPublic,
-  ui: ClientTaxUiHints
+  ui: ClientTaxUiHints,
+  vatHandlingHints?: { handling?: string | null; legal_frequency?: string | null },
 ): TaxTabSectionFormEditModel {
   const osek = ui.osek_patur_vat_due;
   return {
@@ -413,11 +417,12 @@ function buildVatRegistrationEditModel(
         hidden: false,
         hint_he: ui.vat_frequency_disabled ? 'נקבע לפי הגדרות סוג העסק' : null,
         validation_hint_he: null,
-        options: [
-          { value: 'monthly', label_he: 'חודשי' },
-          { value: 'bi_monthly', label_he: 'דו-חודשי' },
-          { value: 'not_relevant', label_he: 'לא רלוונטי' },
-        ],
+        options: vatFrequencyOptionsForVatType({
+          vat_type: s.vat_type,
+          osek_patur: Boolean(ui.vat_frequency_disabled),
+          handling: vatHandlingHints?.handling,
+          legal_frequency: vatHandlingHints?.legal_frequency ?? null,
+        }),
       },
       {
         field_key: 'vat_due_type',
@@ -818,9 +823,15 @@ export type TaxTabDeductionFileClosurePresentation = {
   nationalInsuranceDeductionsFileInactive?: boolean;
 };
 
+export type TaxTabVatHandlingPresentation = {
+  handling?: string | null;
+  legal_frequency?: string | null;
+};
+
 export function buildTaxTabWorkspaceReadModel(
   bundle: ClientTaxSettingsResponse,
   closure?: TaxTabDeductionFileClosurePresentation | null,
+  vatHandlingHints?: TaxTabVatHandlingPresentation | null,
 ): TaxTabWorkspaceResponse {
   const s = bundle.settings;
   const ui = bundle.ui;
@@ -1062,7 +1073,7 @@ export function buildTaxTabWorkspaceReadModel(
       visible: true,
       display_rows: vatRows,
       edit: { ...editAlways, command: 'update_tax_vat_registration' },
-      edit_model: buildVatRegistrationEditModel(s, ui),
+      edit_model: buildVatRegistrationEditModel(s, ui, vatHandlingHints ?? undefined),
     },
     {
       section_key: 'income_tax_advances',

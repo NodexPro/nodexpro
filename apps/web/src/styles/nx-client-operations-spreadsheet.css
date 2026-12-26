@@ -1597,12 +1597,17 @@ button.nx-co-sheet__ni-clip:disabled {
   opacity: 0.45;
 }
 
-.nx-co-sheet__ita-external {
+.nx-co-sheet__ita-external,
+.nx-co-sheet__vat-external {
   display: flex;
   width: 100%;
   align-items: center;
   justify-content: center;
   cursor: default;
+}
+
+.nx-co-sheet__vat-external {
+  opacity: 0.45;
 }
 
 /* Integrated spreadsheet date control (annual / capital operational targets). */

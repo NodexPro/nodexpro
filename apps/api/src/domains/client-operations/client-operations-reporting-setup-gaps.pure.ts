@@ -121,6 +121,7 @@ export function clientReportingSetupGaps(input: {
   vat_type: string | null | undefined;
   vat_frequency: string | null | undefined;
   vat_due_type: string | null | undefined;
+  vat_handling?: string | null | undefined;
   income_tax_advance_enabled?: boolean | null | undefined;
   income_tax_advance_frequency?: string | null | undefined;
   income_tax_advance_handling?: string | null | undefined;
@@ -140,7 +141,9 @@ export function clientReportingSetupGaps(input: {
     missing.push('vat_applicability');
     blocked.push('vat_reporting_obligation');
   } else if (APPLICABLE_VAT_TYPES.has(vatType)) {
-    if (frequency !== 'monthly' && frequency !== 'bi_monthly') {
+    const vatExternal =
+      String(input.vat_handling ?? '').trim() === 'external' || frequency === 'external';
+    if (!vatExternal && frequency !== 'monthly' && frequency !== 'bi_monthly') {
       missing.push('vat_frequency');
       blocked.push('vat_reporting_periodicity');
     }

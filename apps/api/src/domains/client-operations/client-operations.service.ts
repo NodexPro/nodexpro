@@ -65,6 +65,11 @@ import {
   type ClientOperationsClientsNeedingSetup,
 } from './client-operations-reporting-setup-gaps.pure.js';
 import { computeVatRegistryColumnDisplayHe } from './vat-divuach.js';
+import {
+  loadVatHandlingRevisionsForClients,
+  vatHandlingForClientPeriod,
+} from './client-operations-vat-handling.service.js';
+import { VAT_EXTERNAL_TITLE_KEY, mapVatStoredToUiFrequency } from './client-operations-vat-handling.pure.js';
 import { vatDueDisplayHeFromCalendarDueMap } from './client-operations-reporting-due.pure.js';
 import {
   applyRegistryQueryToRows,
@@ -2001,6 +2006,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     }
   }
 
+  const vatHandlingByClient = await loadVatHandlingRevisionsForClients(orgId, [...taxByClient.keys()]);
+
   const niMonthSettingsByClient = await niMonthSettingsPromise;
 
   // GET is read-only: existing snapshots only. Never invent historical applicability for archived clients — membership only via frozen snapshot/material.
@@ -2070,6 +2077,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       vat_type: setupTax?.vat_type ?? null,
       vat_frequency: setupTax?.vat_frequency ?? null,
       vat_due_type: setupTax?.vat_due_type ?? null,
+      vat_handling: vatHandlingForClientPeriod(vatHandlingByClient, c.id, selectedPeriodKey),
       income_tax_advance_enabled: setupTax?.income_tax_advance_enabled ?? null,
       income_tax_advance_frequency: setupTax?.income_tax_advance_frequency ?? null,
       income_tax_advance_handling: setupTax?.income_tax_advance_handling ?? null,
@@ -2106,6 +2114,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     const obligation = resolveRegistryObligationSemantics({
       periodKey: selectedPeriodKey,
       openPeriodKey: defaultPeriodKey,
+      vatHandling: vatHandlingForClientPeriod(vatHandlingByClient, c.id, selectedPeriodKey),
       business_type: (p?.business_type as string | null) ?? null,
       live: {
         vat_type: tax?.vat_type ?? null,
@@ -2162,6 +2171,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       default_period_key: defaultPeriodKey,
       vat_configured: periodicVat && vatConfigured,
       vat_due: periodicVat && vatDue,
+      handling: obligation.vat.handling,
     });
     const incomeTaxAdvanceCell = resolveIncomeTaxAdvanceMaterialForPeriod({
       period_fact: periodFact?.income_tax_advance_material_brought,
@@ -2938,6 +2948,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         ...(seed.obligation.income_tax_advance.handling === 'external'
           ? { income_tax_advance: 'clientOperations.incomeTaxAdvancesExternalHandling' }
           : {}),
+        ...(seed.obligation.vat.handling === 'external' ? { vat: VAT_EXTERNAL_TITLE_KEY } : {}),
       },
       material_cells: mergedRow.material_cells
         ? {
@@ -3123,6 +3134,7 @@ export async function getClientOperationsCase(
   // Tab loaders must start inside ALS so peekCaseWorkspaceFacts hits the 245 bags
   // (otherwise each tab re-fires its own RPC — up to 11 extra round-trips).
   const taxSettingsP = timed('tab_tax_settings', getClientTaxSettings(ctx, clientId));
+  const vatHandlingP = timed('vat_handling_revisions', loadVatHandlingRevisionsForClients(orgId, [clientId]));
   const businessProfileP = timed('tab_business_profile', getClientBusinessProfileSection(ctx, clientId));
   const accountingP = timed('tab_accounting', getAccountingSettingsTabReadModel(ctx, clientId, { readOnly: true }));
   const feesP = timed('tab_fees', getFeesTabReadModel(ctx, clientId, chartView, { readOnly: true }));
@@ -3190,6 +3202,7 @@ export async function getClientOperationsCase(
     handlerEligible,
     [
       tax_settings,
+      vatHandlingRevisions,
       accounting,
       accounting_settings_tab,
       fees_tab,
@@ -3208,6 +3221,7 @@ export async function getClientOperationsCase(
     handlersEligibleP,
     Promise.all([
       taxSettingsP,
+      vatHandlingP,
       businessProfileP,
       accountingP,
       feesP,
@@ -3279,6 +3293,20 @@ export async function getClientOperationsCase(
       ),
     ),
   };
+  const casePeriodKey =
+    String(options?.operationalPeriodKey ?? '').trim() || resolveDefaultOperationalPeriodKey();
+  const vatHandling = vatHandlingForClientPeriod(vatHandlingRevisions, clientId, casePeriodKey);
+  const vatLegalFrequency = tax_settings.settings.vat_frequency;
+  const taxSettingsForPeriod = {
+    ...tax_settings,
+    settings: {
+      ...tax_settings.settings,
+      vat_frequency: mapVatStoredToUiFrequency({
+        frequency: vatLegalFrequency,
+        handling: vatHandling,
+      }),
+    },
+  };
   return {
     client: {
       id: String(client.id),
@@ -3334,8 +3362,11 @@ export async function getClientOperationsCase(
         income_data_received_flag: p?.income_data_received_flag ?? null,
       };
     })(),
-    tax_settings,
-    tax_tab: buildTaxTabWorkspaceReadModel(tax_settings, taxTabClosure),
+    tax_settings: taxSettingsForPeriod,
+    tax_tab: buildTaxTabWorkspaceReadModel(taxSettingsForPeriod, taxTabClosure, {
+      handling: vatHandling,
+      legal_frequency: vatLegalFrequency,
+    }),
     accounting,
     accounting_settings_tab,
     fees_tab,
