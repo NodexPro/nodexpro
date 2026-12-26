@@ -74,6 +74,11 @@ test('create from any route stays on Client Operations and opens the workspace m
     parseCreatedClientOpenLocationState({ openClientId: 'abc-123', openClientEmail: 'a@b.com' })?.openClientEmail,
     'a@b.com',
   );
+  assert.equal(
+    parseCreatedClientOpenLocationState({ openClientId: 'abc-123', openTab: 'fees' })?.openTab,
+    'fees',
+  );
+  assert.equal(parseCreatedClientOpenLocationState({ openClientId: 'abc-123', openTab: 'nope' })?.openTab, null);
   assert.equal(parseCreatedClientOpenLocationState({}), null);
   const registrySrc = readFileSync(
     join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),

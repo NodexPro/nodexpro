@@ -474,14 +474,19 @@ export type AnnualTabResponse = {
     /** Ready-to-render סיכום — נגזר מהשורות באותו aggregate (בשרת בלבד) */
     summary: {
       total_label_he: string;
+      total_label_key?: string;
       total_count: number;
       received_label_he: string;
+      received_label_key?: string;
       received_count: number;
       unreceived_label_he: string;
+      unreceived_label_key?: string;
       unreceived_count: number;
       missing_label_he: string;
+      missing_label_key?: string;
       missing_count: number;
       updated_label_he: string;
+      updated_label_key?: string;
       updated_display_he: string;
     };
     rows: AnnualDocumentRowDto[];
@@ -987,6 +992,19 @@ function scopeAnnualDocumentRows(
     : rows.filter((r) => (r.source_type === 'custom' ? true : Boolean(r.system_key && allowedSystemKeys.has(r.system_key))));
 }
 
+const ANNUAL_DOCUMENTS_SUMMARY_LABELS = {
+  total_label_he: 'סה״כ מסמכים',
+  total_label_key: 'clientOperations.annual.totalDocuments',
+  received_label_he: 'התקבלו',
+  received_label_key: 'clientOperations.annual.receivedCount',
+  unreceived_label_he: 'לא התקבלו',
+  unreceived_label_key: 'clientOperations.annual.unreceivedCount',
+  missing_label_he: 'חסרים חובה',
+  missing_label_key: 'clientOperations.annual.missingRequired',
+  updated_label_he: 'עודכן לאחרונה',
+  updated_label_key: 'clientOperations.fees.lastUpdated',
+} as const;
+
 function buildAnnualDocumentsTable(
   scope: AnnualTabScope,
   rows: AnnualDocumentRowDto[],
@@ -1005,12 +1023,8 @@ function buildAnnualDocumentsTable(
     add_custom_label_key: 'clientOperations.annual.addDocument',
     add_custom_enabled: canEdit,
     summary: {
-        total_label_he: 'סה״כ מסמכים',
+        ...ANNUAL_DOCUMENTS_SUMMARY_LABELS,
         ...annualDocumentSummaryCounts(rows, scope),
-        received_label_he: 'התקבלו',
-        unreceived_label_he: 'לא התקבלו',
-        missing_label_he: 'חסרים חובה',
-        updated_label_he: 'עודכן לאחרונה',
         updated_display_he: updatedDisplayHe,
       },
     rows,
@@ -1274,12 +1288,8 @@ function buildCapitalFallbackReadModel(
       add_custom_label_key: 'clientOperations.annual.addDocument',
       add_custom_enabled: canEdit,
       summary: {
-        total_label_he: 'סה״כ מסמכים',
+        ...ANNUAL_DOCUMENTS_SUMMARY_LABELS,
         ...annualDocumentSummaryCounts(rows, 'capital_declaration'),
-        received_label_he: 'התקבלו',
-        unreceived_label_he: 'לא התקבלו',
-        missing_label_he: 'חסרים חובה',
-        updated_label_he: 'עודכן לאחרונה',
         updated_display_he: '—',
       },
       rows,
@@ -2432,12 +2442,8 @@ export async function getAnnualTabReadModel(
   if (capitalWorking) filing_status = capitalWorking.filing_status;
 
   const summary = {
-    total_label_he: 'סה״כ מסמכים',
+    ...ANNUAL_DOCUMENTS_SUMMARY_LABELS,
     ...annualDocumentSummaryCounts(documentRows, capitalWorking ? 'capital_declaration' : scope),
-    received_label_he: 'התקבלו',
-    unreceived_label_he: 'לא התקבלו',
-    missing_label_he: 'חסרים חובה',
-    updated_label_he: 'עודכן לאחרונה',
     updated_display_he: p?.updated_at ? formatDateTimeHe(p.updated_at) : '—',
   };
 

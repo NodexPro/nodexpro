@@ -112,6 +112,8 @@ test('Payroll reuses Taxes edit button, hides reporting card, and compacts neste
   assert.match(payrollBase, /employer-stack process-wide/);
   assert.match(payrollBase, /deductions bank/);
   assert.match(payrollBase, /row-turnover complexity/);
+  assert.match(payrollBase, /flex:\s*0 0 7\.5rem/);
+  assert.match(payrollBase, /\.nx-payroll-kv-value,\s*\.nx-payroll-reminder-value,\s*\.nx-payroll-employees-count-value/);
   assert.match(payrollSrc, /nx-payroll-col--employer-stack/);
   assert.match(payrollSrc, /section_key === 'employees'/);
   assert.match(payrollSrc, /section_key === 'process'/);

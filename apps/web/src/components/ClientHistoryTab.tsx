@@ -42,9 +42,10 @@ function historyEventSummary(
     summary_params?: Record<string, string | number>;
     summary_param_keys?: Record<string, string>;
   },
+  lang: string,
 ): string {
   if (!ev.summary_key) return ev.summary_he;
-  return localizeFilledLabel(t, ev.summary_key, ev.summary_he, ev.summary_params, ev.summary_param_keys);
+  return localizeFilledLabel(t, ev.summary_key, ev.summary_he, ev.summary_params, ev.summary_param_keys, lang);
 }
 
 function HistorySectionOverviewCard({
@@ -75,7 +76,7 @@ function HistorySectionOverviewCard({
         <div className="nx-history-events">
           {sec.latest_events.map((ev) => (
             <div key={ev.event_id} className="nx-history-event">
-              <p className="nx-history-event-summary">{historyEventSummary(t, ev)}</p>
+              <p className="nx-history-event-summary">{historyEventSummary(t, ev, lang)}</p>
               <p className="nx-history-event-meta">
                 {formatHistoryOccurredAt(ev.occurred_at, lang, ev.occurred_display_he)}
                 {ev.actor_display_name ? ` · ${ev.actor_display_name}` : ''}
@@ -270,7 +271,7 @@ export function ClientHistoryTab({
                   ) : null}
                   {open.events.map((ev) => (
                     <div key={ev.event_id} className="nx-history-event">
-                      <p className="nx-history-event-summary">{historyEventSummary(t, ev)}</p>
+                      <p className="nx-history-event-summary">{historyEventSummary(t, ev, lang)}</p>
                       <p className="nx-history-event-meta">
                         {formatHistoryOccurredAt(ev.occurred_at, lang, ev.occurred_display_he)}
                         {ev.actor_display_name ? ` · ${ev.actor_display_name}` : ''}

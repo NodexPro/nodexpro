@@ -98,12 +98,23 @@ test('core nav label_key is preserved on the session shell', () => {
   assert.equal(accounting?.label_key, 'nav.accountingBase');
 });
 
-test('auth session core nav is NavItemDto so accounting-base can carry label_key', () => {
+test('auth session core nav is NavItemDto', () => {
   assert.match(authRoutes, /import type \{ NavItemDto \} from '\.\/session-shell\.pure\.js'/);
   assert.match(authRoutes, /const navItems: NavItemDto\[\] = \[\]/);
-  assert.match(authRoutes, /label_key: 'nav\.accountingBase'/);
   assert.doesNotMatch(
     authRoutes,
     /const navItems: \{ path: string; label: string; order: number \}\[\]/,
   );
+});
+
+test('auth session core nav does not expose accounting-base in the menu', () => {
+  assert.doesNotMatch(authRoutes, /navItems\.push\(\{ path: '\/accounting-base'/);
+  assert.doesNotMatch(authRoutes, /path: '\/accounting-base'/);
+  assert.match(authRoutes, /path: '\/dashboard'/);
+  assert.match(authRoutes, /path: '\/settings'/);
+  assert.match(authRoutes, /path: '\/users-roles'/);
+  assert.match(authRoutes, /path: '\/clients'/);
+  assert.match(authRoutes, /path: '\/documents'/);
+  assert.match(authRoutes, /path: '\/modules'/);
+  assert.match(authRoutes, /path: '\/billing'/);
 });

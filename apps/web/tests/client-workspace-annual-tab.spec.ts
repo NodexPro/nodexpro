@@ -42,6 +42,9 @@ test('Annual and capital-declaration tabs still render aggregate sections and na
   assert.match(annualSrc, /activeDocuments\.summary\.missing_count/);
   assert.match(annualSrc, /activeDocuments\.summary\.unreceived_count/);
   assert.match(annualSrc, /activeDocuments\.summary\.unreceived_label_he/);
+  assert.match(annualSrc, /activeDocuments\.summary\.missing_label_key/);
+  assert.match(annualSrc, /activeDocuments\.summary\.total_label_key/);
+  assert.match(annualSrc, /localizeSystemLabel\(\s*t,\s*row\?\.document_name_key,\s*name,\s*lang/);
   assert.doesNotMatch(annualSrc, /rows\.filter\(\(r\) => r\.status === 'missing'\)/);
   assert.doesNotMatch(annualSrc, /status !== 'completed'/);
   assert.match(annualSrc, /yearView\?\.missing_documents/);

@@ -644,7 +644,7 @@
 
 /* NodexPro client workspace modal (premium UI) */
 .nx-modal.nx-workspace-modal {
-  width: min(1040px, 100%);
+  width: min(1280px, calc(100% - 32px));
   background: #f8fafc;
   direction: inherit;
   /* תמיד מתפרש לגובה החלון (פחות padding overlay) — לא כרטיס צף קצר עם גלילה מיותרת */
@@ -691,10 +691,11 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  flex-direction: row-reverse;
+  flex-direction: row;
   z-index: 1;
   min-width: 0;
-  order: 2;
+  flex: 1 1 auto;
+  order: 0;
 }
 
 .nx-workspace-logo {
@@ -709,6 +710,10 @@
   font-weight: 800;
   color: rgba(255, 255, 255, 0.92);
   letter-spacing: -0.01em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nx-workspace-logo-text-pro {
@@ -716,14 +721,7 @@
 }
 
 .nx-workspace-header-right {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  z-index: 1;
-  order: 1;
-  transform: translateY(105%);
+  display: none;
 }
 
 .nx-workspace-title {
@@ -758,9 +756,9 @@
   font-size: 22px;
   transition: transform 0.16s ease, background 0.16s ease;
   flex-shrink: 0;
-  position: absolute;
-  top: 18px;
-  right: 20px;
+  position: relative;
+  inset: auto;
+  margin-inline-start: auto;
 }
 
 .nx-workspace-close:hover {

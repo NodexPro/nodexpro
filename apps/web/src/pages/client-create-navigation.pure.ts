@@ -21,6 +21,29 @@ export function createdClientDestination(params: {
   return { kind: 'client_operations_modal', clientId: params.clientId };
 }
 
+const WORKSPACE_OPEN_TABS = [
+  'client',
+  'taxes',
+  'accounting',
+  'obligations',
+  'docflow',
+  'documents',
+  'annual',
+  'equity',
+  'fees',
+  'salary',
+  'history',
+] as const;
+
+export type ClientOperationsWorkspaceOpenTab = (typeof WORKSPACE_OPEN_TABS)[number];
+
+function optionalWorkspaceTab(value: unknown): ClientOperationsWorkspaceOpenTab | null {
+  const tab = String(value ?? '').trim();
+  return (WORKSPACE_OPEN_TABS as readonly string[]).includes(tab)
+    ? (tab as ClientOperationsWorkspaceOpenTab)
+    : null;
+}
+
 /** Presentation bootstrap for the CO workspace modal after Core create (not business truth). */
 export type CreatedClientOpenLocationState = {
   openClientId: string;
@@ -28,6 +51,7 @@ export type CreatedClientOpenLocationState = {
   openClientTaxId?: string | null;
   openClientEmail?: string | null;
   openClientPhone?: string | null;
+  openTab?: ClientOperationsWorkspaceOpenTab | null;
 };
 
 function optionalContact(value: string | null | undefined): string | null {
@@ -62,5 +86,21 @@ export function parseCreatedClientOpenLocationState(state: unknown): CreatedClie
     openClientTaxId: optionalContact(typeof rec.openClientTaxId === 'string' ? rec.openClientTaxId : null),
     openClientEmail: optionalContact(typeof rec.openClientEmail === 'string' ? rec.openClientEmail : null),
     openClientPhone: optionalContact(typeof rec.openClientPhone === 'string' ? rec.openClientPhone : null),
+    openTab: optionalWorkspaceTab(rec.openTab),
+  };
+}
+
+/** Dashboard / registry: open the existing Client Operations workspace modal on a named tab. */
+export function clientOperationsWorkspaceOpenLocationState(params: {
+  clientId: string;
+  displayName?: string | null;
+  tab: ClientOperationsWorkspaceOpenTab;
+}): CreatedClientOpenLocationState {
+  return {
+    ...createdClientOpenLocationState({
+      clientId: params.clientId,
+      displayName: params.displayName,
+    }),
+    openTab: params.tab,
   };
 }

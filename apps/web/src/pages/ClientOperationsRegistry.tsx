@@ -1009,7 +1009,7 @@ export function ClientOperationsRegistry() {
       canEdit={canEdit}
       canCreateCoreClient={allowedActions.includes('create_core_client')}
       pendingOpenClientId={pendingOpenClientId ?? setupFolderRequest?.clientId ?? null}
-      pendingOpenTab={setupFolderRequest?.tab ?? null}
+      pendingOpenTab={pendingOpen?.openTab ?? setupFolderRequest?.tab ?? null}
       pendingOpenClientSnapshot={
         pendingOpen
           ? {

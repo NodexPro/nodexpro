@@ -254,6 +254,8 @@ export const CO_UI = {
     medium: 'clientOperations.payroll.medium',
     high: 'clientOperations.payroll.high',
     form126Schedule: 'clientOperations.payroll.form126Schedule',
+    turnoverChart: 'clientOperations.payroll.turnoverChart',
+    turnoverEmpty: 'clientOperations.payroll.turnoverEmpty',
   },
   businessProfile: {
     section: 'clientOperations.businessProfile.title',

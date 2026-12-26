@@ -63,6 +63,9 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 14px 16px 12px !important;
   min-height: 0;
   border-radius: 22px 22px 0 0 !important;
@@ -101,9 +104,16 @@
   z-index: 1;
 }
 
+.nx-modal.nx-workspace-modal .nx-workspace-header-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline-end: 8px;
+}
+
 .nx-modal.nx-workspace-modal .nx-workspace-logo {
   width: 44px;
   height: 44px;
+  flex-shrink: 0;
 }
 
 .nx-modal.nx-workspace-modal .nx-workspace-logo-text {
@@ -111,13 +121,14 @@
 }
 
 .nx-modal.nx-workspace-modal .nx-workspace-close {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  inset: 14px 16px auto auto;
+  inset: auto;
   width: 32px;
   height: 32px;
   min-width: 32px;
   min-height: 32px;
+  margin-inline-start: auto;
   border-radius: 8px;
   font-size: 20px;
   line-height: 1;

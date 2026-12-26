@@ -11,6 +11,7 @@ import {
 } from '../api/endpoints';
 import { DashboardDrilldownModal } from '../components/dashboard/DashboardDrilldownModal';
 import { DashboardFeeBreakdownModal } from '../components/dashboard/DashboardFeeBreakdownModal';
+import { clientOperationsWorkspaceOpenLocationState } from './client-create-navigation.pure';
 import '../styles/nx-dashboard.css';
 import '../styles/nx-mobile-office.css';
 
@@ -478,6 +479,16 @@ export function Dashboard() {
     setBreakdownOpen(true);
   };
 
+  const openMissingFeeClient = (client: OfficeSection['missing_fees']['clients'][number]) => {
+    navigate('/m/client-operations', {
+      state: clientOperationsWorkspaceOpenLocationState({
+        clientId: client.client_id,
+        displayName: client.display_name,
+        tab: 'fees',
+      }),
+    });
+  };
+
   const openClientList = (listKey: string) => {
     const next = new URL(dashboardOfficeClients(), window.location.origin);
     next.searchParams.set('list_key', listKey);
@@ -561,7 +572,7 @@ export function Dashboard() {
                     key={c.client_id}
                     type="button"
                     className="nx-dashboard-list__row"
-                    onClick={openFeeAttention}
+                    onClick={() => openMissingFeeClient(c)}
                   >
                     <span>{c.display_name}</span>
                     <span className="nx-dashboard-list__tag">{c.indicator_he}</span>

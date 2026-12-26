@@ -32,12 +32,28 @@ export type PayrollSectionModel = {
   edit_fields: PayrollFieldModel[];
 };
 
+export type PayrollEmployeesChartPoint = {
+  period_key: string;
+  label_he: string;
+  count: number;
+};
+
+export type PayrollEmployeesChartModel = {
+  title_he: string;
+  title_key?: string;
+  empty_he: string;
+  empty_key?: string;
+  points: PayrollEmployeesChartPoint[];
+};
+
 export type PayrollTabModel = {
   tab_key: 'payroll';
   tab_title_he: string;
   tab_title_key?: string;
   read_model_version: number;
+  operational_period_key?: string;
   permissions: { can_view: boolean; can_edit: boolean };
   status: { has_employees: boolean; has_employees_source: 'base' | 'override' };
+  employees_chart?: PayrollEmployeesChartModel;
   sections: PayrollSectionModel[];
 };

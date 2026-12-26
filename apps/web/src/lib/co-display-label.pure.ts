@@ -35,12 +35,13 @@ export function localizeFilledLabel(
   fallback: string,
   params?: Record<string, string | number>,
   paramKeys?: Record<string, string>,
+  locale?: string,
 ): string {
   const filled: Record<string, string | number> = { ...(params ?? {}) };
   for (const [name, key] of Object.entries(paramKeys ?? {})) {
-    filled[name] = localizeSystemLabel(t, key, String(filled[name] ?? ''));
+    filled[name] = localizeSystemLabel(t, key, String(filled[name] ?? ''), locale);
   }
-  return fillI18n(localizeSystemLabel(t, labelKey, fallback), filled);
+  return fillI18n(localizeSystemLabel(t, labelKey, fallback, locale), filled);
 }
 
 export type AccountingSummaryPrimaryEntry = {
@@ -62,7 +63,7 @@ export function formatAccountingSummaryPrimaryEntry(
   locale?: string,
 ): string {
   if (entry.fill_key) {
-    return localizeFilledLabel(t, entry.fill_key, entry.text_he, entry.fill_params, undefined);
+    return localizeFilledLabel(t, entry.fill_key, entry.text_he, entry.fill_params, undefined, locale);
   }
   const label = localizeSystemLabel(t, entry.label_key, entry.label_he ?? entry.text_he, locale);
   const type = entry.type_key || entry.type_he
@@ -76,5 +77,7 @@ export function formatAccountingSummaryPrimaryEntry(
     'clientOperations.accounting.namedAmount',
     `${core} ${entry.amount_display}`,
     { label: core, amount: entry.amount_display },
+    undefined,
+    locale,
   );
 }

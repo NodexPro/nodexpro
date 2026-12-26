@@ -12,6 +12,14 @@ import {
   payrollOptionLabelKey,
 } from './client-operations-ui-labels.pure.js';
 import { loadPayrollTabFactsRpc } from './client-operations-tab-facts.rpc.js';
+import {
+  isOperationalPeriodKey,
+  resolveDefaultOperationalPeriodKey,
+} from './client-operations-operational-period.pure.js';
+import {
+  mergeEmployeesGraphPoint,
+  projectEmployeesChartPoints,
+} from './client-payroll-employees-graph.pure.js';
 
 type PayrollCommandType =
   | 'update_payroll_status'
@@ -59,14 +67,31 @@ type PayrollSectionDto = {
   edit_fields: PayrollFieldDto[];
 };
 
+export type PayrollEmployeesChartPointDto = {
+  period_key: string;
+  label_he: string;
+  count: number;
+};
+
+export type PayrollEmployeesChartDto = {
+  title_he: string;
+  title_key: string;
+  empty_he: string;
+  empty_key: string;
+  points: PayrollEmployeesChartPointDto[];
+};
+
 export type PayrollTabResponse = {
   tab_key: 'payroll';
   tab_title_he: string;
   tab_title_key?: string;
   /** Incremented on each successful payroll command write; client sends as `expected_version` on the next command. */
   read_model_version: number;
+  /** Selected / default CO operational month (YYYY-MM) used when writing a headcount point. */
+  operational_period_key: string;
   permissions: { can_view: boolean; can_edit: boolean };
   status: { has_employees: boolean; has_employees_source: 'base' | 'override' };
+  employees_chart: PayrollEmployeesChartDto;
   sections: PayrollSectionDto[];
 };
 
@@ -319,16 +344,26 @@ export async function getPayrollTabReadModel(
 
   const canEdit = canEditPayrollTab(ctx);
   const readModelVersion = Number(r.read_model_version ?? 1);
+  const operationalPeriodKey = resolveDefaultOperationalPeriodKey();
+  const employeesChartPoints = projectEmployeesChartPoints(r.employees_graph_json);
 
   return {
     tab_key: 'payroll',
     tab_title_he: 'שכר',
     tab_title_key: CO_UI.payroll.title,
     read_model_version: readModelVersion,
+    operational_period_key: operationalPeriodKey,
     permissions: { can_view: true, can_edit: canEdit },
     status: {
       has_employees: hasEmployees,
       has_employees_source: typeof hasEmployeesOverride === 'boolean' ? 'override' : 'base',
+    },
+    employees_chart: {
+      title_he: 'מגמת מספר העובדים',
+      title_key: CO_UI.payroll.turnoverChart,
+      empty_he: 'אין נתוני מספר עובדים לפי חודשים',
+      empty_key: CO_UI.payroll.turnoverEmpty,
+      points: employeesChartPoints,
     },
     sections: [
       {
@@ -501,14 +536,8 @@ export async function getPayrollTabReadModel(
         section_title_he: 'עובדים',
         section_title_key: PAYROLL_SECTION_TITLE_KEY.employees,
         edit_action_key: 'update_payroll_employees',
-        lines: [
-          payrollLine('employees_count', 'מספר עובדים', textHe(r.employees_count ?? null)),
-          payrollLine('employees_chart', 'גרף שינוי עובדים', textHe(r.employees_graph_json ?? null)),
-        ],
-        edit_fields: [
-          payrollField('employees_count', 'מספר עובדים', 'number', r.employees_count ?? null),
-          payrollField('employees_trend', 'גרף שינוי עובדים', 'textarea', r.employees_graph_json ?? ''),
-        ],
+        lines: [payrollLine('employees_count', 'מספר עובדים', textHe(r.employees_count ?? null))],
+        edit_fields: [payrollField('employees_count', 'מספר עובדים', 'number', r.employees_count ?? null)],
       },
     ],
   };
@@ -587,11 +616,35 @@ export async function executePayrollTabCommand(ctx: RequestContext, clientId: st
       continue;
     }
     if (k === 'employees_trend') {
-      fieldPatch.employees_graph_json =
-        payload[k] == null || payload[k] === '' ? null : String(payload[k]).trim();
+      // Contract-compatible payload alias. Never overwrite monthly history with free text.
       continue;
     }
     fieldPatch[k] = payload[k] == null || payload[k] === '' ? null : String(payload[k]).trim();
+  }
+
+  if (cmd === 'update_payroll_employees' && Object.prototype.hasOwnProperty.call(fieldPatch, 'employees_count')) {
+    const count = fieldPatch.employees_count;
+    if (typeof count === 'number' && Number.isFinite(count)) {
+      const periodRaw = payload.operational_period_key;
+      let periodKey: string;
+      if (periodRaw === undefined || periodRaw === null || periodRaw === '') {
+        periodKey = resolveDefaultOperationalPeriodKey();
+      } else if (!isOperationalPeriodKey(periodRaw)) {
+        throw badRequest('operational_period_key must be YYYY-MM');
+      } else {
+        periodKey = String(periodRaw);
+      }
+      const { data: current, error: readError } = await supabaseAdmin
+        .from('client_payroll_profiles')
+        .select('employees_graph_json')
+        .eq('organization_id', orgId)
+        .eq('client_id', clientId)
+        .eq('read_model_version', expected)
+        .maybeSingle();
+      if (readError) throw new AppError(500, readError.message ?? 'payroll command failed', 'SUPABASE_ERROR');
+      if (!current) throw conflict('הנתונים עודכנו; רענן ונסה שוב');
+      fieldPatch.employees_graph_json = mergeEmployeesGraphPoint(current.employees_graph_json, periodKey, count);
+    }
   }
 
   const updatePayload = {

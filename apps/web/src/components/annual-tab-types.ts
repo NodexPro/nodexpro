@@ -165,14 +165,19 @@ export type AnnualTabModel = {
     /** מסופק מהאגרגט בלבד; אם חסר (גרסה ישנה של API) — לא להציג פס סיכום */
     summary?: {
       total_label_he: string;
+      total_label_key?: string;
       total_count: number;
       received_label_he: string;
+      received_label_key?: string;
       received_count: number;
       unreceived_label_he?: string;
+      unreceived_label_key?: string;
       unreceived_count?: number;
       missing_label_he: string;
+      missing_label_key?: string;
       missing_count: number;
       updated_label_he: string;
+      updated_label_key?: string;
       updated_display_he: string;
     };
     rows: AnnualDocumentRowDto[];

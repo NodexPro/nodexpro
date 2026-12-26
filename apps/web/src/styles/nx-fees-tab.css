@@ -298,49 +298,30 @@
 
 .nx-fees-services-table {
   table-layout: fixed;
-}
-
-.nx-fees-services-table--included {
   width: 100%;
-  /* 8 עמודות תוכן + עמודת מחיקה ברוחב האייקון בלבד */
-  --nx-fees-actions-col-w: 36px;
+  border-collapse: collapse;
 }
 
-.nx-fees-services-table--included thead th:not(:last-child),
-.nx-fees-services-table--included tbody tr:not(.nx-fees-subrow) > td:not(:last-child) {
-  width: calc((100% - var(--nx-fees-actions-col-w)) / 8);
-  min-width: 0;
-  box-sizing: border-box;
+.nx-fees-services-table--included,
+.nx-fees-services-table--custom {
+  width: 100%;
+}
+
+.nx-fees-services-table .nx-fees-col-service {
+  width: 24%;
+}
+
+.nx-fees-services-table .nx-fees-col-actions {
+  width: 36px;
 }
 
 .nx-fees-services-table--included thead th:last-child,
-.nx-fees-services-table--included tbody tr:not(.nx-fees-subrow) > td:last-child {
-  width: var(--nx-fees-actions-col-w);
-  max-width: var(--nx-fees-actions-col-w);
-  min-width: var(--nx-fees-actions-col-w);
-  padding: 8px 4px;
-  box-sizing: border-box;
-  text-align: center;
-  vertical-align: middle;
-}
-
-.nx-fees-services-table--custom {
-  --nx-fees-actions-col-w: 36px;
-}
-
-.nx-fees-services-table--custom thead th:not(:last-child),
-.nx-fees-services-table--custom tbody tr > td:not(:last-child) {
-  width: calc((100% - var(--nx-fees-actions-col-w)) / 7);
-  min-width: 0;
-  box-sizing: border-box;
-}
-
+.nx-fees-services-table--included tbody tr:not(.nx-fees-subrow) > td:last-child,
 .nx-fees-services-table--custom thead th:last-child,
 .nx-fees-services-table--custom tbody tr > td:last-child {
-  width: var(--nx-fees-actions-col-w);
-  max-width: var(--nx-fees-actions-col-w);
-  min-width: var(--nx-fees-actions-col-w);
-  padding: 8px 4px;
+  width: 36px;
+  max-width: 36px;
+  min-width: 36px;
   box-sizing: border-box;
   text-align: center;
   vertical-align: middle;
@@ -352,14 +333,8 @@
 }
 
 .nx-fees-td-actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+  text-align: center;
   vertical-align: middle;
-  min-width: 0;
 }
 
 .nx-fees-icon-btn {
@@ -1025,9 +1000,42 @@
   color: #0f172a;
 }
 
+.nx-fees-workspace-display-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+
 .nx-fees-workspace-display-table th,
 .nx-fees-workspace-display-table td {
   font-size: 13px;
+}
+
+.nx-fees-workspace-display-table th:first-child,
+.nx-fees-workspace-display-table td:first-child {
+  width: 24%;
+  min-width: 9rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nx-fees-field-inline-radio {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.nx-fees-field-inline-radio .client-field-label {
+  margin-bottom: 0;
+}
+
+.nx-fees-field-date .nx-fees-inp {
+  width: auto;
+  max-width: 11.5rem;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .nx-fees-kv-display {
@@ -1187,6 +1195,16 @@
 
 .nx-fees-modal-agreement-field-cell .client-field-label {
   margin-bottom: 4px;
+}
+
+.nx-fees-modal-agreement-field-cell.nx-fees-field-inline-radio .client-field-label {
+  margin-bottom: 0;
+}
+
+.nx-fees-services-table td:first-child,
+.nx-fees-services-table th:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 540px) {

@@ -37,9 +37,10 @@ function feeOptLabel(
   t: (key: string) => string,
   o: { label_he: string; label_key?: string } | undefined,
   fallback = '',
+  lang?: string,
 ): string {
   if (!o) return fallback;
-  return localizeSystemLabel(t, o.label_key, o.label_he);
+  return localizeSystemLabel(t, o.label_key, o.label_he, lang);
 }
 
 function FeesPriceHistoryChart({
@@ -149,19 +150,21 @@ function feeDisplayCell(
   row: FeesServiceRowModel,
   ci: number,
   cell: string,
+  lang: string,
 ): string {
   const line = row.persist_line ?? {};
   const charging = feeOptLabel(
     t,
     feesTab.charging_type_options.find((o) => o.value === String(line.charging_type ?? '')),
     cell,
+    lang,
   );
   const currencyCode = String(line.currency_code ?? '');
   const active = Boolean(line.is_active) ? t('clientOperations.yes') : t('clientOperations.no');
   if (kind === 'built_in') {
     if (ci === 0) {
       const cat = feesTab.built_in_catalog.find((x) => x.code === String(line.catalog_code ?? ''));
-      return cat ? feeOptLabel(t, cat) : cell;
+      return cat ? feeOptLabel(t, cat, '', lang) : cell;
     }
     if (ci === 1) return charging;
     if (ci === 4) return currencyCode || cell;
@@ -170,6 +173,7 @@ function feeDisplayCell(
         t,
         feesTab.vat_mode_options.find((o) => o.value === String(line.vat_mode ?? '')),
         cell,
+        lang,
       );
     }
     if (ci === 7) return active;
@@ -190,11 +194,11 @@ function ServicesDisplayTable({
   section: FeesTableSectionModel;
   kind: 'built_in' | 'custom';
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   if (section.rows.length === 0) {
     return (
       <div className="nx-fees-empty">
-        {localizeSystemLabel(t, section.empty_state_key, section.empty_state_he)}
+        {localizeSystemLabel(t, section.empty_state_key, section.empty_state_he, lang)}
       </div>
     );
   }
@@ -203,16 +207,18 @@ function ServicesDisplayTable({
       <table className="nx-fees-data-table nx-fees-workspace-display-table">
         <thead>
           <tr>
-            {section.column_headers_he.map((h, i) => (
-              <th key={i}>{localizeSystemLabel(t, section.column_header_keys?.[i], h)}</th>
-            ))}
+            {section.column_headers_he.map((h, i) =>
+              String(h).trim() ? (
+                <th key={i}>{localizeSystemLabel(t, section.column_header_keys?.[i], h, lang)}</th>
+              ) : null,
+            )}
           </tr>
         </thead>
         <tbody>
           {section.rows.map((row, ri) => (
             <tr key={row.line_id || ri}>
               {row.cells_he.map((cell, ci) => (
-                <td key={ci}>{feeDisplayCell(t, feesTab, kind, row, ci, cell)}</td>
+                <td key={ci}>{feeDisplayCell(t, feesTab, kind, row, ci, cell, lang)}</td>
               ))}
             </tr>
           ))}
@@ -320,9 +326,9 @@ function editModalSectionTitle(
 
 /** שורות grid לפי מפתחות — רק layout; אותם שדות מהאגרגט (fees_agreement) */
 const FEES_AGREEMENT_FIELD_ROWS: string[][] = [
+  ['has_agreement'],
   ['agreement_start_date', 'agreement_end_date'],
-  ['auto_renewal', 'has_agreement'],
-  ['billing_day_range', 'agreement_status'],
+  ['agreement_status'],
 ];
 
 /** הסכם במודאל — סדר ושדות מהאגרגט בלבד (visible + editable) */
@@ -357,7 +363,16 @@ function AgreementSectionFields({
             }
           >
             {rowFields.map((f) => (
-              <div key={f.key} className="client-field nx-fees-modal-agreement-field-cell">
+              <div
+                key={f.key}
+                className={
+                  f.type === 'radio'
+                    ? 'client-field nx-fees-modal-agreement-field-cell nx-fees-field-inline-radio'
+                    : f.type === 'date'
+                      ? 'client-field nx-fees-modal-agreement-field-cell nx-fees-field-date'
+                      : 'client-field nx-fees-modal-agreement-field-cell'
+                }
+              >
                 <div className="client-field-label">{localizeSystemLabel(t, f.label_key, f.label_he)}</div>
                 <FeeFieldInput f={f} value={draft[f.key]} disabled={!canEdit || !f.editable} onChange={onDraftChange} />
               </div>
@@ -369,7 +384,15 @@ function AgreementSectionFields({
         .filter((f) => !used.has(f.key))
         .map((f) => (
           <div key={f.key} className="nx-fees-modal-agreement-row nx-fees-modal-agreement-row--single">
-            <div className="client-field nx-fees-modal-agreement-field-cell">
+            <div
+              className={
+                f.type === 'radio'
+                  ? 'client-field nx-fees-modal-agreement-field-cell nx-fees-field-inline-radio'
+                  : f.type === 'date'
+                    ? 'client-field nx-fees-modal-agreement-field-cell nx-fees-field-date'
+                    : 'client-field nx-fees-modal-agreement-field-cell'
+              }
+            >
               <div className="client-field-label">{localizeSystemLabel(t, f.label_key, f.label_he)}</div>
               <FeeFieldInput f={f} value={draft[f.key]} disabled={!canEdit || !f.editable} onChange={onDraftChange} />
             </div>
@@ -403,7 +426,7 @@ function DiscountSectionFields({
   return (
     <>
       {hasDisc ? (
-        <div key={hasDisc.key} className="client-field nx-fees-discount-field--full">
+        <div key={hasDisc.key} className="client-field nx-fees-discount-field--full nx-fees-field-inline-radio">
           <div className="client-field-label">{localizeSystemLabel(t, hasDisc.label_key, hasDisc.label_he)}</div>
           <FeeFieldInput f={hasDisc} value={draft[hasDisc.key]} disabled={!canEdit || !hasDisc.editable} onChange={onDraftChange} />
         </div>
@@ -487,7 +510,7 @@ function wireFieldValueForCommand(f: FeesAgreementFieldModel, v: unknown): unkno
 function agreementPayloadFromDraft(tab: FeesTabModel, draft: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const f of allEditFields(tab)) {
-    if (!f.editable) continue;
+    if (!f.editable || !f.visible) continue;
     const w = wireFieldValueForCommand(f, draft[f.key]);
     if (w !== undefined) out[f.key] = w;
   }
@@ -532,7 +555,7 @@ function FeeFieldInput({
               onChange={() => onChange(f.key, o.value)}
               {...common}
             />
-            <span>{feeOptLabel(t, o)}</span>
+            <span>{feeOptLabel(t, o, '', lang)}</span>
           </label>
         ))}
       </div>
@@ -550,7 +573,7 @@ function FeeFieldInput({
         <option value="">—</option>
         {f.options.map((o) => (
           <option key={o.value} value={o.value}>
-            {feeOptLabel(t, o)}
+            {feeOptLabel(t, o, '', lang)}
           </option>
         ))}
       </select>
@@ -889,17 +912,6 @@ export function ClientFeesTab({
             <div className="nx-fees-card nx-fees-agreement-overview">
               <FeesWorkspaceBlockHeader
                 title={localizeSystemLabel(t, feesTab.agreement_summary.card_title_key, feesTab.agreement_summary.card_title_he)}
-                chip={
-                  feesTab.agreement_summary.status_chip ? (
-                    <span className="nx-fees-status-chip">
-                      {localizeSystemLabel(
-                        t,
-                        feesTab.agreement_summary.status_chip.label_key,
-                        feesTab.agreement_summary.status_chip.label_he,
-                      )}
-                    </span>
-                  ) : null
-                }
                 canEdit={canEdit}
                 onEdit={openFeesModal}
               />
@@ -1081,6 +1093,17 @@ export function ClientFeesTab({
                 </div>
                 <div className="nx-fees-table-wrap">
                   <table className="nx-fees-data-table nx-fees-services-table nx-fees-services-table--included">
+                    <colgroup>
+                      <col className="nx-fees-col-service" />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col className="nx-fees-col-actions" />
+                    </colgroup>
                     <thead>
                       <tr>
                         {incHeaders.map((h, hi) => (
@@ -1131,7 +1154,7 @@ export function ClientFeesTab({
                                   >
                                     {feesTab.built_in_catalog.map((o) => (
                                       <option key={o.code} value={o.code}>
-                                        {feeOptLabel(t, o)}
+                                        {feeOptLabel(t, o, '', lang)}
                                       </option>
                                     ))}
                                   </select>
@@ -1149,7 +1172,7 @@ export function ClientFeesTab({
                                   >
                                     {feesTab.charging_type_options.map((o) => (
                                       <option key={o.value} value={o.value}>
-                                        {feeOptLabel(t, o)}
+                                        {feeOptLabel(t, o, '', lang)}
                                       </option>
                                     ))}
                                   </select>
@@ -1238,7 +1261,7 @@ export function ClientFeesTab({
                                   >
                                     {vatModeOptions.map((o) => (
                                       <option key={o.value} value={o.value}>
-                                        {feeOptLabel(t, o)}
+                                        {feeOptLabel(t, o, '', lang)}
                                       </option>
                                     ))}
                                   </select>
@@ -1345,6 +1368,16 @@ export function ClientFeesTab({
                 </div>
                 <div className="nx-fees-table-wrap">
                   <table className="nx-fees-data-table nx-fees-services-table nx-fees-services-table--custom">
+                    <colgroup>
+                      <col className="nx-fees-col-service" />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col />
+                      <col className="nx-fees-col-actions" />
+                    </colgroup>
                     <thead>
                       <tr>
                         {custHeaders.map((h, hi) => (
@@ -1401,7 +1434,7 @@ export function ClientFeesTab({
                                 >
                                   {feesTab.charging_type_options.map((o) => (
                                     <option key={o.value} value={o.value}>
-                                      {feeOptLabel(t, o)}
+                                      {feeOptLabel(t, o, '', lang)}
                                     </option>
                                   ))}
                                 </select>
@@ -1523,12 +1556,14 @@ export function ClientFeesTab({
                 </div>
               </section>
 
+              {v.show_renew_section ? (
               <section className="nx-fees-modal-section" aria-labelledby="fees-modal-renewal">
                 <h3 id="fees-modal-renewal" className="nx-fees-modal-section-title">
                   {localizeSystemLabel(t, feesTab.renewal.card_title_key, feesTab.renewal.card_title_he)}
                 </h3>
                 <RenewalSideFieldsRow feesTab={feesTab} draft={draft} canEdit={canEdit} onDraftChange={onDraftChange} />
               </section>
+              ) : null}
 
               {saveError ? <p className="nx-fees-save-error">{saveError}</p> : null}
             </div>

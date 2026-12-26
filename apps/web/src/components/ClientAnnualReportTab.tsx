@@ -58,8 +58,8 @@ import {
 import { ClientOperationsFilingDateField } from './client-operations/ClientOperationsFilingDateField';
 import { WorkspaceNestedDialogClose } from './WorkspaceNestedDialogClose';
 
-function annualDocLabel(t: (key: string) => string, row: AnnualDocumentRowDto): string {
-  return localizeSystemLabel(t, row.document_name_key, row.document_name_he);
+function annualDocLabel(t: (key: string) => string, row: AnnualDocumentRowDto, lang: string): string {
+  return localizeSystemLabel(t, row.document_name_key, row.document_name_he, lang);
 }
 import '../styles/nx-annual-report-tab.css';
 import '../styles/nx-workspace-annual-tab.css';
@@ -1182,11 +1182,14 @@ export function ClientAnnualReportTab({
               {missingDocuments.length === 0 ? (
                 <option value="none">{t('clientOperations.annual.noMissingDocuments')}</option>
               ) : (
-                missingDocuments.map((name, index) => (
+                missingDocuments.map((name, index) => {
+                  const row = activeDocuments.rows.find((r) => r.document_name_he === name);
+                  return (
                     <option key={`${name}:${index}`} value={name}>
-                      {name}
+                      {localizeSystemLabel(t, row?.document_name_key, name, lang)}
                     </option>
-                  ))
+                  );
+                })
               )}
             </select>
           </div>
@@ -1254,12 +1257,26 @@ export function ClientAnnualReportTab({
           {activeDocuments.summary ? (
             <div className="nx-annual-summary-bar" role="status">
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{activeDocuments.summary.total_label_he}</span>
+                <span className="nx-annual-summary-label">
+                  {localizeSystemLabel(
+                    t,
+                    activeDocuments.summary.total_label_key,
+                    activeDocuments.summary.total_label_he,
+                    lang,
+                  )}
+                </span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.total_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{activeDocuments.summary.received_label_he}</span>
+                <span className="nx-annual-summary-label">
+                  {localizeSystemLabel(
+                    t,
+                    activeDocuments.summary.received_label_key,
+                    activeDocuments.summary.received_label_he,
+                    lang,
+                  )}
+                </span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.received_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />
@@ -1267,7 +1284,12 @@ export function ClientAnnualReportTab({
                 <>
                   <span className="nx-annual-summary-item">
                     <span className="nx-annual-summary-label">
-                      {activeDocuments.summary.unreceived_label_he ?? t('clientOperations.annual.missingCount')}
+                      {localizeSystemLabel(
+                        t,
+                        activeDocuments.summary.unreceived_label_key,
+                        activeDocuments.summary.unreceived_label_he ?? t('clientOperations.annual.unreceivedCount'),
+                        lang,
+                      )}
                     </span>
                     <span className="nx-annual-summary-value">{activeDocuments.summary.unreceived_count}</span>
                   </span>
@@ -1275,12 +1297,26 @@ export function ClientAnnualReportTab({
                 </>
               ) : null}
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{activeDocuments.summary.missing_label_he}</span>
+                <span className="nx-annual-summary-label">
+                  {localizeSystemLabel(
+                    t,
+                    activeDocuments.summary.missing_label_key,
+                    activeDocuments.summary.missing_label_he,
+                    lang,
+                  )}
+                </span>
                 <span className="nx-annual-summary-value">{activeDocuments.summary.missing_count}</span>
               </span>
               <span className="nx-annual-summary-sep" aria-hidden />
               <span className="nx-annual-summary-item">
-                <span className="nx-annual-summary-label">{t('clientOperations.fees.lastUpdated')}</span>
+                <span className="nx-annual-summary-label">
+                  {localizeSystemLabel(
+                    t,
+                    activeDocuments.summary.updated_label_key,
+                    t('clientOperations.fees.lastUpdated'),
+                    lang,
+                  )}
+                </span>
                 <span className="nx-annual-summary-value nx-annual-summary-value--muted">{activeDocuments.summary.updated_display_he}</span>
               </span>
             </div>
@@ -1707,7 +1743,7 @@ function DocumentRow({
   onRemoveRow: () => void;
   onRename: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [noteLocal, setNoteLocal] = useState(row.row_note ?? '');
   useEffect(() => {
     setNoteLocal(row.row_note ?? '');
@@ -1745,7 +1781,7 @@ function DocumentRow({
       </td>
       <td className="nx-annual-td nx-annual-td--doc-name">
         <div className="nx-annual-doc-name-row">
-          <span className="nx-annual-doc-name">{annualDocLabel(t, row)}</span>
+          <span className="nx-annual-doc-name">{annualDocLabel(t, row, lang)}</span>
           {row.receipt_hint_key ? (
             <span className="nx-capital-receipt-hint">{t(row.receipt_hint_key)}</span>
           ) : null}

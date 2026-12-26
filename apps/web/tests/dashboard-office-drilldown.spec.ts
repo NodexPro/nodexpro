@@ -61,6 +61,20 @@ test('fee attention preview and View all reuse the existing breakdown modal with
   assert.match(feeModalSrc, /dashboardOfficeFeeBreakdown\(\)/);
 });
 
+test('missing-fee client row opens the existing Client Operations workspace modal on Fees', () => {
+  assert.match(dashSrc, /openMissingFeeClient/);
+  assert.match(dashSrc, /clientOperationsWorkspaceOpenLocationState/);
+  assert.match(dashSrc, /navigate\('\/m\/client-operations'/);
+  assert.match(dashSrc, /tab: 'fees'/);
+  assert.match(dashSrc, /clientId: client\.client_id/);
+  assert.match(dashSrc, /onClick=\{\(\) => openMissingFeeClient\(c\)\}/);
+  assert.match(dashSrc, /view_all_action === 'open_fee_breakdown'[\s\S]*onClick=\{openFeeAttention\}/);
+  const nav = readFileSync(join(dir, '../src/pages/client-create-navigation.pure.ts'), 'utf8');
+  assert.match(nav, /openTab: params\.tab/);
+  const registrySrc = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
+  assert.match(registrySrc, /pendingOpen\?\.openTab \?\? setupFolderRequest\?\.tab/);
+});
+
 test('task counters open Dashboard task lists from Work Engine states and do not stitch the queue aggregate', () => {
   assert.match(dashSrc, /action_key === 'open_task_list'/);
   assert.match(dashSrc, /dashboardOfficeTasks\(\)/);

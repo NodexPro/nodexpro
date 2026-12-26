@@ -58,18 +58,9 @@ function findLine(section: PayrollSectionModel | null | undefined, lineKey: stri
   return section?.lines.find((ln) => ln.line_key === lineKey);
 }
 
-function chartBarsFromTrend(raw: string | null | undefined): { heights: number[]; hasData: boolean } {
-  const txt = (raw ?? '').trim();
-  const nums = txt.match(/\d+(?:\.\d+)?/g)?.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n >= 0) ?? [];
-  if (nums.length === 0) {
-    return { heights: [24, 36, 30, 42, 34], hasData: false };
-  }
-  const values = nums.slice(0, 7);
-  const max = Math.max(1, ...values);
-  return {
-    heights: values.map((v) => Math.max(16, Math.min(100, Math.round((v / max) * 100)))),
-    hasData: true,
-  };
+function chartBarHeightPct(count: number, max: number): number {
+  if (!(max > 0) || !Number.isFinite(count) || count <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((count / max) * 100)));
 }
 
 function PayrollFieldInput({
@@ -137,10 +128,12 @@ export function ClientPayrollTab({
   clientId,
   payrollTab,
   onCaseUpdated,
+  registryQuery,
 }: {
   clientId: string;
   payrollTab: PayrollTabModel;
   onCaseUpdated: (next: ClientOperationsCaseResponse) => void;
+  registryQuery?: Record<string, unknown> | null;
 }) {
   const { t, lang } = useI18n();
   const [editSection, setEditSection] = useState<PayrollSectionModel | null>(null);
@@ -169,12 +162,21 @@ export function ClientPayrollTab({
     setBusy(true);
     setErr('');
     try {
+      const registryPeriod =
+        typeof registryQuery?.operational_period_key === 'string' ? registryQuery.operational_period_key.trim() : '';
+      const payload =
+        editSection.edit_action_key === 'update_payroll_employees'
+          ? {
+              employees_count: draft.employees_count,
+              operational_period_key: registryPeriod || payrollTab.operational_period_key,
+            }
+          : draft;
       const out = await apiJson<ClientOperationsCaseResponse>(moduleClientOperationsPayrollCommands(clientId), {
         method: 'POST',
         body: JSON.stringify({
           type: editSection.edit_action_key,
           expected_version: payrollTab.read_model_version,
-          payload: draft,
+          payload,
         }),
       });
       onCaseUpdated(out);
@@ -192,10 +194,8 @@ export function ClientPayrollTab({
 
   const employeesCountLine = findLine(employeesSection, 'employees_count');
   const payrollSoftwareLine = findLine(processSection, 'payroll_software');
-  const employeesTrendLine = findLine(employeesSection, 'employees_chart');
   const employeesCountDisplay = employeesCountLine?.value_he ?? '—';
   const payrollSoftwareDisplay = payrollSoftwareLine?.value_he ?? '—';
-  const employeesTrendDisplay = employeesTrendLine?.value_he ?? '—';
   const editLabel = t('clientOperations.edit');
 
   const renderReportingBody = (s: PayrollSectionModel) => {
@@ -280,7 +280,11 @@ export function ClientPayrollTab({
   };
 
   const renderTurnoverCard = () => {
-    const bars = chartBarsFromTrend(employeesTrendDisplay === '—' ? null : employeesTrendDisplay);
+    const chart = payrollTab.employees_chart;
+    const points = chart?.points ?? [];
+    const max = Math.max(0, ...points.map((p) => p.count));
+    const title = localizeSystemLabel(t, chart?.title_key, chart?.title_he || t('clientOperations.payroll.turnoverChart'));
+    const empty = localizeSystemLabel(t, chart?.empty_key, chart?.empty_he || t('clientOperations.payroll.turnoverEmpty'));
     return (
       <section className={`nx-payroll-card nx-payroll-card--turnover ${payrollTab.status.has_employees ? '' : 'nx-payroll-card--inactive'}`}>
         <div className="nx-payroll-card-head">
@@ -288,20 +292,24 @@ export function ClientPayrollTab({
             <span className="nx-payroll-card-title-icon" aria-hidden>
               📊
             </span>
-            {t('clientOperations.payroll.turnoverChart')}
+            {title}
           </h3>
         </div>
-        <div className="nx-payroll-turnover-chart">
-          {bars.heights.map((h, i) => (
-            <div key={i} className="nx-payroll-turnover-bar-wrap">
-              <span
-                className={`nx-payroll-turnover-bar ${bars.hasData ? '' : 'nx-payroll-turnover-bar--placeholder'}`}
-                style={{ height: `${h}%` }}
-              />
-            </div>
-          ))}
-        </div>
-        {!bars.hasData ? <div className="nx-payroll-turnover-empty">{t('clientOperations.payroll.turnoverEmpty')}</div> : null}
+        {points.length === 0 ? (
+          <div className="nx-payroll-turnover-empty">{empty}</div>
+        ) : (
+          <div className="nx-payroll-turnover-chart">
+            {points.map((point) => (
+              <div key={point.period_key} className="nx-payroll-turnover-bar-wrap">
+                <span className="nx-payroll-turnover-bar-count">{point.count}</span>
+                <span className="nx-payroll-turnover-bar-plot">
+                  <span className="nx-payroll-turnover-bar" style={{ height: `${chartBarHeightPct(point.count, max)}%` }} />
+                </span>
+                <span className="nx-payroll-turnover-bar-label">{point.label_he}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     );
   };

@@ -61,12 +61,22 @@
 .nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-tab-shell .nx-payroll-reminder-value {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  padding: 6px 10px;
+  justify-content: center;
   box-sizing: border-box;
+  flex: 0 0 7.5rem;
+  width: 7.5rem;
+  min-width: 7.5rem;
+  max-width: 7.5rem;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border-radius: 10px;
   color: #ffffff;
   font-weight: 600;
+  text-align: center;
   background:
     radial-gradient(ellipse at 10% 0%, rgba(255, 255, 255, 0.22), transparent 56%),
     linear-gradient(180deg, rgba(51, 116, 147, 0.28) 0%, rgba(23, 84, 122, 0.16) 100%);
@@ -98,7 +108,9 @@
 .nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-employees-count-label,
 .nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-reminders-frequency,
 .nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-reminder-form,
-.nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-turnover-empty {
+.nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-turnover-empty,
+.nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-turnover-bar-count,
+.nx-modal.nx-workspace-modal .nx-ws-payroll .nx-payroll-turnover-bar-label {
   color: #eef6ff;
 }
 

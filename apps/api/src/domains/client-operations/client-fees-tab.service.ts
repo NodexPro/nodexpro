@@ -950,7 +950,6 @@ async function ensureAgreement(orgId: string, clientId: string, userId: string):
 
 function buildAgreementSummary(a: AgreementRow): FeesAgreementSummaryDto {
   const hasAgreement = readDbBool(a.has_agreement);
-  const billingRange = (a.billing_day_range as string | null) ?? null;
   const st = (a.agreement_status as string | null) ?? null;
   /** אם אין ערך ב-DB — מציגים פעיל (ברירת מחדל תצוגה), לא מקף */
   const statusLabel =
@@ -977,30 +976,13 @@ function buildAgreementSummary(a: AgreementRow): FeesAgreementSummaryDto {
       label_key: FEE_FIELD_LABEL_KEY.agreement_end_date,
       value_he: formatDateHe((a.agreement_end_date as string | null) ?? null),
     });
-    lines.push({
-      label_he: 'חידוש אוטומטי',
-      label_key: FEE_FIELD_LABEL_KEY.auto_renewal,
-      value_he: readDbBool(a.auto_renewal) ? 'כן' : 'לא',
-      value_key: readDbBool(a.auto_renewal) ? CO_UI.yes : CO_UI.no,
-    });
-    const brLab =
-      billingRange && BILLING_DAY_RANGE_LABELS[billingRange] ? BILLING_DAY_RANGE_LABELS[billingRange] : '—';
-    lines.push({ label_he: 'תאריך חיוב', label_key: FEE_FIELD_LABEL_KEY.billing_day_range, value_he: brLab });
   }
-  const statusToken = st && AGREEMENT_STATUS_LABELS[st] ? st : 'active';
   return {
     card_title_he: 'הסכם שכ"ט',
     card_title_key: 'clientOperations.fees.agreement',
     no_agreement_summary_he: hasAgreement ? null : 'לא הוגדר הסכם שכ"ט',
     no_agreement_summary_key: hasAgreement ? undefined : 'clientOperations.fees.noAgreement',
-    status_chip:
-      hasAgreement && statusLabel && statusLabel !== '—'
-        ? {
-            label_he: statusLabel,
-            label_key: FEE_STATUS_LABEL_KEY[statusToken],
-            token: statusToken,
-          }
-        : null,
+    status_chip: null,
     lines,
   };
 }
@@ -1064,8 +1046,8 @@ function buildFeesTabAgreementUi(
         { value: 'yes', label_he: 'כן', label_key: CO_UI.yes },
         { value: 'no', label_he: 'לא', label_key: CO_UI.no },
       ],
-      visible: hasAgreement,
-      editable: canEdit,
+      visible: false,
+      editable: false,
       modal_group: 'agreement',
     },
     {
@@ -1074,8 +1056,8 @@ function buildFeesTabAgreementUi(
       type: 'select',
       value: billingRange,
       options: billingRangeOptions,
-      visible: hasAgreement,
-      editable: canEdit,
+      visible: false,
+      editable: false,
       modal_group: 'agreement',
     },
     {
@@ -1099,7 +1081,7 @@ function buildFeesTabAgreementUi(
     show_service_sections: hasAgreement,
     show_discount_block: hasAgreement,
     show_financial_summary: hasAgreement,
-    show_renew_section: hasAgreement,
+    show_renew_section: false,
     show_price_history: hasAgreement,
     show_recent_history: hasAgreement,
   };
@@ -1239,8 +1221,8 @@ function buildRenewalSection(
       label_he: 'ימים להתראה',
       type: 'number',
       value: reminder != null ? String(reminder) : null,
-      visible: hasAgreement,
-      editable: canEdit,
+      visible: false,
+      editable: false,
     },
     {
       key: 'default_end_action',
@@ -1252,24 +1234,24 @@ function buildRenewalSection(
         label_he,
         label_key: FEE_END_ACTION_LABEL_KEY[value],
       })),
-      visible: hasAgreement,
-      editable: canEdit,
+      visible: false,
+      editable: false,
     },
     {
       key: 'end_action_increase_percent',
       label_he: 'אחוז העלאה',
       type: 'number',
       value: a.end_action_increase_percent != null ? String(a.end_action_increase_percent) : null,
-      visible: hasAgreement && defEnd === 'increase_price_percent',
-      editable: canEdit,
+      visible: false,
+      editable: false,
     },
     {
       key: 'end_action_increase_amount_ils',
       label_he: 'סכום העלאה',
       type: 'number',
       value: a.end_action_increase_amount_ils != null ? String(a.end_action_increase_amount_ils) : null,
-      visible: hasAgreement && defEnd === 'increase_price_amount',
-      editable: canEdit,
+      visible: false,
+      editable: false,
     },
   ];
   const lines = fields

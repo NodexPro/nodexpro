@@ -393,6 +393,35 @@ function formatDateHe(iso: string | null | undefined, locale: string): string {
   return d.toLocaleDateString(loc, dateOnly ? { timeZone: 'UTC' } : undefined);
 }
 
+function WorkspaceChromeHeader({
+  clientName,
+  showClose,
+  onClose,
+  closeLabel,
+}: {
+  clientName?: string | null;
+  showClose: boolean;
+  onClose?: () => void;
+  closeLabel: string;
+}) {
+  const name = (clientName ?? '').trim();
+  return (
+    <div className="nx-workspace-header">
+      <div className="nx-workspace-header-left">
+        <img className="nx-workspace-logo" src={logoSrc} alt="" />
+        <span className="nx-workspace-logo-text" data-testid="workspace-client-name">
+          {name || '\u00a0'}
+        </span>
+      </div>
+      {showClose ? (
+        <button type="button" className="nx-workspace-close" onClick={() => onClose?.()} aria-label={closeLabel} title={closeLabel}>
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ClientWorkspacePanel({
   workspace,
   showClose,
@@ -1107,22 +1136,12 @@ export function ClientWorkspacePanel({
 
   return (
     <div className="nx-workspace-panel-root">
-      <div className="nx-workspace-header">
-        <div className="nx-workspace-header-left" aria-hidden="true">
-          <img className="nx-workspace-logo" src={logoSrc} alt="" />
-          <span className="nx-workspace-logo-text">
-            Nodex<span className="nx-workspace-logo-text-pro">Pro</span>
-          </span>
-        </div>
-        {/* Keep header layout stable even if name/number are intentionally hidden. */}
-        <div className="nx-workspace-header-right" aria-hidden="true" />
-
-        {showClose && (
-          <button type="button" className="nx-workspace-close" onClick={() => void requestWorkspaceClose()} aria-label={t('clientOperations.close')} title={t('clientOperations.close')}>
-            ×
-          </button>
-        )}
-      </div>
+      <WorkspaceChromeHeader
+        clientName={localWorkspace.client.client_name}
+        showClose={Boolean(showClose)}
+        onClose={() => void requestWorkspaceClose()}
+        closeLabel={t('clientOperations.close')}
+      />
       <div className="nx-workspace-header-divider" />
 
       <div className="nx-workspace-tabs-bar" role="tablist" aria-label={t('clientOperations.tabsAria')}>
@@ -1199,6 +1218,7 @@ export function ClientWorkspacePanel({
             clientId={localWorkspace.client.id}
             payrollTab={localWorkspace.payroll_tab}
             onCaseUpdated={(next) => setLocalWorkspace(next)}
+            registryQuery={registryQuery}
           />
         ) : activeTab === 'salary' && !localWorkspace.payroll_tab ? (
           <div className="client-profile-card">
@@ -1298,29 +1318,25 @@ function WorkspaceModalShell({
   onClose,
   children,
   tabState = 'loading',
+  clientName,
 }: {
   onClose: () => void;
   children: ReactNode;
   /** While loading, tabs show wait cursor and aria-busy; after error/empty, tabs stay disabled but not "busy". */
   tabState?: 'loading' | 'idle';
+  clientName?: string | null;
 }) {
   const { t } = useI18n();
   const busy = tabState === 'loading';
   const tabCursor = busy ? 'wait' : 'default';
   return (
     <div className="nx-workspace-panel-root">
-      <div className="nx-workspace-header">
-        <div className="nx-workspace-header-left" aria-hidden="true">
-          <img className="nx-workspace-logo" src={logoSrc} alt="" />
-          <span className="nx-workspace-logo-text">
-            Nodex<span className="nx-workspace-logo-text-pro">Pro</span>
-          </span>
-        </div>
-        <div className="nx-workspace-header-right" aria-hidden="true" />
-        <button type="button" className="nx-workspace-close" onClick={onClose} aria-label={t('clientOperations.close')} title={t('clientOperations.close')}>
-          ×
-        </button>
-      </div>
+      <WorkspaceChromeHeader
+        clientName={clientName}
+        showClose
+        onClose={onClose}
+        closeLabel={t('clientOperations.close')}
+      />
       <div className="nx-workspace-header-divider" />
       <div className="nx-workspace-tabs-bar" role="tablist" aria-label={t('clientOperations.tabsAria')} aria-busy={busy}>
         {TAB_ORDER.filter((t) => isWorkspaceNavTabVisible(t.key, false, true)).map((tab) => (
@@ -1412,7 +1428,11 @@ export function ClientWorkspaceModal({
             onUnknownCommandReconcile={onUnknownCommandReconcile}
           />
         ) : (
-          <WorkspaceModalShell onClose={onClose} tabState={loading ? 'loading' : 'idle'}>
+          <WorkspaceModalShell
+            onClose={onClose}
+            tabState={loading ? 'loading' : 'idle'}
+            clientName={workspace?.client.client_name}
+          >
             {loading ? (
               <div className="nx-workspace-loading" style={{ minHeight: 200 }}>
                 <p className="nx-loading-muted" style={{ margin: 0 }}>

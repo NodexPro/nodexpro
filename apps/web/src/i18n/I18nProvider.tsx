@@ -79,6 +79,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => readInitialUiLang());
   const [overlay, setOverlay] = useState<Record<string, string>>(() => publishedOverlayCache.get(readInitialUiLang()) ?? {});
   const [overlayEpoch, setOverlayEpoch] = useState(0);
+  setActiveUiLang(lang);
 
   useLayoutEffect(() => {
     if (typeof document !== 'undefined') {

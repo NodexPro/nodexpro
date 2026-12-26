@@ -143,7 +143,8 @@ test('premium modal skin is scoped and keeps a 3-column client-profile grid on d
   assert.doesNotMatch(premium, /margin-bottom:\s*-/);
   assert.doesNotMatch(premium, /^\s*top:\s*-?\d+px/m);
   assert.match(premium, /padding:\s*14px 16px 12px\s*!important/);
-  assert.match(premium, /inset:\s*14px 16px auto auto/);
+  assert.match(premium, /\.nx-workspace-close \{[\s\S]*?position:\s*relative/);
+  assert.match(premium, /\.nx-workspace-close \{[\s\S]*?margin-inline-start:\s*auto/);
   assert.match(premium, /\.nx-workspace-logo \{[\s\S]*?width:\s*44px/);
 });
 

@@ -5225,6 +5225,17 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const activeKpi = query?.filter_reporting_kpi ?? reportingDashboard.active_kpi_filter ?? null;
     return (
       <section className="nx-co-registry__kpis" data-testid="client-operations-reporting-dashboard" aria-label={t('clientOperations.registry.reporting.filterAll')}>
+        {mobileWorkspace ? (
+          <p className="nx-co-mobile-desktop-only" data-testid="client-operations-mobile-desktop-only" role="note">
+            <span className="nx-co-mobile-desktop-only__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false">
+                <rect x="3" y="4" width="18" height="12" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.7" />
+                <path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span>{t('clientOperations.mobileDesktopOnly')}</span>
+          </p>
+        ) : null}
         <div className="nx-co-sheet__reporting-kpis" role="toolbar" aria-label={t('clientOperations.registry.reporting.filterAll')}>
           {reportingDashboard.kpi_cards.map((card) => {
             const selected = activeKpi === card.id;
@@ -7758,7 +7769,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         {headerWorkspaceSlot
           ? createPortal(headerEndCluster, headerWorkspaceSlot)
           : headerEndCluster}
-        {headerSearchSlot && !fullscreenOpen
+        {headerSearchSlot && !fullscreenOpen && !mobileWorkspace
           ? createPortal(renderReportingKpis(), headerSearchSlot)
           : null}
         <div
@@ -7769,7 +7780,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           }`}
         >
         {/* Inner sheet title removed — module title renders once in the route header. */}
-        {isHistoricalSheet ? null : headerSearchSlot && !fullscreenOpen ? null : renderReportingKpis()}
+        {headerSearchSlot && !fullscreenOpen && !mobileWorkspace
+          ? null
+          : isHistoricalSheet && !mobileWorkspace
+            ? null
+            : renderReportingKpis()}
         {isHistoricalSheet ? null : renderRegistrySort()}
         {isHistoricalSheet ? null : renderSpreadsheetToolbar()}
         {isHistoricalSheet ? null : renderFilterBar()}

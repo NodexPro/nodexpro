@@ -96,7 +96,7 @@ export function ClientDocumentsTab({
   documentsTab: ClientDocumentsTabModel;
   onCaseUpdated: (next: ClientOperationsCaseResponse) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState('');
@@ -351,6 +351,7 @@ export function ClientDocumentsTab({
     t,
     openFolderView?.folder_name_key,
     openFolderView?.folder_name_he ?? pendingOpenFolder?.folder_name_he ?? '',
+    lang,
   );
   const showFolderPanel = Boolean((openFolderView || pendingOpenFolder) && !folderPanelDismissed);
   const folderSwitching = Boolean(pendingOpenFolder && pendingOpenFolder.folder_id !== openFolderView?.folder_id);
@@ -409,7 +410,7 @@ export function ClientDocumentsTab({
                   <span className="nx-cdocs-folder-icon-wrap" aria-hidden>
                     <IconFolderLarge />
                   </span>
-                  <span className="nx-cdocs-folder-name">{localizeSystemLabel(t, f.name_key, f.name_he)}</span>
+                  <span className="nx-cdocs-folder-name">{localizeSystemLabel(t, f.name_key, f.name_he, lang)}</span>
                   <span className="nx-cdocs-folder-meta">
                     <span className="nx-cdocs-folder-count">
                       {fillI18n(t('clientOperations.documents.documentCount'), { count: f.document_count })}

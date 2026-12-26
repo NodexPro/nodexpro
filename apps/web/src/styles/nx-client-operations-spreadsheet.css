@@ -3534,6 +3534,23 @@ button.nx-co-sheet__ni-clip:disabled {
   white-space: normal;
 }
 
+.nx-co-mobile-desktop-only {
+  display: none;
+}
+
+.nx-co-mobile-desktop-only__icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: #7decf7;
+}
+
+.nx-co-mobile-desktop-only__icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
 .nx-co-sheet__reporting-kpi-frac {
   font-size: 13px;
   font-weight: 700;
@@ -5252,15 +5269,80 @@ button.nx-co-sheet__date-open {
   .nx-co-registry__kpis .nx-co-sheet__reporting-kpis {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(72px, auto);
+    align-items: stretch;
+    justify-items: stretch;
     width: 100%;
     min-width: 0;
-    gap: 6px;
+    gap: 8px;
   }
 
   .nx-co-registry__kpis .nx-co-sheet__reporting-kpi {
     min-width: 0;
     width: 100%;
-    min-height: 44px;
+    min-height: 72px;
+    height: 100%;
+    padding: 8px 6px;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .nx-co-registry__kpis .nx-co-sheet__reporting-kpi-label {
+    font-size: 11px;
+    line-height: 1.2;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+
+  .nx-co-registry__kpis .nx-co-sheet__reporting-kpi-frac {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .nx-co-mobile-desktop-only {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 8px;
+    border: 1px solid rgba(125, 236, 247, 0.35);
+    background: rgba(247, 250, 255, 0.12);
+    color: #eef6ff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .nx-co-sheet.is-mobile-workspace,
+  .nx-co-sheet {
+    overflow-x: hidden;
+  }
+
+  .nx-co-sheet.is-mobile-workspace {
+    overflow-y: auto;
+  }
+
+  .nx-co-sheet__toolbar,
+  .nx-co-sheet__workspace,
+  .nx-co-sheet__reporting-sort {
+    display: none !important;
+  }
+
+  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__filter-label {
+    white-space: normal;
+  }
+
+  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__filter-control,
+  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__filter-control--wide,
+  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__filter-control--handler {
+    min-width: 0;
+    flex: 1 1 calc(50% - 8px);
+    max-width: 100%;
   }
 
   .nx-co-sheet.is-mobile-tools-open .nx-co-sheet__toolbar-group:not(.nx-co-sheet__toolbar-group--search):not(.nx-co-sheet__toolbar-group--mobile-toggle) {
@@ -5304,21 +5386,6 @@ button.nx-co-sheet__date-open {
     font-size: 14px;
     min-height: 44px;
     line-height: 1.3;
-  }
-
-  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__table [data-col='folder'],
-  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__table [data-col='client_name'] {
-    position: sticky;
-    z-index: 2;
-    background: var(--nx-table-bg);
-  }
-
-  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__table [data-col='folder'] {
-    inset-inline-start: 0;
-  }
-
-  .nx-co-sheet.is-mobile-workspace .nx-co-sheet__table [data-col='client_name'] {
-    inset-inline-start: 44px;
   }
 
   .nx-co-sheet__period-tabs {
