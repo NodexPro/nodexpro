@@ -25,32 +25,39 @@ const coMobile = read('../src/styles/nx-client-operations-spreadsheet.css');
 
 const mobile768 = mobile.slice(mobile.indexOf('@media (max-width: 768px)'));
 
-test('mobile RTL keeps a physical-left hamburger inset and does not clip with overflow-x hidden', () => {
-  assert.match(mobile768, /padding-inline-start:\s*10px/);
-  assert.match(mobile768, /padding-inline-end:\s*52px/);
-  assert.match(mobile768, /html\[dir='rtl'\] \.t1-pageMain,[\s\S]*padding-left:\s*52px/);
-  assert.match(mobile768, /html\[dir='rtl'\] \.t1-pageMain,[\s\S]*padding-right:\s*10px/);
+test('mobile shell uses equal gutters and header-only hamburger clearance', () => {
+  assert.match(mobile768, /--t1-mobile-gutter:\s*10px/);
+  assert.match(mobile768, /--t1-mobile-header-clearance:\s*52px/);
+  assert.match(mobile768, /padding-inline:\s*var\(--t1-mobile-gutter\)/);
+  assert.doesNotMatch(mobile768, /padding-inline-end:\s*52px/);
+  const pageMainRule =
+    mobile768.match(
+      /\.t1-pageMain,[\s\S]*?\.t1-appShell--client-operations:not\(\.t1-appShell--general\) \.t1-pageMain,[\s\S]*?padding-inline:\s*var\(--t1-mobile-gutter\);[\s\S]*?\}/,
+    )?.[0] ?? '';
+  assert.match(pageMainRule, /padding-inline:\s*var\(--t1-mobile-gutter\)/);
+  assert.doesNotMatch(pageMainRule, /padding-left:\s*52px/);
+  assert.match(mobile768, /\.nx-ur-page__head,[\s\S]*padding-left:\s*calc\(var\(--t1-mobile-header-clearance\)/);
+  assert.match(mobile768, /\.nx-co-app-header \{[\s\S]*padding-left:\s*var\(--t1-mobile-header-clearance\)/);
   assert.match(mobile768, /html\[dir='rtl'\] \.t1-mobile-nav-toggle/);
-  assert.match(mobile768, /\.t1-appShell--client-operations \{\s*overflow-x:\s*auto/);
+  assert.match(mobile768, /overflow-x:\s*visible/);
   const pagesBlock = mobile768.match(/\.nx-ur-page,[\s\S]*?\.nx-co-route \{[\s\S]*?\}/)?.[0] ?? '';
   assert.match(pagesBlock, /\.nx-ur-page,/);
   assert.doesNotMatch(pagesBlock, /overflow-x:\s*hidden/);
 });
 
-test('mobile office pages drop the 56px shell gutter and keep the hamburger inset', () => {
+test('mobile office pages drop the 56px shell gutter and keep header hamburger clearance', () => {
   assert.match(
     mobile768,
-    /\.t1-appShell--client-operations:not\(\.t1-appShell--general\) \.t1-pageMain \{[\s\S]*padding-top:\s*8px/,
-  );
-  assert.match(
-    mobile768,
-    /\.t1-appShell--client-operations:not\(\.t1-appShell--general\) \.t1-pageMain \{[\s\S]*padding-left:\s*52px/,
+    /\.t1-appShell--client-operations:not\(\.t1-appShell--general\) \.t1-pageMain,[\s\S]*padding-top:\s*8px/,
   );
   assert.match(
     mobile768,
     /\.t1-appShell--client-operations:has\(\.nx-co-app-header\) \.t1-pageMain,[\s\S]*padding-top:\s*0/,
   );
   assert.match(coShell, /padding-top:\s*56px/);
+  const mobileShell = coShell.slice(coShell.indexOf('@media (max-width: 768px)'));
+  assert.match(mobileShell, /padding-left:\s*52px/);
+  assert.match(mobileShell, /overflow:\s*visible/);
 });
 
 test('Deep Ocean mobile buttons share compact height, radius and type', () => {
@@ -59,6 +66,9 @@ test('Deep Ocean mobile buttons share compact height, radius and type', () => {
   assert.match(mobile768, /\.nx-billing__tab \{[\s\S]*min-height:\s*36px/);
   assert.match(mobile768, /font-size:\s*14px/);
   assert.match(mobile768, /font-weight:\s*600/);
+  assert.match(mobile768, /\.nx-ur-btn--primary\.nx-btn,[\s\S]*height:\s*auto/);
+  assert.match(mobile768, /\.nx-ur-btn--primary\.nx-btn,[\s\S]*white-space:\s*normal/);
+  assert.match(mobile768, /\.nx-ur-btn--primary\.nx-btn,[\s\S]*justify-content:\s*center/);
 });
 
 test('Users & Roles keep aggregate actions and add labeled mobile field rows', () => {
@@ -97,7 +107,7 @@ test('Documents compact rows localize uploaded and ellipsize titles', () => {
   assert.match(he, /"uploaded": "הועלה"/);
   assert.match(en, /"uploaded": "Uploaded"/);
   assert.match(bundled, /documents\.lifecycle\.uploaded": "הועלה"/);
-  assert.match(mobile768, /\.nx-doc-title \{[\s\S]*text-overflow:\s*ellipsis/);
+  assert.match(mobile768, /\.nx-doc-title \{[\s\S]*overflow-wrap:\s*anywhere/);
   assert.match(documentsSrc, /orgDocuments\(/);
 });
 

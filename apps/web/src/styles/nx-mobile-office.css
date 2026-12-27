@@ -9,6 +9,11 @@
 }
 
 @media (max-width: 768px) {
+  .t1-appShell {
+    --t1-mobile-gutter: 10px;
+    --t1-mobile-header-clearance: 52px;
+  }
+
   .t1-appShell,
   .t1-shellColumn,
   .t1-pageMain,
@@ -19,32 +24,39 @@
     box-sizing: border-box;
   }
 
-  /* Hamburger is always physical left. Do not clip RTL start with overflow-x: hidden. */
+  /*
+   * Equal gutters on the page. The hamburger is fixed at physical left and
+   * occupies the header row only — never a page-height strip.
+   * Do not clip RTL start with overflow-x: hidden.
+   */
   .t1-appShell,
-  .t1-appShell--client-operations {
-    overflow-x: auto;
+  .t1-appShell--client-operations,
+  .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain,
+  .t1-pageMain--work-engine-queue,
+  .t1-appShell--client-operations .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain > div > .nx-co-route {
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+
+  .t1-appShell--client-operations,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-shellColumn {
+    height: auto;
+    max-height: none;
   }
 
   .t1-pageMain,
   .t1-pageMain--dashboard,
   .t1-pageMain--settings,
   .t1-pageMain--work-engine-queue,
-  .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain {
+  .t1-appShell--client-operations .t1-pageMain,
+  .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain,
+  .t1-appShell--client-operations.t1-appShell--general .t1-pageMain--dashboard {
     padding-top: 8px;
     padding-bottom: 16px;
-    padding-inline-start: 10px;
-    padding-inline-end: 52px;
-    padding-left: 52px;
-    padding-right: 10px;
+    padding-inline: var(--t1-mobile-gutter);
     box-sizing: border-box;
-  }
-
-  html[dir='rtl'] .t1-pageMain,
-  [dir='rtl'] .t1-pageMain,
-  html[dir='rtl'] .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain,
-  [dir='rtl'] .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain {
-    padding-left: 52px;
-    padding-right: 10px;
   }
 
   .t1-appShell--client-operations:has(.nx-co-app-header) .t1-pageMain,
@@ -58,6 +70,24 @@
     top: 10px;
     left: 10px;
     right: auto;
+  }
+
+  .nx-dashboard__header,
+  .nx-ur-page__head,
+  .nx-glass-title,
+  .nx-clients-card__head,
+  .nx-we-queue__title {
+    padding-left: calc(var(--t1-mobile-header-clearance) - var(--t1-mobile-gutter));
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  .nx-co-app-header {
+    padding-left: var(--t1-mobile-header-clearance);
+    padding-right: var(--t1-mobile-gutter);
+    overflow: visible;
   }
 
   html[dir='rtl'] .t1-sidebar--mobile,
@@ -218,15 +248,41 @@
   .nx-modules--deep-ocean .nx-glass-btn,
   .nx-billing .nx-glass-btn,
   .nx-clients .nx-glass-btn,
-  .nx-we-btn {
+  .nx-we-btn,
+  .nx-co-app-header__todo-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-height: 36px;
     height: auto;
     min-width: 0;
+    max-width: 100%;
     padding: 8px 16px;
     border-radius: 6px;
     font-size: 14px;
     font-weight: 600;
     line-height: 1.2;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  .nx-ur-invite-form,
+  .nx-ur-invite-form__actions {
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .nx-ur-invite-form__actions .nx-btn,
+  .nx-ur-invite-form__actions .nx-ur-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .nx-dashboard-breakdown-overlay,
@@ -594,11 +650,20 @@
   }
 
   .nx-clients-table__contact,
-  .nx-ur-td--name {
+  .nx-clients-table__tax,
+  .nx-clients-table__mono,
+  .nx-ur-td--name,
+  .nx-clients-table tbody td .nx-ltr,
+  .nx-ur-table tbody td .nx-ur-ltr,
+  .nx-ur-kv .nx-ur-ltr,
+  .nx-ur-owner__meta .nx-ur-ltr {
     white-space: normal;
     max-width: none;
     min-width: 0;
     overflow: visible;
+    text-overflow: unset;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .nx-clients-cards,
@@ -654,9 +719,10 @@
   .nx-doc-title {
     display: block;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .nx-billing__tabs {
@@ -666,25 +732,32 @@
 
   .nx-billing__tab {
     min-height: 36px;
+    height: auto;
     padding: 8px 10px;
     border-radius: 0;
     font-size: 13px;
     font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
 }
 
 @media (max-width: 430px) {
+  .t1-appShell {
+    --t1-mobile-gutter: 8px;
+  }
+
   .t1-pageMain,
   .t1-pageMain--dashboard,
   .t1-pageMain--settings,
   .t1-pageMain--work-engine-queue,
-  .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain {
+  .t1-appShell--client-operations .t1-pageMain,
+  .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain,
+  .t1-appShell--client-operations.t1-appShell--general .t1-pageMain--dashboard {
     padding-top: 6px;
     padding-bottom: 16px;
-    padding-inline-start: 8px;
-    padding-inline-end: 52px;
-    padding-left: 52px;
-    padding-right: 8px;
+    padding-inline: var(--t1-mobile-gutter);
   }
 
   .t1-appShell--client-operations:has(.nx-co-app-header) .t1-pageMain,

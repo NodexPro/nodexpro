@@ -18,10 +18,12 @@ const tokens = join(dir, '../src/templates/template-1');
 
 const MOBILE_VIEWPORTS = [
   [320, 568],
+  [360, 640],
   [375, 667],
   [390, 844],
   [400, 611],
   [430, 932],
+  [768, 1024],
 ] as const;
 
 function chromePath(): string | null {
@@ -90,10 +92,14 @@ function fixtureHtml(lang: 'he' | 'en'): string {
   <link rel="stylesheet" href="${href(join(styles, 'nx-client-operations-shell.css'))}" />
   <link rel="stylesheet" href="${href(join(styles, 'nx-client-operations-spreadsheet.css'))}" />
   <link rel="stylesheet" href="${href(join(styles, 'nx-client-operations-todo.css'))}" />
+  <link rel="stylesheet" href="${href(join(styles, 'nx-mobile-office.css'))}" />
 </head>
 <body>
   <div class="t1-appShell t1-appShell--client-operations" style="display:flex">
-    <aside class="t1-sidebar" style="width:72px"><nav class="t1-sidebar__nav"></nav></aside>
+    <button class="t1-mobile-nav-toggle" type="button" aria-label="menu">
+      <span class="t1-mobile-nav-toggle__bars" aria-hidden="true"><span></span><span></span><span></span></span>
+    </button>
+    <aside class="t1-sidebar t1-sidebar--mobile"><nav class="t1-sidebar__nav"></nav></aside>
     <div class="t1-shellColumn" style="flex:1; display:flex; flex-direction:column; min-width:0">
       <header class="nx-co-app-header" data-testid="client-operations-app-header">
         <div class="nx-co-app-header__title-wrap"><h1 class="nx-co-app-header__title">${title}</h1></div>
@@ -177,9 +183,14 @@ const MEASURE = `(() => {
   const kpis = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi')];
   const labels = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi-label')];
   const fracs = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi-frac')];
+  const title = document.querySelector('.nx-co-app-header__title');
+  const main = document.querySelector('.t1-pageMain');
+  const header = document.querySelector('.nx-co-app-header');
+  const burger = document.querySelector('.t1-mobile-nav-toggle');
+  const titleBox = title?.getBoundingClientRect();
   const kpiRects = kpis.map((node) => {
     const box = node.getBoundingClientRect();
-    return { w: box.width, h: box.height, t: box.top, l: box.left };
+    return { w: box.width, h: box.height, t: box.top, l: box.left, r: box.right };
   });
   return {
     w: innerWidth,
@@ -204,6 +215,12 @@ const MEASURE = `(() => {
     kpiRects,
     labelOverflow: labels.map((node) => node.scrollWidth - node.clientWidth),
     fracOverflow: fracs.map((node) => node.scrollWidth - node.clientWidth),
+    pagePadL: main ? parseFloat(getComputedStyle(main).paddingLeft) : 0,
+    pagePadR: main ? parseFloat(getComputedStyle(main).paddingRight) : 0,
+    headerPadL: header ? parseFloat(getComputedStyle(header).paddingLeft) : 0,
+    titleRight: titleBox?.right ?? 0,
+    titleOverflow: title ? title.scrollWidth - title.clientWidth : 0,
+    burgerLeft: burger ? burger.getBoundingClientRect().left : null,
   };
 })()`;
 
@@ -225,9 +242,15 @@ type Measure = {
   yearVisible: boolean;
   periodVisible: boolean;
   kpiCount: number;
-  kpiRects: { w: number; h: number; t: number; l: number }[];
+  kpiRects: { w: number; h: number; t: number; l: number; r?: number }[];
   labelOverflow: number[];
   fracOverflow: number[];
+  pagePadL: number;
+  pagePadR: number;
+  headerPadL: number;
+  titleRight: number;
+  titleOverflow: number;
+  burgerLeft: number | null;
 };
 
 async function withBrowser<T>(
@@ -362,6 +385,16 @@ function assertMobileMeasure(box: Measure, width: number, lang: string) {
   assert.ok(
     box.fracOverflow.every((item) => item <= 1),
     `${tag} KPI value clipped ${box.fracOverflow.join(',')} heights=${heights.join(',')}`,
+  );
+  assert.ok(Math.abs(box.pagePadL - box.pagePadR) <= 1, `${tag} unequal page gutters ${box.pagePadL}/${box.pagePadR}`);
+  assert.ok(box.pagePadL <= 12, `${tag} page-height hamburger strip ${box.pagePadL}`);
+  assert.ok(box.headerPadL >= 50, `${tag} header hamburger clearance ${box.headerPadL}`);
+  assert.ok(box.titleRight <= box.w + 1, `${tag} title exits viewport ${box.titleRight} > ${box.w}`);
+  assert.ok(box.titleOverflow <= 1, `${tag} title text clipped ${box.titleOverflow}`);
+  assert.ok(box.burgerLeft !== null && box.burgerLeft <= 12, `${tag} hamburger not physical-left ${box.burgerLeft}`);
+  assert.ok(
+    box.kpiRects.every((item) => (item.r ?? item.l + item.w) <= box.w + 1),
+    `${tag} KPI exits viewport`,
   );
 }
 

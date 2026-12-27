@@ -5276,11 +5276,12 @@ button.nx-co-sheet__date-open {
   }
 
   .nx-co-registry__kpis {
-    overflow-x: hidden;
-    overflow-y: visible;
-    padding: 4px 8px 8px;
+    overflow: visible;
+    padding: 4px 0 8px;
     width: 100%;
     max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
 
   .nx-co-registry__kpis .nx-co-sheet__reporting-kpis {
@@ -5302,7 +5303,7 @@ button.nx-co-sheet__date-open {
     height: auto;
     min-height: 0;
     padding: 10px 6px;
-    overflow: hidden;
+    overflow: visible;
     box-sizing: border-box;
   }
 
@@ -5317,7 +5318,8 @@ button.nx-co-sheet__date-open {
   .nx-co-registry__kpis .nx-co-sheet__reporting-kpi-frac {
     font-size: 22px;
     line-height: 1.1;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .nx-co-registry__kpis .nx-co-sheet__reporting-kpi-frac .is-submitted,
@@ -5346,7 +5348,7 @@ button.nx-co-sheet__date-open {
 
   .nx-co-sheet.is-mobile-workspace,
   .nx-co-sheet {
-    overflow-x: hidden;
+    overflow-x: visible;
   }
 
   .nx-co-sheet.is-mobile-workspace {

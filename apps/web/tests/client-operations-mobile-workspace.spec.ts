@@ -32,7 +32,7 @@ test('CO mobile workspace hides the working table at 768px and does not convert 
   assert.doesNotMatch(mobileCss, /data-col='client_name'/);
   assert.match(mobileCss, /\.nx-co-sheet__workspace[\s\S]*?display:\s*none\s*!important/);
   assert.match(mobileCss, /\.nx-co-sheet__toolbar[\s\S]*?display:\s*none\s*!important/);
-  assert.match(css, /nx-co-registry__kpis \{\s*overflow-x:\s*hidden/);
+  assert.match(css, /nx-co-registry__kpis \{\s*overflow:\s*visible/);
   assert.match(css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(css, /aspect-ratio:\s*1\s*\/\s*1/);
   assert.match(shell, /@media \(max-width: 768px\)[\s\S]*nx-co-app-header__search-slot[\s\S]*display:\s*none/);

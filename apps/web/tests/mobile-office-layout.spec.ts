@@ -23,7 +23,7 @@ test('mobile hamburger is physical left and imported into the working shell', ()
     tokens.slice(tokens.indexOf('@media (max-width: 768px)')),
     /inset-inline-start:\s*10px/,
   );
-  assert.match(tokens, /@media \(max-width: 430px\)[\s\S]*padding:\s*10px 8px 16px 52px/);
+  assert.match(tokens, /@media \(max-width: 430px\)[\s\S]*padding:\s*6px 8px 16px/);
 });
 
 test('mobile hides page language chips and keeps the sidebar language selector', () => {
@@ -35,13 +35,14 @@ test('mobile hides page language chips and keeps the sidebar language selector',
 
 test('mobile dashboard and CO KPIs use a two-column grid without page-level KPI scroll', () => {
   assert.match(dashCss, /@media \(max-width: 640px\)[\s\S]*repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(coCss, /nx-co-registry__kpis \{\s*overflow-x:\s*hidden/);
+  assert.match(coCss, /nx-co-registry__kpis \{\s*overflow:\s*visible/);
   assert.match(mobile, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
 });
 
 test('mobile dashboard sits beside the hamburger and hides the closed sidebar orb', () => {
-  assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-left:\s*52px/);
+  assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-inline:\s*var\(--t1-mobile-gutter\)/);
   assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-top:\s*8px/);
+  assert.match(mobile, /\.nx-dashboard__header,[\s\S]*padding-left:\s*calc\(var\(--t1-mobile-header-clearance\)/);
   assert.match(tokens, /t1-mobile-nav-toggle__bars/);
   assert.match(tokens, /\.t1-sidebar--mobile:not\(\.is-open\)[\s\S]*visibility:\s*hidden/);
 });
