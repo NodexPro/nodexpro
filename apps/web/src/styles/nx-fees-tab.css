@@ -1181,11 +1181,15 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
   align-items: start;
-  direction: rtl;
 }
 
 .nx-fees-modal-agreement-row--single {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.nx-fees-modal-agreement-row--compact-4 {
+  grid-template-columns: minmax(6.5rem, 0.9fr) minmax(8rem, 1fr) minmax(8rem, 1fr) minmax(6.5rem, 0.95fr);
+  align-items: end;
 }
 
 .nx-fees-modal-agreement-field-cell {
@@ -1210,5 +1214,10 @@
 @media (max-width: 540px) {
   .nx-fees-modal-agreement-row:not(.nx-fees-modal-agreement-row--single) {
     grid-template-columns: 1fr;
+  }
+
+  .nx-fees-modal-agreement-field-cell--date .nx-fees-inp {
+    width: 100%;
+    max-width: none;
   }
 }

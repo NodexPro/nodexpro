@@ -36,10 +36,13 @@ import {
   pickObligationForKind,
   pickVatObligationFactForFrequency,
   obligationFactIsActive,
+  previousPeriodReportingFamilyApplicable,
   historicalObligationIdentitiesToPreserve,
   obligationIdentityKey,
+  reportingKindAffectsFilingKpi,
   reportingKindAffectsRowTone,
   reportingKindIsInformational,
+  reportingKpiValueKind,
   reportingRowToneIncompleteCells,
   operationalReportingFilterFacetFromReporting,
   REPORTING_ROW_TONE_PAINT_COLUMN_KEYS,
@@ -100,6 +103,50 @@ test('submitted / not applicable / unknown are distinct and unknown is not submi
   assert.equal(isFilingSubmittedStatus('paid_on_time'), true);
   assert.equal(isFilingSubmittedStatus('ready_to_report'), false);
   assert.equal(isFilingNotApplicableStatus('not_relevant'), true);
+});
+
+test('previous-period debt drops families that the selected tab already treats as inapplicable', () => {
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({ snapshotApplicable: true }),
+    true,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      fileClosedForPeriod: true,
+    }),
+    false,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      notRelevant: true,
+    }),
+    false,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      obligationIsActive: false,
+    }),
+    false,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: false,
+      fileClosedForPeriod: false,
+    }),
+    false,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      obligationIsActive: null,
+      notRelevant: false,
+      fileClosedForPeriod: false,
+    }),
+    true,
+  );
 });
 
 test('row is green only when every applicable obligation is submitted and required payment is complete', () => {
@@ -984,6 +1031,9 @@ test('selected-tab row highlighting ignores previous-pair VAT and self-employed 
   assert.equal(row.cells.national_insurance?.due_date, null);
   assert.equal(row.row_tone, 'neutral');
   assert.equal(reportingKindIsInformational('national_insurance'), true);
+  assert.equal(reportingKindIsInformational('payroll'), true);
+  assert.equal(reportingKindAffectsFilingKpi('payroll'), false);
+  assert.equal(reportingKpiValueKind('payroll'), 'count');
 });
 
 test('self-employed NI never drives overdue, row tone, filing KPI or payment overlay', () => {
@@ -1041,7 +1091,8 @@ test('unknown legal deadline never becomes overdue; payroll NI deductions stay o
     calendarDueDate: null,
   });
   assert.equal(payroll.due_date, null);
-  assert.equal(buildReportingRowPresentation([payroll], OCT_TODAY).cells.payroll?.tone, 'unknown');
+  assert.equal(buildReportingRowPresentation([payroll], OCT_TODAY).cells.payroll?.tone, 'neutral_open');
+  assert.equal(buildReportingRowPresentation([payroll], OCT_TODAY).cells.payroll?.overdue, false);
 });
 
 test('הצהרת עוסק פטור: Dec and Jan share one annual identity; November is not due; unknown never overdue', () => {
@@ -2467,6 +2518,76 @@ test('payroll KPI uses workflow completion, not material receipt', () => {
   assert.equal(done.submitted, true);
 });
 
+test('payroll KPI is an informational unique-כן count, not a filing fraction', () => {
+  assert.equal(reportingKindIsInformational('payroll'), true);
+  assert.equal(reportingKindAffectsFilingKpi('payroll'), false);
+  assert.equal(reportingKindAffectsRowTone('payroll'), false);
+  const yesOpenInput = buildReportingCellInputFromFacts({
+    kind: 'payroll',
+    applicable: true,
+    submittedOverride: false,
+    operationalPeriodKey: '2026-10',
+    facts: [],
+    calendarDueDate: null,
+  });
+  const yesOpen = buildReportingCellPresentation(yesOpenInput, TODAY);
+  assert.equal(yesOpen.applicable, true);
+  assert.equal(yesOpen.kpi_counts, false);
+  assert.equal(yesOpen.overdue, false);
+  assert.equal(yesOpen.due_date, null);
+  assert.equal(yesOpen.tone, 'neutral_open');
+  const yesSentInput = buildReportingCellInputFromFacts({
+    kind: 'payroll',
+    applicable: true,
+    submittedOverride: true,
+    operationalPeriodKey: '2026-10',
+    facts: [],
+    calendarDueDate: null,
+  });
+  const noInput = buildReportingCellInputFromFacts({
+    kind: 'payroll',
+    applicable: false,
+    submittedOverride: false,
+    operationalPeriodKey: '2026-10',
+    facts: [],
+    calendarDueDate: null,
+  });
+  const cards = buildReportingKpiCards([
+    {
+      client_id: 'c-yes-open',
+      reporting: buildReportingRowPresentation([yesOpenInput], TODAY),
+    },
+    {
+      client_id: 'c-yes-sent',
+      reporting: buildReportingRowPresentation([yesSentInput], TODAY),
+    },
+    {
+      client_id: 'c-no',
+      reporting: buildReportingRowPresentation([noInput], TODAY),
+    },
+  ]);
+  const payroll = cards.find((c) => c.id === 'payroll');
+  assert.equal(payroll?.value_kind, 'count');
+  assert.equal(payroll?.submitted_count, 2);
+  assert.equal(payroll?.total_count, 2);
+  assert.equal(payroll?.remaining_count, 0);
+  assert.equal(payroll?.remaining_tone, 'neutral');
+  assert.equal(
+    rowMatchesReportingKpiFilter(
+      { client_id: 'c-yes-open', reporting: buildReportingRowPresentation([yesOpenInput], TODAY) },
+      'payroll',
+    ),
+    true,
+  );
+  assert.equal(
+    rowMatchesReportingKpiFilter(
+      { client_id: 'c-no', reporting: buildReportingRowPresentation([noInput], TODAY) },
+      'payroll',
+    ),
+    false,
+  );
+});
+
 test('annual KPI uses tax year Y-1 for operational 10.26 and counts all required clients', () => {
   assert.equal(resolveAnnualReportTaxYearForOperationalPeriod('2026-10'), 2025);
   assert.equal(annualAppliesToOperationalPeriod({ due_date: '2026-05-31', operational_period_key: '2026-10' }), false);
@@ -2642,6 +2763,9 @@ test('reporting dashboard wiring stays presentation-owned: payroll workflow, tax
     'utf8',
   );
   assert.match(dashboardService, /payrollWorkflowCountsAsSubmitted/);
+  assert.doesNotMatch(dashboardService, /payrollNotRelevant/);
+  assert.doesNotMatch(dashboardService, /obligation_type === 'payroll_data'/);
+  assert.doesNotMatch(dashboardService, /payroll_submission/);
   assert.match(dashboardService, /nationalInsuranceDeductionsPeriodicSubmitted/);
   assert.match(dashboardService, /nationalInsuranceDeductionsPeriodicDueDate/);
   assert.doesNotMatch(dashboardService, /resolveNationalInsuranceDeductionsDueDate/);
@@ -3253,6 +3377,8 @@ test('locked invariants: VAT windows, unknown deadline, ITD warning, NI 126, pay
   assert.equal(isAuthoritativeLegalOverdue(null, TODAY), false);
   assert.equal(reportingKindAffectsRowTone('payroll'), false);
   assert.equal(reportingKindIsInformational('national_insurance'), true);
+  assert.equal(reportingKindIsInformational('payroll'), true);
+  assert.equal(reportingKindAffectsFilingKpi('payroll'), false);
   assert.equal(nationalInsuranceDeductionsPeriodicSubmitted({ reported_102: false, reported_100: false }), false);
   const itdEve = buildReportingCellPresentation(
     buildReportingCellInputFromFacts({

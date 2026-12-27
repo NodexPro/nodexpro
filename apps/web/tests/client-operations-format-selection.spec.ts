@@ -12,6 +12,7 @@ import {
   clientOperationsSelectionFrameEdges,
   clientOperationsSelectionGesture,
   formatDragExceededThreshold,
+  formatDragHoldsPrimaryButton,
   listClientOperationsFormatSelectionKeys,
   listClientOperationsTableSelectionKeys,
   scrollDeltaForPointerNearEdge,
@@ -199,6 +200,23 @@ test('a 50-cell rectangle and mixed client/manual rows stay one selection', () =
   });
   assert.ok(mixed.includes('c1::notes'));
   assert.ok(mixed.includes('manual:01::client_name'));
+});
+
+test('format drag extends only while the primary button is held', () => {
+  assert.equal(formatDragHoldsPrimaryButton(1), true);
+  assert.equal(formatDragHoldsPrimaryButton(3), true);
+  assert.equal(formatDragHoldsPrimaryButton(0), false);
+  assert.equal(formatDragHoldsPrimaryButton(2), false);
+  assert.equal(formatDragHoldsPrimaryButton(undefined), false);
+  assert.match(viewSource, /endFormatPointerGesture/);
+  assert.match(viewSource, /addEventListener\('pointerup'/);
+  assert.match(viewSource, /addEventListener\('pointercancel'/);
+  assert.match(viewSource, /formatDragHoldsPrimaryButton\(event\.buttons\)/);
+  assert.match(viewSource, /buttons: event\.buttons/);
+  assert.doesNotMatch(
+    cssSource,
+    /td\.is-format-selected\s*\{[^}]*visibility:\s*hidden/,
+  );
 });
 
 test('pointer near the canvas edge asks the grid to scroll', () => {

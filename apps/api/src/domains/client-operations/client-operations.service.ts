@@ -3044,6 +3044,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
         ];
       }),
     ),
+    deductionFileClosureByClient,
   });
   return finishMaterialization(
     sharedInputs,

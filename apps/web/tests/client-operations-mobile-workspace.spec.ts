@@ -35,6 +35,14 @@ test('CO mobile workspace hides the working table at 768px and does not convert 
   assert.match(css, /nx-co-registry__kpis \{\s*overflow-x:\s*hidden/);
   assert.match(css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(shell, /@media \(max-width: 768px\)[\s\S]*nx-co-app-header__title-wrap[\s\S]*display:\s*none/);
+  assert.match(desktopCss, /\.nx-co-sheet__reporting-period,\s*\.nx-co-sheet__mobile-previous\s*\{[^}]*display:\s*none/s);
+  assert.match(mobileCss, /\.nx-co-sheet__period-tabs-scroll,\s*\.nx-co-sheet__period-tabs-extra\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.match(mobileCss, /\.nx-co-sheet__reporting-period\s*\{[^}]*display:\s*flex/s);
+  assert.match(mobileCss, /\.nx-co-sheet__period-tabs\s*\{[^}]*order:\s*-1/s);
+  assert.match(view, /value_kind === 'count'/);
+  const mobileShell = shell.slice(shell.indexOf('@media (max-width: 768px)'));
+  assert.match(mobileShell, /nx-co-app-header__title-wrap[\s\S]*display:\s*none/);
+  assert.match(mobileShell, /nx-co-app-header__search-slot[\s\S]*display:\s*none/);
   assert.equal(
     en.clientOperations.mobileDesktopOnly,
     'The full working table is available on desktop only.',
@@ -47,6 +55,10 @@ test('CO mobile workspace hides the working table at 768px and does not convert 
   assert.equal(he.clientOperations.mobileTools, 'כלים');
   assert.equal(en.clientOperations.mobileFilters, 'Filters');
   assert.equal(he.clientOperations.mobileFilters, 'סינון');
+  assert.equal(en.clientOperations.periods.workYear, 'Work year');
+  assert.equal(he.clientOperations.periods.workYear, 'שנת עבודה');
+  assert.equal(en.clientOperations.periods.reportingPeriod, 'Reporting period');
+  assert.equal(he.clientOperations.periods.reportingPeriod, 'תקופת דיווח');
 });
 
 test('desktop Excel toolbar, 7-col KPIs, and header title remain the default outside the mobile media query', () => {

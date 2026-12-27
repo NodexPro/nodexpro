@@ -98,6 +98,7 @@ type FieldSchema = {
   min?: number;
   max?: number;
   group_label?: string;
+  group_label_key?: string;
   display_as?: 'radio';
   secret_saved?: boolean;
   href?: string | null;
@@ -2172,8 +2173,11 @@ export function ClientAccountingSettingsTab({
                     let lastGl = '';
                     return rows.map((f) => {
                       const dis = !f.editable || !vehicleItemModal.can_edit;
-                      const gl = f.group_label && f.group_label !== lastGl ? f.group_label : null;
-                      if (gl) lastGl = f.group_label!;
+                      const groupTitle = f.group_label || f.group_label_key
+                        ? localizeSystemLabel(t, f.group_label_key, f.group_label ?? '')
+                        : '';
+                      const gl = groupTitle && groupTitle !== lastGl ? groupTitle : null;
+                      if (gl) lastGl = groupTitle;
                       const v = vehicleItemDraft[f.key];
                       const fieldWrap = (inner: ReactNode) => (
                         <Fragment key={f.key}>
@@ -2253,7 +2257,7 @@ export function ClientAccountingSettingsTab({
                                 }
                                 style={{ border: 'none', background: 'transparent', width: '100%', outline: 'none', font: 'inherit' }}
                               >
-                                <option value="">{t('clientOperations.choose')}</option>
+                                <option value="">{t('clientOperations.fields.pleaseSelect')}</option>
                                 {(f.options ?? []).map((o) => (
                                   <option key={String(o.value)} value={String(o.value)}>
                                     {optLbl(o)}
@@ -2316,6 +2320,7 @@ export function ClientAccountingSettingsTab({
                             <div className="client-field-box">
                               <input
                                 type="date"
+                                lang={lang}
                                 value={v != null && String(v).length ? String(v).slice(0, 10) : ''}
                                 disabled={dis}
                                 onChange={(e) => patchVehicleItemDraft({ [f.key]: e.target.value || null })}

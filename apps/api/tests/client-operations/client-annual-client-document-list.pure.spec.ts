@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN,
   ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
+  CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN,
   CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE,
   buildClientDocumentListPdfHtml,
   buildClientDocumentListPdfSnapshot,
@@ -32,6 +34,70 @@ test('annual PDF email subject is the canonical Hebrew title', () => {
   );
   assert.equal(clientDocumentListPdfTitle('capital_declaration'), CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE);
   assert.doesNotMatch(CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE, /\d{4}/);
+  assert.equal(clientDocumentListPdfTitle('annual_report', 'en'), ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN);
+  assert.equal(clientDocumentListPdfTitle('capital_declaration', 'en'), CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN);
+});
+
+test('EN Create PDF uses standard catalog names and keeps custom / renamed rows', () => {
+  const items = projectClientDocumentListItems(
+    [
+      {
+        row_id: 'r1',
+        source_type: 'system',
+        system_key: 'form_106_owner_all_jobs',
+        document_name_he: 'טופס 106 בעל מכל מקומות עבודה',
+        description_he: null,
+        include_in_client_list: true,
+        client_facing_name_he: null,
+        client_facing_description_he: null,
+      },
+      {
+        row_id: 'r2',
+        source_type: 'system',
+        system_key: 'bank_accounts_balances',
+        document_name_he: 'אישורים על יתרות בבנקים',
+        description_he: 'אישור מהבנקים על יתרות כל החשבונות נכון לתאריך הצהרת ההון.',
+        include_in_client_list: true,
+        client_facing_name_he: null,
+        client_facing_description_he: null,
+      },
+      {
+        row_id: 'r3',
+        source_type: 'custom',
+        system_key: null,
+        document_name_he: 'מסמך מותאם',
+        description_he: null,
+        include_in_client_list: true,
+        client_facing_name_he: null,
+        client_facing_description_he: null,
+      },
+    ],
+    'en',
+  );
+  assert.equal(items[0]?.client_facing_name, 'Form 106 — owner, all workplaces');
+  assert.equal(items[1]?.client_facing_name, 'Bank-balance confirmations');
+  assert.equal(
+    items[1]?.client_facing_description,
+    'Bank confirmations of all account balances as of the capital-declaration date.',
+  );
+  assert.equal(items[2]?.client_facing_name, 'מסמך מותאם');
+  const snapshot = buildClientDocumentListPdfSnapshot({
+    tabScope: 'capital_declaration',
+    officeName: 'Office Name',
+    clientName: 'Client Name',
+    periodLabel: 'Declaration date: 2026-12-31',
+    generatedAt: '2026-12-27T00:00:00.000Z',
+    items,
+    lang: 'en',
+  });
+  const html = buildClientDocumentListPdfHtml(snapshot);
+  assert.match(html, /lang="en"/);
+  assert.match(html, /dir="ltr"/);
+  assert.match(html, /Document list for preparing a capital declaration/);
+  assert.match(html, /Form 106 — owner, all workplaces/);
+  assert.match(html, /Bank-balance confirmations/);
+  assert.match(html, /מסמך מותאם/);
+  assert.match(html, /Client: Client Name/);
 });
 
 test('custom rows are included by default; annual catalog is opt-in; capital required rows start included', () => {
@@ -222,6 +288,7 @@ test('sent PDF snapshot is frozen; send only records DocFlow message id', () => 
   assert.match(service, /organization_settings/);
   assert.match(service, /display_name_on_documents/);
   assert.match(service, /clientDocumentListPdfTitle/);
+  assert.match(service, /resolveClientDocumentListPdfLang\(input\.ctx\.user\.uiLanguage\)/);
   assert.match(service, /credentialRoute: PLATFORM_PRODUCTION_RESEND_ROUTE/);
   assert.match(service, /isOrganizationEmailSendingDisabled/);
   assert.match(service, /resolvePlatformProductionResendConfig\(\)/);

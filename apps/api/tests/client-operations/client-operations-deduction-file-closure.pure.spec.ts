@@ -456,6 +456,7 @@ test('named commands overlay aggregate, tax tab checkboxes, and skip WE monthly 
     'utf8',
   );
   assert.match(registry, /loadDeductionFileClosureIntervals/);
+  assert.match(registry, /buildPreviousPeriodFactsFromLoad\(\{[\s\S]*deductionFileClosureByClient/);
   assert.match(registry, /resolvePayrollApplicabilityWithDeductionFileClosure/);
   assert.match(registry, /applyNiDeductionsFileClosureCell/);
   assert.match(registry, /applyIncomeTaxDeductionsFileClosureCell/);

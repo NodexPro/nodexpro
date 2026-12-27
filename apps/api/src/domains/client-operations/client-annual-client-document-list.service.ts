@@ -58,7 +58,9 @@ import {
   clientDocumentListPdfTitle,
   overlayClientListSelection,
   projectClientDocumentListItems,
+  resolveClientDocumentListPdfLang,
   type ClientDocumentListItemInput,
+  type ClientDocumentListPdfLang,
   type ClientDocumentListPdfSnapshot,
   type ClientFacingDocumentListItem,
 } from './client-annual-client-document-list.pure.js';
@@ -149,9 +151,20 @@ export function asDocumentListInput(row: Record<string, unknown>): ClientDocumen
   };
 }
 
-function periodLabel(scope: AnnualTabScope, taxYear: number | null, declarationDate: string | null): string {
+function periodLabel(
+  scope: AnnualTabScope,
+  taxYear: number | null,
+  declarationDate: string | null,
+  lang: ClientDocumentListPdfLang = 'he',
+): string {
   if (scope === 'capital_declaration') {
+    if (lang === 'en') {
+      return declarationDate ? `Declaration date: ${declarationDate}` : 'Capital declaration';
+    }
     return declarationDate ? `תאריך הצהרה: ${declarationDate}` : 'הצהרת הון';
+  }
+  if (lang === 'en') {
+    return taxYear != null ? `Tax year ${taxYear}` : 'Annual report';
   }
   return taxYear != null ? `שנת מס ${taxYear}` : 'דוח שנתי';
 }
@@ -446,7 +459,8 @@ export async function generateAnnualClientDocumentListPdf(input: {
       : String(officeSettings?.email ?? '').trim() || null;
   const clientName =
     String((client as { display_name?: string | null } | null)?.display_name ?? '').trim() || input.clientId;
-  const projected = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput));
+  const lang = resolveClientDocumentListPdfLang(input.ctx.user.uiLanguage);
+  const projected = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput), lang);
   const items =
     input.selectedRowIds != null ? overlayClientListSelection(projected, input.selectedRowIds) : projected;
   const snapshot = buildClientDocumentListPdfSnapshot({
@@ -455,9 +469,10 @@ export async function generateAnnualClientDocumentListPdf(input: {
     officePhone,
     officeEmail,
     clientName,
-    periodLabel: periodLabel(input.scope, input.workingTaxYear, input.assignedDueDate),
+    periodLabel: periodLabel(input.scope, input.workingTaxYear, input.assignedDueDate, lang),
     generatedAt: new Date().toISOString(),
     items,
+    lang,
   });
   if (!snapshot.items.length) throw badRequest('no client documents selected');
   const htmlStarted = Date.now();

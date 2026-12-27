@@ -2300,6 +2300,11 @@ button.nx-co-sheet__ni-clip:disabled {
   min-width: 0;
 }
 
+.nx-co-sheet__reporting-period,
+.nx-co-sheet__mobile-previous {
+  display: none;
+}
+
 .nx-co-sheet__work-year-label {
   font-size: 11px;
   font-weight: 600;
@@ -3559,6 +3564,10 @@ button.nx-co-sheet__ni-clip:disabled {
 
 .nx-co-sheet__reporting-kpi-frac .is-submitted {
   color: #4ade80;
+}
+
+.nx-co-sheet__reporting-kpi-frac .is-count {
+  color: #eef6ff;
 }
 
 .nx-co-sheet__reporting-kpi-frac .is-muted {
@@ -5258,10 +5267,18 @@ button.nx-co-sheet__date-open {
     width: 100%;
   }
 
+  .nx-co-registry,
+  .nx-co-registry > .nx-co-sheet,
+  .nx-co-registry > .nx-co-sheet.is-mobile-workspace {
+    overflow: visible;
+    min-height: min-content;
+    flex: 0 0 auto;
+  }
+
   .nx-co-registry__kpis {
     overflow-x: hidden;
     overflow-y: visible;
-    padding-bottom: 4px;
+    padding: 4px 8px 8px;
     width: 100%;
     max-width: 100%;
   }
@@ -5366,8 +5383,12 @@ button.nx-co-sheet__date-open {
     border-radius: 6px;
   }
 
-  .nx-co-sheet {
+  .nx-co-sheet:not(.is-mobile-workspace) {
     gap: 0;
+  }
+
+  .nx-co-sheet.is-mobile-workspace {
+    gap: 8px;
   }
 
   .nx-co-sheet__workspace {
@@ -5390,9 +5411,72 @@ button.nx-co-sheet__date-open {
 
   .nx-co-sheet__period-tabs {
     position: relative;
+    order: -1;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
     flex: 0 0 auto;
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+    padding: 8px;
+    gap: 8px;
+    border-top: 1px solid rgba(54, 169, 198, 0.42);
+    border-radius: 10px;
+  }
+
+  .nx-co-sheet__work-year,
+  .nx-co-sheet__reporting-period {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  .nx-co-sheet__work-year-label {
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .nx-co-sheet__work-year-select {
+    height: 36px;
+    width: 100%;
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .nx-co-sheet__period-tabs-scroll,
+  .nx-co-sheet__period-tabs-extra {
+    display: none !important;
+  }
+
+  .nx-co-sheet__mobile-previous {
+    display: block;
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 0 8px 8px;
+  }
+
+  .nx-co-sheet__reporting-previous-btn {
+    width: 100%;
+    height: auto;
     min-height: 36px;
-    padding: 2px 4px 0;
+    white-space: normal;
+    justify-content: center;
+    padding: 8px 10px;
+    border-radius: 6px;
+  }
+
+  .nx-co-sheet__period-opener {
+    flex: 1 1 100%;
+    max-height: none;
+    overflow: visible;
   }
 
   .nx-co-sheet__filter-select,

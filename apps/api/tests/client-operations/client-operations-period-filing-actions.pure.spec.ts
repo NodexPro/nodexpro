@@ -309,7 +309,7 @@ test('payroll reporting overlay is off so שכר stays כן/לא without a filin
   const cell = buildReportingCellPresentation(payroll, TODAY);
   assert.equal(cell.overlay_visible, false);
   assert.equal(cell.filing_detail, null);
-  assert.equal(cell.can_mark_submitted, true);
+  assert.equal(cell.can_mark_submitted, false);
 });
 
 test('selectedPeriodCanReport does not copy VAT missing-row policy onto deductions', () => {

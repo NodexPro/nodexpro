@@ -452,7 +452,7 @@ test('source: FE year selector is presentation-only; + opens year command', () =
   assert.doesNotMatch(tabs, /listFirstWorkYearPeriodKeys|listCalendarYearPeriodKeys/);
   assert.match(view, /open_client_operations_work_year/);
   assert.match(view, /set_client_operations_office_work_start/);
-  assert.match(view, /trailing=\{isHistoricalSheet \? null : renderPreviousPeriods\(\)\}/);
+  assert.match(view, /trailing=\{mobileWorkspace \|\| isHistoricalSheet \? null : renderPreviousPeriods\(\)\}/);
   assert.match(page, /work_year/);
   assert.doesNotMatch(page, /isVatBiMonthlyApplicable|listCalendarYearPeriodKeys/);
 });

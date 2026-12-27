@@ -1217,8 +1217,8 @@ export function ClientWorkspacePanel({
           <ClientPayrollTab
             clientId={localWorkspace.client.id}
             payrollTab={localWorkspace.payroll_tab}
-            onCaseUpdated={(next) => setLocalWorkspace(next)}
             registryQuery={registryQuery}
+            onCaseUpdated={(next) => setLocalWorkspace(next)}
           />
         ) : activeTab === 'salary' && !localWorkspace.payroll_tab ? (
           <div className="client-profile-card">

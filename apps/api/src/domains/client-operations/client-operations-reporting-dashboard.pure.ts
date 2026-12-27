@@ -221,16 +221,22 @@ export function paymentAppliesForReportingKind(
   return kind === 'vat' || kind === 'income_tax_advance' || kind === 'annual';
 }
 
-/** Self-employed NI is an amount display, not a filing-overdue driver. */
+/** Self-employed NI is an amount display; payroll KPI is a כן count, not a filing driver. */
 export function reportingKindIsInformational(
   kind: ClientOperationsReportingObligationKind,
 ): boolean {
-  return kind === 'national_insurance';
+  return kind === 'national_insurance' || kind === 'payroll';
+}
+
+export function reportingKpiValueKind(
+  id: ClientOperationsReportingKpiId,
+): ClientOperationsReportingKpiValueKind {
+  return id === 'payroll' ? 'count' : 'ratio';
 }
 
 /**
  * Selected-period row wash follows filing cells: VAT, ITA, ITD, NI deductions.
- * Payroll overlay is off (שכר is standing כן/לא); workflow stays KPI-only.
+ * Payroll overlay is off (שכר is standing כן/לא); KPI is informational unique-כן.
  * Annual / capital / עצמאי never gate the reporting block.
  */
 export function reportingKindAffectsRowTone(
@@ -550,6 +556,8 @@ export type ClientOperationsReportingRowPresentation = {
   cells: Record<string, ClientOperationsReportingCellPresentation>;
 };
 
+export type ClientOperationsReportingKpiValueKind = 'ratio' | 'count';
+
 export type ClientOperationsReportingKpiCard = {
   id: ClientOperationsReportingKpiId;
   label_key: string;
@@ -557,6 +565,8 @@ export type ClientOperationsReportingKpiCard = {
   total_count: number;
   remaining_count: number;
   remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
+  /** `count` = one number (payroll כן clients). `ratio` = submitted / total. */
+  value_kind: ClientOperationsReportingKpiValueKind;
 };
 
 export type ClientOperationsReportingPreviousPeriodItem = {
@@ -621,6 +631,25 @@ export function obligationFactIsActive(isActive: boolean | null | undefined): bo
 
 export function isFilingNotApplicableStatus(status: string | null | undefined): boolean {
   return NOT_APPLICABLE_STATUSES.has(String(status ?? '').trim());
+}
+
+/**
+ * Previous-period reporting-debt gate only. Snapshot family composition is
+ * necessary but not sufficient: selected-period לא פעיל / not_relevant /
+ * inactive obligation / closed תיק drop the family from debts immediately.
+ * Does not change KPI, cadence, filing status, snapshots, or file-closure writes.
+ */
+export function previousPeriodReportingFamilyApplicable(input: {
+  snapshotApplicable: boolean;
+  notRelevant?: boolean | null;
+  obligationIsActive?: boolean | null;
+  fileClosedForPeriod?: boolean;
+}): boolean {
+  if (!input.snapshotApplicable) return false;
+  if (Boolean(input.notRelevant)) return false;
+  if (!obligationFactIsActive(input.obligationIsActive)) return false;
+  if (Boolean(input.fileClosedForPeriod)) return false;
+  return true;
 }
 
 export function canMarkObligationSubmitted(status: string | null | undefined): boolean {
@@ -1052,6 +1081,29 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
     let total = 0;
     let remainingTone: ClientOperationsReportingKpiCard['remaining_tone'] = 'neutral';
     const seen = new Set<string>();
+    const valueKind = reportingKpiValueKind(id);
+
+    if (id === 'payroll') {
+      for (const [index, row] of rows.entries()) {
+        if (reportingKpiRowIsOfficeInactive(row)) continue;
+        const cell = row.reporting?.cells?.payroll;
+        if (!cell?.applicable) continue;
+        const clientKey = reportingKpiClientKey(row, `__row_${index}`);
+        if (seen.has(clientKey)) continue;
+        seen.add(clientKey);
+        total += 1;
+      }
+      cards.push({
+        id,
+        label_key: REPORTING_KPI_LABEL_KEYS[id],
+        submitted_count: total,
+        total_count: total,
+        remaining_count: 0,
+        remaining_tone: 'neutral',
+        value_kind: valueKind,
+      });
+      continue;
+    }
 
     if (id === 'annual' || id === 'capital_declaration') {
       for (const [index, row] of rows.entries()) {
@@ -1099,6 +1151,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
       total_count: total,
       remaining_count: Math.max(0, total - submitted),
       remaining_tone: remainingTone,
+      value_kind: valueKind,
     });
   }
   return cards;
@@ -1125,6 +1178,7 @@ export function rowMatchesReportingKpiFilter(
   if (kpiId === 'capital_declaration') return Boolean(row.reporting_kpi?.capital_required);
   const cells = row.reporting?.cells;
   if (!cells) return false;
+  if (kpiId === 'payroll') return Boolean(cells.payroll?.applicable);
   if (kpiId === CLIENT_OPERATIONS_PAYMENTS_OUTSTANDING_KPI_ID) {
     return Object.values(cells).some((cell) => cellHasPaymentOutstanding(cell));
   }

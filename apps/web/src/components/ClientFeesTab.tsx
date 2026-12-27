@@ -353,15 +353,14 @@ function AgreementSectionFields({
         const rowFields = keys.map((k) => byKey.get(k)).filter((f): f is FeesAgreementFieldModel => Boolean(f));
         rowFields.forEach((f) => used.add(f.key));
         if (rowFields.length === 0) return null;
+        const rowClass =
+          rowFields.length === 1
+            ? 'nx-fees-modal-agreement-row nx-fees-modal-agreement-row--single'
+            : rowFields.length >= 4
+              ? 'nx-fees-modal-agreement-row nx-fees-modal-agreement-row--compact-4'
+              : 'nx-fees-modal-agreement-row';
         return (
-          <div
-            key={ri}
-            className={
-              rowFields.length === 1
-                ? 'nx-fees-modal-agreement-row nx-fees-modal-agreement-row--single'
-                : 'nx-fees-modal-agreement-row'
-            }
-          >
+          <div key={ri} className={rowClass}>
             {rowFields.map((f) => (
               <div
                 key={f.key}
@@ -584,6 +583,7 @@ function FeeFieldInput({
       <input
         type="date"
         {...common}
+        lang={lang}
         className="nx-fees-inp"
         value={value != null ? String(value).slice(0, 10) : ''}
         onChange={(e) => onChange(f.key, e.target.value || null)}

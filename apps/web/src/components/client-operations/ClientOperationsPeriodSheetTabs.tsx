@@ -197,6 +197,28 @@ export function ClientOperationsPeriodSheetTabs(props: ClientOperationsPeriodShe
           </select>
         </label>
       ) : null}
+      <label className="nx-co-sheet__reporting-period">
+        <span className="nx-co-sheet__work-year-label">{t('clientOperations.periods.reportingPeriod')}</span>
+        <select
+          className="nx-co-sheet__work-year-select"
+          dir={lang === 'he' ? 'rtl' : 'ltr'}
+          value={selectedPeriodKey ?? ''}
+          disabled={disabled || tabs.length < 2}
+          aria-label={t('clientOperations.periods.reportingPeriod')}
+          data-testid="client-operations-reporting-period-select"
+          onChange={(event) => {
+            const next = event.target.value;
+            if (!next || next === selectedPeriodKey) return;
+            onSelectPeriod(next);
+          }}
+        >
+          {tabs.map((key) => (
+            <option key={key} value={key}>
+              {formatClientOperationsOperationalPeriodTabLabel(key)}
+            </option>
+          ))}
+        </select>
+      </label>
       <div className="nx-co-sheet__period-tabs-scroll" role="tablist" aria-label={t('clientOperations.periods.aria')}>
         {tabs.map((key) => {
           const active = key === selectedPeriodKey;

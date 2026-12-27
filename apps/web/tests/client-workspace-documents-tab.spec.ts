@@ -56,6 +56,8 @@ test('Documents folder open is instant when loaded and non-blocking when a comma
   assert.match(docsSrc, /setFolderPanelDismissed\(false\)/);
   assert.match(docsSrc, /WorkspaceNestedDialogClose/);
   assert.doesNotMatch(docsSrc, /open_client_document_folder',\s*\{\s*folder_id: folder\.folder_id\s*\}\)/);
+  assert.match(docsSrc, /folder_name_key: folder\.name_key/);
+  assert.match(docsSrc, /openFolderView\?\.folder_name_key \?\? pendingOpenFolder\?\.folder_name_key/);
 });
 
 test('Documents folder overlay uses the nested glass close control and Arial', () => {

@@ -54,6 +54,28 @@ test('commands include selected period query; material command is period-scoped'
   assert.match(view, /operational_period_key:\s*query\?\.operational_period_key/);
 });
 
+test('mobile reporting-period dropdown reuses available_periods and onSelectPeriod', () => {
+  const tabs = readFileSync(
+    join(dir, '../src/components/client-operations/ClientOperationsPeriodSheetTabs.tsx'),
+    'utf8',
+  );
+  const css = readFileSync(
+    join(dir, '../src/styles/nx-client-operations-spreadsheet.css'),
+    'utf8',
+  );
+  const desktopCss = css.slice(0, css.indexOf('/* Mobile workspace:'));
+  const mobileCss = css.slice(css.indexOf('@media (max-width: 768px)'));
+  assert.match(tabs, /clientOperations\.periods\.reportingPeriod/);
+  assert.match(tabs, /data-testid="client-operations-reporting-period-select"/);
+  assert.match(tabs, /onChange=\{[\s\S]*?onSelectPeriod\(next\)/);
+  assert.match(tabs, /tabs\.map\(\(key\) =>/);
+  assert.match(tabs, /formatClientOperationsOperationalPeriodTabLabel\(key\)/);
+  assert.doesNotMatch(tabs, /new Date\(\)|getMonth\(\)|businessMonthKey/);
+  assert.match(desktopCss, /\.nx-co-sheet__reporting-period,\s*\.nx-co-sheet__mobile-previous\s*\{[^}]*display:\s*none/s);
+  assert.match(mobileCss, /\.nx-co-sheet__period-tabs-scroll[\s\S]*?display:\s*none\s*!important/);
+  assert.doesNotMatch(desktopCss, /\.nx-co-sheet__period-tabs-scroll[\s\S]{0,80}display:\s*none\s*!important/);
+});
+
 test('month tabs render backend available_periods; + opens period without cloning table', () => {
   const tabs = readFileSync(
     join(dir, '../src/components/client-operations/ClientOperationsPeriodSheetTabs.tsx'),

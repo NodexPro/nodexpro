@@ -5,6 +5,7 @@ import { AppError, badRequest, conflict, forbidden } from '../../shared/errors.j
 import { requireGuardedUpload } from '../../shared/file-content-guard.js';
 import { assertFileAssetDownloadable } from '../../shared/document-download-guard.js';
 import { writeAudit, AUDIT_ACTIONS } from '../../shared/audit-events.js';
+import { ACCOUNTING_BLOCK_LABEL_KEY, ACCOUNTING_FIELD_LABEL_KEY, CO_UI } from './client-operations-ui-labels.pure.js';
 
 const BUCKET = 'client-files';
 const MAX_FILE = 10 * 1024 * 1024;
@@ -84,6 +85,7 @@ export type VehiclesYesNoFieldDto = {
 export type VehicleItemFieldSchema = {
   key: string;
   label: string;
+  label_key?: string;
   type:
     | 'text'
     | 'textarea'
@@ -94,7 +96,7 @@ export type VehicleItemFieldSchema = {
     | 'date'
     | 'vehicle_file';
   value: unknown;
-  options?: Array<{ value: string | number | boolean; label: string }>;
+  options?: Array<{ value: string | number | boolean; label: string; label_key?: string }>;
   required: boolean;
   visible: boolean;
   editable: boolean;
@@ -104,6 +106,7 @@ export type VehicleItemFieldSchema = {
   max?: number;
   /** When set, UI may render a section title before this field */
   group_label?: string;
+  group_label_key?: string;
   /** enum_single: render as radio row instead of select */
   display_as?: 'radio';
 };
@@ -111,6 +114,7 @@ export type VehicleItemFieldSchema = {
 export type VehicleFleetItemModalResponse = {
   modal_key: 'accounting_settings_vehicle_item';
   modal_label: string;
+  modal_label_key?: string;
   block_key: 'vehicles';
   vehicle_id: string | null;
   parent_vehicles_version: number;
@@ -119,53 +123,95 @@ export type VehicleFleetItemModalResponse = {
   fields: VehicleItemFieldSchema[];
 };
 
-const OWNERSHIP_KIND_OPTS: Array<{ value: OwnershipKind; label: string }> = [
-  { value: 'business_vehicle', label: 'רכב עסקי' },
-  { value: 'private_vehicle', label: 'רכב פרטי' },
-  { value: 'leasing', label: 'ליסינג' },
-  { value: 'rental', label: 'שכור' },
-  { value: 'other', label: 'אחר' },
+const VEHICLE_FIELD_LABEL_KEY: Record<string, string> = {
+  ...ACCOUNTING_FIELD_LABEL_KEY,
+  manufacturer: 'clientOperations.accounting.fields.manufacturer',
+  model: 'clientOperations.accounting.fields.model',
+  manufacture_year: 'clientOperations.accounting.fields.manufactureYear',
+  purchase_date: 'clientOperations.accounting.fields.purchaseDate',
+  vehicle_owner_name: 'clientOperations.accounting.fields.vehicleOwnerName',
+  recognized_in_business: 'clientOperations.accounting.fields.recognizedInBusiness',
+  vehicle_cost_ils: 'clientOperations.accounting.fields.vehicleCost',
+  current_value_ils: 'clientOperations.accounting.fields.currentValue',
+  acquisition_method: 'clientOperations.accounting.fields.acquisitionMethod',
+  business_use_percent: 'clientOperations.accounting.fields.businessUsePercent',
+  has_fuel_expenses: 'clientOperations.accounting.fields.hasFuelExpenses',
+  fuel_vat_offset_mode: ACCOUNTING_FIELD_LABEL_KEY.fuel_vat,
+  fuel_vat_offset_custom_percent: 'clientOperations.accounting.fields.fuelVatCustomPercent',
+  has_additional_vehicle_expenses: 'clientOperations.accounting.fields.hasAdditionalVehicleExpenses',
+  vehicle_exp_vat_offset_mode: 'clientOperations.accounting.fields.vehicleExpVat',
+  vehicle_exp_vat_offset_custom_percent: 'clientOperations.accounting.fields.vehicleExpVatCustomPercent',
+  vehicle_status: 'clientOperations.accounting.fields.vehicleStatus',
+  sale_date: 'clientOperations.accounting.fields.saleDate',
+  sale_price_ils: 'clientOperations.accounting.fields.salePrice',
+  notes: 'clientOperations.accounting.fields.vehicleNotes',
+  license_file_asset_id: 'clientOperations.accounting.fields.licenseFile',
+  comprehensive_insurance_file_asset_id: 'clientOperations.accounting.fields.comprehensiveInsuranceFile',
+  compulsory_insurance_file_asset_id: 'clientOperations.accounting.fields.compulsoryInsuranceFile',
+};
+
+const VEHICLE_GROUP = {
+  details: { label: 'פרטי רכב', label_key: 'clientOperations.accounting.headings.vehicleDetails' },
+  assignment: { label: 'שיוך', label_key: 'clientOperations.accounting.vehicleGroups.assignment' },
+  financial: { label: 'נתונים כספיים', label_key: 'clientOperations.accounting.vehicleGroups.financial' },
+  tax: { label: 'מס והוצאות', label_key: 'clientOperations.accounting.headings.taxDeductions' },
+  status: { label: 'סטטוס', label_key: 'clientOperations.accounting.vehicleGroups.status' },
+  notes: { label: 'הערות', label_key: 'clientOperations.accounting.vehicleGroups.notes' },
+  documents: { label: 'מסמכים', label_key: ACCOUNTING_BLOCK_LABEL_KEY.documents },
+} as const;
+
+const OWNERSHIP_KIND_OPTS: Array<{ value: OwnershipKind; label: string; label_key: string }> = [
+  { value: 'business_vehicle', label: 'רכב עסקי', label_key: 'clientOperations.accounting.vehicleOptions.businessVehicle' },
+  { value: 'private_vehicle', label: 'רכב פרטי', label_key: 'clientOperations.accounting.vehicleOptions.privateVehicle' },
+  { value: 'leasing', label: 'ליסינג', label_key: 'clientOperations.accounting.vehicleOptions.leasing' },
+  { value: 'rental', label: 'שכור', label_key: 'clientOperations.accounting.vehicleOptions.rental' },
+  { value: 'other', label: 'אחר', label_key: 'clientOperations.accounting.vehicleOptions.other' },
 ];
 
-const ASSIGNED_TO_OPTS: Array<{ value: AssignedTo; label: string }> = [
-  { value: 'business_owner', label: 'בעל העסק' },
-  { value: 'spouse', label: 'בן/בת זוג' },
-  { value: 'employee', label: 'עובד' },
-  { value: 'company', label: 'חברה' },
-  { value: 'other', label: 'אחר' },
+const ASSIGNED_TO_OPTS: Array<{ value: AssignedTo; label: string; label_key: string }> = [
+  { value: 'business_owner', label: 'בעל העסק', label_key: 'clientOperations.accounting.vehicleOptions.businessOwner' },
+  { value: 'spouse', label: 'בן/בת זוג', label_key: 'clientOperations.accounting.vehicleOptions.spouse' },
+  { value: 'employee', label: 'עובד', label_key: 'clientOperations.accounting.vehicleOptions.employee' },
+  { value: 'company', label: 'חברה', label_key: 'clientOperations.accounting.vehicleOptions.company' },
+  { value: 'other', label: 'אחר', label_key: 'clientOperations.accounting.vehicleOptions.other' },
 ];
 
-const RECOGNIZED_OPTS: Array<{ value: RecognizedInBusiness; label: string }> = [
-  { value: 'yes', label: 'כן' },
-  { value: 'no', label: 'לא' },
-  { value: 'partial', label: 'חלקית' },
+const RECOGNIZED_OPTS: Array<{ value: RecognizedInBusiness; label: string; label_key: string }> = [
+  { value: 'yes', label: 'כן', label_key: CO_UI.yes },
+  { value: 'no', label: 'לא', label_key: CO_UI.no },
+  { value: 'partial', label: 'חלקית', label_key: 'clientOperations.accounting.vehicleOptions.partial' },
 ];
 
-const ACQUISITION_OPTS: Array<{ value: AcquisitionMethod; label: string }> = [
-  { value: 'purchased', label: 'נקנה' },
-  { value: 'leasing', label: 'ליסינג' },
-  { value: 'rental', label: 'השכרה' },
-  { value: 'transferred_private', label: 'הועבר מבעלות פרטית' },
-  { value: 'other', label: 'אחר' },
+const ACQUISITION_OPTS: Array<{ value: AcquisitionMethod; label: string; label_key: string }> = [
+  { value: 'purchased', label: 'נקנה', label_key: 'clientOperations.accounting.vehicleOptions.purchased' },
+  { value: 'leasing', label: 'ליסינג', label_key: 'clientOperations.accounting.vehicleOptions.leasing' },
+  { value: 'rental', label: 'השכרה', label_key: 'clientOperations.accounting.vehicleOptions.hire' },
+  { value: 'transferred_private', label: 'הועבר מבעלות פרטית', label_key: 'clientOperations.accounting.vehicleOptions.transferredPrivate' },
+  { value: 'other', label: 'אחר', label_key: 'clientOperations.accounting.vehicleOptions.other' },
 ];
 
-const FUEL_VAT_OPTS: Array<{ value: FuelVatOffsetMode; label: string }> = [
-  { value: 'full', label: 'מלא' },
-  { value: 'two_thirds', label: '2/3' },
-  { value: 'other', label: 'אחר' },
+const FUEL_VAT_OPTS: Array<{ value: FuelVatOffsetMode; label: string; label_key: string }> = [
+  { value: 'full', label: 'מלא', label_key: 'clientOperations.accounting.vehicleOptions.full' },
+  { value: 'two_thirds', label: '2/3', label_key: 'clientOperations.accounting.vehicleOptions.twoThirds' },
+  { value: 'other', label: 'אחר', label_key: 'clientOperations.accounting.vehicleOptions.other' },
 ];
 
-const VEHICLE_EXP_VAT_OPTS: Array<{ value: VehicleExpVatOffsetMode; label: string }> = [
-  { value: 'full', label: 'מלא' },
-  { value: 'two_thirds', label: '2/3' },
-  { value: 'none', label: 'ללא' },
-  { value: 'other', label: 'אחר' },
+const VEHICLE_EXP_VAT_OPTS: Array<{ value: VehicleExpVatOffsetMode; label: string; label_key: string }> = [
+  { value: 'full', label: 'מלא', label_key: 'clientOperations.accounting.vehicleOptions.full' },
+  { value: 'two_thirds', label: '2/3', label_key: 'clientOperations.accounting.vehicleOptions.twoThirds' },
+  { value: 'none', label: 'ללא', label_key: 'clientOperations.accounting.vehicleOptions.none' },
+  { value: 'other', label: 'אחר', label_key: 'clientOperations.accounting.vehicleOptions.other' },
 ];
 
-const VEHICLE_STATUS_OPTS: Array<{ value: VehicleStatus; label: string }> = [
-  { value: 'active', label: 'פעיל' },
-  { value: 'sold', label: 'נמכר' },
-  { value: 'inactive', label: 'לא פעיל' },
+const VEHICLE_STATUS_OPTS: Array<{ value: VehicleStatus; label: string; label_key: string }> = [
+  { value: 'active', label: 'פעיל', label_key: 'clientOperations.status.active' },
+  { value: 'sold', label: 'נמכר', label_key: 'clientOperations.accounting.vehicleOptions.sold' },
+  { value: 'inactive', label: 'לא פעיל', label_key: 'clientOperations.status.inactive' },
+];
+
+const YES_NO_BOOL_OPTS: Array<{ value: boolean; label: string; label_key: string }> = [
+  { value: true, label: 'כן', label_key: CO_UI.yes },
+  { value: false, label: 'לא', label_key: CO_UI.no },
 ];
 
 const OWNERSHIP_KIND_LABEL = new Map(OWNERSHIP_KIND_OPTS.map((o) => [o.value, o.label]));
@@ -375,6 +421,7 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
   ): VehicleItemFieldSchema => ({
     key,
     label,
+    label_key: VEHICLE_FIELD_LABEL_KEY[key],
     type,
     value,
     required: false,
@@ -385,7 +432,8 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
 
   return [
     mk('ownership_kind', 'סוג בעלות', 'enum_single', draft.ownership_kind, {
-      group_label: 'פרטי רכב',
+      group_label: VEHICLE_GROUP.details.label,
+      group_label_key: VEHICLE_GROUP.details.label_key,
       options: OWNERSHIP_KIND_OPTS,
     }),
     mk('license_plate', 'מספר רישוי', 'text', draft.license_plate, { max_length: 32 }),
@@ -397,7 +445,8 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
     }),
     mk('purchase_date', 'תאריך רכישה / תחילת שימוש', 'date', draft.purchase_date),
     mk('vehicle_owner_name', 'שם בעל הרכב', 'text', draft.vehicle_owner_name, {
-      group_label: 'שיוך',
+      group_label: VEHICLE_GROUP.assignment.label,
+      group_label_key: VEHICLE_GROUP.assignment.label_key,
       max_length: 200,
     }),
     mk('assigned_to', 'למי משויך הרכב', 'enum_single', draft.assigned_to, { options: ASSIGNED_TO_OPTS }),
@@ -405,21 +454,20 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
       options: RECOGNIZED_OPTS,
     }),
     mk('vehicle_cost_ils', 'עלות רכישה', 'numeric', draft.vehicle_cost_ils, {
-      group_label: 'נתונים כספיים',
+      group_label: VEHICLE_GROUP.financial.label,
+      group_label_key: VEHICLE_GROUP.financial.label_key,
       min: 0,
     }),
     mk('current_value_ils', 'שווי נוכחי / שווי מוערך', 'numeric', draft.current_value_ils, { min: 0 }),
     mk('acquisition_method', 'אופן רכישה', 'enum_single', draft.acquisition_method, { options: ACQUISITION_OPTS }),
     mk('business_use_percent', 'אחוז שימוש עסקי', 'integer', draft.business_use_percent, {
-      group_label: 'מס והוצאות',
+      group_label: VEHICLE_GROUP.tax.label,
+      group_label_key: VEHICLE_GROUP.tax.label_key,
       min: 0,
       max: 100,
     }),
     mk('has_fuel_expenses', 'האם יש הוצאות דלק', 'boolean', draft.has_fuel_expenses, {
-      options: [
-        { value: true, label: 'כן' },
-        { value: false, label: 'לא' },
-      ],
+      options: YES_NO_BOOL_OPTS,
     }),
     mk('fuel_vat_offset_mode', 'שיעור קיזוז מע״מ על דלק', 'enum_single', draft.fuel_vat_offset_mode, {
       options: FUEL_VAT_OPTS,
@@ -429,10 +477,7 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
       max: 100,
     }),
     mk('has_additional_vehicle_expenses', 'האם יש הוצאות רכב נוספות', 'boolean', draft.has_additional_vehicle_expenses, {
-      options: [
-        { value: true, label: 'כן' },
-        { value: false, label: 'לא' },
-      ],
+      options: YES_NO_BOOL_OPTS,
     }),
     mk('vehicle_exp_vat_offset_mode', 'שיעור קיזוז מע״מ על הוצאות רכב', 'enum_single', draft.vehicle_exp_vat_offset_mode, {
       options: VEHICLE_EXP_VAT_OPTS,
@@ -445,12 +490,17 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
       { min: 0, max: 100 }
     ),
     mk('vehicle_status', 'סטטוס רכב', 'enum_single', draft.vehicle_status, {
-      group_label: 'סטטוס',
+      group_label: VEHICLE_GROUP.status.label,
+      group_label_key: VEHICLE_GROUP.status.label_key,
       options: VEHICLE_STATUS_OPTS,
     }),
     mk('sale_date', 'תאריך מכירה', 'date', draft.sale_date),
     mk('sale_price_ils', 'מחיר מכירה', 'numeric', draft.sale_price_ils, { min: 0 }),
-    mk('notes', 'הערות על הרכב', 'textarea', draft.notes, { group_label: 'הערות', max_length: 2000 }),
+    mk('notes', 'הערות על הרכב', 'textarea', draft.notes, {
+      group_label: VEHICLE_GROUP.notes.label,
+      group_label_key: VEHICLE_GROUP.notes.label_key,
+      max_length: 2000,
+    }),
     mk(
       'license_file_asset_id',
       'רישיון רכב (קובץ)',
@@ -459,7 +509,7 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
         asset_id: draft.license_file_asset_id ?? null,
         display_name: draft.license_file_name ?? null,
       },
-      { group_label: 'מסמכים' }
+      { group_label: VEHICLE_GROUP.documents.label, group_label_key: VEHICLE_GROUP.documents.label_key }
     ),
     mk(
       'comprehensive_insurance_file_asset_id',
@@ -469,7 +519,7 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
         asset_id: draft.comprehensive_insurance_file_asset_id ?? null,
         display_name: draft.comprehensive_insurance_file_name ?? null,
       },
-      { group_label: 'מסמכים' }
+      { group_label: VEHICLE_GROUP.documents.label, group_label_key: VEHICLE_GROUP.documents.label_key }
     ),
     mk(
       'compulsory_insurance_file_asset_id',
@@ -479,7 +529,7 @@ function buildVehicleItemFields(draft: Record<string, unknown>, canEdit: boolean
         asset_id: draft.compulsory_insurance_file_asset_id ?? null,
         display_name: draft.compulsory_insurance_file_name ?? null,
       },
-      { group_label: 'מסמכים' }
+      { group_label: VEHICLE_GROUP.documents.label, group_label_key: VEHICLE_GROUP.documents.label_key }
     ),
   ];
 }
@@ -540,6 +590,7 @@ export async function getVehicleFleetItemModal(
   return {
     modal_key: 'accounting_settings_vehicle_item',
     modal_label: vehicleId ? 'עריכת רכב' : 'הוספת רכב',
+    modal_label_key: vehicleId ? 'clientOperations.accounting.editVehicle' : 'clientOperations.accounting.addVehicle',
     block_key: 'vehicles',
     vehicle_id: vehicleId,
     parent_vehicles_version: parentV,

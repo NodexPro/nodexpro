@@ -259,6 +259,15 @@ export function formatDragExceededThreshold(input: {
   );
 }
 
+/**
+ * Extend a format-drag only while the primary button is still down.
+ * Native date pickers can swallow compatibility mouseup after pointerdown.preventDefault(),
+ * which would otherwise leave the drag armed and stretch the frame on hover.
+ */
+export function formatDragHoldsPrimaryButton(buttons: number | null | undefined): boolean {
+  return (Number(buttons) & 1) === 1;
+}
+
 export function applyFormatSelectionGesture(input: {
   gesture: ClientOperationsSelectionGesture;
   next: ClientOperationsActiveCell;

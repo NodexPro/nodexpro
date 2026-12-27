@@ -122,6 +122,7 @@ import {
   clientOperationsSelectionFrameEdges,
   clientOperationsSelectionGesture,
   formatDragExceededThreshold,
+  formatDragHoldsPrimaryButton,
   isClientOperationsFormatRangeCell,
   listClientOperationsFormatSelectionKeys,
   scrollDeltaForPointerNearEdge,
@@ -550,6 +551,7 @@ export type ClientOperationsReportingDashboard = {
     total_count: number;
     remaining_count: number;
     remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
+    value_kind?: 'ratio' | 'count';
   }>;
   payments_outstanding_kpi?: {
     id: 'payments_outstanding';
@@ -1521,26 +1523,38 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [focusedCell, fullscreenOpen]);
 
-  useEffect(() => {
-    const onMouseUp = () => {
-      const drag = formatDragRef.current;
-      const pendingPicker = pendingDatePickerRef.current;
-      pendingDatePickerRef.current = null;
-      if (drag.active && drag.moved) formatSuppressClickRef.current = true;
-      if (pendingPicker && !drag.moved && drag.gesture === 'replace') {
-        tryShowNativeDatePicker(pendingPicker);
-      }
-      formatDragRef.current = {
-        active: false,
-        moved: false,
-        gesture: 'replace',
-        startX: 0,
-        startY: 0,
-      };
+  const endFormatPointerGesture = useCallback((openPendingPicker = true) => {
+    const drag = formatDragRef.current;
+    const pendingPicker = pendingDatePickerRef.current;
+    pendingDatePickerRef.current = null;
+    if (drag.active && drag.moved) formatSuppressClickRef.current = true;
+    if (openPendingPicker && pendingPicker && !drag.moved && drag.gesture === 'replace') {
+      tryShowNativeDatePicker(pendingPicker);
+    }
+    formatDragRef.current = {
+      active: false,
+      moved: false,
+      gesture: 'replace',
+      startX: 0,
+      startY: 0,
     };
-    window.addEventListener('mouseup', onMouseUp);
-    return () => window.removeEventListener('mouseup', onMouseUp);
   }, []);
+
+  useEffect(() => {
+    // pointerdown.preventDefault() on date inputs suppresses compatibility mouseup.
+    // End the gesture on pointerup/pointercancel as well so a native picker cannot
+    // leave format-drag armed (hover would then stretch the selection frame).
+    const onUp = () => endFormatPointerGesture(true);
+    const onAbort = () => endFormatPointerGesture(false);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onAbort, true);
+    return () => {
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onAbort, true);
+    };
+  }, [endFormatPointerGesture]);
 
   useEffect(() => {
     if (!colorPaletteOpen && !fillPaletteOpen && !fontSizeMenuOpen && !reportsMenuOpen) return;
@@ -1832,6 +1846,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     const onMouseMove = (event: MouseEvent) => {
       const drag = formatDragRef.current;
       if (!drag.active) return;
+      if (!formatDragHoldsPrimaryButton(event.buttons)) {
+        endFormatPointerGesture(false);
+        return;
+      }
       const canvas = sheetCanvasElRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -1848,7 +1866,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     };
     window.addEventListener('mousemove', onMouseMove);
     return () => window.removeEventListener('mousemove', onMouseMove);
-  }, []);
+  }, [endFormatPointerGesture]);
   const sheetFillerRowCount = Math.min(
     80,
     Math.max(0, Math.ceil(sheetCanvasHeight / SHEET_GRID_ROW_PITCH_PX) - 1 - rows.length - manualRows.length),
@@ -2083,10 +2101,14 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const extendFormatPointerSelection = (
     clientId: string,
     column: Pick<ClientOperationsRegistryColumn, 'key' | 'cell_kind'>,
-    options?: { rowKey?: string; clientX?: number; clientY?: number },
+    options?: { rowKey?: string; clientX?: number; clientY?: number; buttons?: number },
   ) => {
     const drag = formatDragRef.current;
     if (!drag.active || statusPaintMode) return;
+    if (options?.buttons != null && !formatDragHoldsPrimaryButton(options.buttons)) {
+      endFormatPointerGesture(false);
+      return;
+    }
     if (
       options?.clientX != null &&
       options?.clientY != null &&
@@ -5239,15 +5261,20 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         <div className="nx-co-sheet__reporting-kpis" role="toolbar" aria-label={t('clientOperations.registry.reporting.filterAll')}>
           {reportingDashboard.kpi_cards.map((card) => {
             const selected = activeKpi === card.id;
+            const countOnly = card.value_kind === 'count';
+            const valueLabel = countOnly
+              ? String(card.submitted_count)
+              : `${card.submitted_count} / ${card.total_count}`;
             return (
               <button
                 key={card.id}
                 type="button"
                 data-testid="client-operations-reporting-kpi"
                 data-kpi-id={card.id}
-                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${selected ? ' is-selected' : ''}`}
+                data-value-kind={countOnly ? 'count' : 'ratio'}
+                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${selected ? ' is-selected' : ''}${countOnly ? ' is-count' : ''}`}
                 aria-pressed={selected}
-                aria-label={`${t(card.label_key)} ${card.submitted_count} / ${card.total_count}`}
+                aria-label={`${t(card.label_key)} ${valueLabel}`}
                 onClick={() => {
                   if (!onQueryChange) return;
                   onQueryChange({
@@ -5266,8 +5293,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               >
                 <span className="nx-co-sheet__reporting-kpi-label">{t(card.label_key)}</span>
                 <span className="nx-co-sheet__reporting-kpi-frac">
-                  <span className="is-submitted">{card.submitted_count}</span>
-                  <span className="is-muted"> / {card.total_count}</span>
+                  <span className={countOnly ? 'is-count' : 'is-submitted'}>{card.submitted_count}</span>
+                  {countOnly ? null : <span className="is-muted"> / {card.total_count}</span>}
                 </span>
               </button>
             );
@@ -5661,7 +5688,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               event.stopPropagation();
               if (statusPaintMode) return;
               beginFormatPointerSelection(event, r.client_id, col);
-              // Keep native picker off the drag path; unmoved mouseup calls showPicker.
+              // Keep native picker off the drag path; unmoved pointerup/mouseup calls showPicker.
               event.preventDefault();
               pendingDatePickerRef.current = disabled ? null : event.currentTarget;
             }}
@@ -5673,6 +5700,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               tryShowNativeDatePicker(event.currentTarget);
             }}
             onChange={(event) => {
+              endFormatPointerGesture(false);
               const next = event.currentTarget.value || null;
               const columnKey = col.key === 'annual_report' ? 'annual_report' : 'capital_declaration';
               void setFilingDateWithPending(r, columnKey, next);
@@ -6517,6 +6545,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                       extendFormatPointerSelection(row.client_id, column, {
                         clientX: event.clientX,
                         clientY: event.clientY,
+                        buttons: event.buttons,
                       });
                     }}
                     onClickCapture={(event) => {
@@ -6765,6 +6794,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                         rowKey: row.row_key,
                         clientX: event.clientX,
                         clientY: event.clientY,
+                        buttons: event.buttons,
                       });
                     }}
                     onClickCapture={(event) => {
@@ -7883,8 +7913,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               work_start_period_key: workStartPeriodKey,
             });
           }}
-          trailing={isHistoricalSheet ? null : renderPreviousPeriods()}
+          trailing={mobileWorkspace || isHistoricalSheet ? null : renderPreviousPeriods()}
         />
+        {mobileWorkspace && !isHistoricalSheet ? (
+          <div className="nx-co-sheet__mobile-previous">{renderPreviousPeriods()}</div>
+        ) : null}
         {periodCopyFeedback ? (
           <div className="nx-co-sheet__copy-feedback" role="status" aria-live="polite">
             {periodCopyFeedback}

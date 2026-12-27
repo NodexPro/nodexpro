@@ -38,6 +38,7 @@ import {
   isFilingNotApplicableStatus,
   isFilingSubmittedStatus,
   obligationFactIsActive,
+  previousPeriodReportingFamilyApplicable,
   isAuthoritativeLegalOverdue,
   lookupCalendarDueDate,
   resolvePreviousPeriodVatCalendarDue,
@@ -45,7 +46,6 @@ import {
   resolveVatCalendarObligationKey,
   pickVatObligationFactForFrequency,
   payrollWorkflowCountsAsSubmitted,
-  payrollWorkflowIsNotRelevant,
   nationalInsuranceDeductionsPeriodicDueDate,
   nationalInsuranceDeductionsPeriodicSubmitted,
   operationalReportingFilterFacetFromReporting,
@@ -65,6 +65,7 @@ import {
   shouldKeepObligationFactForRegistryDashboard,
 } from './client-operations-registry-load.pure.js';
 import { incomeTaxDeductionsObligationCoversOperationalPeriod } from './client-operations-income-tax-deductions-handling.pure.js';
+import { deductionFileClosedForPeriod } from './client-operations-deduction-file-closure.pure.js';
 import {
   CLIENT_OPERATIONS_OPERATIONAL_REPORTING_FILTER_COLUMN_KEYS,
   type ClientOperationsOperationalReportingFilterColumnKey,
@@ -487,9 +488,7 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
   });
   const itdCell = input.row.income_tax_deductions_cell;
   const itdApplicable = Boolean(itdCell?.applicable ?? input.row.period_applicability?.income_tax_deductions_applicable);
-  const payrollNotRelevant = payrollWorkflowIsNotRelevant(input.payrollWorkflow ?? {});
-  const payrollApplicable =
-    Boolean(input.row.period_applicability?.payroll_applicable) && !payrollNotRelevant;
+  const payrollApplicable = Boolean(input.row.period_applicability?.payroll_applicable);
   const payrollSubmitted = payrollWorkflowCountsAsSubmitted(input.payrollWorkflow ?? {});
   const annualFact = input.facts.find((f) => f.obligation_type === 'annual_report') ?? null;
   const annualDue = annualFact?.due_date ?? null;
@@ -695,6 +694,14 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       intervals?: readonly OfficeInactivityInterval[];
     }
   >;
+  /** Already-loaded תיק ניכויים לא פעיל intervals — no extra query. */
+  deductionFileClosureByClient?: ReadonlyMap<
+    string,
+    {
+      income_tax_deductions?: readonly OfficeInactivityInterval[];
+      national_insurance_deductions?: readonly OfficeInactivityInterval[];
+    }
+  >;
 }): ClientOperationsReportingPreviousPeriods {
   const facts: ClientOperationsPreviousPeriodFact[] = [];
   for (const snap of input.load.previousSnapshots) {
@@ -714,6 +721,15 @@ export function buildPreviousPeriodFactsFromLoad(input: {
     const itd = input.load.itdReportedByClientPeriod.get(clientPeriodKey(snap.client_id, periodKey));
     const niDed = input.load.niDedByClientPeriod.get(clientPeriodKey(snap.client_id, periodKey));
     const tax = input.taxByClient?.get(snap.client_id) ?? null;
+    const closures = input.deductionFileClosureByClient?.get(snap.client_id);
+    const itdFileClosed = deductionFileClosedForPeriod(
+      periodKey,
+      closures?.income_tax_deductions ?? [],
+    );
+    const niFileClosed = deductionFileClosedForPeriod(
+      periodKey,
+      closures?.national_insurance_deductions ?? [],
+    );
     const checks: Array<{ applicable: boolean; submitted: boolean; due: string | null }> = [];
 
     const vatFreq = (snap as { vat_frequency?: string | null }).vat_frequency ?? tax?.vat_frequency ?? null;
@@ -731,27 +747,22 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       tax?.vat_type ?? null,
     );
     checks.push({
-      applicable: Boolean(snap.vat_applicable),
+      applicable: previousPeriodReportingFamilyApplicable({
+        snapshotApplicable: Boolean(snap.vat_applicable),
+        notRelevant: isFilingNotApplicableStatus(vatFact?.status),
+      }),
       submitted: isFilingSubmittedStatus(vatFact?.status),
       due: vatDue,
     });
 
     const itaFact = clientFacts.find((f) => f.obligation_type === 'income_tax_advance' && f.period_key === periodKey);
     checks.push({
-      applicable: Boolean(snap.income_tax_advance_applicable),
+      applicable: previousPeriodReportingFamilyApplicable({
+        snapshotApplicable: Boolean(snap.income_tax_advance_applicable),
+        notRelevant: isFilingNotApplicableStatus(itaFact?.status),
+      }),
       submitted: isFilingSubmittedStatus(itaFact?.status),
       due: input.load.calendarDueByKey.get(calendarDueMapKey(incomeTaxAdvancesCalendarKey(), periodKey)) ?? null,
-    });
-
-    const payrollFact = clientFacts.find(
-      (f) =>
-        (f.obligation_type === 'payroll_data' || f.obligation_type === 'payroll_submission') &&
-        f.period_key === periodKey,
-    );
-    checks.push({
-      applicable: Boolean(snap.payroll_applicable),
-      submitted: isFilingSubmittedStatus(payrollFact?.status),
-      due: null,
     });
 
     const itdFact = clientFacts.find(
@@ -762,16 +773,22 @@ export function buildPreviousPeriodFactsFromLoad(input: {
           operationalPeriodKey: periodKey,
         }),
     );
+    const itdApplicablePrev = previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: Boolean(snap.income_tax_deductions_applicable),
+      notRelevant: itd?.not_relevant,
+      obligationIsActive: obligationFactIsActive(itdFact?.is_active),
+      fileClosedForPeriod: itdFileClosed,
+    });
     checks.push({
-      applicable:
-        Boolean(snap.income_tax_deductions_applicable) &&
-        !itd?.not_relevant &&
-        obligationFactIsActive(itdFact?.is_active),
+      applicable: itdApplicablePrev,
       submitted: Boolean(itd?.reported),
       due: input.load.calendarDueByKey.get(calendarDueMapKey(incomeTaxDeductionsCalendarKey(), periodKey)) ?? null,
     });
-    const niDedApplicablePrev =
-      Boolean(snap.national_insurance_deductions_applicable) && !niDed?.not_relevant;
+    const niDedApplicablePrev = previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: Boolean(snap.national_insurance_deductions_applicable),
+      notRelevant: niDed?.not_relevant,
+      fileClosedForPeriod: niFileClosed,
+    });
     checks.push({
       applicable: niDedApplicablePrev,
       submitted: Boolean(niDed?.reported_102 && niDed?.reported_100),

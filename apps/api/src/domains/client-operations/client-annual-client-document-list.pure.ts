@@ -10,6 +10,8 @@ import {
   mergeRequiredCatalogRows,
   parseAnnualCatalogRowId,
 } from './client-annual-report-tab.pure.js';
+import { ANNUAL_DOCUMENT_DESCRIPTION_KEY, ANNUAL_DOCUMENT_LABEL_KEY } from './client-operations-ui-labels.pure.js';
+import { BUNDLED_UI_SOURCE_EN, BUNDLED_UI_SOURCE_HE } from '../platform-localization/bundled-ui-catalog.js';
 
 export type ClientDocumentListItemInput = {
   row_id: string;
@@ -37,10 +39,21 @@ export type ClientFacingDocumentListItem = {
 export const ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE =
   'רשימת מסמכים לצורך הגשת דוח שנתי למס הכנסה';
 export const CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE = 'רשימת מסמכים לצורך הכנת הצהרת הון';
+export const ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN =
+  'Document list for filing an annual income-tax return';
+export const CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN =
+  'Document list for preparing a capital declaration';
+
+export type ClientDocumentListPdfLang = 'he' | 'en';
+
+export function resolveClientDocumentListPdfLang(value: unknown): ClientDocumentListPdfLang {
+  return String(value ?? '').trim().toLowerCase() === 'en' ? 'en' : 'he';
+}
 
 export type ClientDocumentListPdfSnapshot = {
   version: 1;
   tab_scope: 'annual_report' | 'capital_declaration';
+  lang?: ClientDocumentListPdfLang;
   title: string;
   office_name: string;
   office_phone: string | null;
@@ -59,16 +72,55 @@ export function internalDocumentListName(row: ClientDocumentListItemInput): stri
   return `custom:${row.row_id}`;
 }
 
-export function clientFacingDocumentListName(row: ClientDocumentListItemInput): string {
-  const explicit = String(row.client_facing_name_he ?? '').trim();
-  if (explicit) return explicit;
-  return String(row.document_name_he ?? '').trim();
+function catalogText(key: string | undefined, lang: ClientDocumentListPdfLang): string | null {
+  if (!key) return null;
+  const catalog = lang === 'en' ? BUNDLED_UI_SOURCE_EN : BUNDLED_UI_SOURCE_HE;
+  const text = catalog[key];
+  return typeof text === 'string' && text.trim() ? text.trim() : null;
 }
 
-export function clientFacingDocumentListDescription(row: ClientDocumentListItemInput): string | null {
+function standardSystemName(systemKey: string, lang: ClientDocumentListPdfLang): string | null {
+  return catalogText(ANNUAL_DOCUMENT_LABEL_KEY[systemKey], lang);
+}
+
+function standardSystemDescription(systemKey: string, lang: ClientDocumentListPdfLang): string | null {
+  return catalogText(ANNUAL_DOCUMENT_DESCRIPTION_KEY[systemKey], lang);
+}
+
+function isRenamedSystemDocument(row: ClientDocumentListItemInput): boolean {
+  const systemKey = String(row.system_key ?? '').trim();
+  if (!systemKey || row.source_type !== 'system') return false;
+  const stored = String(row.document_name_he ?? '').trim();
+  const heStandard = standardSystemName(systemKey, 'he');
+  return Boolean(stored && heStandard && stored !== heStandard);
+}
+
+export function clientFacingDocumentListName(
+  row: ClientDocumentListItemInput,
+  lang: ClientDocumentListPdfLang = 'he',
+): string {
+  const explicit = String(row.client_facing_name_he ?? '').trim();
+  if (explicit) return explicit;
+  const stored = String(row.document_name_he ?? '').trim();
+  const systemKey = String(row.system_key ?? '').trim();
+  if (row.source_type === 'system' && systemKey && !isRenamedSystemDocument(row)) {
+    return standardSystemName(systemKey, lang) ?? stored;
+  }
+  return stored;
+}
+
+export function clientFacingDocumentListDescription(
+  row: ClientDocumentListItemInput,
+  lang: ClientDocumentListPdfLang = 'he',
+): string | null {
   const explicit = String(row.client_facing_description_he ?? '').trim();
   if (explicit) return explicit;
   const fallback = String(row.description_he ?? '').trim();
+  const systemKey = String(row.system_key ?? '').trim();
+  if (row.source_type === 'system' && systemKey && !isRenamedSystemDocument(row)) {
+    const localized = standardSystemDescription(systemKey, lang);
+    if (localized) return localized;
+  }
   return fallback || null;
 }
 
@@ -132,12 +184,13 @@ export function remapSelectedClientDocumentListRowIds(
 
 export function projectClientDocumentListItems(
   rows: readonly ClientDocumentListItemInput[],
+  lang: ClientDocumentListPdfLang = 'he',
 ): ClientFacingDocumentListItem[] {
   return rows.map((row) => ({
     row_id: row.row_id,
     internal_name: internalDocumentListName(row),
-    client_facing_name: clientFacingDocumentListName(row),
-    client_facing_description: clientFacingDocumentListDescription(row),
+    client_facing_name: clientFacingDocumentListName(row, lang),
+    client_facing_description: clientFacingDocumentListDescription(row, lang),
     include_in_client_list: Boolean(row.include_in_client_list),
     source_type: row.source_type,
   }));
@@ -171,7 +224,15 @@ export function defaultIncludeInClientList(input: {
   return false;
 }
 
-export function clientDocumentListPdfTitle(tabScope: 'annual_report' | 'capital_declaration'): string {
+export function clientDocumentListPdfTitle(
+  tabScope: 'annual_report' | 'capital_declaration',
+  lang: ClientDocumentListPdfLang = 'he',
+): string {
+  if (lang === 'en') {
+    return tabScope === 'capital_declaration'
+      ? CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN
+      : ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN;
+  }
   return tabScope === 'capital_declaration'
     ? CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE
     : ANNUAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_HE;
@@ -186,11 +247,14 @@ export function buildClientDocumentListPdfSnapshot(input: {
   periodLabel: string;
   generatedAt: string;
   items: readonly ClientFacingDocumentListItem[];
+  lang?: ClientDocumentListPdfLang;
 }): ClientDocumentListPdfSnapshot {
+  const lang = input.lang === 'en' ? 'en' : 'he';
   return {
     version: 1,
     tab_scope: input.tabScope,
-    title: clientDocumentListPdfTitle(input.tabScope),
+    lang,
+    title: clientDocumentListPdfTitle(input.tabScope, lang),
     office_name: input.officeName,
     office_phone: String(input.officePhone ?? '').trim() || null,
     office_email: String(input.officeEmail ?? '').trim() || null,
@@ -220,12 +284,15 @@ export function buildClientDocumentListPdfHtml(
   snapshot: ClientDocumentListPdfSnapshot,
   options?: { officeLogoDataUrl?: string | null },
 ): string {
-  const title = snapshot.title || clientDocumentListPdfTitle(snapshot.tab_scope);
+  const lang: ClientDocumentListPdfLang = snapshot.lang === 'en' ? 'en' : 'he';
+  const ltr = lang === 'en';
+  const title = snapshot.title || clientDocumentListPdfTitle(snapshot.tab_scope, lang);
   const logoDataUrl = String(options?.officeLogoDataUrl ?? '').trim();
   const logoHtml =
     logoDataUrl && isSafeOfficeLogoDataUrl(logoDataUrl)
       ? `<div class="logo"><img src="${logoDataUrl}" alt=""/></div>`
       : '';
+  const emptyItems = ltr ? 'No documents selected for the client list' : 'אין מסמכים שנבחרו לרשימת הלקוח';
   const itemsHtml = snapshot.items.length
     ? snapshot.items
         .map((item) => {
@@ -235,13 +302,15 @@ export function buildClientDocumentListPdfHtml(
           return `<li><div class="name">${escapeHtml(item.client_facing_name)}</div>${desc}</li>`;
         })
         .join('')
-    : '<li>אין מסמכים שנבחרו לרשימת הלקוח</li>';
+    : `<li>${emptyItems}</li>`;
   const officeName = String(snapshot.office_name ?? '').trim();
   const officePhone = String(snapshot.office_phone ?? '').trim();
   const officeEmail = String(snapshot.office_email ?? '').trim();
-  const officeMeta = officeName ? `<p class="meta">משרד: ${escapeHtml(officeName)}</p>` : '';
+  const officePrefix = ltr ? 'Office: ' : 'משרד: ';
+  const clientPrefix = ltr ? 'Client: ' : 'לקוח: ';
+  const officeMeta = officeName ? `<p class="meta">${officePrefix}${escapeHtml(officeName)}</p>` : '';
   const signatureLines = [
-    'בכבוד רב',
+    ltr ? 'Yours sincerely' : 'בכבוד רב',
     officeName,
     officePhone,
     officeEmail,
@@ -249,14 +318,17 @@ export function buildClientDocumentListPdfHtml(
     .filter((line) => line.length > 0)
     .map((line) => `<p>${escapeHtml(line)}</p>`)
     .join('');
+  const dir = ltr ? 'ltr' : 'rtl';
+  const textAlign = ltr ? 'left' : 'right';
+  const listPad = ltr ? '0 0 0 22px' : '0 22px 0 0';
   return `<!DOCTYPE html>
-<html lang="he" dir="rtl">
+<html lang="${lang}" dir="${dir}">
 <head>
 <meta charset="utf-8"/>
 <title>${escapeHtml(title)}</title>
 <style>
   @page { size: A4; margin: 18mm; }
-  html, body { direction: rtl; text-align: right; }
+  html, body { direction: ${dir}; text-align: ${textAlign}; }
   body {
     font-family: Arial, "Noto Sans Hebrew", "Segoe UI", sans-serif;
     color: #111111;
@@ -267,13 +339,13 @@ export function buildClientDocumentListPdfHtml(
   .logo img { max-width: 140px; max-height: 64px; object-fit: contain; }
   h1 { font-size: 20px; margin: 0 0 12px; }
   .meta { font-size: 14px; margin: 0 0 6px; }
-  ol { padding: 0 22px 0 0; margin: 18px 0 24px; }
+  ol { padding: ${listPad}; margin: 18px 0 24px; }
   li { margin: 0 0 12px; }
   .name { font-size: 15px; font-weight: 700; }
   .desc { font-size: 13px; font-weight: 400; margin-top: 4px; }
   .signature {
     margin-top: 32px;
-    text-align: right;
+    text-align: ${textAlign};
     page-break-inside: avoid;
     break-inside: avoid;
   }
@@ -284,7 +356,7 @@ export function buildClientDocumentListPdfHtml(
   ${logoHtml}
   <h1>${escapeHtml(title)}</h1>
   ${officeMeta}
-  <p class="meta">לקוח: ${escapeHtml(snapshot.client_name)}</p>
+  <p class="meta">${clientPrefix}${escapeHtml(snapshot.client_name)}</p>
   <p class="meta">${escapeHtml(snapshot.period_label)}</p>
   <ol>${itemsHtml}</ol>
   <div class="signature">${signatureLines}</div>

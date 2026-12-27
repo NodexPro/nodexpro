@@ -554,7 +554,7 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
     gap: 6px;
     padding-top: 4px;
     padding-right: 8px;
-    padding-bottom: 4px;
+    padding-bottom: 6px;
     padding-left: 56px;
   }
 

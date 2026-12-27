@@ -249,6 +249,27 @@ test('registry month tabs stay GET-only and paint annual/capital cells from back
   assert.doesNotMatch(viewSource, /new Date\(\)\.toISOString\(\)/);
 });
 
+test('date picker pointerdown cannot leave format-drag armed after the calendar closes', () => {
+  // Same date-field branch for annual_report and capital_declaration.
+  const editableBranch = viewSource.slice(
+    viewSource.indexOf('const dateInputId'),
+    viewSource.indexOf("if (col.cell_kind === 'checkbox' && col.key === 'material_brought')"),
+  );
+  assert.match(editableBranch, /onPointerDown=\{[\s\S]*?beginFormatPointerSelection[\s\S]*?preventDefault\(\)/);
+  assert.match(editableBranch, /pendingDatePickerRef/);
+  assert.match(editableBranch, /onChange=\{[\s\S]*?endFormatPointerGesture\(false\)/);
+  assert.match(viewSource, /endFormatPointerGesture/);
+  assert.match(viewSource, /addEventListener\('pointerup'/);
+  assert.match(viewSource, /addEventListener\('pointercancel'/);
+  assert.match(viewSource, /formatDragHoldsPrimaryButton/);
+  // Fix the gesture — do not CSS-mask the Excel selection frame.
+  assert.match(cssSource, /\.nx-co-sheet__table td\.is-format-selected/);
+  assert.doesNotMatch(
+    cssSource,
+    /\.nx-co-sheet__date-field[\s\S]{0,400}is-format-selected[\s\S]{0,120}display:\s*none/,
+  );
+});
+
 test('annual and capital registry calendars share one pending overlay', () => {
   assert.match(viewSource, /pendingFilingDateStateKey/);
   assert.match(viewSource, /displayedPendingIsoDate/);

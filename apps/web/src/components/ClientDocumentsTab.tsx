@@ -103,7 +103,11 @@ export function ClientDocumentsTab({
   const [notice, setNotice] = useState('');
   const [folderDlg, setFolderDlg] = useState<FolderDialog>(null);
   const [folderNameDraft, setFolderNameDraft] = useState('');
-  const [pendingOpenFolder, setPendingOpenFolder] = useState<{ folder_id: string; folder_name_he: string } | null>(null);
+  const [pendingOpenFolder, setPendingOpenFolder] = useState<{
+    folder_id: string;
+    folder_name_he: string;
+    folder_name_key?: string;
+  } | null>(null);
   /** Hide folder panel immediately on סגירה; server case catches up in background. */
   const [folderPanelDismissed, setFolderPanelDismissed] = useState(false);
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string | null>(null);
@@ -193,7 +197,11 @@ export function ClientDocumentsTab({
       setPendingOpenFolder(null);
     } else {
       if (openFolderInflightRef.current === folder.folder_id) return;
-      setPendingOpenFolder({ folder_id: folder.folder_id, folder_name_he: folder.name_he });
+      setPendingOpenFolder({
+        folder_id: folder.folder_id,
+        folder_name_he: folder.name_he,
+        folder_name_key: folder.name_key,
+      });
     }
     openFolderInflightRef.current = folder.folder_id;
     void runCommand('open_client_document_folder', { folder_id: folder.folder_id }, { skipBusy: true }).then((ok) => {
@@ -212,6 +220,7 @@ export function ClientDocumentsTab({
           setPendingOpenFolder({
             folder_id: documentsTab.open_folder.folder_id,
             folder_name_he: documentsTab.open_folder.folder_name_he,
+            folder_name_key: documentsTab.open_folder.folder_name_key,
           });
         }
       }
@@ -349,7 +358,7 @@ export function ClientDocumentsTab({
   const openFolderView = documentsTab.open_folder;
   const folderPanelTitle = localizeSystemLabel(
     t,
-    openFolderView?.folder_name_key,
+    openFolderView?.folder_name_key ?? pendingOpenFolder?.folder_name_key,
     openFolderView?.folder_name_he ?? pendingOpenFolder?.folder_name_he ?? '',
     lang,
   );

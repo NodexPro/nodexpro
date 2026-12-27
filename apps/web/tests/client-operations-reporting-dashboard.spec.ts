@@ -192,6 +192,8 @@ test('reporting KPI cards stay presentation-only:  submitted/total, wrap, no rem
   );
   assert.match(dashSlice, /card\.submitted_count/);
   assert.match(dashSlice, /card\.total_count/);
+  assert.match(dashSlice, /value_kind === 'count'/);
+  assert.match(dashSlice, /data-value-kind/);
   assert.doesNotMatch(dashSlice, /card\.remaining_count/);
   assert.doesNotMatch(dashSlice, /t\(.*remaining/);
   assert.doesNotMatch(viewSource, /submitted_count\s*\+/);
@@ -201,7 +203,11 @@ test('reporting KPI cards stay presentation-only:  submitted/total, wrap, no rem
   assert.match(viewSource, /reportingDashboard\.kpi_cards\.map/);
   assert.match(viewSource, /nx-co-registry__kpis/);
   assert.match(viewSource, /nx-co-registry__previous/);
-  assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpis[\s\S]*?overflow-x:\s*auto/);
+  const desktopKpiStrip = cssSource.slice(
+    cssSource.indexOf('.nx-co-sheet__reporting-kpis {'),
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi {'),
+  );
+  assert.doesNotMatch(desktopKpiStrip, /overflow-x:\s*auto/);
 });
 
 test('payments outstanding cube is not painted; seven filing cards share the strip', () => {

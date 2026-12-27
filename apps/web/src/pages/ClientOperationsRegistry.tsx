@@ -54,6 +54,7 @@ type ClientOperationsReportingDashboard = {
     total_count: number;
     remaining_count: number;
     remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
+    value_kind?: 'ratio' | 'count';
   }>;
   previous_periods: {
     incomplete_count: number;
