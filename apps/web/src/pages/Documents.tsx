@@ -59,6 +59,12 @@ export function Documents() {
     return label === key ? code : label;
   };
 
+  const lifecycleLabel = (state: string) => {
+    const key = `documents.lifecycle.${state}`;
+    const label = t(key);
+    return label === key ? state : label;
+  };
+
   useEffect(() => {
     if (!orgId) {
       setLoading(false);
@@ -203,9 +209,13 @@ export function Documents() {
                     className="is-clickable"
                     onClick={() => navigate(`/documents/${d.id}`)}
                   >
-                    <td data-label={t('documents.columns.title')}>{d.title ?? d.document_code ?? '—'}</td>
+                    <td data-label={t('documents.columns.title')}>
+                      <span className="nx-doc-title" title={d.title ?? d.document_code ?? ''}>
+                        {d.title ?? d.document_code ?? '—'}
+                      </span>
+                    </td>
                     <td data-label={t('documents.columns.type')}>{typeLabel(d.document_type_code)}</td>
-                    <td data-label={t('documents.columns.status')}>{d.lifecycle_state}</td>
+                    <td data-label={t('documents.columns.status')}>{lifecycleLabel(d.lifecycle_state)}</td>
                     <td data-label={t('documents.columns.date')}>
                       {(d.document_date ?? d.issue_date ?? d.created_at)
                         ? new Date(d.document_date ?? d.issue_date ?? d.created_at!).toLocaleDateString()

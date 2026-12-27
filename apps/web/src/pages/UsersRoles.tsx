@@ -240,7 +240,7 @@ export function UsersRoles() {
               <div className="nx-ur-owner__tag">{T('owner_section')}</div>
               {data.owners.map((o) => (
                 <div key={o.member_id} className={`nx-ur-owner__row${o.membership.status.code === 'active' ? '' : ' is-closed'}`}>
-                  <div className="nx-ur-owner__who">
+                  <div className="nx-ur-owner__who" data-label={T('name')}>
                     <div className="nx-ur-name">
                       {o.profile.display_name}
                       {o.is_self ? <span className="nx-ur-you">{T('you')}</span> : null}
@@ -249,9 +249,38 @@ export function UsersRoles() {
                       <div className="nx-ur-sub nx-ur-ltr">{o.profile.email}</div>
                     ) : null}
                   </div>
-                  {o.profile.phone ? <div className="nx-ur-owner__meta nx-ur-ltr">{o.profile.phone}</div> : null}
-                  <div className="nx-ur-owner__meta nx-ur-ltr">{o.membership.start_date ?? '—'}</div>
-                  <span className={`nx-ur-owner__status${o.membership.status.code === 'active' ? '' : ' is-closed'}`}>{o.membership.status.label}</span>
+                  {o.profile.email && o.profile.email !== o.profile.display_name ? (
+                    <div className="nx-ur-kv nx-ur-td--mobile-only" data-label={T('email')}>
+                      <span className="nx-ur-ltr">{o.profile.email}</span>
+                    </div>
+                  ) : null}
+                  {o.profile.phone ? (
+                    <div className="nx-ur-owner__meta" data-label={T('phone')}>
+                      <span className="nx-ur-ltr">{o.profile.phone}</span>
+                    </div>
+                  ) : null}
+                  <div className="nx-ur-kv nx-ur-td--mobile-only" data-label={T('role')}>
+                    {o.role.label}
+                  </div>
+                  {o.client_access.applicable ? (
+                    <div className="nx-ur-kv nx-ur-td--mobile-only" data-label={T('clients')}>
+                      {o.client_access.summary}
+                    </div>
+                  ) : null}
+                  {o.module_access.applicable ? (
+                    <div className="nx-ur-kv nx-ur-td--mobile-only" data-label={T('modules')}>
+                      {o.module_access.summary}
+                    </div>
+                  ) : null}
+                  <div className="nx-ur-owner__meta" data-label={T('start_date')}>
+                    <span className="nx-ur-ltr">{o.membership.start_date ?? '—'}</span>
+                  </div>
+                  <span
+                    className={`nx-ur-owner__status${o.membership.status.code === 'active' ? '' : ' is-closed'}`}
+                    data-label={T('status')}
+                  >
+                    {o.membership.status.label}
+                  </span>
                   <div className="nx-ur-actions">
                     {o.available_actions.edit_profile ? (
                       <RowIconAction
@@ -297,10 +326,16 @@ export function UsersRoles() {
                           {m.profile.phone ? <span className="nx-ur-sub nx-ur-ltr">{m.profile.phone}</span> : null}
                         </div>
                       </td>
+                      <td className="nx-ur-td--mobile-only" data-label={T('email')}>
+                        <span className="nx-ur-ltr">{m.profile.email && m.profile.email !== m.profile.display_name ? m.profile.email : '—'}</span>
+                      </td>
+                      <td className="nx-ur-td--mobile-only" data-label={T('phone')}>
+                        <span className="nx-ur-ltr">{m.profile.phone || '—'}</span>
+                      </td>
                       <td data-label={T('role')}>{m.role.label}</td>
                       <td data-label={T('clients')}>{m.client_access.summary}</td>
                       <td data-label={T('modules')}>{m.module_access.summary}</td>
-                      <td className="nx-ur-ltr" data-label={T('start_date')}>{m.membership.start_date ?? '—'}</td>
+                      <td data-label={T('start_date')}><span className="nx-ur-ltr">{m.membership.start_date ?? '—'}</span></td>
                       <td data-label={T('status')}>
                         <span className={`nx-ur-badge nx-ur-badge--${m.membership.status.code}`}>
                           {m.membership.status.label}
@@ -369,7 +404,7 @@ export function UsersRoles() {
                 <tbody>
                   {data.invitations.map((inv) => (
                     <tr key={inv.invitation_id}>
-                      <td className="nx-ur-ltr" data-label={T('email')}>{inv.email}</td>
+                      <td data-label={T('email')}><span className="nx-ur-ltr">{inv.email}</span></td>
                       <td data-label={T('role')}>{inv.role.label}</td>
                       <td data-label={T('status')}>
                         <span className={`nx-ur-badge nx-ur-badge--${inv.status.code}`}>{inv.status.label}</span>

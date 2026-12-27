@@ -158,6 +158,15 @@ test('EN/HE reporting dashboard keys exist without hardcoded Hebrew chrome in th
   assert.match(dashSlice, /card\.total_count/);
 });
 
+test('desktop and mobile previous periods render the same aggregate counts', () => {
+  assert.match(viewSource, /previous\.incomplete_count/);
+  assert.match(viewSource, /previous\.overdue_count/);
+  assert.match(viewSource, /item\.overdue \? 'is-overdue'/);
+  assert.match(viewSource, /nx-co-sheet__mobile-previous">\{renderPreviousPeriods\(\)\}/);
+  assert.equal((viewSource.match(/function renderPreviousPeriods|const renderPreviousPeriods/g) ?? []).length, 1);
+  assert.doesNotMatch(viewSource, /open_overdue_count\s*\+\s*previous/);
+});
+
 test('10.26 row chrome renders backend tones; previous KPI overdue is not applied to rows', () => {
   assert.match(viewSource, /clientOperationsRegistryRowWashClass\(row\)/);
   assert.match(viewSource, /filingCellPresentationClass\(reportingCell\)/);

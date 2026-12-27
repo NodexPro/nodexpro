@@ -67,6 +67,10 @@ import {
 import { incomeTaxDeductionsObligationCoversOperationalPeriod } from './client-operations-income-tax-deductions-handling.pure.js';
 import { deductionFileClosedForPeriod } from './client-operations-deduction-file-closure.pure.js';
 import {
+  shouldSkipVatOfficeWorkForHandling,
+  type VatHandlingRevision,
+} from './client-operations-vat-handling.pure.js';
+import {
   CLIENT_OPERATIONS_OPERATIONAL_REPORTING_FILTER_COLUMN_KEYS,
   type ClientOperationsOperationalReportingFilterColumnKey,
   type ClientOperationsRegistryRowFilterFacets,
@@ -702,6 +706,8 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       national_insurance_deductions?: readonly OfficeInactivityInterval[];
     }
   >;
+  /** Already-loaded VAT טיפול חיצוני revisions — no extra query. */
+  vatHandlingByClient?: ReadonlyMap<string, readonly VatHandlingRevision[]>;
 }): ClientOperationsReportingPreviousPeriods {
   const facts: ClientOperationsPreviousPeriodFact[] = [];
   for (const snap of input.load.previousSnapshots) {
@@ -746,10 +752,14 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       vatFreq,
       tax?.vat_type ?? null,
     );
+    const vatOfficeSkipped = shouldSkipVatOfficeWorkForHandling({
+      periodKey,
+      revisions: input.vatHandlingByClient?.get(snap.client_id) ?? [],
+    });
     checks.push({
       applicable: previousPeriodReportingFamilyApplicable({
         snapshotApplicable: Boolean(snap.vat_applicable),
-        notRelevant: isFilingNotApplicableStatus(vatFact?.status),
+        notRelevant: isFilingNotApplicableStatus(vatFact?.status) || vatOfficeSkipped,
       }),
       submitted: isFilingSubmittedStatus(vatFact?.status),
       due: vatDue,

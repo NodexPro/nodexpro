@@ -34,14 +34,19 @@ test('CO mobile workspace hides the working table at 768px and does not convert 
   assert.match(mobileCss, /\.nx-co-sheet__toolbar[\s\S]*?display:\s*none\s*!important/);
   assert.match(css, /nx-co-registry__kpis \{\s*overflow-x:\s*hidden/);
   assert.match(css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(shell, /@media \(max-width: 768px\)[\s\S]*nx-co-app-header__title-wrap[\s\S]*display:\s*none/);
+  assert.match(css, /aspect-ratio:\s*1\s*\/\s*1/);
+  assert.match(shell, /@media \(max-width: 768px\)[\s\S]*nx-co-app-header__search-slot[\s\S]*display:\s*none/);
   assert.match(desktopCss, /\.nx-co-sheet__reporting-period,\s*\.nx-co-sheet__mobile-previous\s*\{[^}]*display:\s*none/s);
   assert.match(mobileCss, /\.nx-co-sheet__period-tabs-scroll,\s*\.nx-co-sheet__period-tabs-extra\s*\{[^}]*display:\s*none\s*!important/s);
   assert.match(mobileCss, /\.nx-co-sheet__reporting-period\s*\{[^}]*display:\s*flex/s);
   assert.match(mobileCss, /\.nx-co-sheet__period-tabs\s*\{[^}]*order:\s*-1/s);
   assert.match(view, /value_kind === 'count'/);
   const mobileShell = shell.slice(shell.indexOf('@media (max-width: 768px)'));
-  assert.match(mobileShell, /nx-co-app-header__title-wrap[\s\S]*display:\s*none/);
+  assert.match(mobileShell, /nx-co-app-header__title-wrap\s*\{[^}]*display:\s*inline-flex/);
+  assert.doesNotMatch(
+    mobileShell,
+    /nx-co-app-header__title-wrap,\s*\.nx-co-app-header__search-slot\s*\{[^}]*display:\s*none/,
+  );
   assert.match(mobileShell, /nx-co-app-header__search-slot[\s\S]*display:\s*none/);
   assert.equal(
     en.clientOperations.mobileDesktopOnly,

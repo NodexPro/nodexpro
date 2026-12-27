@@ -3045,6 +3045,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
       }),
     ),
     deductionFileClosureByClient,
+    vatHandlingByClient,
   });
   return finishMaterialization(
     sharedInputs,

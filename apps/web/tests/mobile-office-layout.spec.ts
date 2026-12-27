@@ -41,6 +41,7 @@ test('mobile dashboard and CO KPIs use a two-column grid without page-level KPI 
 
 test('mobile dashboard sits beside the hamburger and hides the closed sidebar orb', () => {
   assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-left:\s*52px/);
+  assert.match(mobile, /\.t1-pageMain--dashboard[\s\S]*padding-top:\s*8px/);
   assert.match(tokens, /t1-mobile-nav-toggle__bars/);
   assert.match(tokens, /\.t1-sidebar--mobile:not\(\.is-open\)[\s\S]*visibility:\s*hidden/);
 });

@@ -291,12 +291,7 @@ export function Clients() {
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
-  const [listLayout, setListLayout] = useState<'table' | 'cards'>('table');
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    if (window.matchMedia('(max-width: 768px)').matches) setListLayout('cards');
-  }, []);
+  const [listLayout] = useState<'table' | 'cards'>('table');
 
   const orgId = auth.status === 'authenticated' ? auth.me.activeOrganizationId : null;
   const officeActions = auth.status === 'authenticated' && Array.isArray(auth.me.available_actions)
@@ -848,27 +843,36 @@ export function Clients() {
     <div className="nx-glass-page nx-glass-page--wide nx-clients nx-clients--deep-ocean nx-office-ocean" dir={dir} lang={lang}>
       <h1 className="nx-glass-title">{t('clients.title')}</h1>
       <p className="nx-glass-subtitle">{t('clients.subtitle')}</p>
+      <p className="nx-office-mobile-desktop-only" data-testid="clients-mobile-desktop-only" role="note">
+        <span className="nx-office-mobile-desktop-only__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false">
+            <rect x="3" y="4" width="18" height="12" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.7" />
+            <path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          </svg>
+        </span>
+        <span>{t('clients.mobileDesktopOnly')}</span>
+      </p>
 
       <section className="nx-glass-card">
         <div className="nx-clients-toolbar">
         <div className="nx-clients-toolbar__row">
           {canWrite && (
-            <button type="button" onClick={openCreateClient} className="nx-glass-btn nx-glass-btn--purple">
+            <button type="button" onClick={openCreateClient} className="nx-glass-btn nx-glass-btn--purple nx-office-desktop-only">
               {t('clients.newClient')}
             </button>
           )}
           {canWrite && canImport && (
             <>
-              <button type="button" onClick={() => openImportPanel('.csv')} className="nx-glass-btn nx-glass-btn--secondary">
+              <button type="button" onClick={() => openImportPanel('.csv')} className="nx-glass-btn nx-glass-btn--secondary nx-office-desktop-only">
                 {t('clients.importCsv')}
               </button>
-              <button type="button" onClick={() => openImportPanel('.xlsx')} className="nx-glass-btn nx-glass-btn--secondary">
+              <button type="button" onClick={() => openImportPanel('.xlsx')} className="nx-glass-btn nx-glass-btn--secondary nx-office-desktop-only">
                 {t('clients.importExcel')}
               </button>
             </>
           )}
           {canWrite && (
-            <button type="button" onClick={downloadExport} disabled={exportLoading} className="nx-glass-btn nx-glass-btn--secondary">
+            <button type="button" onClick={downloadExport} disabled={exportLoading} className="nx-glass-btn nx-glass-btn--secondary nx-office-desktop-only">
               {exportLoading ? t('common.loading') : t('clients.exportCsv')}
             </button>
           )}
@@ -1572,18 +1576,18 @@ export function Clients() {
                       aria-label={t('clients.selectRow').replace('{{name}}', c.display_name)}
                     />
                   </td>
-                  <td>{c.display_name}</td>
-                  <td className="nx-clients-table__tax nx-clients-table__mono">
+                  <td data-label={t('clients.table.name')}>{c.display_name}</td>
+                  <td className="nx-clients-table__tax nx-clients-table__mono" data-label={t('clients.table.taxId')}>
                     <span className="nx-ltr">{c.tax_id ?? '—'}</span>
                   </td>
-                  <td>{businessTypeDisplay(c)}</td>
-                  <td className="nx-clients-table__contact nx-ltr">{c.email?.trim() || '—'}</td>
-                  <td className="nx-clients-table__contact nx-ltr">{c.phone?.trim() || '—'}</td>
-                  <td>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</td>
-                  <td className="nx-clients-table__muted">
+                  <td data-label={t('clients.table.type')}>{businessTypeDisplay(c)}</td>
+                  <td className="nx-clients-table__contact" data-label={t('clients.table.email')}><span className="nx-ltr">{c.email?.trim() || '—'}</span></td>
+                  <td className="nx-clients-table__contact" data-label={t('clients.table.phone')}><span className="nx-ltr">{c.phone?.trim() || '—'}</span></td>
+                  <td data-label={t('clients.table.status')}>{lookupLabel(t, `clients.statusValue.${c.status}`, c.status)}</td>
+                  <td className="nx-clients-table__muted" data-label={t('clients.updated')}>
                     {c.updated_at ? new Date(c.updated_at).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB') : '—'}
                   </td>
-                  <td>{c.is_archived ? <span className="nx-clients-table__muted">{t('common.archived')}</span> : null}</td>
+                  <td data-label="">{c.is_archived ? <span className="nx-clients-table__muted">{t('common.archived')}</span> : null}</td>
                 </tr>
               ))}
             </tbody>

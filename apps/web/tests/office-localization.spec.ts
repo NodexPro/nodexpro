@@ -74,7 +74,7 @@ test('11. email, phone, URL, and identifiers stay LTR', () => {
   assert.match(clients, /className="nx-glass-input nx-ltr"/);
   assert.match(clients, /nx-clients-table__tax nx-clients-table__mono/);
   assert.match(clients, /className="nx-ltr"/);
-  assert.match(clients, /<td className="nx-ltr">\{r\.tax_id\}<\/td>/);
+  assert.match(clients, /<td className="nx-ltr">\{row\.tax_id\}<\/td>/);
   assert.match(users, /type="email"[\s\S]*dir="ltr"/);
 });
 

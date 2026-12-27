@@ -326,9 +326,7 @@ function editModalSectionTitle(
 
 /** שורות grid לפי מפתחות — רק layout; אותם שדות מהאגרגט (fees_agreement) */
 const FEES_AGREEMENT_FIELD_ROWS: string[][] = [
-  ['has_agreement'],
-  ['agreement_start_date', 'agreement_end_date'],
-  ['agreement_status'],
+  ['has_agreement', 'agreement_start_date', 'agreement_end_date', 'agreement_status'],
 ];
 
 /** הסכם במודאל — סדר ושדות מהאגרגט בלבד (visible + editable) */

@@ -97,6 +97,7 @@
   "clients": {
     "title": "Clients",
     "subtitle": "Shared master records. Identity by tax ID (HP).",
+    "mobileDesktopOnly": "To work and access the full version of the system, please switch to the desktop version.",
     "newClient": "New client",
     "search": "Search",
     "searchPlaceholder": "Search clients…",
@@ -897,6 +898,17 @@
       "status": "Status",
       "date": "Date",
       "amount": "Amount"
+    },
+    "lifecycle": {
+      "uploaded": "Uploaded",
+      "pending_classification": "Pending classification",
+      "classified": "Classified",
+      "linked": "Linked",
+      "reviewed": "Reviewed",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "archived": "Archived",
+      "superseded": "Superseded"
     },
     "fields": {
       "title": "Title",

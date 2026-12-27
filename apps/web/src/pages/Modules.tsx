@@ -27,6 +27,7 @@ import {
 } from '../modules/module-catalog-copy.pure';
 import '../styles/nx-glass-surface.css';
 import '../styles/nx-modules-showcase.css';
+import '../styles/nx-mobile-office.css';
 
 function WarningGlyph() {
   return (

@@ -44,4 +44,15 @@ test('headcount trend title is HE/EN from catalog keys', () => {
   assert.equal(he.clientOperations.payroll.turnoverEmpty, 'אין נתוני מספר עובדים לפי חודשים');
   assert.equal(en.clientOperations.payroll.turnoverEmpty, 'No monthly headcount data yet');
   assert.match(payrollSrc, /clientOperations\.payroll\.turnoverChart/);
+  assert.match(payrollSrc, /localizeSystemLabel\(t, chart\?\.title_key/);
+  const i18nSrc = readFileSync(join(dir, '../src/i18n/I18nProvider.tsx'), 'utf8');
+  assert.match(i18nSrc, /\/public\/i18n\/\$\{encodeURIComponent\(lang\)\}/);
+  assert.match(i18nSrc, /published && overlayValueAllowedForLocale\(published, lang\)/);
+  assert.doesNotMatch(payrollSrc, /Employee turnover chart/);
+  const payrollService = readFileSync(
+    join(dir, '../../api/src/domains/client-operations/client-payroll-tab.service.ts'),
+    'utf8',
+  );
+  assert.match(payrollService, /title_key:\s*CO_UI\.payroll\.turnoverChart/);
+  assert.match(payrollService, /mergeEmployeesGraphPoint\(current\.employees_graph_json, periodKey, count\)/);
 });

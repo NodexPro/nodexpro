@@ -177,8 +177,11 @@ export async function buildAnnualClientDocumentListSection(input: {
   documentRows: Array<Record<string, unknown>>;
   clientEmailPromise?: Promise<string | null>;
   docflowThreadsPromise?: Promise<Array<{ thread_id: string; label: string }>>;
+  /** Existing PDF language source (`ctx.user.uiLanguage`) — not a second truth. */
+  lang?: unknown;
 }): Promise<AnnualClientDocumentListSection> {
-  const items = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput));
+  const lang = resolveClientDocumentListPdfLang(input.lang);
+  const items = projectClientDocumentListItems(input.documentRows.map(asDocumentListInput), lang);
   const [sends, threads, clientEmail] = await Promise.all([
     loadDocumentListSends(input.orgId, input.clientId, input.scope),
     input.docflowThreadsPromise ?? loadDocflowThreads(input.orgId, input.clientId),
@@ -212,6 +215,7 @@ export function emptyAnnualClientDocumentListSection(
   canEdit: boolean,
   documentRows: Array<Record<string, unknown>> = [],
   scope: AnnualTabScope = 'annual_report',
+  lang?: unknown,
 ): AnnualClientDocumentListSection {
   return {
     ...documentListSectionCopy(scope),
@@ -219,7 +223,10 @@ export function emptyAnnualClientDocumentListSection(
     can_send: false,
     can_send_email: false,
     recipient_email: null,
-    items: projectClientDocumentListItems(documentRows.map(asDocumentListInput)),
+    items: projectClientDocumentListItems(
+      documentRows.map(asDocumentListInput),
+      resolveClientDocumentListPdfLang(lang),
+    ),
     preview: { file_asset_id: null, generated_at: null, can_open: false },
     send_history: [],
     docflow_threads: [],

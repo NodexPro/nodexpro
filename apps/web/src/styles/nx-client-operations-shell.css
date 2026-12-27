@@ -556,16 +556,28 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
     padding-right: 8px;
     padding-bottom: 6px;
     padding-left: 56px;
+    overflow-x: hidden;
   }
 
-  .nx-co-app-header__title-wrap,
+  .nx-co-app-header__title-wrap {
+    display: inline-flex;
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .nx-co-app-header__title {
+    font-size: 16px;
+  }
+
   .nx-co-app-header__search-slot {
     display: none;
   }
 
   .nx-co-app-header__end {
     grid-column: 1;
-    grid-row: 1;
+    grid-row: 2;
     justify-self: stretch;
     width: 100%;
   }

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deductionFileClosedForPeriod } from '../../src/domains/client-operations/client-operations-deduction-file-closure.pure.js';
 import { previousPeriodReportingFamilyApplicable } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
+import { shouldSkipVatOfficeWorkForHandling } from '../../src/domains/client-operations/client-operations-vat-handling.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -99,6 +100,30 @@ test('waiting_for_salary_data is not a not_relevant / inactive gate; open file s
   );
 });
 
+test('VAT טיפול חיצוני from 11.26 drops previous VAT debt for that month; 10.26 stays', () => {
+  const revisions = [{ effective_from_period_key: '2026-11', handling: 'external' as const }];
+  assert.equal(shouldSkipVatOfficeWorkForHandling({ periodKey: '2026-11', revisions }), true);
+  assert.equal(shouldSkipVatOfficeWorkForHandling({ periodKey: '2026-10', revisions }), false);
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      notRelevant: shouldSkipVatOfficeWorkForHandling({ periodKey: '2026-11', revisions }),
+    }),
+    false,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      notRelevant: shouldSkipVatOfficeWorkForHandling({ periodKey: '2026-10', revisions }),
+    }),
+    true,
+  );
+});
+
+test('ITA snapshot-applicable 11.26 is still a debt; live handling is not applied retroactively', () => {
+  assert.equal(previousPeriodReportingFamilyApplicable({ snapshotApplicable: true }), true);
+});
+
 test('previous debts reuse loaded closure intervals — no second query, KPI path untouched', () => {
   const registry = readFileSync(
     join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
@@ -117,10 +142,14 @@ test('previous debts reuse loaded closure intervals — no second query, KPI pat
   );
   const previousCall = registry.slice(previousStart, previousStart + 1600);
   assert.match(previousCall, /deductionFileClosureByClient/);
+  assert.match(previousCall, /vatHandlingByClient/);
   assert.doesNotMatch(previousCall, /loadDeductionFileClosureIntervals/);
+  assert.doesNotMatch(previousCall, /loadVatHandlingRevisionsForClients/);
   assert.match(dashboardService, /deductionFileClosedForPeriod/);
   assert.match(dashboardService, /previousPeriodReportingFamilyApplicable/);
+  assert.match(dashboardService, /shouldSkipVatOfficeWorkForHandling/);
   assert.doesNotMatch(dashboardService, /loadDeductionFileClosureIntervals/);
+  assert.doesNotMatch(dashboardService, /loadVatHandlingRevisionsForClients/);
   const attachFn = dashboardService.slice(
     dashboardService.indexOf('export function attachReportingPresentationToRegistryRow'),
     dashboardService.indexOf('export function buildPreviousPeriodFactsFromLoad'),

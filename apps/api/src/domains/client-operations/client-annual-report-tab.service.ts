@@ -2572,6 +2572,7 @@ export async function getAnnualTabReadModel(
           }) as unknown as Array<Record<string, unknown>>,
           clientEmailPromise: options?.share?.clientEmailPromise,
           docflowThreadsPromise: options?.share?.docflowThreadsPromise,
+          lang: ctx.user.uiLanguage,
         }),
         loadClientReceivedDocumentsSection({
           ctx,

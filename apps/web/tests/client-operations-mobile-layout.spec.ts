@@ -20,6 +20,7 @@ const MOBILE_VIEWPORTS = [
   [320, 568],
   [375, 667],
   [390, 844],
+  [400, 611],
   [430, 932],
 ] as const;
 
@@ -136,6 +137,18 @@ function fixtureHtml(lang: 'he' | 'en'): string {
                 </div>
               </div>
               <div class="nx-co-sheet__period-tabs" data-testid="client-operations-period-tabs">
+                <label class="nx-co-sheet__work-year">
+                  <span class="nx-co-sheet__work-year-label">${lang === 'he' ? 'שנת עבודה' : 'Work year'}</span>
+                  <select class="nx-co-sheet__work-year-select" data-testid="client-operations-work-year-select">
+                    <option>2026</option>
+                  </select>
+                </label>
+                <label class="nx-co-sheet__reporting-period">
+                  <span class="nx-co-sheet__work-year-label">${lang === 'he' ? 'תקופת דיווח' : 'Reporting period'}</span>
+                  <select class="nx-co-sheet__work-year-select" data-testid="client-operations-reporting-period-select">
+                    <option>12.26</option>
+                  </select>
+                </label>
                 <div class="nx-co-sheet__period-tabs-scroll" role="tablist">${months}</div>
               </div>
             </div>
@@ -159,6 +172,8 @@ const MEASURE = `(() => {
   const workspaceSelect = document.querySelector('.nx-co-app-header__workspace-select');
   const filters = document.querySelector('[data-testid="client-operations-filter-bar"]');
   const tabs = document.querySelector('[data-testid="client-operations-period-tabs"]');
+  const yearSelect = document.querySelector('[data-testid="client-operations-work-year-select"]');
+  const periodSelect = document.querySelector('[data-testid="client-operations-reporting-period-select"]');
   const kpis = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi')];
   const labels = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi-label')];
   const fracs = [...document.querySelectorAll('.nx-co-sheet__reporting-kpi-frac')];
@@ -183,6 +198,8 @@ const MEASURE = `(() => {
     selectVisible: workspaceSelect ? workspaceSelect.getBoundingClientRect().height > 0 : false,
     filtersVisible: filters ? filters.getBoundingClientRect().height > 0 : false,
     tabsVisible: tabs ? tabs.getBoundingClientRect().height > 0 : false,
+    yearVisible: yearSelect ? yearSelect.getBoundingClientRect().height > 0 : false,
+    periodVisible: periodSelect ? periodSelect.getBoundingClientRect().height > 0 : false,
     kpiCount: kpis.length,
     kpiRects,
     labelOverflow: labels.map((node) => node.scrollWidth - node.clientWidth),
@@ -205,6 +222,8 @@ type Measure = {
   selectVisible: boolean;
   filtersVisible: boolean;
   tabsVisible: boolean;
+  yearVisible: boolean;
+  periodVisible: boolean;
   kpiCount: number;
   kpiRects: { w: number; h: number; t: number; l: number }[];
   labelOverflow: number[];
@@ -313,13 +332,15 @@ function assertMobileMeasure(box: Measure, width: number, lang: string) {
   assert.ok(box.docW <= box.w + 1, `${tag} horizontal overflow (${box.docW} > ${box.w})`);
   assert.equal(box.workspaceDisplay, 'none', `${tag} working table still visible`);
   assert.equal(box.toolbarDisplay, 'none', `${tag} Excel toolbar still visible`);
-  assert.equal(box.titleDisplay, 'none', `${tag} module title still visible`);
+  assert.notEqual(box.titleDisplay, 'none', `${tag} module title hidden`);
   assert.equal(box.searchDisplay, 'none', `${tag} header KPI slot still visible`);
   assert.equal(box.noticeVisible, true, `${tag} desktop-only notice missing`);
   assert.equal(box.todoVisible, true, `${tag} Tasks button missing`);
   assert.equal(box.selectVisible, true, `${tag} employee selector missing`);
   assert.equal(box.filtersVisible, true, `${tag} filters missing`);
   assert.equal(box.tabsVisible, true, `${tag} period tabs missing`);
+  assert.equal(box.yearVisible, true, `${tag} work-year selector missing`);
+  assert.equal(box.periodVisible, true, `${tag} reporting-period selector missing`);
   assert.equal(box.kpiCount, 7, `${tag} expected 7 aggregate KPI cards`);
   const widths = box.kpiRects.map((item) => item.w);
   const heights = box.kpiRects.map((item) => item.h);
@@ -328,6 +349,10 @@ function assertMobileMeasure(box: Measure, width: number, lang: string) {
   assert.equal(firstRow.length, 2, `${tag} first KPI row is not two equal squares (${firstRow.length})`);
   assert.ok(Math.abs(firstRow[0].w - firstRow[1].w) <= 2, `${tag} KPI widths differ ${firstRow[0].w} vs ${firstRow[1].w}`);
   assert.ok(Math.abs(firstRow[0].h - firstRow[1].h) <= 2, `${tag} KPI heights differ ${firstRow[0].h} vs ${firstRow[1].h}`);
+  assert.ok(
+    box.kpiRects.every((item) => Math.abs(item.w - item.h) <= 3),
+    `${tag} KPI not 1:1 ${widths.map((w, i) => `${w}x${heights[i]}`).join(',')}`,
+  );
   const last = box.kpiRects[box.kpiRects.length - 1];
   assert.ok(Math.abs(last.w - firstRow[0].w) <= 2, `${tag} last KPI stretched ${last.w} vs ${firstRow[0].w}`);
   assert.ok(

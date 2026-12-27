@@ -14,6 +14,7 @@ import '../styles/nx-glass-surface.css';
 import '../styles/nx-settings-deep-ocean.css';
 import '../styles/nx-office-deep-ocean.css';
 import '../styles/nx-billing.css';
+import '../styles/nx-mobile-office.css';
 
 type BillingTab = { id: string; label: string };
 

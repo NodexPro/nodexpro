@@ -97,6 +97,7 @@
   "clients": {
     "title": "לקוחות",
     "subtitle": "רשומת מאסטר משותפת. זיהוי לפי ח.פ / מספר עוסק.",
+    "mobileDesktopOnly": "לצורך עבודה וגישה לגרסה המלאה של המערכת, יש לעבור לגרסת המחשב.",
     "newClient": "לקוח חדש",
     "search": "חיפוש",
     "searchPlaceholder": "חיפוש לקוחות…",
@@ -897,6 +898,17 @@
       "status": "סטטוס",
       "date": "תאריך",
       "amount": "סכום"
+    },
+    "lifecycle": {
+      "uploaded": "הועלה",
+      "pending_classification": "ממתין לסיווג",
+      "classified": "מסווג",
+      "linked": "מקושר",
+      "reviewed": "נבדק",
+      "approved": "אושר",
+      "rejected": "נדחה",
+      "archived": "בארכיון",
+      "superseded": "הוחלף"
     },
     "fields": {
       "title": "כותרת",

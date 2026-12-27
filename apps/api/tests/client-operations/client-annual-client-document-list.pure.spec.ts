@@ -38,6 +38,23 @@ test('annual PDF email subject is the canonical Hebrew title', () => {
   assert.equal(clientDocumentListPdfTitle('capital_declaration', 'en'), CAPITAL_CLIENT_DOCUMENT_LIST_PDF_TITLE_EN);
 });
 
+test('Create PDF modal read-model uses ctx.user.uiLanguage — same source as generate PDF', () => {
+  const listService = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-annual-client-document-list.service.ts'),
+    'utf8',
+  );
+  const tabService = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-annual-report-tab.service.ts'),
+    'utf8',
+  );
+  const builder = listService.slice(listService.indexOf('export async function buildAnnualClientDocumentListSection'));
+  assert.match(builder, /resolveClientDocumentListPdfLang\(input\.lang\)/);
+  assert.match(builder, /projectClientDocumentListItems\([^,]+,\s*lang\)/);
+  const call = tabService.slice(tabService.indexOf('buildAnnualClientDocumentListSection({'));
+  assert.match(call.slice(0, 900), /lang:\s*ctx\.user\.uiLanguage/);
+  assert.match(listService, /resolveClientDocumentListPdfLang\(input\.ctx\.user\.uiLanguage\)/);
+});
+
 test('EN Create PDF uses standard catalog names and keeps custom / renamed rows', () => {
   const items = projectClientDocumentListItems(
     [

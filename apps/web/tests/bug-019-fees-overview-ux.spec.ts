@@ -115,6 +115,17 @@ test('BUG-019 fees editor keeps header, close, and save visible while body scrol
   assert.match(workspaceFeesCss, /width:\s*min\(1120px/);
 });
 
+test('fees agreement editor keeps four contract fields on one compact desktop row', () => {
+  assert.match(
+    feesSrc,
+    /\['has_agreement',\s*'agreement_start_date',\s*'agreement_end_date',\s*'agreement_status'\]/,
+  );
+  assert.doesNotMatch(feesSrc, /\['has_agreement'\],/);
+  assert.match(feesSrc, /nx-fees-modal-agreement-row--compact-4/);
+  assert.match(feesCss, /\.nx-fees-modal-agreement-row--compact-4 \{/);
+  assert.match(feesSrc, /update_fee_agreement/);
+});
+
 test('BUG-019 does not change fees commands, payroll/history editors, or nested dialog contract', () => {
   assert.match(feesSrc, /moduleClientOperationsFeesCommands/);
   assert.doesNotMatch(feesSrc, /method:\s*'PATCH'/);
