@@ -5,7 +5,48 @@
  * Arial is a system font on Windows and macOS. Embedding Arial files
  * requires a Monotype license — this app does not bundle Arial and
  * does not substitute other text typefaces.
+ *
+ * Arial ships only Regular (400) and Bold (700). UI weights 500/600/800/900
+ * must stay on those Arial faces. Without local faces covering the full
+ * weight range, Chrome picks Segoe UI / Roboto from `sans-serif` and
+ * native date fields render the OS UI font.
  */
+
+@font-face {
+  font-family: Arial;
+  src: local("Arial"), local("ArialMT"), local("Arial Hebrew"), local("ArialHebrew");
+  font-style: normal;
+  font-weight: 100 599;
+  font-stretch: 50% 200%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Arial;
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Arial Hebrew Bold"), local("ArialHebrew-Bold");
+  font-style: normal;
+  font-weight: 600 900;
+  font-stretch: 50% 200%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Arial;
+  src: local("Arial Italic"), local("Arial-ItalicMT");
+  font-style: italic;
+  font-weight: 100 599;
+  font-stretch: 50% 200%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Arial;
+  src: local("Arial Bold Italic"), local("Arial-BoldItalicMT");
+  font-style: italic;
+  font-weight: 600 900;
+  font-stretch: 50% 200%;
+  font-display: swap;
+}
 
 :root {
   --nx-font-family: Arial;
@@ -25,8 +66,28 @@ input,
 select,
 textarea,
 optgroup,
-option {
+option,
+::file-selector-button {
   font-family: var(--nx-font-family);
+}
+
+input::-webkit-datetime-edit,
+input::-webkit-datetime-edit-fields-wrapper,
+input::-webkit-datetime-edit-text,
+input::-webkit-datetime-edit-month-field,
+input::-webkit-datetime-edit-day-field,
+input::-webkit-datetime-edit-year-field,
+input::-webkit-datetime-edit-hour-field,
+input::-webkit-datetime-edit-minute-field,
+input::-webkit-datetime-edit-second-field,
+input::-webkit-datetime-edit-ampm-field,
+input::-webkit-inner-spin-button,
+input::-webkit-calendar-picker-indicator {
+  font-family: var(--nx-font-family);
+}
+
+::placeholder {
+  font-family: inherit;
 }
 
 svg text,

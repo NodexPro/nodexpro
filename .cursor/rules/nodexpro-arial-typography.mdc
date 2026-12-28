@@ -12,6 +12,7 @@ The only UI text font is **Arial**. Source: `apps/web/src/styles/nx-typography.c
 - New CSS/components inherit Arial. Use `var(--nx-font-family)` or omit `font-family`.
 - Form controls, SVG `<text>`, tables, KPIs, modals, landing, Platform Owner: Arial.
 - HE and EN, desktop and mobile.
+- Arial has only Regular/Bold. Do not let weights 500/600/800/900 fall through to Segoe UI, Roboto, or `sans-serif`. Local `@font-face` in `nx-typography.css` maps those weights onto Arial. Native date/time internals (`::-webkit-datetime-edit*`) must set `font-family` explicitly.
 
 ## Forbidden
 

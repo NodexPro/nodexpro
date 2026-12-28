@@ -19,6 +19,10 @@ test('App loads the global Arial typography source first', () => {
   assert.ok(app.indexOf("import './styles/nx-typography.css'") < app.indexOf('from \'react\''));
   assert.match(tokens, /--nx-font-family:\s*Arial/);
   assert.match(tokens, /font-family:\s*var\(--nx-font-family\)/);
+  assert.match(tokens, /src:\s*local\("Arial"\)/);
+  assert.match(tokens, /font-weight:\s*100 599/);
+  assert.match(tokens, /font-weight:\s*600 900/);
+  assert.match(tokens, /input::-webkit-datetime-edit/);
   const html = readFileSync(join(webRoot, 'index.html'), 'utf8');
   assert.doesNotMatch(html, /fonts\.googleapis\.com/);
 });
