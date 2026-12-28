@@ -1,0 +1,35 @@
+/**
+ * NodexPro global typography lock.
+ *
+ * Single source: Arial for HE and EN, every surface.
+ * Arial is a system font on Windows and macOS. Embedding Arial files
+ * requires a Monotype license — this app does not bundle Arial and
+ * does not substitute other text typefaces.
+ */
+
+:root {
+  --nx-font-family: Arial;
+}
+
+html {
+  font-family: var(--nx-font-family);
+}
+
+body,
+#root {
+  font-family: inherit;
+}
+
+button,
+input,
+select,
+textarea,
+optgroup,
+option {
+  font-family: var(--nx-font-family);
+}
+
+svg text,
+svg tspan {
+  font-family: var(--nx-font-family);
+}

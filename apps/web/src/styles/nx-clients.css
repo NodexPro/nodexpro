@@ -288,7 +288,7 @@
 }
 
 .nx-clients-table__mono {
-  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--nx-font-family);
 }
 
 .nx-clients-table__muted {
@@ -848,7 +848,7 @@
 }
 
 .nx-clients-input--mono {
-  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--nx-font-family);
 }
 
 .nx-ltr {

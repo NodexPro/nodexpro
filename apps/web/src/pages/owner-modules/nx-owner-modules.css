@@ -6,7 +6,7 @@
   min-height: 100vh;
   background: #f7f8fa;
   color: #111827;
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--nx-font-family);
 }
 
 .nx-owner-shell__sidebar {

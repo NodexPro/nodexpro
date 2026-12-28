@@ -378,7 +378,7 @@ textarea.nx-glass-input {
 }
 
 .nx-glass-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--nx-font-family);
   font-size: 13px;
   color: rgba(238, 246, 255, 0.62);
 }

@@ -81,7 +81,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#fff"
             fontSize="9"
             fontWeight="700"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
             letterSpacing="0.06em"
           >
             VISA
@@ -107,7 +107,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#fff"
             fontSize="8"
             fontWeight="800"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
           >
             AMEX
           </text>
@@ -124,7 +124,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#fff"
             fontSize="7"
             fontWeight="700"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
           >
             DINERS
           </text>
@@ -141,7 +141,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#fff"
             fontSize="9"
             fontWeight="800"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
           >
             JCB
           </text>
@@ -158,7 +158,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#fff"
             fontSize="7"
             fontWeight="800"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
           >
             ISR
           </text>
@@ -177,7 +177,7 @@ function PaymentCardBrandMark({ brand, t }: { brand: string | null | undefined; 
             fill="#64748b"
             fontSize="11"
             fontWeight="800"
-            fontFamily="system-ui, sans-serif"
+            fontFamily="Arial, sans-serif"
           >
             ?
           </text>

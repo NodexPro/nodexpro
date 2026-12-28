@@ -123,7 +123,7 @@
   border-radius: 16px;
   background: var(--t1-bg, #f8fafc);
   color: var(--t1-text, #111827);
-  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--nx-font-family);
   box-shadow:
     0 0 0 1px rgba(125, 236, 247, 0.22),
     0 12px 36px rgba(2, 20, 45, 0.34);

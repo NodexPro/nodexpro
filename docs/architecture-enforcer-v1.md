@@ -35,6 +35,7 @@ P0 (fails build):
 - `RULE_D_FULL_REFRESH_AFTER_COMMAND` - local truth patch after command
 - `RULE_E_NO_FRONTEND_BUSINESS_LOGIC` - frontend semantic derivation heuristics
 - `RULE_F_BACKEND_TABLE_OWNERSHIP` - frontend-owned semantic table structures
+- `RULE_K_ARIAL_TYPOGRAPHY_LOCK` - web UI text fonts other than Arial
 
 P1 (warnings):
 - `RULE_G_STATE_ACTION_EVENT` - likely state/action/event mixing

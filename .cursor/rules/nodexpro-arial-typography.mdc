@@ -1,0 +1,32 @@
+---
+description: NodexPro UI text is Arial only — global typography lock
+alwaysApply: true
+---
+
+# Arial typography lock
+
+The only UI text font is **Arial**. Source: `apps/web/src/styles/nx-typography.css` (`--nx-font-family`).
+
+## Required
+
+- New CSS/components inherit Arial. Use `var(--nx-font-family)` or omit `font-family`.
+- Form controls, SVG `<text>`, tables, KPIs, modals, landing, Platform Owner: Arial.
+- HE and EN, desktop and mobile.
+
+## Forbidden
+
+```css
+/* BAD */
+font-family: Inter, system-ui, sans-serif;
+font-family: Heebo, Arial, sans-serif;
+@import url('https://fonts.googleapis.com/css2?family=Inter...');
+```
+
+```css
+/* GOOD */
+font-family: var(--nx-font-family);
+```
+
+Do not add Inter, Heebo, Manrope, Sora, Roboto, Segoe UI, system-ui, or monospace stacks for UI text. Do not embed Arial files without a Monotype license. Do not substitute Liberation/Arimo/sans-serif as the chosen font.
+
+PDF document generators stay on their own fonts. Architecture Enforcer `RULE_K_ARIAL_TYPOGRAPHY_LOCK` and `typography-arial-lock.pure.spec.ts` must stay green.

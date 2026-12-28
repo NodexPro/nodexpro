@@ -387,7 +387,7 @@
   background: #f9fafb;
   border: 1px solid #e5e7eb;
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--nx-font-family);
   font-size: var(--nx-type-helper-size);
   font-weight: var(--nx-type-helper-weight);
   line-height: var(--nx-type-helper-line-height);

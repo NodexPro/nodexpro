@@ -15,7 +15,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  font-family: Heebo, Arial, sans-serif;
+  font-family: var(--nx-font-family);
 }
 
 .nx-income-ledger-modal__header {

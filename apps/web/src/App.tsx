@@ -1,3 +1,4 @@
+import './styles/nx-typography.css';
 import {
   Component,
   lazy,

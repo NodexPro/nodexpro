@@ -27,7 +27,7 @@
   min-height:100vh;
   background:var(--t1-bg);
   color:var(--t1-text);
-  font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,'Apple Color Emoji','Segoe UI Emoji';
+  font-family:var(--nx-font-family);
   overflow-x:hidden;
 }
 

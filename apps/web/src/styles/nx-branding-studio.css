@@ -2,7 +2,7 @@
 
 /* Document Branding Studio — premium Brand Studio (RTL) */
 .nx-income-branding-overlay--studio {
-  --nx-branding-studio-font-family: Heebo, Arial, sans-serif;
+  --nx-branding-studio-font-family: var(--nx-font-family);
   padding: 20px 12px;
   background: rgba(15, 23, 42, 0.55);
   backdrop-filter: blur(6px);
@@ -20,7 +20,7 @@
 
 .nx-income-branding-overlay--studio .nx-branding-studio-preview__doc,
 .nx-income-branding-overlay--studio .nx-branding-studio-preview__doc * {
-  font-family: revert;
+  font-family: var(--nx-font-family);
 }
 
 .nx-income-branding-modal--studio {

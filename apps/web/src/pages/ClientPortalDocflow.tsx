@@ -328,7 +328,7 @@ export function ClientPortalDocflow() {
 
   if (!getDocflowPortalSessionToken() && !loading) {
     return (
-      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'system-ui, sans-serif', maxWidth: 520, margin: '0 auto' }}>
+      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'Arial, sans-serif', maxWidth: 520, margin: '0 auto' }}>
         <h1 style={{ fontSize: 18, margin: '0 0 8px' }}>DocFlow</h1>
         <p style={{ color: '#6b7280', margin: 0 }}>אין סשן פורטל. פתחו את קישור ההזמנה שנשלח אליכם מהמשרד.</p>
       </div>
@@ -337,7 +337,7 @@ export function ClientPortalDocflow() {
 
   if (loading && !aggregate) {
     return (
-      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'system-ui, sans-serif', maxWidth: 520, margin: '0 auto' }}>
+      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'Arial, sans-serif', maxWidth: 520, margin: '0 auto' }}>
         <p style={{ color: '#6b7280', margin: 0 }}>טוען…</p>
       </div>
     );
@@ -347,7 +347,7 @@ export function ClientPortalDocflow() {
     <div
       style={{
         minHeight: '100dvh',
-        fontFamily: 'system-ui, sans-serif',
+        fontFamily: 'Arial, sans-serif',
         maxWidth: 1180,
         margin: '0 auto',
         background: '#0b1020',

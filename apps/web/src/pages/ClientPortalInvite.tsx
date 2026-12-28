@@ -65,7 +65,7 @@ export function ClientPortalInvite() {
 
   if (status === 'error') {
     return (
-      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'system-ui, sans-serif', maxWidth: 480, margin: '0 auto' }}>
+      <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'Arial, sans-serif', maxWidth: 480, margin: '0 auto' }}>
         <h1 style={{ fontSize: 18, margin: '0 0 8px' }}>DocFlow</h1>
         <p style={{ color: '#b91c1c', margin: 0 }}>{message}</p>
       </div>
@@ -73,7 +73,7 @@ export function ClientPortalInvite() {
   }
 
   return (
-    <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'system-ui, sans-serif', maxWidth: 480, margin: '0 auto' }}>
+    <div style={{ minHeight: '100dvh', padding: 16, fontFamily: 'Arial, sans-serif', maxWidth: 480, margin: '0 auto' }}>
       <h1 style={{ fontSize: 18, margin: '0 0 8px' }}>DocFlow</h1>
       <p style={{ color: '#6b7280', margin: 0 }}>מפעילים את הגישה…</p>
     </div>

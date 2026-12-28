@@ -224,7 +224,7 @@ export function CommandActionModal({
         </h3>
         <p style={{ color: '#666', fontSize: 13, marginTop: 0 }}>
           <strong>Action (from aggregate):</strong>{' '}
-          <span style={{ fontFamily: 'monospace', fontSize: 13 }}>{command}</span>
+          <span style={{ fontFamily: 'Arial, sans-serif', fontSize: 13 }}>{command}</span>
         </p>
         {actionMeta.note ? <p style={{ color: '#666', fontSize: 13 }}>{actionMeta.note}</p> : null}
         {localError ? <p style={{ color: 'red', fontSize: 14 }}>{localError}</p> : null}
@@ -256,7 +256,7 @@ export function CommandActionModal({
                 width: '100%',
                 marginTop: 8,
                 padding: 8,
-                fontFamily: 'monospace',
+                fontFamily: 'Arial, sans-serif',
                 fontSize: 13,
                 borderRadius: 6,
                 border: '1px solid #d1d5db',

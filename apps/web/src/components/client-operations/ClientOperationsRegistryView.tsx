@@ -3486,7 +3486,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
 <title>${t('clientOperations.moduleTitle')} — ${periodHeading}</title>
 <style>
   @page { size: landscape; margin: 1cm; }
-  body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; direction: ${printDir}; margin: 0; }
+  body { font-family: Arial, sans-serif; font-size: 11px; direction: ${printDir}; margin: 0; }
   h1 { font-size: 13px; font-weight: 700; margin: 0 0 6px; color: #123756; }
   table { width: 100%; border-collapse: collapse; table-layout: auto; }
   th, td { border: 1px solid #ccc; padding: 3px 6px; text-align: right; white-space: nowrap; font-size: 11px; vertical-align: middle; }
@@ -8363,7 +8363,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                             textAlign: c.align,
                             fontWeight: c.key === 'client_name' || c.key === 'vat_due' ? 600 : undefined,
                             fontFamily:
-                              c.key === 'tax_id' || c.key === 'handler' ? 'monospace' : undefined,
+                              c.key === 'tax_id' || c.key === 'handler' ? 'Arial, sans-serif' : undefined,
                             maxWidth: c.cell_kind === 'notes' ? 160 : undefined,
                             cursor: c.cell_kind === 'notes' ? 'pointer' : undefined,
                             overflow: c.cell_kind === 'notes' ? 'visible' : undefined,

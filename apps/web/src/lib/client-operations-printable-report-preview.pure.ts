@@ -73,7 +73,7 @@ const PRINT_CSS = `
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: #fff; color: #000; }
-  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; }
+  body { font-family: Arial, sans-serif; font-size: 11px; }
   .nx-co-report-preview__toolbar {
     position: sticky; top: 0; z-index: 2;
     display: flex; gap: 8px; justify-content: center; align-items: center;

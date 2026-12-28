@@ -49,7 +49,7 @@
 
 .nx-public-header__wordmark {
   margin-inline-start: 8px;
-  font-family: Sora, Manrope, system-ui, sans-serif;
+  font-family: var(--nx-font-family);
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.02em;

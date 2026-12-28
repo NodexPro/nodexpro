@@ -170,3 +170,13 @@ Country-specific logic включает:
 - **Security, RBAC, RLS, tenant isolation.** FORCE RLS, service_role-only RPC, org scoping, audit critical writes — не ослаблять ради скорости.
 - **Before/after measurements.** Для perf-изменений обязательна таблица количества API→DB запросов до и после.
 - **Mandatory regression tests.** Source-lock + isolated SQL IT на tenant / RBAC / locks / batch, если затронута БД. Без зелёных тестов perf-изменение не DONE.
+
+## 12. Permanent rule — Arial is the only UI text font
+
+Source of typography = `apps/web/src/styles/nx-typography.css` (`--nx-font-family: Arial`).
+
+Every existing and future web surface inherits Arial: modules, Platform Owner, landing, tables, inputs, buttons, modals, KPI, SVG text, desktop and mobile, HE and EN.
+
+Forbidden: Inter, Heebo, Manrope, Sora, Roboto, Segoe UI, system-ui, ui-sans-serif, ui-monospace, Google Fonts imports, unlicensed `@font-face`. Do not substitute another font if Arial is missing on a device; embedding Arial requires a Monotype license and a product decision.
+
+PDF document generators are out of this rule. Typography Guard (`RULE_K_ARIAL_TYPOGRAPHY_LOCK`) blocks regressions.

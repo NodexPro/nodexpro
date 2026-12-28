@@ -3,6 +3,7 @@ import path from 'node:path';
 import url from 'node:url';
 import crypto from 'node:crypto';
 import config, { resolveEndpointForMatch, resolveEndpointSummary } from '../architecture-enforcer.config.mjs';
+import { collectTypographyViolations } from './arial-typography-guard.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -155,6 +156,10 @@ function reasonAndFix(ruleId, context) {
     RULE_J_COUNTRY_SPECIFIC_LOGIC_COUNTRY_PACK: {
       reason: 'Country-specific legal logic outside Country Pack framework violates ownership boundary.',
       fix: 'Move country-specific logic to Country Pack/ruleset or mark TEMPORARY_COUNTRY_PACK_PENDING during transition.',
+    },
+    RULE_K_ARIAL_TYPOGRAPHY_LOCK: {
+      reason: 'NodexPro UI text must use Arial only. Other text fonts, Google Fonts, and system-ui stacks are forbidden.',
+      fix: 'Use var(--nx-font-family) from nx-typography.css. Do not add Inter, Heebo, Segoe UI, or other substitutes. Do not embed Arial without a Monotype license.',
     },
   };
   return m[ruleId] ?? { reason: context ?? 'Architecture violation.', fix: 'Align to Core → Commands → Aggregate → UI.' };
@@ -609,6 +614,19 @@ async function run() {
         });
       }
     }
+  }
+
+  const typographyInfo = reasonAndFix('RULE_K_ARIAL_TYPOGRAPHY_LOCK');
+  for (const finding of collectTypographyViolations()) {
+    addViolation(violations, {
+      ruleId: 'RULE_K_ARIAL_TYPOGRAPHY_LOCK',
+      severity: 'error',
+      file: finding.file,
+      line: finding.line,
+      summary: finding.summary,
+      reason: typographyInfo.reason,
+      fix: typographyInfo.fix,
+    });
   }
 
   const baselinePath = path.join(repoRoot, config.baselineFile);
