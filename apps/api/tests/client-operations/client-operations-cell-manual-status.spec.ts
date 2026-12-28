@@ -143,7 +143,7 @@ test('named command + audit for manual status', () => {
 test('period switch loads backend aggregate without FE cache; no blocking dirty await', () => {
   assert.doesNotMatch(pageSource, /preferCache/);
   assert.doesNotMatch(pageSource, /putPeriodAggregateCache/);
-  assert.match(pageSource, /shouldApplyPeriodAggregateResponse/);
+  assert.match(pageSource, /shouldApplyRegistryViewAggregate/);
   assert.match(viewSource, /flushDirtyBeforePeriodChange/);
   assert.match(viewSource, /for \(const key of keys\) void flushCustomCellKey\(key\)/);
   assert.match(viewSource, /onPeriodChange\?\.\(nextPeriodKey\)/);

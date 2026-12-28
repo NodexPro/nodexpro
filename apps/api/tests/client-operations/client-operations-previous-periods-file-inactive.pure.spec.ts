@@ -124,6 +124,25 @@ test('ITA snapshot-applicable 11.26 is still a debt; live handling is not applie
   assert.equal(previousPeriodReportingFamilyApplicable({ snapshotApplicable: true }), true);
 });
 
+test('12.26 previous-period widget keeps real unfiled 11.26 debts; snapshot applicable is not greenwashed', () => {
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      obligationIsActive: true,
+    }),
+    true,
+  );
+  assert.equal(
+    previousPeriodReportingFamilyApplicable({
+      snapshotApplicable: true,
+      notRelevant: false,
+      obligationIsActive: true,
+      fileClosedForPeriod: false,
+    }),
+    true,
+  );
+});
+
 test('previous debts reuse loaded closure intervals — no second query, KPI path untouched', () => {
   const registry = readFileSync(
     join(dir, '../../src/domains/client-operations/client-operations.service.ts'),

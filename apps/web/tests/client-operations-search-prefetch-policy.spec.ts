@@ -43,7 +43,7 @@ test('page: period / load guards untouched', () => {
   assert.match(pageSource, /new AbortController\(\)/);
   assert.match(pageSource, /allowUnresolvedBootstrap: !periodKey/);
   assert.match(pageSource, /clearPeriodBoundPresentation\(\)/);
-  assert.match(pageSource, /shouldApplyPeriodAggregateResponse\(\{/);
+  assert.match(pageSource, /shouldApplyRegistryViewAggregate\(\{/);
 });
 
 test('search pending follows a confirmed query, not each keystroke', () => {

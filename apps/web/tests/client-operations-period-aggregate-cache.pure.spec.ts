@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canRenderPeriodBoundRows,
+  clientOperationsRegistryViewFingerprint,
   shouldApplyPeriodAggregateResponse,
+  shouldApplyRegistryViewAggregate,
 } from '../src/lib/client-operations-period-aggregate-cache.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -97,6 +99,54 @@ test('period-bound rows require selected === rendered aggregate period', () => {
     canRenderPeriodBoundRows({
       selectedPeriodKey: '2026-11',
       renderedAggregatePeriodKey: '2026-08',
+    }),
+    false,
+  );
+});
+
+test('same-period stale command/GET cannot paint a newer view generation or fingerprint', () => {
+  assert.equal(
+    shouldApplyRegistryViewAggregate({
+      responsePeriodKey: '2026-12',
+      viewedPeriodKey: '2026-12',
+      capturedLoadSeq: 4,
+      currentLoadSeq: 5,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldApplyRegistryViewAggregate({
+      responsePeriodKey: '2026-12',
+      viewedPeriodKey: '2026-12',
+      capturedLoadSeq: 5,
+      currentLoadSeq: 5,
+    }),
+    true,
+  );
+  const payroll = clientOperationsRegistryViewFingerprint({
+    operational_period_key: '2026-12',
+    filter_payroll: 'yes',
+  });
+  const all = clientOperationsRegistryViewFingerprint({
+    operational_period_key: '2026-12',
+    filter_payroll: null,
+  });
+  assert.notEqual(payroll, all);
+  assert.equal(
+    shouldApplyRegistryViewAggregate({
+      responsePeriodKey: '2026-12',
+      viewedPeriodKey: '2026-12',
+      capturedViewFingerprint: payroll,
+      viewedViewFingerprint: all,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldApplyRegistryViewAggregate({
+      responsePeriodKey: '2026-11',
+      viewedPeriodKey: '2026-12',
+      capturedLoadSeq: 9,
+      currentLoadSeq: 9,
     }),
     false,
   );

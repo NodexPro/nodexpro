@@ -9,7 +9,10 @@ import type {
   ClientTaxSettingsResponse,
   ClientTaxUiHints,
 } from './client-tax-settings.service.js';
-import { vatFrequencyOptionsForVatType } from './client-operations-vat-handling.pure.js';
+import {
+  vatFrequencyOptionsByVatType,
+  vatFrequencyOptionsForVatType,
+} from './client-operations-vat-handling.pure.js';
 
 export const TAX_TAB_READ_MODEL_VERSION = 5;
 
@@ -67,6 +70,8 @@ export type TaxTabEditFieldDef = {
   hint_he: string | null;
   validation_hint_he: string | null;
   options?: TaxTabEditFieldOption[];
+  /** vat_frequency only: catalogs keyed by modal vat_type (yes/no/patur). */
+  options_by_vat_type?: Record<string, TaxTabEditFieldOption[]>;
 };
 
 /** Server-driven modal form: metadata + current values for the section. */
@@ -422,6 +427,9 @@ function buildVatRegistrationEditModel(
           osek_patur: Boolean(ui.vat_frequency_disabled),
           handling: vatHandlingHints?.handling,
           legal_frequency: vatHandlingHints?.legal_frequency ?? null,
+        }),
+        options_by_vat_type: vatFrequencyOptionsByVatType({
+          osek_patur: Boolean(ui.vat_frequency_disabled),
         }),
       },
       {

@@ -50,7 +50,9 @@ test('0 — INITIAL BOOTSTRAP: null viewed accepts backend selected period', () 
   assert.match(page, /allowUnresolvedBootstrap:\s*!periodKey/);
   assert.match(page, /allowUnresolvedBootstrap/);
   // Commands must not pass bootstrap by default.
-  assert.match(page, /applyAggregate\(data\)/);
+  assert.match(page, /applyAggregate\(data/);
+  assert.match(page, /applyAggregate\(data, \{ capturedLoadSeq, capturedViewFingerprint \}\)/);
+  assert.doesNotMatch(page, /allowUnresolvedBootstrap:\s*true/);
   assert.match(page, /resolveRegistryCommandRequestedPeriod/);
   assert.match(page, /resolveRegistryCommandApplyDecision/);
 });
@@ -129,12 +131,12 @@ test('6 — matching period may paint', () => {
 
 test('7 — command aggregate missing period cannot paint (source contract)', () => {
   const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
-  assert.match(page, /shouldApplyPeriodAggregateResponse/);
+  assert.match(page, /shouldApplyRegistryViewAggregate/);
   assert.match(page, /resolveRegistryAggregatePeriodKey/);
   // Guard must reject before setRows when period missing (no truthy-only short-circuit).
   assert.doesNotMatch(
     page,
-    /if\s*\(\s*responsePeriod\s*&&\s*viewed\s*&&\s*!shouldApplyPeriodAggregateResponse/,
+    /if\s*\(\s*responsePeriod\s*&&\s*viewed\s*&&\s*!shouldApplyRegistryViewAggregate/,
   );
 });
 
@@ -231,6 +233,18 @@ test('14 — selected non-current period uses gold frame; current working keeps 
   assert.ok(pendingCanvas);
   assert.doesNotMatch(loadingCanvas[0], /pointer-events:\s*none/);
   assert.doesNotMatch(pendingCanvas[0], /pointer-events:\s*none/);
+});
+
+test('period switch clears KPI/previous-period dashboard and does not render them while pending', () => {
+  const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
+  const view = readFileSync(
+    join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
+    'utf8',
+  );
+  assert.match(page, /setReportingDashboard\(null\)/);
+  assert.match(page, /queryRef\.current/);
+  assert.match(page, /capturedLoadSeq/);
+  assert.match(view, /if \(periodContentPending\) return null;/);
 });
 
 test('P0 — off-period cell save does not paint or cache another period as truth', () => {

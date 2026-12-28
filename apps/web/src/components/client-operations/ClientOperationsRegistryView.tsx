@@ -1799,7 +1799,11 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           vat_due_registry_display_he: null,
         }),
       );
-      apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(clientId))
+      apiJson<ClientOperationsCaseResponse>(
+        moduleClientOperationsCase(clientId, {
+          operational_period_key: viewedCheckboxPeriodKey || undefined,
+        }),
+      )
         .then((res) => setModalData(res))
         .catch((err) => setModalError(userFacingApiMessage(err)))
         .finally(() => setModalLoading(false));
@@ -5243,6 +5247,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   };
 
   const renderReportingKpis = () => {
+    if (periodContentPending) return null;
     if (!reportingDashboard?.kpi_cards) return null;
     const activeKpi = query?.filter_reporting_kpi ?? reportingDashboard.active_kpi_filter ?? null;
     return (
@@ -5305,6 +5310,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   };
 
   const renderPreviousPeriods = () => {
+    if (periodContentPending) return null;
     if (!reportingDashboard) return null;
     const previous = reportingDashboard.previous_periods;
     if (!previous) return null;
@@ -7714,13 +7720,19 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             else reloadRegistry();
           }}
           onTaxSettingsSaved={(registry) => {
+            onInvalidateStaleLoads?.();
             if (registry) onApplyAggregate?.(registry);
             closeQuickProfile();
           }}
           registryQuery={query ?? null}
           onUnknownCommandReconcile={
             modalData?.client?.id
-              ? () => apiJson<ClientOperationsCaseResponse>(moduleClientOperationsCase(modalData.client.id))
+              ? () =>
+                  apiJson<ClientOperationsCaseResponse>(
+                    moduleClientOperationsCase(modalData.client.id, {
+                      operational_period_key: viewedCheckboxPeriodKey || undefined,
+                    }),
+                  )
               : undefined
           }
         />

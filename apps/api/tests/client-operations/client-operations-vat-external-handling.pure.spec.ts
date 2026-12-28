@@ -13,6 +13,7 @@ import {
   resolveVatHandlingForPeriod,
   shouldSkipVatOfficeWorkForHandling,
   vatDueTabInHandlingWindow,
+  vatFrequencyOptionsByVatType,
   vatFrequencyOptionsForVatType,
   vatRegistrationNeedsHandlingRpc,
   vatReportDueOperationalPeriodKey,
@@ -93,6 +94,15 @@ test('yes dropdown options exclude לא רלוונטי; no and פטור keep cur
   assert.ok(!no.includes('external'));
   const patur = vatFrequencyOptionsForVatType({ vat_type: 'patur', osek_patur: true }).map((o) => o.value);
   assert.deepEqual(patur, ['not_relevant']);
+  const catalogs = vatFrequencyOptionsByVatType({ osek_patur: false });
+  assert.deepEqual(catalogs.yes.map((o) => o.value), ['monthly', 'bi_monthly', 'external']);
+  assert.ok(!catalogs.no.map((o) => o.value).includes('external'));
+  const readModel = readFileSync(
+    join(dir, '../../src/domains/client-operations/client-tax-tab-read-model.service.ts'),
+    'utf8',
+  );
+  assert.match(readModel, /options_by_vat_type: vatFrequencyOptionsByVatType/);
+  assert.match(readModel, /vatFrequencyOptionsForVatType/);
 });
 
 test('while טיפול חיצוני the dropdown offers only the saved legal cadence plus external', () => {

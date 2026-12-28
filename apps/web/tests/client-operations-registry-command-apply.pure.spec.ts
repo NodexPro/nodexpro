@@ -93,12 +93,32 @@ test('missing period identity on the refreshed aggregate stays an error', () => 
   );
 });
 
+test('successful write whose view generation moved on is cached, not an error', () => {
+  assert.deepEqual(
+    resolveRegistryCommandApplyDecision({
+      applyAggregate: true,
+      requireApplied: true,
+      appliedToView: false,
+      requestedPeriodKey: '2026-12',
+      responsePeriodKey: '2026-12',
+      viewedPeriodKey: '2026-12',
+      capturedLoadSeq: 4,
+      currentLoadSeq: 5,
+    }),
+    { ok: true, reason: 'cached_off_view' },
+  );
+});
+
 test('registry command path binds the request to the viewed period and keeps the paint guard', () => {
   const page = readFileSync(join(dir, '../src/pages/ClientOperationsRegistry.tsx'), 'utf8');
   assert.match(page, /resolveRegistryCommandRequestedPeriod/);
   assert.match(page, /viewedPeriodKeyRef\.current/);
   assert.match(page, /resolveRegistryCommandApplyDecision/);
   assert.match(page, /AGGREGATE_NOT_APPLIED/);
-  assert.match(page, /shouldApplyPeriodAggregateResponse/);
+  assert.match(page, /shouldApplyRegistryViewAggregate/);
+  assert.match(page, /queryRef\.current/);
+  assert.match(page, /capturedLoadSeq/);
+  assert.match(page, /capturedViewFingerprint/);
+  assert.match(page, /setReportingDashboard\(null\)/);
   assert.doesNotMatch(page, /allowUnresolvedBootstrap:\s*true[\s\S]*onRegistryCommand/);
 });

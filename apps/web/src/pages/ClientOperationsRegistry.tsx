@@ -28,8 +28,9 @@ import { sanitizeClientOperationsHiddenColumnKeys } from '../lib/client-operatio
 import { clampClientOperationsColumnWidth } from '../lib/client-operations-column-widths.pure';
 import {
   canRenderPeriodBoundRows,
+  clientOperationsRegistryViewFingerprint,
   resolveRegistryAggregatePeriodKey,
-  shouldApplyPeriodAggregateResponse,
+  shouldApplyRegistryViewAggregate,
 } from '../lib/client-operations-period-aggregate-cache.pure';
 import {
   resolveRegistryCommandApplyDecision,
@@ -336,6 +337,8 @@ export function ClientOperationsRegistry() {
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const viewedPeriodKeyRef = useRef<string | null>(null);
+  const queryRef = useRef(query);
+  const viewedQueryFingerprintRef = useRef(clientOperationsRegistryViewFingerprint(query));
   /** Aggregate period currently painted into rows/manualRows (null = transition). */
   const [renderedAggregatePeriodKey, setRenderedAggregatePeriodKey] = useState<string | null>(null);
   const commandInFlightRef = useRef(0);
@@ -372,6 +375,7 @@ export function ClientOperationsRegistry() {
     setRenderedAggregatePeriodKey(null);
     setRows([]);
     setManualRows([]);
+    setReportingDashboard(null);
     setWorkspace(null);
     setError('');
     setModuleCatalogHint(false);
@@ -398,10 +402,20 @@ export function ClientOperationsRegistry() {
     [query.workspace_scope, query.workspace_subject_user_id],
   );
 
+  const commitViewedQuery = useCallback(
+    (next: typeof query) => {
+      queryRef.current = next;
+      viewedQueryFingerprintRef.current = clientOperationsRegistryViewFingerprint(next);
+      setQuery(next);
+    },
+    [],
+  );
+
   const clearPeriodBoundPresentation = useCallback(() => {
     setRows([]);
     setManualRows([]);
     setRenderedAggregatePeriodKey(null);
+    setReportingDashboard(null);
     setUserColumnPeriodSetup(null);
     setManualRowsPeriodSetup(null);
     setUserCellFormatting({});
@@ -409,7 +423,12 @@ export function ClientOperationsRegistry() {
   const applyAggregate = useCallback(
     (
       data: RegistryAggregate,
-      options?: { forcePeriodKey?: string; allowUnresolvedBootstrap?: boolean },
+      options?: {
+        forcePeriodKey?: string;
+        allowUnresolvedBootstrap?: boolean;
+        capturedLoadSeq?: number;
+        capturedViewFingerprint?: string;
+      },
     ) => {
     const responsePeriod = resolveRegistryAggregatePeriodKey(data);
     const viewed = options?.forcePeriodKey ?? viewedPeriodKeyRef.current;
@@ -427,10 +446,14 @@ export function ClientOperationsRegistry() {
       }
     };
     if (
-      !shouldApplyPeriodAggregateResponse({
+      !shouldApplyRegistryViewAggregate({
         responsePeriodKey: responsePeriod,
         viewedPeriodKey: viewed,
         allowUnresolvedBootstrap: options?.allowUnresolvedBootstrap === true,
+        capturedLoadSeq: options?.capturedLoadSeq,
+        currentLoadSeq: loadSeqRef.current,
+        capturedViewFingerprint: options?.capturedViewFingerprint,
+        viewedViewFingerprint: viewedQueryFingerprintRef.current,
       })
     ) {
       // Late / wrong / missing period never paints.
@@ -481,7 +504,7 @@ export function ClientOperationsRegistry() {
     );
     if (data?.workspace) setWorkspace(data.workspace);
     if (data?.query) {
-      setQuery({
+      commitViewedQuery({
         q: data.query.q ?? null,
         sort_by: data.query.sort_by ?? null,
         sort_dir: data.query.sort_dir ?? null,
@@ -498,7 +521,9 @@ export function ClientOperationsRegistry() {
         workspace_subject_user_id: data.query.workspace_subject_user_id ?? null,
       });
     } else if (data.period?.selected_period_key) {
-      setQuery((current) => ({ ...current, operational_period_key: data.period!.selected_period_key }));
+      const nextPeriod = data.period.selected_period_key;
+      const nextQuery = { ...queryRef.current, operational_period_key: nextPeriod };
+      commitViewedQuery(nextQuery);
     }
     if (data.period) {
       setPeriod({
@@ -539,7 +564,7 @@ export function ClientOperationsRegistry() {
     setError('');
     applySetupWarning(data);
     return true;
-  }, []);
+  }, [commitViewedQuery]);
 
   const loadRegistry = useCallback(
     (
@@ -564,7 +589,7 @@ export function ClientOperationsRegistry() {
       const paintedFromCache = false;
       if (periodKey) {
         viewedPeriodKeyRef.current = periodKey;
-        setQuery({
+        commitViewedQuery({
           q: nextQuery.q ?? null,
           sort_by: nextQuery.sort_by ?? null,
           sort_dir: nextQuery.sort_dir ?? null,
@@ -618,7 +643,7 @@ export function ClientOperationsRegistry() {
         }
         clearPeriodBoundPresentation();
       } else {
-        setQuery({
+        commitViewedQuery({
           q: nextQuery.q ?? null,
           sort_by: nextQuery.sort_by ?? null,
           sort_dir: nextQuery.sort_dir ?? null,
@@ -719,7 +744,7 @@ export function ClientOperationsRegistry() {
           setQueryRefreshPending(false);
         });
     },
-    [applyAggregate, clearPeriodBoundPresentation, registryUrl],
+    [applyAggregate, clearPeriodBoundPresentation, commitViewedQuery, registryUrl],
   );
 
   const reloadRegistry = useCallback(
@@ -813,23 +838,32 @@ export function ClientOperationsRegistry() {
     (body: Record<string, unknown>, options?: { applyAggregate?: boolean; requireApplied?: boolean }) => {
       commandInFlightRef.current += 1;
       setBackgroundSaveCount((count) => count + 1);
+      const currentQuery = queryRef.current;
       const requestedPeriod = resolveRegistryCommandRequestedPeriod({
         bodyPeriodKey: body.operational_period_key,
         viewedPeriodKey: viewedPeriodKeyRef.current,
-        queryPeriodKey: query.operational_period_key,
+        queryPeriodKey: currentQuery.operational_period_key,
+      });
+      const capturedLoadSeq = ++loadSeqRef.current;
+      const capturedViewFingerprint = clientOperationsRegistryViewFingerprint({
+        ...currentQuery,
+        operational_period_key: requestedPeriod,
       });
       return apiJson<RegistryAggregate>(moduleClientOperationsRegistryCommands(), {
         method: 'POST',
         body: JSON.stringify({
           ...body,
           query: {
-            ...query,
+            ...currentQuery,
             operational_period_key: requestedPeriod,
           },
         }),
       })
         .then((data) => {
-          const appliedToView = options?.applyAggregate === false ? false : applyAggregate(data);
+          const appliedToView =
+            options?.applyAggregate === false
+              ? false
+              : applyAggregate(data, { capturedLoadSeq, capturedViewFingerprint });
           const decision = resolveRegistryCommandApplyDecision({
             applyAggregate: options?.applyAggregate !== false,
             requireApplied: options?.requireApplied === true,
@@ -837,6 +871,8 @@ export function ClientOperationsRegistry() {
             requestedPeriodKey: requestedPeriod,
             responsePeriodKey: resolveRegistryAggregatePeriodKey(data),
             viewedPeriodKey: viewedPeriodKeyRef.current,
+            capturedLoadSeq,
+            currentLoadSeq: loadSeqRef.current,
           });
           if (!decision.ok) {
             const error = new Error('registry aggregate was not applied to the selected period');
@@ -850,7 +886,7 @@ export function ClientOperationsRegistry() {
           setBackgroundSaveCount((count) => Math.max(0, count - 1));
         });
     },
-    [applyAggregate, query],
+    [applyAggregate],
   );
 
   useEffect(() => {

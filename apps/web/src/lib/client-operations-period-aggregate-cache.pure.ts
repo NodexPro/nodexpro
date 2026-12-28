@@ -4,6 +4,9 @@
 
 export type ClientOperationsRegistryCacheQuery = {
   q?: string | null;
+  sort_by?: string | null;
+  sort_dir?: string | null;
+  operational_period_key?: string | null;
   filter_operational_reporting?: string | null;
   filter_material?: string | null;
   filter_payroll?: string | null;
@@ -11,10 +14,34 @@ export type ClientOperationsRegistryCacheQuery = {
   filter_business_type?: string | null;
   filter_handler?: string | null;
   filter_reporting_kpi?: string | null;
-  sort_by?: string | null;
   workspace_scope?: string | null;
   workspace_subject_user_id?: string | null;
 };
+
+function fingerprintPart(value: unknown): string {
+  return String(value ?? '').trim();
+}
+
+/** Identity of the painted registry view: period + filters + workspace. Never a data cache key. */
+export function clientOperationsRegistryViewFingerprint(
+  query?: ClientOperationsRegistryCacheQuery | null,
+): string {
+  return [
+    fingerprintPart(query?.operational_period_key),
+    fingerprintPart(query?.q),
+    fingerprintPart(query?.sort_by),
+    fingerprintPart(query?.sort_dir),
+    fingerprintPart(query?.filter_operational_reporting),
+    fingerprintPart(query?.filter_material),
+    fingerprintPart(query?.filter_payroll),
+    fingerprintPart(query?.filter_reporting_type),
+    fingerprintPart(query?.filter_business_type),
+    fingerprintPart(query?.filter_handler),
+    fingerprintPart(query?.filter_reporting_kpi),
+    fingerprintPart(query?.workspace_scope),
+    fingerprintPart(query?.workspace_subject_user_id),
+  ].join('\0');
+}
 
 export function hasActiveClientOperationsBusinessFilters(
   query?: ClientOperationsRegistryCacheQuery | null,
@@ -70,6 +97,41 @@ export function shouldApplyPeriodAggregateResponse(input: {
     return input.allowUnresolvedBootstrap === true;
   }
   return response === viewed;
+}
+
+/**
+ * Same-period stale command/GET must not overwrite a newer view (filters,
+ * workspace, or a superseded load generation).
+ */
+export function shouldApplyRegistryViewAggregate(input: {
+  responsePeriodKey: string | null | undefined;
+  viewedPeriodKey: string | null | undefined;
+  allowUnresolvedBootstrap?: boolean;
+  capturedLoadSeq?: number | null;
+  currentLoadSeq?: number | null;
+  capturedViewFingerprint?: string | null;
+  viewedViewFingerprint?: string | null;
+}): boolean {
+  if (
+    !shouldApplyPeriodAggregateResponse({
+      responsePeriodKey: input.responsePeriodKey,
+      viewedPeriodKey: input.viewedPeriodKey,
+      allowUnresolvedBootstrap: input.allowUnresolvedBootstrap,
+    })
+  ) {
+    return false;
+  }
+  if (
+    input.capturedLoadSeq != null &&
+    input.currentLoadSeq != null &&
+    input.capturedLoadSeq !== input.currentLoadSeq
+  ) {
+    return false;
+  }
+  const capturedFp = String(input.capturedViewFingerprint ?? '').trim();
+  const viewedFp = String(input.viewedViewFingerprint ?? '').trim();
+  if (capturedFp && viewedFp && capturedFp !== viewedFp) return false;
+  return true;
 }
 
 /**

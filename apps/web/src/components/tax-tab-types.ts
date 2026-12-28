@@ -196,6 +196,7 @@ export type TaxTabEditFieldDef = {
   hint_he: string | null;
   validation_hint_he: string | null;
   options?: TaxTabEditFieldOption[];
+  options_by_vat_type?: Record<string, TaxTabEditFieldOption[]>;
 };
 
 export type TaxTabSectionFormEditModel = {

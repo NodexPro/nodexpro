@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18nProvider';
 import { localizeSystemLabel } from '../lib/co-display-label.pure';
+import { resolveVatFrequencySelectOptions } from '../lib/client-operations-vat-frequency-options.pure';
 import '../styles/nx-modal.css';
 import '../styles/nx-workspace-taxes-tab.css';
 import { ApiError, apiJson } from '../api/client';
@@ -521,8 +522,9 @@ export function ClientTaxesTab({
 
   useEffect(() => {
     if (!taxTab) return;
+    if (activeSectionModal) return;
     setModalDraft(cloneSettings(taxTab.baseline.settings));
-  }, [taxTab]);
+  }, [taxTab, activeSectionModal]);
 
   useEffect(() => {
     taxSave.reset();
@@ -1135,6 +1137,13 @@ export function ClientTaxesTab({
   const vatFrequencyField = taxTab?.sections
     .find((sec) => sec.section_key === 'vat_registration')
     ?.edit_model.fields.find((f) => f.field_key === 'vat_frequency');
+  const vatFrequencyOptions = resolveVatFrequencySelectOptions({
+    vatType: modalDraft.vat_type,
+    osekPatur: isOsekPaturBusiness,
+    savedUiFrequency: snapshot.vat_frequency,
+    fieldOptions: vatFrequencyField?.options,
+    optionsByVatType: vatFrequencyField?.options_by_vat_type,
+  });
 
   const visibleSections = taxTab?.sections.filter((s) => s.visible) ?? [];
   const vatRegSection = visibleSections.find((s) => s.section_key === 'vat_registration');
@@ -1277,11 +1286,7 @@ export function ClientTaxesTab({
                     style={{ width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db' }}
                   >
                     <option value="">{isOsekPaturBusiness ? '—' : t('clientOperations.choose')}</option>
-                    {(vatFrequencyField?.options ?? [
-                      { value: 'monthly', label_he: 'חודשי', label_key: 'clientOperations.enums.frequency.monthly' },
-                      { value: 'bi_monthly', label_he: 'דו-חודשי', label_key: 'clientOperations.enums.frequency.biMonthly' },
-                      { value: 'not_relevant', label_he: 'לא רלוונטי', label_key: 'clientOperations.enums.notRelevant' },
-                    ]).map((opt) => (
+                    {vatFrequencyOptions.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {localizeSystemLabel(t, opt.label_key, opt.label_he)}
                       </option>

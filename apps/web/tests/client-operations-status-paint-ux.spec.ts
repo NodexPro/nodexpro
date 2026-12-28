@@ -20,7 +20,7 @@ test('period switch loads the viewed-period aggregate; no FE period cache', () =
   assert.doesNotMatch(pageSource, /preferCache/);
   assert.doesNotMatch(pageSource, /getPeriodAggregateCache/);
   assert.doesNotMatch(pageSource, /putPeriodAggregateCache/);
-  assert.match(pageSource, /shouldApplyPeriodAggregateResponse/);
+  assert.match(pageSource, /shouldApplyRegistryViewAggregate/);
   assert.match(viewSource, /flushDirtyBeforePeriodChange/);
   assert.match(viewSource, /for \(const key of keys\) void flushCustomCellKey\(key\)/);
   assert.match(viewSource, /onPeriodChange\?\.\(nextPeriodKey\)/);

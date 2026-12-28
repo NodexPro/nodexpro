@@ -144,6 +144,18 @@ export function vatFrequencyOptionsForVatType(input: {
   return [VAT_FREQUENCY_OPTION_MONTHLY, VAT_FREQUENCY_OPTION_BI_MONTHLY, VAT_FREQUENCY_OPTION_NOT_RELEVANT];
 }
 
+/** Catalogs for the רישום מע״מ modal — UI picks by draft vat_type, no frontend rule. */
+export function vatFrequencyOptionsByVatType(input: { osek_patur: boolean }): Record<
+  string,
+  Array<{ value: string; label_he: string; label_key: string }>
+> {
+  return {
+    yes: vatFrequencyOptionsForVatType({ vat_type: 'yes', osek_patur: input.osek_patur }),
+    no: vatFrequencyOptionsForVatType({ vat_type: 'no', osek_patur: input.osek_patur }),
+    patur: vatFrequencyOptionsForVatType({ vat_type: 'patur', osek_patur: input.osek_patur }),
+  };
+}
+
 /** Latest revision with effective_from <= period, else office. No revisions → office (production). */
 export function resolveVatHandlingForPeriod(input: {
   periodKey: string;

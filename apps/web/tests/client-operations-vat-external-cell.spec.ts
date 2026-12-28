@@ -58,6 +58,18 @@ test('registry view renders VAT external square from aggregate handling, not a l
   );
   assert.match(squareBlock, /—/);
   assert.doesNotMatch(squareBlock, /type="checkbox"/);
-  assert.match(tab, /vatFrequencyField\?\.options/);
+  assert.match(tab, /resolveVatFrequencySelectOptions/);
+  assert.match(tab, /optionsByVatType: vatFrequencyField\?\.options_by_vat_type/);
   assert.doesNotMatch(tab, /operational_period_key.*>.selected/);
+});
+
+test('VAT טיפול חיצוני case GET from the registry always sends the selected operational period', () => {
+  const view = readFileSync(
+    join(dir, '../src/components/client-operations/ClientOperationsRegistryView.tsx'),
+    'utf8',
+  );
+  assert.match(view, /moduleClientOperationsCase\(r\.client_id, \{[\s\S]*operational_period_key: viewedCheckboxPeriodKey/);
+  assert.match(view, /moduleClientOperationsCase\(clientId, \{[\s\S]*operational_period_key: viewedCheckboxPeriodKey/);
+  assert.match(view, /moduleClientOperationsCase\(modalData\.client\.id, \{[\s\S]*operational_period_key: viewedCheckboxPeriodKey/);
+  assert.doesNotMatch(view, /moduleClientOperationsCase\(clientId\)\s/);
 });

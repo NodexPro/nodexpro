@@ -17,6 +17,8 @@ export function resolveRegistryCommandApplyDecision(input: {
   requestedPeriodKey: string | null | undefined;
   responsePeriodKey: string | null | undefined;
   viewedPeriodKey: string | null | undefined;
+  capturedLoadSeq?: number | null;
+  currentLoadSeq?: number | null;
 }): RegistryCommandApplyDecision {
   if (input.applyAggregate === false) {
     return { ok: true, reason: 'apply_skipped' };
@@ -37,6 +39,13 @@ export function resolveRegistryCommandApplyDecision(input: {
     return { ok: false, reason: 'period_mismatch' };
   }
   if (viewed && response !== viewed) {
+    return { ok: true, reason: 'cached_off_view' };
+  }
+  if (
+    input.capturedLoadSeq != null &&
+    input.currentLoadSeq != null &&
+    input.capturedLoadSeq !== input.currentLoadSeq
+  ) {
     return { ok: true, reason: 'cached_off_view' };
   }
   return { ok: false, reason: 'period_mismatch' };
