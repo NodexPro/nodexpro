@@ -36,6 +36,7 @@ P0 (fails build):
 - `RULE_E_NO_FRONTEND_BUSINESS_LOGIC` - frontend semantic derivation heuristics
 - `RULE_F_BACKEND_TABLE_OWNERSHIP` - frontend-owned semantic table structures
 - `RULE_K_ARIAL_TYPOGRAPHY_LOCK` - web UI text fonts other than Arial (computed family is not enough; local Arial faces must cover weights 500/600/800/900 and native date internals)
+- `RULE_L_CO_OFFICE_RESPONSIBILITY` - Client Operations טיפול חיצוני must use the unified `officeResponsibleForReportingFamilyInPeriod` result for previous_periods, KPI, and tasks
 
 P1 (warnings):
 - `RULE_G_STATE_ACTION_EVENT` - likely state/action/event mixing

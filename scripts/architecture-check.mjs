@@ -161,6 +161,10 @@ function reasonAndFix(ruleId, context) {
       reason: 'NodexPro UI text must use Arial only. Other text fonts, Google Fonts, and system-ui stacks are forbidden.',
       fix: 'Use var(--nx-font-family) from nx-typography.css. Do not add Inter, Heebo, Segoe UI, or other substitutes. Do not embed Arial without a Monotype license.',
     },
+    RULE_L_CO_OFFICE_RESPONSIBILITY: {
+      reason: 'טיפול חיצוני office-responsibility must be one backend result for KPI, previous_periods, tasks, and row tone.',
+      fix: 'Use officeResponsibleForReportingFamilyInPeriod. Do not invent a second skip for a reporting family.',
+    },
   };
   return m[ruleId] ?? { reason: context ?? 'Architecture violation.', fix: 'Align to Core → Commands → Aggregate → UI.' };
 }
@@ -185,6 +189,39 @@ function hasCountryPackReference(text) {
 function hasCountrySpecificKeyword(text) {
   const t = String(text || '').toLowerCase();
   return config.countrySpecificKeywords.some((k) => t.includes(String(k).toLowerCase()));
+}
+
+function collectOfficeResponsibilityViolations() {
+  const findings = [];
+  const helperRel = 'apps/api/src/domains/client-operations/client-operations-office-responsibility.pure.ts';
+  const dashboardRel = 'apps/api/src/domains/client-operations/client-operations-reporting-dashboard.service.ts';
+  const tasksRel = 'apps/api/src/domains/client-operations/client-obligations-tasks-core.service.ts';
+  const helper = readFileSafe(path.join(repoRoot, helperRel));
+  const dashboard = readFileSafe(path.join(repoRoot, dashboardRel));
+  const tasks = readFileSafe(path.join(repoRoot, tasksRel));
+  if (!helper.includes('export function officeResponsibleForReportingFamilyInPeriod')) {
+    findings.push({
+      file: helperRel,
+      line: 1,
+      summary: 'Missing unified Client Operations office-responsibility helper.',
+    });
+  }
+  const previousFn = dashboard.slice(dashboard.indexOf('export function buildPreviousPeriodFactsFromLoad'));
+  if (!previousFn.includes('officeResponsibleForReportingFamilyInPeriod')) {
+    findings.push({
+      file: dashboardRel,
+      line: 1,
+      summary: 'previous_periods must consume officeResponsibleForReportingFamilyInPeriod.',
+    });
+  }
+  if (!tasks.includes('officeResponsibleForReportingFamilyInPeriod')) {
+    findings.push({
+      file: tasksRel,
+      line: 1,
+      summary: 'Client Operations tasks must consume officeResponsibleForReportingFamilyInPeriod.',
+    });
+  }
+  return findings;
 }
 
 async function run() {
@@ -614,6 +651,19 @@ async function run() {
         });
       }
     }
+  }
+
+  const officeResponsibilityInfo = reasonAndFix('RULE_L_CO_OFFICE_RESPONSIBILITY');
+  for (const finding of collectOfficeResponsibilityViolations()) {
+    addViolation(violations, {
+      ruleId: 'RULE_L_CO_OFFICE_RESPONSIBILITY',
+      severity: 'error',
+      file: finding.file,
+      line: finding.line,
+      summary: finding.summary,
+      reason: officeResponsibilityInfo.reason,
+      fix: officeResponsibilityInfo.fix,
+    });
   }
 
   const typographyInfo = reasonAndFix('RULE_K_ARIAL_TYPOGRAPHY_LOCK');

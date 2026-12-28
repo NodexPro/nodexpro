@@ -68,6 +68,7 @@ import {
   incomeTaxAdvanceStatusPreservesFilingHistory,
   isIncomeTaxAdvanceExternalHandling,
 } from './client-operations-income-tax-advance-handling.pure.js';
+import { officeResponsibleForReportingFamilyInPeriod } from './client-operations-office-responsibility.pure.js';
 import {
   isFilingSubmittedStatus,
   resolveSelfEmployedNiHandlingMethod,
@@ -2880,6 +2881,12 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       shouldSkipVatOfficeWorkForHandling({
         periodKey: operationalPeriodKey,
         revisions: vatHandlingRevisions,
+      }) ||
+      !officeResponsibleForReportingFamilyInPeriod({
+        family: 'vat',
+        periodKey: operationalPeriodKey,
+        openPeriodKey: operationalPeriodKey,
+        vatRevisions: vatHandlingRevisions,
       })
     ) {
       // ADDITIVE: טיפול חיצוני for this period — do not invent office VAT work.
@@ -2956,7 +2963,18 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
 
   if (
     Boolean(t.income_tax_advance_enabled) &&
-    !isIncomeTaxAdvanceExternalHandling(String(t.income_tax_advance_handling ?? ''))
+    !isIncomeTaxAdvanceExternalHandling(String(t.income_tax_advance_handling ?? '')) &&
+    officeResponsibleForReportingFamilyInPeriod({
+      family: 'income_tax_advance',
+      periodKey: mm,
+      openPeriodKey: businessPreviousMonthKey(now),
+      incomeTaxAdvance: {
+        liveHandling: String(t.income_tax_advance_handling ?? ''),
+        snapshotApplicable: null,
+        configured: true,
+        frequencyDue: true,
+      },
+    })
   ) {
     const status: ObligationStatus = incomeReceived ? 'ready_to_report' : day >= 10 ? 'missing_data' : 'waiting_for_income_data';
     dueLookups.push(
@@ -2986,7 +3004,13 @@ async function buildRelevantObligations(orgId: string, clientId: string, now: Da
       Boolean(t.income_tax_deductions_enabled) &&
       hasItdFile &&
       !itdClosedThisMonth &&
-      !isIncomeTaxDeductionsExternalHandling(String(t.income_tax_deductions_handling ?? ''))
+      !isIncomeTaxDeductionsExternalHandling(String(t.income_tax_deductions_handling ?? '')) &&
+      officeResponsibleForReportingFamilyInPeriod({
+        family: 'income_tax_deductions',
+        periodKey: mm,
+        openPeriodKey: businessPreviousMonthKey(now),
+        incomeTaxDeductionsLiveHandling: String(t.income_tax_deductions_handling ?? ''),
+      })
     ) {
       const freq = normalizeIncomeTaxDeductionsFrequency(String(t.income_tax_deductions_frequency ?? ''));
       if (freq) {
@@ -5473,14 +5497,22 @@ async function excludeIncomeTaxDeductionsOfficeObligationForExternalHandling(inp
   if (taxErr) {
     throw new AppError(500, taxErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
   }
+  const liveItdHandling = String(
+    (taxRow as { income_tax_deductions_handling?: string } | null)?.income_tax_deductions_handling ??
+      '',
+  );
+  const workingPeriodKey = businessPreviousMonthKey(input.now);
   if (
-    !isIncomeTaxDeductionsExternalHandling(
-      String((taxRow as { income_tax_deductions_handling?: string } | null)?.income_tax_deductions_handling ?? ''),
-    )
+    !isIncomeTaxDeductionsExternalHandling(liveItdHandling) ||
+    officeResponsibleForReportingFamilyInPeriod({
+      family: 'income_tax_deductions',
+      periodKey: workingPeriodKey,
+      openPeriodKey: workingPeriodKey,
+      incomeTaxDeductionsLiveHandling: liveItdHandling,
+    })
   ) {
     return;
   }
-  const workingPeriodKey = businessPreviousMonthKey(input.now);
   const { data: rows, error } = await supabaseAdmin
     .from('client_obligations')
     .select('id, period_key, status, is_active')
@@ -5569,14 +5601,27 @@ async function excludeIncomeTaxAdvanceOfficeObligationForExternalHandling(input:
   if (taxErr) {
     throw new AppError(500, taxErr.message ?? 'client_tax_settings read failed', 'SUPABASE_ERROR');
   }
+  const liveItaHandling = String(
+    (taxRow as { income_tax_advance_handling?: string } | null)?.income_tax_advance_handling ?? '',
+  );
+  const openPeriodKey = businessPreviousMonthKey(input.now);
+  const workingPeriodKey = officeExternalHandlingPeriodKey(input.now, input.operationalPeriodKey);
   if (
-    !isIncomeTaxAdvanceExternalHandling(
-      String((taxRow as { income_tax_advance_handling?: string } | null)?.income_tax_advance_handling ?? ''),
-    )
+    !isIncomeTaxAdvanceExternalHandling(liveItaHandling) ||
+    officeResponsibleForReportingFamilyInPeriod({
+      family: 'income_tax_advance',
+      periodKey: workingPeriodKey,
+      openPeriodKey,
+      incomeTaxAdvance: {
+        liveHandling: liveItaHandling,
+        snapshotApplicable: null,
+        configured: true,
+        frequencyDue: true,
+      },
+    })
   ) {
     return;
   }
-  const workingPeriodKey = officeExternalHandlingPeriodKey(input.now, input.operationalPeriodKey);
   const { data: rows, error } = await supabaseAdmin
     .from('client_obligations')
     .select('id, period_key, status, is_active')

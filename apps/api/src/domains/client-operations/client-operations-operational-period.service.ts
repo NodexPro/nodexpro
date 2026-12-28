@@ -452,7 +452,7 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
         supabaseAdmin
           .from('client_tax_settings')
           .select(
-            'vat_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, national_insurance_type, national_insurance_monthly_amount, national_insurance_deductions_file_number, updated_at',
+            'vat_type, vat_frequency, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_advance_handling, income_tax_deductions_enabled, income_tax_deductions_file_number, income_tax_deductions_frequency, income_tax_deductions_handling, national_insurance_type, national_insurance_monthly_amount, national_insurance_deductions_file_number, updated_at',
           )
           .eq('organization_id', input.organizationId)
           .eq('client_id', clientId)
@@ -483,9 +483,11 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
       payroll_flag: profile?.payroll_flag ?? null,
       income_tax_advance_enabled: tax?.income_tax_advance_enabled ?? null,
       income_tax_advance_frequency: tax?.income_tax_advance_frequency ?? null,
+      income_tax_advance_handling: tax?.income_tax_advance_handling ?? null,
       income_tax_deductions_enabled: tax?.income_tax_deductions_enabled ?? null,
       income_tax_deductions_file_number: tax?.income_tax_deductions_file_number ?? null,
       income_tax_deductions_frequency: tax?.income_tax_deductions_frequency ?? null,
+      income_tax_deductions_handling: tax?.income_tax_deductions_handling ?? null,
       national_insurance_type: tax?.national_insurance_type ?? null,
       national_insurance_monthly_amount: tax?.national_insurance_monthly_amount ?? null,
       national_insurance_deductions_file_number:

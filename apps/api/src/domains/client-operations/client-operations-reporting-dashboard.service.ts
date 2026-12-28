@@ -17,6 +17,7 @@ import { evidenceForCanonical, type FilingEvidenceRow } from './client-operation
 import { reportingCanonicalAliasesForEvidence } from './client-operations-reporting-period-identity.pure.js';
 import { canonicalVatFromBusinessType } from './vat-divuach.js';
 import { isIncomeTaxAdvanceExternalHandling } from './client-operations-income-tax-advance-handling.pure.js';
+import { officeResponsibleForReportingFamilyInPeriod } from './client-operations-office-responsibility.pure.js';
 import {
   isOfficeWorkInactiveInOperationalPeriod,
   type OfficeInactivityInterval,
@@ -86,6 +87,7 @@ export type ReportingDashboardTaxSettings = {
   vat_frequency: string | null;
   income_tax_advance_enabled: boolean;
   income_tax_advance_handling?: string | null;
+  income_tax_deductions_handling?: string | null;
 };
 
 export type ReportingDashboardLoad = {
@@ -232,7 +234,7 @@ export async function loadClientOperationsReportingDashboardInputs(input: {
       ? supabaseAdmin
           .from('client_operations_period_applicability_snapshots')
           .select(
-            'client_id, operational_period_key, vat_applicable, payroll_applicable, income_tax_advance_applicable, income_tax_deductions_applicable, national_insurance_applicable, national_insurance_deductions_applicable, vat_frequency',
+            'client_id, operational_period_key, vat_applicable, payroll_applicable, income_tax_advance_applicable, income_tax_advance_enabled, income_tax_advance_frequency, income_tax_deductions_applicable, national_insurance_applicable, national_insurance_deductions_applicable, vat_frequency',
           )
           .eq('organization_id', input.organizationId)
           .in('client_id', input.clientIds)
@@ -686,6 +688,8 @@ export function attachReportingPresentationToRegistryRow<T extends RegistryRepor
 
 export function buildPreviousPeriodFactsFromLoad(input: {
   selectedPeriodKey: string;
+  /** Current open Client Operations work period (default tab), not the selected tab. */
+  openPeriodKey: string;
   previousPeriodKeys: string[];
   load: ReportingDashboardLoad;
   today: string;
@@ -709,6 +713,7 @@ export function buildPreviousPeriodFactsFromLoad(input: {
   /** Already-loaded VAT טיפול חיצוני revisions — no extra query. */
   vatHandlingByClient?: ReadonlyMap<string, readonly VatHandlingRevision[]>;
 }): ClientOperationsReportingPreviousPeriods {
+  const openPeriodKey = input.openPeriodKey;
   const facts: ClientOperationsPreviousPeriodFact[] = [];
   for (const snap of input.load.previousSnapshots) {
     const periodKey = snap.operational_period_key;
@@ -752,10 +757,18 @@ export function buildPreviousPeriodFactsFromLoad(input: {
       vatFreq,
       tax?.vat_type ?? null,
     );
-    const vatOfficeSkipped = shouldSkipVatOfficeWorkForHandling({
-      periodKey,
-      revisions: input.vatHandlingByClient?.get(snap.client_id) ?? [],
-    });
+    const vatRevisions = input.vatHandlingByClient?.get(snap.client_id) ?? [];
+    const vatOfficeSkipped =
+      shouldSkipVatOfficeWorkForHandling({
+        periodKey,
+        revisions: vatRevisions,
+      }) ||
+      !officeResponsibleForReportingFamilyInPeriod({
+        family: 'vat',
+        periodKey,
+        openPeriodKey,
+        vatRevisions,
+      });
     checks.push({
       applicable: previousPeriodReportingFamilyApplicable({
         snapshotApplicable: Boolean(snap.vat_applicable),
@@ -766,10 +779,30 @@ export function buildPreviousPeriodFactsFromLoad(input: {
     });
 
     const itaFact = clientFacts.find((f) => f.obligation_type === 'income_tax_advance' && f.period_key === periodKey);
+    const itaSnap = snap as {
+      income_tax_advance_enabled?: boolean | null;
+      income_tax_advance_frequency?: string | null;
+      income_tax_advance_applicable?: boolean | null;
+    };
+    const itaConfigured =
+      itaSnap.income_tax_advance_applicable != null ||
+      itaSnap.income_tax_advance_enabled === true ||
+      Boolean(tax?.income_tax_advance_enabled);
+    const itaOfficeSkipped = !officeResponsibleForReportingFamilyInPeriod({
+      family: 'income_tax_advance',
+      periodKey,
+      openPeriodKey,
+      incomeTaxAdvance: {
+        liveHandling: tax?.income_tax_advance_handling,
+        snapshotApplicable: itaSnap.income_tax_advance_applicable,
+        configured: itaConfigured,
+        frequencyDue: true,
+      },
+    });
     checks.push({
       applicable: previousPeriodReportingFamilyApplicable({
         snapshotApplicable: Boolean(snap.income_tax_advance_applicable),
-        notRelevant: isFilingNotApplicableStatus(itaFact?.status),
+        notRelevant: isFilingNotApplicableStatus(itaFact?.status) || itaOfficeSkipped,
       }),
       submitted: isFilingSubmittedStatus(itaFact?.status),
       due: input.load.calendarDueByKey.get(calendarDueMapKey(incomeTaxAdvancesCalendarKey(), periodKey)) ?? null,
@@ -783,9 +816,15 @@ export function buildPreviousPeriodFactsFromLoad(input: {
           operationalPeriodKey: periodKey,
         }),
     );
+    const itdOfficeSkipped = !officeResponsibleForReportingFamilyInPeriod({
+      family: 'income_tax_deductions',
+      periodKey,
+      openPeriodKey,
+      incomeTaxDeductionsLiveHandling: tax?.income_tax_deductions_handling,
+    });
     const itdApplicablePrev = previousPeriodReportingFamilyApplicable({
       snapshotApplicable: Boolean(snap.income_tax_deductions_applicable),
-      notRelevant: itd?.not_relevant,
+      notRelevant: Boolean(itd?.not_relevant) || itdOfficeSkipped,
       obligationIsActive: obligationFactIsActive(itdFact?.is_active),
       fileClosedForPeriod: itdFileClosed,
     });

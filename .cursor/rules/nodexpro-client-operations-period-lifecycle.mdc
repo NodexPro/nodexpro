@@ -11,5 +11,6 @@ alwaysApply: false
 - Не менять חודשי / דו־חודשי / Reporting Calendar / сроки / Country Pack.
 - Live-настройки (включая ניכויים מס הכנסה и טיפול חיצוני) не добавляют квадраты на более ранние вкладки с captured snapshot.
 - טיפול חיצוני в מקדמות: с выбранного месяца вперёд; серый квадрат; вне KPI.
+- טיפול חיצוני для любой семьи обязательной отчётности в конкретном рабочем периоде: офис не отвечает за это обязательство (KPI, задолженность, просрочка, цвет строки, задачи). Не ретроактивно. Единый результат: `officeResponsibleForReportingFamilyInPeriod`.
 - Деактивация / реактивация: календарный месяц команды (Asia/Jerusalem).
 - Regression: `apps/api/tests/client-operations/client-operations-period-lifecycle.pure.spec.ts`.

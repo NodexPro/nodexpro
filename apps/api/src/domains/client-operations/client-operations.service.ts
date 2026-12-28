@@ -3016,6 +3016,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
 
   const reportingPreviousPeriods = buildPreviousPeriodFactsFromLoad({
     selectedPeriodKey,
+    openPeriodKey: defaultPeriodKey,
     previousPeriodKeys,
     load: reportingDashboardLoad as ReportingDashboardLoad,
     today: reportingDashboardLoad.today,
@@ -3028,6 +3029,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
           vat_frequency: tax.vat_frequency,
           income_tax_advance_enabled: tax.income_tax_advance_enabled,
           income_tax_advance_handling: tax.income_tax_advance_handling,
+          income_tax_deductions_handling: tax.income_tax_deductions_handling,
         },
       ]),
     ),
