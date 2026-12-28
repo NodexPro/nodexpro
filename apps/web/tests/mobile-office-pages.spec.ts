@@ -45,6 +45,26 @@ test('mobile shell uses equal gutters and header-only hamburger clearance', () =
   assert.doesNotMatch(pagesBlock, /overflow-x:\s*hidden/);
 });
 
+test('mobile shell unlocks document vertical scroll and does not trap the CO fill-chain', () => {
+  const htmlRule =
+    mobile768.match(
+      /html:has\(\.t1-appShell\),[\s\S]*?body:has\(\.t1-appShell--client-operations \.nx-co-sheet\) \{[\s\S]*?\}/,
+    )?.[0] ?? '';
+  assert.match(htmlRule, /height:\s*auto/);
+  assert.match(htmlRule, /overflow-y:\s*auto/);
+  assert.match(htmlRule, /overflow-x:\s*clip/);
+  assert.match(htmlRule, /touch-action:\s*pan-y/);
+  assert.doesNotMatch(htmlRule, /overflow:\s*hidden/);
+  assert.match(
+    mobile768,
+    /\.t1-appShell--client-operations:has\(\.nx-co-sheet\) \.t1-pageMain > div > \.nx-co-route \{[\s\S]*overflow-y:\s*visible/,
+  );
+  assert.match(mobile768, /min-height:\s*min-content/);
+  assert.match(coMobile, /\.nx-co-sheet\.is-mobile-workspace,[\s\S]*overflow-y:\s*visible/);
+  const mobileSheet = coMobile.slice(coMobile.indexOf('@media (max-width: 768px)'));
+  assert.doesNotMatch(mobileSheet, /\.nx-co-sheet\.is-mobile-workspace \{\s*overflow-y:\s*auto/);
+});
+
 test('mobile office pages drop the 56px shell gutter and keep header hamburger clearance', () => {
   assert.match(
     mobile768,

@@ -51,6 +51,7 @@ const SHARED_CSS = `
   <link rel="stylesheet" href="${href(join(webSrc, 'components/users-roles/UsersRoles.css'))}" />
   <link rel="stylesheet" href="${href(join(styles, 'nx-clients.css'))}" />
   <link rel="stylesheet" href="${href(join(styles, 'nx-mobile-office.css'))}" />
+  <style>[data-testid="mobile-scroll-sentinel"]{height:2px;margin-top:900px}</style>
 `;
 
 function shellOpen(lang: 'he' | 'en'): string {
@@ -124,6 +125,7 @@ function usersHtml(lang: 'he' | 'en'): string {
                 </div>
               </section>
             </div>
+            <div data-testid="mobile-scroll-sentinel">end</div>
 ${SHELL_CLOSE}`;
 }
 
@@ -166,6 +168,7 @@ function clientsHtml(lang: 'he' | 'en'): string {
                 </div>
               </section>
             </div>
+            <div data-testid="mobile-scroll-sentinel">end</div>
 ${SHELL_CLOSE}`;
 }
 
@@ -175,7 +178,16 @@ const MEASURE = `(() => {
   const titles = [...document.querySelectorAll('.nx-ur-page__title, .nx-glass-title')];
   const buttons = [...document.querySelectorAll('.nx-btn, .nx-glass-btn, .nx-ur-btn')];
   const contacts = [...document.querySelectorAll('.nx-clients-table__contact, .nx-clients-table__tax, .nx-ur-ltr')];
+  const sentinel = document.querySelector('[data-testid="mobile-scroll-sentinel"]');
+  const html = document.documentElement;
+  const body = document.body;
   const cs = (node) => getComputedStyle(node);
+  const before = sentinel ? sentinel.getBoundingClientRect() : { bottom: 0, top: 0 };
+  const scrollers = [html, body, document.querySelector('.t1-appShell'), document.querySelector('.t1-shellColumn'), main].filter(Boolean);
+  for (const node of scrollers) node.scrollTop = node.scrollHeight;
+  window.scrollTo(0, Math.max(html.scrollHeight, body.scrollHeight));
+  sentinel?.scrollIntoView({ block: 'end', inline: 'nearest' });
+  const after = sentinel ? sentinel.getBoundingClientRect() : { bottom: 0, top: 0 };
   return {
     w: innerWidth,
     docW: document.documentElement.scrollWidth,
@@ -184,6 +196,12 @@ const MEASURE = `(() => {
     pagePadR: main ? parseFloat(cs(main).paddingRight) : 0,
     pageOverflow: main ? cs(main).overflowX : null,
     shellOverflow: cs(document.querySelector('.t1-appShell')).overflowX,
+    htmlOverflowY: cs(html).overflowY,
+    bodyOverflowY: cs(body).overflowY,
+    shellOverflowY: cs(document.querySelector('.t1-appShell')).overflowY,
+    sentinelReachable: after.bottom <= innerHeight + 2 && after.top < innerHeight,
+    sentinelBottomBefore: before.bottom,
+    scrollX: window.scrollX,
     burgerLeft: burger ? burger.getBoundingClientRect().left : null,
     titles: titles.map((node) => {
       const box = node.getBoundingClientRect();
@@ -214,6 +232,12 @@ type Measure = {
   pagePadR: number;
   pageOverflow: string | null;
   shellOverflow: string;
+  htmlOverflowY: string;
+  bodyOverflowY: string;
+  shellOverflowY: string;
+  sentinelReachable: boolean;
+  sentinelBottomBefore: number;
+  scrollX: number;
   burgerLeft: number | null;
   titles: { right: number; left: number; overflow: number; text: string }[];
   buttons: { right: number; height: number; overflow: number; whiteSpace: string; text: string }[];
@@ -324,6 +348,10 @@ function assertFit(box: Measure, width: number, lang: string, page: string) {
   assert.ok(box.pagePadL <= 12, `${tag} page-height hamburger strip ${box.pagePadL}`);
   assert.notEqual(box.pageOverflow, 'hidden', `${tag} page overflow-x hidden`);
   assert.notEqual(box.shellOverflow, 'hidden', `${tag} shell overflow-x hidden`);
+  assert.notEqual(box.htmlOverflowY, 'hidden', `${tag} html overflow-y hidden`);
+  assert.notEqual(box.bodyOverflowY, 'hidden', `${tag} body overflow-y hidden`);
+  assert.ok(box.sentinelReachable, `${tag} bottom sentinel unreachable after scroll`);
+  assert.equal(box.scrollX, 0, `${tag} horizontal scroll ${box.scrollX}`);
   assert.ok(box.burgerLeft !== null && box.burgerLeft <= 12, `${tag} hamburger ${box.burgerLeft}`);
   assert.ok(box.titles.length > 0, `${tag} missing title`);
   for (const title of box.titles) {

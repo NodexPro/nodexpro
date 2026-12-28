@@ -5349,10 +5349,15 @@ button.nx-co-sheet__date-open {
   .nx-co-sheet.is-mobile-workspace,
   .nx-co-sheet {
     overflow-x: visible;
+    overflow-y: visible;
+    touch-action: pan-y;
   }
 
   .nx-co-sheet.is-mobile-workspace {
-    overflow-y: auto;
+    height: auto;
+    max-height: none;
+    min-height: min-content;
+    flex: 0 0 auto;
   }
 
   .nx-co-sheet__toolbar,

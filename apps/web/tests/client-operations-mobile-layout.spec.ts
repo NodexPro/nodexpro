@@ -87,6 +87,7 @@ function fixtureHtml(lang: 'he' | 'en'): string {
 <html lang="${lang}" dir="${dirAttr}">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="${href(join(tokens, 'tokens.css'))}" />
   <link rel="stylesheet" href="${href(join(tokens, 't1-sidebar-account.css'))}" />
   <link rel="stylesheet" href="${href(join(styles, 'nx-client-operations-shell.css'))}" />
@@ -117,6 +118,7 @@ function fixtureHtml(lang: 'he' | 'en'): string {
         </div>
       </header>
       <main class="t1-pageMain">
+        <div style="max-width:100%; margin:0 auto; width:100%; min-width:0; box-sizing:border-box">
         <div class="nx-co-route">
           <div class="nx-co-registry" data-testid="client-operations-spreadsheet">
             <div class="nx-co-sheet is-mobile-workspace is-mobile-filters-open">
@@ -159,6 +161,7 @@ function fixtureHtml(lang: 'he' | 'en'): string {
               </div>
             </div>
           </div>
+        </div>
         </div>
       </main>
     </div>
@@ -224,6 +227,45 @@ const MEASURE = `(() => {
   };
 })()`;
 
+const SCROLL = `(() => {
+  const last = document.querySelectorAll('.nx-co-sheet__reporting-kpi')[6];
+  const html = document.documentElement;
+  const body = document.body;
+  const shell = document.querySelector('.t1-appShell');
+  const page = document.querySelector('.t1-pageMain');
+  const route = document.querySelector('.nx-co-route');
+  const sheet = document.querySelector('.nx-co-sheet');
+  const before = last.getBoundingClientRect();
+  const cs = (node) => (node ? getComputedStyle(node) : null);
+  const scrollers = [html, body, shell, document.querySelector('.t1-shellColumn'), page, route, document.querySelector('.nx-co-registry'), sheet].filter(Boolean);
+  for (const node of scrollers) node.scrollTop = node.scrollHeight;
+  window.scrollTo(0, Math.max(html.scrollHeight, body.scrollHeight));
+  last.scrollIntoView({ block: 'end', inline: 'nearest' });
+  const after = last.getBoundingClientRect();
+  return {
+    htmlOverflowY: cs(html).overflowY,
+    bodyOverflowY: cs(body).overflowY,
+    shellOverflowY: cs(shell).overflowY,
+    pageOverflowY: cs(page).overflowY,
+    routeOverflowY: cs(route).overflowY,
+    sheetOverflowY: cs(sheet).overflowY,
+    htmlHeight: cs(html).height,
+    shellMaxHeight: cs(shell).maxHeight,
+    touchAction: cs(html).touchAction,
+    lastBottomBefore: before.bottom,
+    lastTopAfter: after.top,
+    lastBottomAfter: after.bottom,
+    lastReachable: after.bottom <= innerHeight + 2 && after.top < innerHeight,
+    viewH: innerHeight,
+    docScrollHeight: html.scrollHeight,
+    docClientHeight: html.clientHeight,
+    scrollY: window.scrollY || html.scrollTop,
+    docW: html.scrollWidth,
+    scrollX: window.scrollX,
+    needsScroll: before.bottom > innerHeight + 2,
+  };
+})()`;
+
 type Measure = {
   w: number;
   mq768: boolean;
@@ -251,6 +293,29 @@ type Measure = {
   titleRight: number;
   titleOverflow: number;
   burgerLeft: number | null;
+};
+
+type ScrollMeasure = {
+  htmlOverflowY: string;
+  bodyOverflowY: string;
+  shellOverflowY: string;
+  pageOverflowY: string;
+  routeOverflowY: string;
+  sheetOverflowY: string;
+  htmlHeight: string;
+  shellMaxHeight: string;
+  touchAction: string;
+  lastBottomBefore: number;
+  lastTopAfter: number;
+  lastBottomAfter: number;
+  lastReachable: boolean;
+  viewH: number;
+  docScrollHeight: number;
+  docClientHeight: number;
+  scrollY: number;
+  docW: number;
+  scrollX: number;
+  needsScroll: boolean;
 };
 
 async function withBrowser<T>(
@@ -398,6 +463,22 @@ function assertMobileMeasure(box: Measure, width: number, lang: string) {
   );
 }
 
+function assertMobileScroll(box: ScrollMeasure, width: number, lang: string) {
+  const tag = `${lang} ${width}px scroll`;
+  assert.notEqual(box.htmlOverflowY, 'hidden', `${tag} html overflow-y hidden`);
+  assert.notEqual(box.bodyOverflowY, 'hidden', `${tag} body overflow-y hidden`);
+  assert.notEqual(box.pageOverflowY, 'hidden', `${tag} page overflow-y hidden`);
+  assert.notEqual(box.routeOverflowY, 'hidden', `${tag} route overflow-y hidden`);
+  assert.notEqual(box.sheetOverflowY, 'hidden', `${tag} sheet overflow-y hidden`);
+  assert.ok(['auto', 'scroll'].includes(box.htmlOverflowY), `${tag} html overflow-y ${box.htmlOverflowY}`);
+  assert.ok(box.lastReachable, `${tag} last KPI unreachable after scroll bottom=${box.lastBottomAfter} view=${box.viewH} before=${box.lastBottomBefore} y=${box.scrollY}`);
+  if (box.needsScroll) {
+    assert.ok(box.scrollY > 0 || box.docScrollHeight > box.docClientHeight, `${tag} content taller than viewport but document did not scroll`);
+  }
+  assert.ok(box.docW <= width + 1, `${tag} horizontal overflow after vertical scroll (${box.docW} > ${width})`);
+  assert.equal(box.scrollX, 0, `${tag} horizontal scroll ${box.scrollX}`);
+}
+
 test('mobile CO chrome at 320/375/390/430 hides the table and keeps equal KPI squares', { timeout: 90_000 }, async () => {
   await withBrowser(async ({ evaluate, resize, load }) => {
     for (const lang of ['he', 'en'] as const) {
@@ -406,6 +487,8 @@ test('mobile CO chrome at 320/375/390/430 hides the table and keeps equal KPI sq
         await load(fixtureHtml(lang));
         const box = (await evaluate(MEASURE)) as Measure;
         assertMobileMeasure(box, width, lang);
+        const scrolled = (await evaluate(SCROLL)) as ScrollMeasure;
+        assertMobileScroll(scrolled, width, lang);
       }
     }
     await load(fixtureHtml('he'));
@@ -418,5 +501,12 @@ test('mobile CO chrome at 320/375/390/430 hides the table and keeps equal KPI sq
     assert.equal(desktop.noticeVisible, false, 'desktop-only notice leaked onto desktop');
     const desktopFirstRow = desktop.kpiRects.filter((item) => Math.abs(item.t - desktop.kpiRects[0].t) < 2);
     assert.ok(desktopFirstRow.length >= 4, `desktop KPI row collapsed to ${desktopFirstRow.length}`);
+    const desktopScroll = (await evaluate(`(() => ({
+      htmlOverflowY: getComputedStyle(document.documentElement).overflowY,
+      shellOverflowY: getComputedStyle(document.querySelector('.t1-appShell')).overflowY,
+      shellHeight: getComputedStyle(document.querySelector('.t1-appShell')).height,
+    }))()`)) as { htmlOverflowY: string; shellOverflowY: string; shellHeight: string };
+    assert.equal(desktopScroll.htmlOverflowY, 'hidden', 'desktop html overflow-y must stay locked');
+    assert.equal(desktopScroll.shellOverflowY, 'hidden', 'desktop CO shell overflow-y must stay locked');
   });
 });

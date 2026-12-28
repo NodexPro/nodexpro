@@ -28,22 +28,63 @@
    * Equal gutters on the page. The hamburger is fixed at physical left and
    * occupies the header row only — never a page-height strip.
    * Do not clip RTL start with overflow-x: hidden.
+   *
+   * Document owns vertical scroll. Desktop CO fill-chain (html/body 100% +
+   * overflow:hidden + 100dvh) must not trap the KPI stack on Android.
    */
+  html:has(.t1-appShell),
+  body:has(.t1-appShell),
+  html:has(.t1-appShell--client-operations .nx-co-sheet),
+  body:has(.t1-appShell--client-operations .nx-co-sheet) {
+    height: auto;
+    max-height: none;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
+    overscroll-behavior-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
+  }
+
   .t1-appShell,
   .t1-appShell--client-operations,
   .t1-appShell--client-operations:not(.t1-appShell--general) .t1-pageMain,
   .t1-pageMain--work-engine-queue,
   .t1-appShell--client-operations .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet),
   .t1-appShell--client-operations:has(.nx-co-sheet) .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain > div,
   .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain > div > .nx-co-route {
     overflow-x: visible;
     overflow-y: visible;
+    overscroll-behavior: auto;
+    touch-action: pan-y;
   }
 
-  .t1-appShell--client-operations,
-  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-shellColumn {
+  .t1-appShell--client-operations:has(.nx-co-sheet),
+  .t1-appShell--client-operations:has(.nx-co-sheet) > div,
+  .t1-appShell--client-operations .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-shellColumn,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain > div,
+  .t1-appShell--client-operations:has(.nx-co-sheet) .t1-pageMain > div > .nx-co-route,
+  .t1-appShell--client-operations .t1-pageMain > div > .nx-co-registry,
+  .t1-appShell--client-operations .t1-pageMain > div > .nx-co-sheet {
     height: auto;
     max-height: none;
+    min-height: min-content;
+    flex-grow: 0;
+    flex-shrink: 0;
+    flex-basis: auto;
+  }
+
+  .t1-appShell,
+  .t1-appShell--client-operations,
+  .t1-appShell--client-operations:has(.nx-co-sheet) {
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
   }
 
   .t1-pageMain,
