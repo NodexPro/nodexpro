@@ -91,7 +91,7 @@ test('create from any route stays on Client Operations and opens the workspace m
   assert.match(registrySrc, /orgClients\(orgId\)/);
   assert.match(registrySrc, /buildCreateClientCommandPayload\(draft\)/);
   assert.match(registrySrc, /setModalOpen\(true\)/);
-  assert.match(registrySrc, /moduleClientOperationsCase\(clientId\)/);
+  assert.match(registrySrc, /moduleClientOperationsCase\(clientId, \{[\s\S]*operational_period_key: viewedCheckboxPeriodKey/);
   assert.match(registrySrc, /userFacingApiMessage/);
   assert.match(registrySrc, /pendingOpenClientId/);
   assert.match(registrySrc, /pendingOpenClientSnapshot/);
