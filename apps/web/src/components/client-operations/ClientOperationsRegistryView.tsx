@@ -40,6 +40,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useSmartArchive } from '../smart-archive/SmartArchiveHost';
 import { useI18n } from '../../i18n/I18nProvider';
+import { OfficeVaultCompactPanel } from './OfficeVaultCompactPanel';
 import {
   beginExclusiveSubmit,
   buildCreateClientCommandPayload,
@@ -977,6 +978,14 @@ export type ClientOperationsRegistryViewProps = {
     /** Backend presentation flag: assigned-handler column / filter is shown in the office workspace only. */
     show_handler?: boolean;
   } | null;
+  officeVaultEntry?: {
+    visible: true;
+    enabled: boolean;
+    lock_visible: boolean;
+    label_key: string;
+    disabled_reason_key: string | null;
+    allowed_actions: string[];
+  };
   onWorkspaceChange?: (optionValue: string) => void;
   query?: {
     q: string | null;
@@ -1071,6 +1080,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     filters,
     reportingDashboard = null,
     workspace = null,
+    officeVaultEntry,
     onWorkspaceChange,
     query,
     onQueryChange,
@@ -1101,6 +1111,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const headerSearchSlot = useClientOperationsHeaderSearchSlot();
   const headerWorkspaceSlot = useClientOperationsHeaderWorkspaceSlot();
   const [todoBoardOpen, setTodoBoardOpen] = useState(false);
+  const [officeVaultPanelOpen, setOfficeVaultPanelOpen] = useState(false);
   const [mobileWorkspace, setMobileWorkspace] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -7788,17 +7799,37 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       </div>
     ) : null;
 
+    const vaultEntry = officeVaultEntry;
     const headerEndCluster = (
       <div className="nx-co-app-header__end-cluster">
-        <button
-          type="button"
-          className="nx-co-app-header__todo-btn"
-          data-testid="client-operations-todo-list-button"
-          onClick={() => setTodoBoardOpen(true)}
-        >
-          {t('clientOperations.todo.list')}
-        </button>
         {workspaceSelector}
+        <div className="nx-co-app-header__action-pair">
+          {vaultEntry?.visible ? (
+            <button
+              type="button"
+              className="nx-co-app-header__todo-btn nx-co-app-header__vault-btn"
+              data-testid="client-operations-office-vault-button"
+              disabled={!vaultEntry.enabled}
+              title={vaultEntry.disabled_reason_key ? t(vaultEntry.disabled_reason_key) : undefined}
+              aria-disabled={!vaultEntry.enabled}
+              onClick={() => {
+                if (!vaultEntry.enabled) return;
+                setOfficeVaultPanelOpen(true);
+              }}
+            >
+              {vaultEntry.lock_visible ? <span className="nx-co-app-header__vault-lock" aria-hidden="true">🔒</span> : null}
+              {t(vaultEntry.label_key)}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="nx-co-app-header__todo-btn"
+            data-testid="client-operations-todo-list-button"
+            onClick={() => setTodoBoardOpen(true)}
+          >
+            {t('clientOperations.todo.list')}
+          </button>
+        </div>
       </div>
     );
 
@@ -8319,6 +8350,10 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           </div>
         ) : null}
         {modals}
+        <OfficeVaultCompactPanel
+          open={officeVaultPanelOpen}
+          onClose={() => setOfficeVaultPanelOpen(false)}
+        />
         <ClientOperationsTodoBoardModal
           open={todoBoardOpen}
           onClose={() => setTodoBoardOpen(false)}

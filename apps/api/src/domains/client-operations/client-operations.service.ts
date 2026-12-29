@@ -9,6 +9,8 @@ import {
 import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import { AUDIT_ACTIONS, writeAudit } from '../../shared/audit-events.js';
 import type { RequestContext } from '../../shared/context.js';
+import { loadOfficeVaultCoEntry } from '../office-vault/office-vault.service.js';
+import type { OfficeVaultEntry } from '../office-vault/office-vault.pure.js';
 import {
   buildNotesCellDisplayHe,
   listOperationalNoteTypes,
@@ -505,6 +507,8 @@ export type ClientOperationsRegistryResponse = {
     workspace_subject_user_id: string | null;
   };
   allowed_actions: string[];
+  /** Office Vault header entry — backend-owned visibility/enablement. Frontend renders only. */
+  office_vault_entry?: OfficeVaultEntry;
   /** Backend-owned reporting KPI / previous-period / sort contract. */
   reporting_dashboard?: ClientOperationsReportingDashboard;
   /**
@@ -853,6 +857,8 @@ export async function listClientOperationsRegistry(
   // Start them with the workspace ACL read so month-switch does not wait for the selector.
   const reportingRulesetPromise = resolveOrganizationActiveRuleset(orgId, businessYmd(new Date()));
   reportingRulesetPromise.catch(() => undefined);
+  const officeVaultEntryPromise = loadOfficeVaultCoEntry(ctx);
+  officeVaultEntryPromise.catch(() => undefined);
   const chromePromise = earlyManualWorkspace
     ? loadClientOperationsRegistryChromeFactsRpc({
         organizationId: orgId,
@@ -1164,6 +1170,7 @@ export async function listClientOperationsRegistry(
       selectedPeriodKey,
     ),
     allowed_actions: buildRegistryAllowedActions(ctx),
+    office_vault_entry: await officeVaultEntryPromise,
     reporting_dashboard,
     user_cell_formatting,
     user_hidden_column_keys: userSheetLayout.hidden_column_keys,

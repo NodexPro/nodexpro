@@ -1,0 +1,49 @@
+---
+description: Office Vault V2 — VAULT-01 permanent release NO-GO and worktree isolation
+alwaysApply: true
+---
+
+# Office Vault — permanent release constraints
+
+## VAULT-01 is a permanent release NO-GO
+
+Previous Office Vault (VAULT-01) must **never** ship, fully or partially.
+
+Do not copy, merge, cherry-pick, or “reuse for speed”:
+
+- `supabase/migrations/304_office_vault_module_rbac.sql`
+- `supabase/migrations/305_office_vault_schema.sql`
+- `supabase/migrations/306_office_vault_cdc_and_claim.sql`
+- `apps/api/src/domains/office-vault/office-vault-worker.service.ts`
+- CDC `office_vault_record_source_change` on Client Operations tables
+- SKIP LOCKED claim / `office_vault_claim_archive_item`
+- xmin / `confirmed_xmin` write cursor
+- `setInterval` archive worker
+- `runOfficeVaultMonthlyArchiveScheduler` on Work Engine
+
+KEEP tree `nx-office-vault-01` stays frozen. Do not delete it. Do not merge it.
+
+Migration numbers **304, 305, 306** are reserved forever. Live `origin/main` already uses **307** for Client Operations VAT handling (`307_client_operations_vat_handling_revisions.sql`). V2 schema starts at **308+** only after re-checking the live migration registry and after owner approval of VAULT-V2-02.
+
+A Cursor rule is not sufficient. V2-02 must attach the same lock to Architecture Enforcer and GitHub CI so every NodexPro release on `main` fails closed, including equivalent CDC / xmin / SKIP LOCKED / archive-worker mechanisms under other names.
+
+Before every Office Vault V2 release, `apps/api/tests/office-vault-v2/vault-01-release-nogo.spec.ts` must be green.
+
+## V2 work isolation
+
+- Implement V2 only in a clean worktree from current `origin/main`.
+- Do not mix Zentax dirty trees, close-i-iii, or other agent branches.
+- Do not commit, push, deploy, or apply migrations without explicit owner permission.
+- Canonical migrations live in the approved OneDrive Zentax folder.
+- Do not auto-advance stages: V2-01 contracts only until the owner authorizes V2-02.
+
+## Architecture (V2)
+
+Pull catalog + desktop library. NodexPro never gets local documents back.
+
+- Reads: one tenant-scoped Export aggregate, keyset pagination.
+- Writes: named commands; each returns the refreshed aggregate of its context.
+- No generic PATCH, no hidden GET writes, no stitched per-client CO aggregates.
+- No changes to Accounting Base, Country Pack, DocFlow, Work Engine, Backup Engine, or CO save paths for the archive.
+- Content seal: hash at grant into a vault-owned table. Never add SHA-256/CDC to `file_assets` / `client_documents`.
+- Office-wide archive ACL = existing Core Owner OFFICE scope. Platform Owner ≠ office Owner.

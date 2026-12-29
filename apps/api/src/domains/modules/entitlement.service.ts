@@ -2,6 +2,8 @@ import { supabaseAdmin } from '../../db/client.js';
 import type { EntitlementStatus } from '../../types/api.js';
 import { hasValidTrial } from '../trial/trial.service.js';
 import { evaluateModuleEntitlement } from './evaluate-module-entitlement.pure.js';
+import { applyVaultStandaloneAllowlist } from '../office-vault/office-vault.pure.js';
+import { loadOfficeVaultLicensePurpose } from '../office-vault/office-vault-license.service.js';
 
 /**
  * Per-module entitlement. System: always entitled. Commercial: (1) paid module subscription => entitled,
@@ -16,12 +18,18 @@ export async function resolveEntitlement(
    * The module row (`id`, `is_system`) when the caller has JUST read it (e.g. the request gate). Skips one
    * redundant, sequential `modules` read. Omitted => the row is read here, exactly as before.
    */
-  knownModule?: { id: string; is_system?: boolean | null }
+  knownModule?: { id: string; is_system?: boolean | null; code?: string | null }
 ): Promise<{ status: EntitlementStatus; reason?: string }> {
   const mod =
     knownModule && knownModule.id === moduleId
-      ? { data: { id: knownModule.id, is_system: knownModule.is_system === true } }
-      : await supabaseAdmin.from('modules').select('id, is_system').eq('id', moduleId).single();
+      ? {
+          data: {
+            id: knownModule.id,
+            is_system: knownModule.is_system === true,
+            code: String(knownModule.code ?? ''),
+          },
+        }
+      : await supabaseAdmin.from('modules').select('id, is_system, code').eq('id', moduleId).single();
   if (!mod.data) return { status: 'not_entitled', reason: 'Module not found' };
   if (mod.data.is_system) return { status: 'entitled' };
 
@@ -42,21 +50,31 @@ export async function resolveEntitlement(
         trial_ends_at: sub.data.trial_ends_at ?? null,
       }
     : null;
-  if (subscription) {
-    return evaluateModuleEntitlement({
-      moduleFound: true,
-      isSystem: mod.data.is_system === true,
-      subscription,
-      trialValid: false,
-    });
+  const evaluated = subscription
+    ? evaluateModuleEntitlement({
+        moduleFound: true,
+        isSystem: mod.data.is_system === true,
+        subscription,
+        trialValid: false,
+      })
+    : evaluateModuleEntitlement({
+        moduleFound: true,
+        isSystem: mod.data.is_system === true,
+        subscription: null,
+        trialValid: await (trialRead ?? hasValidTrial(organizationId)),
+      });
+  if (evaluated.status !== 'entitled' && evaluated.status !== 'trial') return evaluated;
+  let moduleCode = String((mod.data as { code?: string }).code ?? '').trim();
+  if (!moduleCode) {
+    const { data: codeRow } = await supabaseAdmin.from('modules').select('code').eq('id', moduleId).maybeSingle();
+    moduleCode = String(codeRow?.code ?? '').trim();
   }
-
-  const validTrial = await (trialRead ?? hasValidTrial(organizationId));
-  return evaluateModuleEntitlement({
-    moduleFound: true,
-    isSystem: mod.data.is_system === true,
-    subscription: null,
-    trialValid: validTrial,
+  const licensePurpose = await loadOfficeVaultLicensePurpose(organizationId);
+  return applyVaultStandaloneAllowlist({
+    module_code: moduleCode,
+    is_system: mod.data.is_system === true,
+    license_purpose: licensePurpose,
+    entitlement: evaluated,
   });
 }
 
@@ -137,7 +155,7 @@ export async function resolveEntitlementsForOrganization(
 
   const modulesQuery = preloaded?.modules
     ? Promise.resolve({ data: preloaded.modules })
-    : supabaseAdmin.from('modules').select('id, is_system').in('id', ids);
+    : supabaseAdmin.from('modules').select('id, is_system, code').in('id', ids);
   const subsQuery = preloaded?.subscriptions
     ? Promise.resolve({ data: preloaded.subscriptions })
     : supabaseAdmin
@@ -154,7 +172,7 @@ export async function resolveEntitlementsForOrganization(
   const moduleById = new Map(
     (modulesRes.data ?? []).map((row) => [
       String((row as { id: string }).id),
-      row as { id: string; is_system?: boolean | null },
+      row as { id: string; is_system?: boolean | null; code?: string | null },
     ]),
   );
   const subByModule = new Map<string, { status: string; ends_at: string | null; trial_ends_at: string | null }>();
@@ -168,16 +186,23 @@ export async function resolveEntitlementsForOrganization(
     if (!subByModule.has(rec.module_id)) subByModule.set(rec.module_id, rec);
   }
 
+  const licensePurpose = await loadOfficeVaultLicensePurpose(organizationId);
   for (const id of ids) {
     const mod = moduleById.get(id);
     const sub = subByModule.get(id) ?? null;
+    const evaluated = evaluateModuleEntitlement({
+      moduleFound: Boolean(mod),
+      isSystem: mod?.is_system === true,
+      subscription: sub,
+      trialValid,
+    });
     map.set(
       id,
-      evaluateModuleEntitlement({
-        moduleFound: Boolean(mod),
-        isSystem: mod?.is_system === true,
-        subscription: sub,
-        trialValid,
+      applyVaultStandaloneAllowlist({
+        module_code: String(mod?.code ?? ''),
+        is_system: mod?.is_system === true,
+        license_purpose: licensePurpose,
+        entitlement: evaluated,
       }),
     );
   }

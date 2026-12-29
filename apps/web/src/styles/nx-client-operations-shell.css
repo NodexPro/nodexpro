@@ -213,6 +213,7 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
   gap: 8px;
   padding: 6px 10px;
   box-sizing: border-box;
+  overflow-x: hidden;
   background:
     radial-gradient(ellipse at 55% 0%, rgba(38, 140, 255, 0.25), transparent 55%),
     radial-gradient(ellipse at 30% 100%, rgba(0, 207, 239, 0.1), transparent 50%),
@@ -270,7 +271,7 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
+  max-width: min(220px, 100%);
   text-shadow: 0 1px 2px rgba(2, 20, 45, 0.35);
 }
 
@@ -325,7 +326,7 @@ body:has(.t1-appShell--client-operations .nx-co-sheet) {
 }
 
 .nx-co-app-header__workspace-select {
-  max-width: min(240px, 100%);
+  max-width: min(180px, 100%);
   height: 36px;
   padding: 0 12px;
   border-radius: 6px;

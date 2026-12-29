@@ -211,6 +211,14 @@ type RegistryAggregate = {
     any_business_filter_active: boolean;
     clear_action: { id: string; label_he: string; available: boolean };
   };
+  office_vault_entry?: {
+    visible: true;
+    enabled: boolean;
+    lock_visible: boolean;
+    label_key: string;
+    disabled_reason_key: string | null;
+    allowed_actions: string[];
+  };
   clients_needing_setup?: {
     source: string;
     count: number;
@@ -290,6 +298,7 @@ export function ClientOperationsRegistry() {
   const [userHiddenColumnKeys, setUserHiddenColumnKeys] = useState<string[]>([]);
   const [userSystemColumnWidths, setUserSystemColumnWidths] = useState<Record<string, number>>({});
   const [workspace, setWorkspace] = useState<RegistryWorkspaceAggregate | null>(null);
+  const [officeVaultEntry, setOfficeVaultEntry] = useState<RegistryAggregate['office_vault_entry']>(undefined);
   const [query, setQuery] = useState<{
     q: string | null;
     sort_by: string | null;
@@ -503,6 +512,7 @@ export function ClientOperationsRegistry() {
       ),
     );
     if (data?.workspace) setWorkspace(data.workspace);
+    if (data?.office_vault_entry) setOfficeVaultEntry(data.office_vault_entry);
     if (data?.query) {
       commitViewedQuery({
         q: data.query.q ?? null,
@@ -1074,6 +1084,7 @@ export function ClientOperationsRegistry() {
       filters={filters}
       reportingDashboard={reportingDashboard}
       workspace={workspace}
+      officeVaultEntry={officeVaultEntry}
       onWorkspaceChange={onWorkspaceChange}
       query={query}
       onQueryChange={onQueryChange}

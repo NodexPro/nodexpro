@@ -15,6 +15,7 @@ import {
 } from '../country-pack/country-pack-read-models.service.js';
 import {
   CLIENT_OPERATIONS_MODULE_CODE,
+  OFFICE_VAULT_MODULE_CODE,
   OWNER_MODULE_DETAIL_AGGREGATE_KEY,
   OWNER_MODULES_LIST_AGGREGATE_KEY,
   buildOwnerModuleDetailTabs,
@@ -25,6 +26,7 @@ import {
 import { buildCountryReportingCalendarAggregate } from '../country-pack/reporting-calendar.service.js';
 import { loadPlatformStaffSeatCatalogPricing } from '../modules/staff-seat-entitlement.service.js';
 import { buildStaffSeatCatalogPricingBlock } from '../modules/staff-seat-entitlement.pure.js';
+import { buildOwnerOfficeVaultModuleAggregate } from '../office-vault/office-vault-owner.service.js';
 
 export type OwnerModulesCommercialQuery = Partial<CommercialControlsQuery>;
 export type OwnerModulesReportingCalendarQuery = {
@@ -204,6 +206,8 @@ export async function buildOwnerModuleDetailAggregate(
         year: reportingCalendarQuery?.year ?? new Date().getUTCFullYear(),
       })
     : null;
+  const officeVault =
+    moduleCode === OFFICE_VAULT_MODULE_CODE ? await buildOwnerOfficeVaultModuleAggregate(ctx) : null;
 
   return {
     aggregate_key: OWNER_MODULE_DETAIL_AGGREGATE_KEY,
@@ -219,6 +223,7 @@ export async function buildOwnerModuleDetailAggregate(
       : null,
     commercial_controls: commercialControls,
     reporting_calendar: reportingCalendar,
+    office_vault: officeVault,
     actions: [
       {
         action_key: 'set_module_global_activation',

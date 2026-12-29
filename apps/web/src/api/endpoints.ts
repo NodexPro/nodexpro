@@ -209,6 +209,11 @@ export const moduleClientOperationsRegistry = (params?: {
   return qs ? `/m/client-operations/registry?${qs}` : '/m/client-operations/registry';
 };
 export const moduleClientOperationsRegistryCommands = () => '/m/client-operations/registry/commands';
+export const OFFICE_VAULT = {
+  aggregate: '/m/office-vault/aggregate',
+  catalog: '/m/office-vault/catalog',
+  commands: '/m/office-vault/commands',
+} as const;
 export const moduleClientOperationsPrintableReport = (params: {
   report_type: 'annual_to_handle' | 'capital_to_handle' | 'submitted';
   operational_period_key?: string | null;

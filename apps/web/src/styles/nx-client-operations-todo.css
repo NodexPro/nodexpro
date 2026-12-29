@@ -841,7 +841,7 @@
 
 .nx-co-app-header__todo-btn {
   height: 36px;
-  padding: 0 14px;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid rgba(19, 191, 208, 0.78);
   color: #ffffff;
@@ -866,8 +866,103 @@
 .nx-co-app-header__end-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+}
+
+.nx-co-app-header__action-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  width: max-content;
+  max-width: 100%;
+}
+
+.nx-co-app-header__vault-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 10px;
+  min-width: 0;
+}
+
+.nx-co-app-header__vault-btn:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.nx-co-app-header__vault-lock {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.nx-ov-panel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 16px;
+  background: rgba(8, 36, 71, 0.38);
+  overflow-x: hidden;
+}
+
+.nx-ov-panel {
+  width: min(520px, 100%);
+  max-width: 100%;
+  overflow-x: hidden;
+  background: #ffffff;
+  color: #0a2d55;
+  border-radius: 8px;
+  border: 1px solid rgba(19, 191, 208, 0.45);
+  box-shadow: 0 12px 32px rgba(2, 20, 45, 0.28);
+  font-family: Arial, sans-serif;
+}
+
+.nx-ov-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.nx-ov-panel__header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.nx-ov-panel__body,
+.nx-ov-panel__status,
+.nx-ov-panel__error {
+  padding: 12px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.nx-ov-panel__facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.nx-ov-panel__facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nx-ov-panel__facts dt {
+  font-weight: 700;
+}
+
+.nx-ov-panel__facts dd {
+  margin: 0;
 }
 
 @media (max-width: 1100px) {

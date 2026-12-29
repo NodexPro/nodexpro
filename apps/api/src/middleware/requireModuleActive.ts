@@ -13,6 +13,8 @@ import {
   loadCoreModuleGateFactsRpc,
 } from '../domains/modules/core-module-gate-facts.rpc.js';
 import { resolveModuleEntitlementCode } from '../shared/module-entitlement.pure.js';
+import { applyVaultStandaloneAllowlist } from '../domains/office-vault/office-vault.pure.js';
+import { loadOfficeVaultLicensePurpose } from '../domains/office-vault/office-vault-license.service.js';
 
 type ModuleCatalogRow = { id: string; code: string; is_active?: boolean; is_system?: boolean | null };
 
@@ -96,7 +98,14 @@ export function requireModuleActive(moduleCode: string) {
         );
         return;
       }
-      const entitlement = evaluateModuleGateFromFacts(gateFacts);
+      const evaluated = evaluateModuleGateFromFacts(gateFacts);
+      const licensePurpose = await loadOfficeVaultLicensePurpose(ctx.organizationId);
+      const entitlement = applyVaultStandaloneAllowlist({
+        module_code: gateFacts.module.code,
+        is_system: gateFacts.module.is_system,
+        license_purpose: licensePurpose,
+        entitlement: evaluated,
+      });
       if (entitlement.status !== 'entitled' && entitlement.status !== 'trial') {
         recordRequestStageTimings({ tenant: performance.now() - gateStarted });
         await deny(

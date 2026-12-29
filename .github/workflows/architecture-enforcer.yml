@@ -23,3 +23,6 @@ jobs:
 
       - name: Run Architecture Enforcer
         run: npm run architecture:check
+
+      - name: VAULT-01 permanent release NO-GO
+        run: node scripts/office-vault-01-release-nogo.mjs

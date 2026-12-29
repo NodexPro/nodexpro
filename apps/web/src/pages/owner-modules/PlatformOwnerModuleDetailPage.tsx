@@ -6,7 +6,7 @@ import { StaffSeatTermsModal } from './StaffSeatTermsModal';
 import './nx-owner-modules.css';
 
 type UnknownRecord = Record<string, unknown>;
-type TabKey = 'pricing' | 'users' | 'reporting_calendar';
+type TabKey = 'pricing' | 'users' | 'reporting_calendar' | 'office_vault';
 
 type ExtendTrialModal = {
   org_id: string;
@@ -709,6 +709,44 @@ export function PlatformOwnerModuleDetailPage() {
               Next
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {activeTab === 'office_vault' ? (
+        <div data-testid="owner-office-vault-tab">
+          {(() => {
+            const vault = (aggregate?.office_vault ?? {}) as UnknownRecord;
+            const cfg = (vault.owner_config ?? {}) as UnknownRecord;
+            const plans = asRows(vault.plans);
+            return (
+              <div>
+                <p>Global: {vault.globally_active === true ? 'ON' : 'OFF'} · D5: {text(vault.d5_status)}</p>
+                <p>File grants: {text(vault.file_grant_activation)} · Seal reuse: {String(vault.seal_reuse)}</p>
+                <p>Signed URL TTL: {text(cfg.signed_url_ttl_sec)}s (max 120)</p>
+                <p>Plans: {plans.map((p) => `${text(p.code)} ${text(p.price_amount)} ${text(p.currency)}`).join(' · ') || '—'}</p>
+                <p>Connected organizations: {asRows(vault.connected_organizations).length}</p>
+                <p>
+                  Standalone tenants:{' '}
+                  {asRows(vault.connected_organizations).filter((row) => row.license_purpose === 'vault_standalone').length}
+                </p>
+                <p>Devices: {asRows(vault.devices).length}</p>
+                <p>Revenue source: Accounting Base + existing subscriptions</p>
+                <button
+                  type="button"
+                  className="nx-owner-btn nx-owner-btn--primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void sendCommand('office_vault.set_owner_config', {
+                      signed_url_ttl_sec: 60,
+                      grant_concurrency_per_org: 4,
+                    })
+                  }
+                >
+                  Save Office Vault defaults
+                </button>
+              </div>
+            );
+          })()}
         </div>
       ) : null}
 

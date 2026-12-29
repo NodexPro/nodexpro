@@ -1211,6 +1211,24 @@
       }
     }
   },
+  "officeVault": {
+    "archive": "Archive",
+    "close": "Close",
+    "loading": "Loading archive…",
+    "ownerOnly": "Archive access is available to the office owner only",
+    "moduleOff": "The archive is currently off",
+    "notEntitled": "No archive entitlement",
+    "orgInactive": "The archive is not active for this office",
+    "quotaExhausted": "Archive quota is exhausted",
+    "fileGrantBlocked": "Cloud file download is blocked until isolated storage verification",
+    "entitlement": "Entitlement",
+    "quota": "Quota",
+    "devices": "Devices",
+    "installer": "Installer",
+    "installerReady": "Available",
+    "installerNotHosted": "The installer binary is not published yet",
+    "desktopNotImplemented": "Desktop implementation has not started"
+  },
   "clientOperations": {
     "moduleTitle": "Client Management",
     "registryTitle": "Client Management",

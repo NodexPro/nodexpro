@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Office Vault V2-02B header pixel fixture</title>
+    <link rel="stylesheet" href="../src/styles/nx-typography.css" />
+    <link rel="stylesheet" href="../src/styles/nx-client-operations-shell.css" />
+    <link rel="stylesheet" href="../src/styles/nx-client-operations-todo.css" />
+    <link rel="stylesheet" href="../src/styles/nx-client-operations-spreadsheet.css" />
+    <style>
+      html, body { margin: 0; padding: 0; background: #061a33; font-family: Arial, sans-serif; }
+      .fixture-note { color: #fff; padding: 8px 12px; font-size: 13px; }
+      .nx-co-registry { min-height: 80px; }
+    </style>
+  </head>
+  <body>
+    <p class="fixture-note" id="fixture-meta">Office Vault header fixture · Hebrew RTL · Owner</p>
+    <header class="nx-co-app-header" data-testid="office-vault-pixel-header">
+      <div class="nx-co-app-header__title-wrap">
+        <h1 class="nx-co-app-header__title" id="fixture-title">תפעול לקוחות</h1>
+      </div>
+      <div class="nx-co-app-header__search-slot">
+        <div class="nx-co-registry__kpis">
+          <div class="nx-co-sheet__reporting-kpis" role="toolbar">
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="vat">מע״מ</span><span class="nx-co-sheet__reporting-kpi-frac">3/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="it">מס הכנסה</span><span class="nx-co-sheet__reporting-kpi-frac">2/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="itd">ניכויים</span><span class="nx-co-sheet__reporting-kpi-frac">1/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="ni">ביטוח לאומי</span><span class="nx-co-sheet__reporting-kpi-frac">4/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="payroll">שכר</span><span class="nx-co-sheet__reporting-kpi-frac">0/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="annual">דוח שנתי</span><span class="nx-co-sheet__reporting-kpi-frac">5/12</span></button>
+            <button type="button" class="nx-co-sheet__reporting-kpi" data-testid="client-operations-reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label" data-kpi="capital">הצהרת הון</span><span class="nx-co-sheet__reporting-kpi-frac">1/12</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="nx-co-app-header__end">
+        <div class="nx-co-app-header__end-cluster">
+          <div class="nx-co-app-header__workspace">
+            <select class="nx-co-app-header__workspace-select" id="fixture-workspace" aria-label="workspace">
+              <option>משרד</option>
+            </select>
+          </div>
+          <div class="nx-co-app-header__action-pair">
+            <button type="button" class="nx-co-app-header__todo-btn nx-co-app-header__vault-btn" id="fixture-archive" data-testid="client-operations-office-vault-button">
+              <span class="nx-co-app-header__vault-lock" id="fixture-lock" hidden>🔒</span>
+              <span id="fixture-archive-label">ארכיון</span>
+            </button>
+            <button type="button" class="nx-co-app-header__todo-btn" id="fixture-todo" data-testid="client-operations-todo-list-button">רשימת משימות</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const lang = params.get('lang') || 'he';
+      const role = params.get('role') || 'owner';
+      const copy = {
+        he: { title: 'תפעול לקוחות', workspace: 'משרד', archive: 'ארכיון', todo: 'רשימת משימות', vat: 'מע״מ', it: 'מס הכנסה', itd: 'ניכויים', ni: 'ביטוח לאומי', payroll: 'שכר', annual: 'דוח שנתי', capital: 'הצהרת הון', dir: 'rtl' },
+        en: { title: 'Client Operations', workspace: 'Office', archive: 'Archive', todo: 'ToDo List', vat: 'VAT', it: 'Income tax', itd: 'Deductions', ni: 'National insurance', payroll: 'Payroll', annual: 'Annual report', capital: 'Capital declaration', dir: 'ltr' },
+        ru: { title: 'Операции клиентов', workspace: 'Офис', archive: 'Архив', todo: 'Список задач', vat: 'НДС', it: 'Подоходный', itd: 'Вычеты', ni: 'Соцстрах', payroll: 'Зарплата', annual: 'Годовой отчёт', capital: 'Декларация капитала', dir: 'ltr' },
+      };
+      const t = copy[lang] || copy.he;
+      document.documentElement.lang = lang;
+      document.documentElement.dir = t.dir;
+      document.getElementById('fixture-title').textContent = t.title;
+      document.getElementById('fixture-workspace').options[0].text = t.workspace;
+      document.getElementById('fixture-archive-label').textContent = t.archive;
+      document.getElementById('fixture-todo').textContent = t.todo;
+      for (const [key, label] of Object.entries({ vat: t.vat, it: t.it, itd: t.itd, ni: t.ni, payroll: t.payroll, annual: t.annual, capital: t.capital })) {
+        const el = document.querySelector('[data-kpi="' + key + '"]');
+        if (el) el.textContent = label;
+      }
+      const lock = document.getElementById('fixture-lock');
+      const archive = document.getElementById('fixture-archive');
+      if (role !== 'owner') {
+        lock.hidden = false;
+        archive.disabled = true;
+      }
+      const header = document.querySelector('.nx-co-app-header');
+      const overflow = header.scrollWidth > header.clientWidth;
+      const kpis = document.querySelectorAll('[data-testid="client-operations-reporting-kpi"]').length;
+      document.getElementById('fixture-meta').textContent =
+        'lang=' + lang + ' role=' + role + ' width=' + innerWidth + ' kpis=' + kpis + ' overflow=' + overflow +
+        ' archiveW=' + archive.getBoundingClientRect().width.toFixed(0) +
+        ' todoW=' + document.getElementById('fixture-todo').getBoundingClientRect().width.toFixed(0);
+    </script>
+  </body>
+</html>
