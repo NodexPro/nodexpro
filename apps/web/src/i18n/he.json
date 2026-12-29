@@ -1211,6 +1211,24 @@
       }
     }
   },
+  "officeVault": {
+    "archive": "ארכיון",
+    "close": "סגירה",
+    "loading": "טוען ארכיון…",
+    "ownerOnly": "הגישה לארכיון זמינה לבעל המשרד בלבד",
+    "moduleOff": "הארכיון כבוי כרגע",
+    "notEntitled": "אין הרשאה לארכיון",
+    "orgInactive": "הארכיון אינו פעיל במשרד זה",
+    "quotaExhausted": "מכסת הארכיון מוצתה",
+    "fileGrantBlocked": "הורדת קבצים מהענן חסומה עד אימות אחסון מבודד",
+    "entitlement": "הרשאה",
+    "quota": "מכסה",
+    "devices": "מכשירים",
+    "installer": "מתקין",
+    "installerReady": "זמין",
+    "installerNotHosted": "קובץ ההתקנה עדיין לא פורסם",
+    "desktopNotImplemented": "יישום שולחן העבודה טרם התחיל"
+  },
   "clientOperations": {
     "moduleTitle": "ניהול לקוחות",
     "registryTitle": "תפעול לקוחות",

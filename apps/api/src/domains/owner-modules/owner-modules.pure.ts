@@ -6,8 +6,9 @@ export const OWNER_MODULES_LIST_AGGREGATE_KEY = 'owner_modules_list_aggregate' a
 export const OWNER_MODULE_DETAIL_AGGREGATE_KEY = 'owner_module_detail_aggregate' as const;
 
 export const CLIENT_OPERATIONS_MODULE_CODE = 'client-operations' as const;
+export const OFFICE_VAULT_MODULE_CODE = 'office-vault' as const;
 
-export type OwnerModuleDetailTabKey = 'pricing' | 'users' | 'reporting_calendar';
+export type OwnerModuleDetailTabKey = 'pricing' | 'users' | 'reporting_calendar' | 'office_vault';
 
 export type OwnerModuleDetailTab = {
   tab_key: OwnerModuleDetailTabKey;
@@ -39,6 +40,14 @@ export function buildOwnerModuleDetailTabs(moduleCode: string): OwnerModuleDetai
     tabs.push({
       tab_key: 'reporting_calendar',
       label: 'Reporting Calendar',
+      enabled: true,
+      unavailable_reason: null,
+    });
+  }
+  if (moduleCode === OFFICE_VAULT_MODULE_CODE) {
+    tabs.push({
+      tab_key: 'office_vault',
+      label: 'Office Vault',
       enabled: true,
       unavailable_reason: null,
     });

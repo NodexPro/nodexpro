@@ -11,6 +11,7 @@ import { processSecurityAlertDeliveries } from '../shared/security-alert-deliver
 import { recordSecurityEvent, securitySubjectKey } from '../shared/security-event.service.js';
 import { ensureDbIpLiteDatabase } from '../shared/geoip-dbip.service.js';
 import { executeCountryPackCommand } from '../domains/country-pack/country-pack-commands.service.js';
+import { executeOfficeVaultCommand } from '../domains/office-vault/office-vault-commands.service.js';
 import {
   buildActiveRulesetContextAggregate,
   buildCountryPackDiagnosticsAggregate,
@@ -580,6 +581,39 @@ router.post('/command', async (req: Request, res: Response, next: NextFunction) 
     if (isOwnerSystemHealthCommand(commandName)) {
       const out = await executeOwnerRefreshPerformanceDiagnostics(ctx, payload as Record<string, unknown>);
       return res.json(out);
+    }
+
+    if (
+      commandName === 'office_vault.set_owner_config' ||
+      commandName === 'office_vault.simulate_cost' ||
+      commandName === 'office_vault.reconcile_usage_month' ||
+      commandName === 'office_vault.set_org_license_purpose'
+    ) {
+      const commandOut = await executeOfficeVaultCommand(ctx, {
+        command: commandName,
+        ...(payload as Record<string, unknown>),
+      });
+      const aggregate = await buildOwnerModuleDetailAggregate(ctx, 'office-vault');
+      const commandAggregate = (commandOut as { aggregate?: Record<string, unknown> }).aggregate;
+      if (aggregate.office_vault && commandAggregate) {
+        if (commandAggregate.cost_simulation) {
+          (aggregate.office_vault as Record<string, unknown>).cost_simulation = commandAggregate.cost_simulation;
+        }
+        if (commandAggregate.reconciliation) {
+          (aggregate.office_vault as Record<string, unknown>).reconciliation = commandAggregate.reconciliation;
+        }
+        if (commandAggregate.license_purpose) {
+          (aggregate.office_vault as Record<string, unknown>).license_purpose = commandAggregate.license_purpose;
+        }
+      }
+      return res.json({
+        ok: true,
+        command: commandName,
+        refreshed: {
+          aggregate_key: 'owner_module_detail_aggregate',
+          aggregate,
+        },
+      });
     }
 
     const out = await executeCountryPackCommand(ctx, {

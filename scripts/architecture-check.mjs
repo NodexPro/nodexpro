@@ -4,6 +4,7 @@ import url from 'node:url';
 import crypto from 'node:crypto';
 import config, { resolveEndpointForMatch, resolveEndpointSummary } from '../architecture-enforcer.config.mjs';
 import { collectTypographyViolations } from './arial-typography-guard.mjs';
+import { assertOfficeVault01ReleaseNogo } from './office-vault-01-release-nogo.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -226,6 +227,14 @@ function collectOfficeResponsibilityViolations() {
 
 async function run() {
   const mode = process.argv[2] || 'check';
+  const vault01 = assertOfficeVault01ReleaseNogo(repoRoot);
+  if (!vault01.ok) {
+    console.error('VAULT-01 PERMANENT RELEASE NO-GO: forbidden artifacts detected.');
+    for (const f of vault01.findings) {
+      console.error(`  - ${f.file}: ${f.summary}`);
+    }
+    process.exit(1);
+  }
   const parserMod = await loadParser();
   const parser = parserMod.default ?? parserMod;
   const violations = [];

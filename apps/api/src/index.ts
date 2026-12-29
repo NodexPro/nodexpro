@@ -33,6 +33,7 @@ import {
   isUnsafeDefaultSecret,
 } from './shared/sensitive-logging.pure.js';
 import { clientOperationsModuleRouter } from './domains/client-operations/client-operations.routes.js';
+import { officeVaultRoutes } from './domains/office-vault/office-vault.routes.js';
 import { ownerCountryPackRoutes } from './routes/owner-country-pack.routes.js';
 import { backupEngineAgentRoutes } from './domains/owner-backup-recovery/backup-engine.agent.routes.js';
 import { ownerPasswordRecoveryRoutes } from './routes/owner-password-recovery.routes.js';
@@ -240,6 +241,7 @@ app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/modules', modulesRoutes);
 app.use('/api/v1/m/example', exampleModuleRouter);
 app.use('/api/v1/m/client-operations', clientOperationsModuleRouter);
+app.use('/api/v1/m/office-vault', officeVaultRoutes);
 app.use('/api/v1/owner/password-recovery', ownerPasswordRecoveryRoutes);
 app.use('/api/v1/owner', ownerCountryPackRoutes);
 app.use('/api/v1/internal/backup-engine', backupEngineAgentRoutes);

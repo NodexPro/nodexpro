@@ -63,6 +63,9 @@ jobs:
       - name: Architecture Enforcer
         run: npm run architecture:check
 
+      - name: VAULT-01 permanent release NO-GO
+        run: node scripts/office-vault-01-release-nogo.mjs
+
       # Canonical OneDrive/Zentax parity is a local migration-release gate:
       #   node scripts/check-canonical-zentax-migrations.mjs
       # GitHub runners do not mount that folder.

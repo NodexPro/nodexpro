@@ -238,7 +238,37 @@
       "restoreFailed": "Не удалось восстановить версию"
     }
   },
+  "officeVault": {
+    "archive": "Архив",
+    "close": "Закрыть",
+    "loading": "Загрузка архива…",
+    "ownerOnly": "Доступ к архиву есть только у владельца офиса",
+    "moduleOff": "Архив сейчас выключен",
+    "notEntitled": "Нет права на архив",
+    "orgInactive": "Архив не активен для этого офиса",
+    "quotaExhausted": "Квота архива исчерпана",
+    "fileGrantBlocked": "Скачивание облачных файлов заблокировано до проверки изолированного хранилища",
+    "entitlement": "Право",
+    "quota": "Квота",
+    "devices": "Устройства",
+    "installer": "Установщик",
+    "installerReady": "Доступен",
+    "installerNotHosted": "Файл установщика ещё не опубликован",
+    "desktopNotImplemented": "Реализация рабочего стола ещё не начата"
+  },
   "clientOperations": {
+    "moduleTitle": "Управление клиентами",
+    "workspace": "Рабочая область",
+    "workspaceOffice": "Весь офис",
+    "workspaceOfficeShort": "Офис",
+    "workspaceMyClients": "Мои клиенты",
+    "todo": {
+      "list": "Список задач",
+      "archive": "Архив",
+      "newTask": "Новая задача",
+      "editTask": "Изменить задачу",
+      "createTask": "Создать задачу"
+    },
     "fields": {
       "startedAt": "Дата начала обслуживания",
       "businessOpenedOn": "Дата открытия бизнеса",
