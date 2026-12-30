@@ -6,6 +6,7 @@ export type DriveChromeLocale = 'en' | 'he';
 
 export type DriveChromeModel = {
   visible: boolean;
+  enabled: boolean;
   label: string;
   download_label: string;
   close_label: string;
@@ -14,6 +15,11 @@ export type DriveChromeModel = {
   installer_available: boolean;
   installer_file_name: string;
 };
+
+export function isDrivePlatformEnabled(disabledFlag?: string | null): boolean {
+  const value = String(disabledFlag ?? '').trim().toLowerCase();
+  return value !== '1' && value !== 'true' && value !== 'yes' && value !== 'on';
+}
 
 export function driveChromeLocale(uiLanguage: string | null | undefined): DriveChromeLocale {
   return String(uiLanguage ?? '').toLowerCase().startsWith('he') ? 'he' : 'en';
@@ -34,10 +40,13 @@ export function buildDriveChrome(input: {
   visible: boolean;
   locale: DriveChromeLocale;
   installerAvailable: boolean;
+  enabled?: boolean;
 }): DriveChromeModel {
   const he = input.locale === 'he';
+  const enabled = input.enabled !== false;
   return {
     visible: input.visible,
+    enabled,
     label: 'NodexPro Drive',
     download_label: he ? 'הורדת ההתקנה' : 'Download installer',
     close_label: he ? 'סגירה' : 'Close',
@@ -45,7 +54,7 @@ export function buildDriveChrome(input: {
       ? 'התקינו את NodexPro Drive פעם אחת. לאחר ההתחברות הוא יופיע בסייר Windows ובחלונות בחירת קבצים. המסמכים מגיעים מ-NodexPro לפי ההרשאות הקיימות.'
       : 'Install NodexPro Drive once. After sign-in it appears in Windows Explorer and file pickers. Documents come from NodexPro using your existing office permissions.',
     download_error: he ? 'לא ניתן להוריד את ההתקנה כעת.' : 'The installer could not be downloaded.',
-    installer_available: input.visible && input.installerAvailable,
+    installer_available: input.visible && enabled && input.installerAvailable,
     installer_file_name: 'NodexProDriveSetup.zip',
   };
 }

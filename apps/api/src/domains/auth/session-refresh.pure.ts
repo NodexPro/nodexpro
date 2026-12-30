@@ -7,3 +7,8 @@ export function refreshSessionMatchesCaller(input: {
   const caller = String(input.callerAuthUserId ?? '');
   return Boolean(refreshed) && refreshed === caller && input.callerStatus === 'active';
 }
+
+/** Drive restore_session: GoTrue already bound the refresh token to one user. */
+export function refreshTokenHolderIsActive(status?: string | null): boolean {
+  return String(status ?? '').trim().toLowerCase() === 'active';
+}

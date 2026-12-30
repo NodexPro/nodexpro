@@ -2,10 +2,9 @@ $ErrorActionPreference = 'Continue'
 $Run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 Remove-ItemProperty -Path $Run -Name 'NodexProDrive' -ErrorAction SilentlyContinue
 $App = Join-Path $env:LOCALAPPDATA 'NodexPro\Drive'
-$Target = Join-Path $App 'app'
-if (Test-Path $Target) {
-  $env:PYTHONPATH = $Target
-  python -m nodexpro_drive uninstall 2>$null
+$Exe = Join-Path $App 'app\NodexProDrive.exe'
+if (Test-Path $Exe) {
+  Start-Process -FilePath $Exe -ArgumentList 'uninstall' -Wait -WindowStyle Hidden
 }
 if (Test-Path $App) {
   Remove-Item -Recurse -Force $App -ErrorAction SilentlyContinue

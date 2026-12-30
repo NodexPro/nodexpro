@@ -1,22 +1,32 @@
-# NodexPro Drive — test build (Phase 02)
+# NodexPro Drive
 
 Windows Cloud Files client. Documents stay in NodexPro. This PC never receives Storage credentials or a database connection.
 
-This branch is a personal test version. Production deploy, migrations, and certificates stay off until a separate owner approval.
+## Install
 
-## Owner test
+1. In NodexPro, click **NodexPro Drive** next to the profile and download the installer.
+2. Unzip and double-click `install.ps1` (or right-click → Run with PowerShell).
+3. Sign in once with your NodexPro email and password.
+4. Explorer then shows **NodexPro Drive**. The same folder appears in standard Windows file pickers.
 
-1. Run the API and web from this branch (Drive routes are not on production yet).
-2. In NodexPro, click **NodexPro Drive** next to the profile and download the installer zip.
-3. Unzip and run `install.ps1`. Sign in once in the window. Explorer then shows **NodexPro Drive**.
-4. Attach a file through a standard Windows file picker on a test page or test app. Confirm the full file.
-5. Do not send files to authorities or real recipients.
+Drive starts with Windows. You are not asked for the password again after reboot unless you sign out, switch user, or access is revoked.
 
-If the API is not the production host, set `NODEXPRO_API_URL` (for example `http://127.0.0.1:3001/api/v1`) before install, or enter that URL in the sign-in window.
+## Shared office PC
 
-Uninstall: `uninstall.ps1`.
+The tray icon shows the signed-in user.
+
+- Sign in
+- Switch user — ends the previous session, clears that user's managed catalog/cache, then signs in the next person
+- Sign out
+
+Do not reinstall to change user.
+
+## Allowed / blocked
 
 Allowed: open, attach, email, print, save a copy outside Drive.
-Blocked: delete, rename, move, edit, create, upload (CFAPI deny + read-only placeholders; not attribute-only).
 
-Revoking office access blocks Drive, removes the catalog, and clears the managed cache. Copies already saved outside Drive, and files already open, follow Windows limits.
+Blocked by Windows Cloud Files (not only the Read-only attribute): delete, rename, move, edit, create, upload.
+
+Revoking office access blocks Drive for that user, removes the managed catalog, and clears the managed cache. Copies already saved outside Drive, and files already given to another application, are not deleted.
+
+Uninstall: `uninstall.ps1`. NodexPro itself keeps running.

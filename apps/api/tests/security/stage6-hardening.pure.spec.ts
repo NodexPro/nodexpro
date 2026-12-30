@@ -8,7 +8,7 @@ import {
   ownerRecoveryEmailAllowed,
   publicOwnerRecoveryRequest,
 } from '../../src/domains/auth/owner-recovery.pure.js';
-import { refreshSessionMatchesCaller } from '../../src/domains/auth/session-refresh.pure.js';
+import { refreshSessionMatchesCaller, refreshTokenHolderIsActive } from '../../src/domains/auth/session-refresh.pure.js';
 import { isFileAssetDownloadable } from '../../src/shared/document-malware-scan.pure.js';
 import {
   allowedPasswordResetRedirect,
@@ -62,6 +62,19 @@ test('refresh_session rejects another user or a suspended caller', () => {
   const service = read('../../src/domains/auth/privileged-mfa.service.ts');
   assert.match(service, /refreshSessionMatchesCaller/);
   assert.match(service, /ctx\.user\.authUserId/);
+  assert.equal(refreshTokenHolderIsActive('active'), true);
+  assert.equal(refreshTokenHolderIsActive('suspended'), false);
+  assert.equal(refreshTokenHolderIsActive('deleted'), false);
+  assert.match(service, /restoreAuthSession/);
+  assert.match(service, /refreshTokenHolderIsActive/);
+  const routes = read('../../src/domains/auth/auth.routes.ts');
+  const restoreIdx = routes.indexOf("/commands/restore_session");
+  const restoreSlice = routes.slice(restoreIdx, restoreIdx + 500);
+  assert.ok(restoreIdx > 0);
+  assert.doesNotMatch(restoreSlice, /authMiddleware/);
+  assert.match(restoreSlice, /restoreAuthSession/);
+  const refreshIdx = routes.indexOf("/commands/refresh_session");
+  assert.match(routes.slice(refreshIdx, refreshIdx + 220), /authMiddleware/);
 });
 
 test('login cooldown store failure no longer skips the limiter', () => {

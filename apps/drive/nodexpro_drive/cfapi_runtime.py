@@ -23,7 +23,7 @@ LOG_PATH = POC_ROOT / "drive.log"
 HTML_PATH = POC_ROOT / "chrome-attach.html"
 
 PROVIDER_NAME = "NodexPro Drive"
-PROVIDER_VERSION = "0.2-phase02"
+PROVIDER_VERSION = "1.0"
 PROVIDER_ID = "{8C3E1A62-4F91-4B0E-9D77-2B6A0C9E4D01}"
 
 SYNTHETIC_DOCS = (
@@ -585,10 +585,15 @@ def create_placeholders() -> None:
 
 
 def create_placeholders_from_catalog(items: list[dict]) -> None:
+    from .policy import resolve_contained_path
+
     pending = []
     for item in items:
         rel_name = str(item.get("relative_path") or item.get("file_name") or item["document_id"])
-        dest = CLIENT_DIR / rel_name
+        dest = resolve_contained_path(CLIENT_DIR, rel_name)
+        if dest is None:
+            log(f"skip unsafe path {rel_name}")
+            continue
         if dest.parent != CLIENT_DIR:
             dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():

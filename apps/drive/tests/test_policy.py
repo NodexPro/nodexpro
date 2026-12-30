@@ -1,5 +1,16 @@
 import unittest
-from nodexpro_drive.policy import extra_relative_paths, is_denied, pick_dehydrate
+from pathlib import Path
+
+from nodexpro_drive.api import DEFAULT_API
+from nodexpro_drive.policy import (
+    PRODUCTION_API,
+    classify_http_status,
+    extra_relative_paths,
+    is_denied,
+    pick_dehydrate,
+    resolve_contained_path,
+    should_wipe_local_state,
+)
 
 
 class PolicyTests(unittest.TestCase):
@@ -26,6 +37,31 @@ class PolicyTests(unittest.TestCase):
             {"Client/a.abc.pdf"},
         )
         self.assertEqual(extra, ["Client/sneaky.txt"])
+
+    def test_path_stays_inside_managed_root(self):
+        root = Path("C:/Users/test/NodexPro Drive")
+        self.assertIsNotNone(resolve_contained_path(root, "Client/a.pdf"))
+        self.assertIsNone(resolve_contained_path(root, "../outside.pdf"))
+        self.assertIsNone(resolve_contained_path(root, "Client/../../Windows/system32/x.dll"))
+        self.assertIsNone(resolve_contained_path(root, "C:/Windows/x.pdf"))
+
+    def test_http_classes_and_wipe_reasons(self):
+        self.assertEqual(classify_http_status(401), "revoked")
+        self.assertEqual(classify_http_status(403), "revoked")
+        self.assertEqual(classify_http_status(503), "transient")
+        self.assertEqual(classify_http_status(0), "transient")
+        self.assertTrue(should_wipe_local_state("revoked"))
+        self.assertTrue(should_wipe_local_state("switch_user"))
+        self.assertFalse(should_wipe_local_state("disabled"))
+        self.assertEqual(PRODUCTION_API, "https://nodexpro.onrender.com/api/v1")
+        self.assertEqual(DEFAULT_API, PRODUCTION_API)
+        login = Path(__file__).resolve().parents[1] / "nodexpro_drive" / "login_ui.py"
+        text = login.read_text(encoding="utf-8")
+        self.assertNotIn("api_var", text)
+        self.assertNotIn("NODEXPRO_API_URL", text)
+        install = (Path(__file__).resolve().parents[1] / "install.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("python", install.lower())
+        self.assertIn("NodexProDrive.exe", install)
 
 
 if __name__ == "__main__":

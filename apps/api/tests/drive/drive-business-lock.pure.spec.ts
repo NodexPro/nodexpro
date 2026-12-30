@@ -23,7 +23,17 @@ test('Drive does not change Accounting Base, Country Pack, Vault, or Backup Engi
   const catalog = readFileSync(join(root, 'apps/api/src/domains/drive/drive-catalog.service.ts'), 'utf8');
   const routes = readFileSync(join(root, 'apps/api/src/domains/drive/drive.routes.ts'), 'utf8');
   const client = readFileSync(join(root, 'apps/drive/nodexpro_drive/api.py'), 'utf8');
+  const login = readFileSync(join(root, 'apps/drive/nodexpro_drive/login_ui.py'), 'utf8');
+  const install = readFileSync(join(root, 'apps/drive/install.ps1'), 'utf8');
+  const authRoutes = readFileSync(join(root, 'apps/api/src/domains/auth/auth.routes.ts'), 'utf8');
   assert.doesNotMatch(catalog, /TEMPORARY_ACCOUNTING_BASE_PENDING/);
   assert.doesNotMatch(routes, /office.?vault|backup-engine|country-pack/i);
   assert.doesNotMatch(client, /SUPABASE_SERVICE_ROLE|createSignedUrl|postgres:\/\//i);
+  assert.doesNotMatch(client, /session\.json/);
+  assert.match(client, /CredWriteW/);
+  assert.match(client, /restore_session/);
+  assert.match(authRoutes, /\/commands\/restore_session/);
+  assert.doesNotMatch(login, /api_var/);
+  assert.doesNotMatch(install, /python/i);
+  assert.match(install, /NodexProDrive\.exe/);
 });

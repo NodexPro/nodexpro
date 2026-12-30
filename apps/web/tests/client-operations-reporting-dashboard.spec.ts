@@ -46,7 +46,7 @@ test('registry GET carries KPI filter; dashboard comes from aggregate only', () 
 
 test('annual KPI year picker is a query param; frontend does not compute the year list', () => {
   assert.match(viewSource, /data-testid="client-operations-annual-kpi-year"/);
-  assert.match(viewSource, /annual_kpi_tax_year:\s*Number\(event\.target\.value\)/);
+  assert.match(viewSource, /annual_kpi_tax_year:\s*Number\(year\)/);
   assert.match(viewSource, /card\.annual_tax_year_options\.map/);
   assert.doesNotMatch(viewSource, /ANNUAL_KPI_FIRST_TAX_YEAR/);
   assert.doesNotMatch(pageSource, /available_tax_years\.push/);
@@ -58,13 +58,16 @@ test('KPI cubes are informational; only the annual year select changes query', (
     viewSource.indexOf('const renderReportingKpis'),
     viewSource.indexOf('const renderPreviousPeriods'),
   );
-  assert.doesNotMatch(dashSlice, /<button/);
+  assert.doesNotMatch(dashSlice, /<button[^>]*nx-co-sheet__reporting-kpi[^-]/);
+  assert.match(dashSlice, /nx-co-sheet__reporting-kpi-year/);
   assert.doesNotMatch(dashSlice, /aria-pressed/);
   assert.doesNotMatch(dashSlice, /filter_reporting_kpi:\s*selected \? null : card\.id/);
   assert.doesNotMatch(dashSlice, /pointer-events:\s*none/);
   assert.doesNotMatch(dashSlice, /disabled/);
   assert.match(dashSlice, /data-testid="client-operations-annual-kpi-year"/);
-  assert.match(dashSlice, /annual_kpi_tax_year:\s*Number\(event\.target\.value\)/);
+  assert.match(dashSlice, /annual_kpi_tax_year:\s*Number\(year\)/);
+  assert.match(dashSlice, /createPortal\(/);
+  assert.match(dashSlice, /nx-co-sheet__reporting-kpi-year-menu/);
   const kpiRule = cssSource.slice(
     cssSource.indexOf('.nx-co-sheet__reporting-kpi {'),
     cssSource.indexOf('.nx-co-sheet__reporting-kpi-label-row {'),
@@ -75,6 +78,7 @@ test('KPI cubes are informational; only the annual year select changes query', (
   assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi:hover/);
   assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi\.is-selected/);
   assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year[\s\S]*?cursor:\s*pointer/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-menu[\s\S]*?z-index:\s*1300/);
   assert.match(viewSource, /mark_client_operations_obligation_reported/);
   assert.match(viewSource, /mark_client_operations_obligation_not_reported/);
   assert.match(viewSource, /confirm_client_operations_obligation_filed_with_payment/);

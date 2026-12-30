@@ -96,11 +96,14 @@ function concat(parts: Uint8Array[]): Uint8Array {
 export const DRIVE_INSTALLER_SKIP_DIR = new Set(['__pycache__', '.pytest_cache', 'node_modules']);
 export const DRIVE_INSTALLER_SKIP_FILE = new Set(['.ds_store']);
 
+const DRIVE_INSTALLER_FILES = new Set(['install.ps1', 'uninstall.ps1', 'readme.md', 'nodexprodrive.exe']);
+
 export function shouldIncludeDriveInstallerFile(relativePath: string): boolean {
   const parts = relativePath.replaceAll('\\', '/').split('/');
   if (parts.some((part) => DRIVE_INSTALLER_SKIP_DIR.has(part))) return false;
+  if (parts.some((part) => part === 'tests' || part === 'nodexpro_drive')) return false;
   const base = (parts[parts.length - 1] ?? '').toLowerCase();
   if (DRIVE_INSTALLER_SKIP_FILE.has(base)) return false;
-  if (base.endsWith('.pyc')) return false;
-  return true;
+  if (base.endsWith('.pyc') || base.endsWith('.py')) return false;
+  return DRIVE_INSTALLER_FILES.has(base);
 }

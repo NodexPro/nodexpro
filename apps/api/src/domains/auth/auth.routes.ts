@@ -29,6 +29,7 @@ import {
   issueMfaRecoveryCodes,
   recoverMfaFactor,
   refreshAuthSession,
+  restoreAuthSession,
   verifyMfaRecovery,
   removeMfaFactor,
   replaceMfaFactor,
@@ -1034,6 +1035,25 @@ router.post(
   async (req, res, next) => {
     try {
       return res.json(await refreshAuthSession(req.context!, String(req.body?.refresh_token ?? '')));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+router.post(
+  '/commands/restore_session',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => {
+      const display = displaySourceIp(req.trustedClientIp ?? null);
+      return display === 'Unknown' ? 'restore-unverified' : `restore-ip:${display}`;
+    },
+  }),
+  async (req, res, next) => {
+    try {
+      return res.json(await restoreAuthSession(String(req.body?.refresh_token ?? '')));
     } catch (e) {
       next(e);
     }

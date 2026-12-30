@@ -2,10 +2,17 @@ import { Router } from 'express';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireOrg } from '../../middleware/requireOrg.js';
 import { requirePermission } from '../../middleware/requirePermission.js';
+import { serviceUnavailable } from '../../shared/errors.js';
 import { getDriveCatalogAggregate } from './drive-catalog.service.js';
 import { getDriveDocumentBytes } from './drive-content.service.js';
 import { buildDriveInstallerZip, driveInstallerAvailable } from './drive-installer.service.js';
-import { buildDriveChrome, driveChromeLocale } from './drive-session.pure.js';
+import { buildDriveChrome, driveChromeLocale, isDrivePlatformEnabled } from './drive-session.pure.js';
+
+function assertDriveEnabled(): void {
+  if (!isDrivePlatformEnabled(process.env.NODEXPRO_DRIVE_DISABLED)) {
+    throw serviceUnavailable('NodexPro Drive is temporarily unavailable', 'DRIVE_DISABLED');
+  }
+}
 
 const router = Router();
 
@@ -19,12 +26,14 @@ router.get(
       if (req.params.id !== req.context!.organizationId) {
         return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
       }
+      assertDriveEnabled();
       const since = typeof req.query.since === 'string' ? req.query.since : null;
       const catalog = await getDriveCatalogAggregate(req.context!, req.params.id, since);
       const chrome = buildDriveChrome({
         visible: true,
         locale: driveChromeLocale(req.context!.user.uiLanguage),
         installerAvailable: driveInstallerAvailable(),
+        enabled: true,
       });
       return res.json({
         drive: chrome,
@@ -46,6 +55,7 @@ router.get(
       if (req.params.id !== req.context!.organizationId) {
         return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
       }
+      assertDriveEnabled();
       const zip = buildDriveInstallerZip();
       if (!zip) return res.status(404).json({ code: 'NOT_FOUND', message: 'Drive installer is not available' });
       res.setHeader('Content-Type', 'application/zip');
@@ -68,6 +78,7 @@ router.get(
       if (req.params.id !== req.context!.organizationId) {
         return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
       }
+      assertDriveEnabled();
       const file = await getDriveDocumentBytes(req.context!, req.params.id, req.params.documentId);
       res.setHeader('Content-Type', file.mime_type);
       res.setHeader('Content-Disposition', `attachment; filename="${file.file_name.replaceAll('"', '')}"`);

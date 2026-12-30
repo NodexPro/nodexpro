@@ -3544,6 +3544,10 @@ button.nx-co-sheet__ni-clip:disabled {
 }
 
 .nx-co-sheet__reporting-kpi-year {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
   flex: 0 0 auto;
   box-sizing: border-box;
   max-width: 4.4rem;
@@ -3558,6 +3562,51 @@ button.nx-co-sheet__ni-clip:disabled {
   font-weight: 700;
   line-height: 18px;
   cursor: pointer;
+}
+
+.nx-co-sheet__reporting-kpi-year-caret {
+  font-size: 8px;
+  line-height: 1;
+}
+
+.nx-co-sheet__reporting-kpi-year-menu {
+  position: fixed;
+  z-index: 1300;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  min-width: 88px;
+  overflow: auto;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid rgba(54, 169, 198, 0.62);
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.16), transparent 52%),
+    linear-gradient(180deg, rgba(18, 55, 86, 0.96) 0%, rgba(8, 36, 71, 0.98) 100%);
+  box-shadow: 0 12px 28px rgba(4, 12, 28, 0.45);
+  color: #ffffff;
+  font-family: var(--nx-font-family);
+}
+
+.nx-co-sheet__reporting-kpi-year-option {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  font-family: var(--nx-font-family);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 6px 8px;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.nx-co-sheet__reporting-kpi-year-option.is-selected,
+.nx-co-sheet__reporting-kpi-year-option:hover {
+  background: rgba(38, 140, 255, 0.28);
 }
 
 .nx-co-mobile-desktop-only {

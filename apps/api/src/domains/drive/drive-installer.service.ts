@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStoredZip, shouldIncludeDriveInstallerFile, type DriveZipEntry } from './drive-installer.pure.js';
+import { isDrivePlatformEnabled } from './drive-session.pure.js';
 
 function payloadRoots(): string[] {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -17,7 +18,9 @@ function payloadRoots(): string[] {
 export function resolveDrivePayloadDir(): string | null {
   for (const root of payloadRoots()) {
     try {
-      if (statSync(join(root, 'install.ps1')).isFile()) return root;
+      if (statSync(join(root, 'install.ps1')).isFile() && statSync(join(root, 'NodexProDrive.exe')).isFile()) {
+        return root;
+      }
     } catch {
       /* try next */
     }
@@ -45,5 +48,6 @@ export function buildDriveInstallerZip(): { bytes: Uint8Array; file_name: string
 }
 
 export function driveInstallerAvailable(): boolean {
+  if (!isDrivePlatformEnabled(process.env.NODEXPRO_DRIVE_DISABLED)) return false;
   return resolveDrivePayloadDir() != null;
 }

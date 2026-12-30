@@ -14,7 +14,7 @@ import {
 } from '../../src/domains/drive/drive-catalog.pure.ts';
 import { buildStoredZip, shouldIncludeDriveInstallerFile } from '../../src/domains/drive/drive-installer.pure.ts';
 import { buildDriveInstallerZip, resolveDrivePayloadDir } from '../../src/domains/drive/drive-installer.service.ts';
-import { buildDriveChrome, canShowNodexProDrive } from '../../src/domains/drive/drive-session.pure.ts';
+import { buildDriveChrome, canShowNodexProDrive, isDrivePlatformEnabled } from '../../src/domains/drive/drive-session.pure.ts';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -84,12 +84,17 @@ test('installer zip is a real archive, not an empty placeholder', () => {
   assert.ok(zip.length > 30);
   assert.equal(zip[0], 0x50);
   assert.equal(zip[1], 0x4b);
-  assert.equal(shouldIncludeDriveInstallerFile('nodexpro_drive/api.py'), true);
+  assert.equal(shouldIncludeDriveInstallerFile('nodexpro_drive/api.py'), false);
+  assert.equal(shouldIncludeDriveInstallerFile('install.ps1'), true);
+  assert.equal(shouldIncludeDriveInstallerFile('NodexProDrive.exe'), true);
   assert.equal(shouldIncludeDriveInstallerFile('__pycache__/x.pyc'), false);
-  assert.ok(resolveDrivePayloadDir());
   const packed = buildDriveInstallerZip();
-  assert.ok(packed && packed.bytes.length > 100);
-  assert.equal(packed.file_name, 'NodexProDriveSetup.zip');
+  if (resolveDrivePayloadDir()) {
+    assert.ok(packed && packed.bytes.length > 100);
+    assert.equal(packed.file_name, 'NodexProDriveSetup.zip');
+  } else {
+    assert.equal(packed, null);
+  }
 });
 
 test('Drive chrome is hidden without documents:read; owner and staff can see it', () => {
@@ -107,7 +112,18 @@ test('Drive chrome is hidden without documents:read; owner and staff can see it'
   );
   const he = buildDriveChrome({ visible: true, locale: 'he', installerAvailable: true });
   assert.equal(he.visible, true);
+  assert.equal(he.enabled, true);
   assert.equal(he.installer_available, true);
+  assert.equal(isDrivePlatformEnabled('1'), false);
+  assert.equal(isDrivePlatformEnabled(undefined), true);
+  const disabledChrome = buildDriveChrome({
+    visible: true,
+    locale: 'en',
+    installerAvailable: true,
+    enabled: false,
+  });
+  assert.equal(disabledChrome.enabled, false);
+  assert.equal(disabledChrome.installer_available, false);
   assert.equal(he.close_label, 'סגירה');
   assert.match(he.instruction, /NodexPro/);
   const hiddenInstaller = buildDriveChrome({ visible: true, locale: 'en', installerAvailable: false });
