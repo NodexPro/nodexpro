@@ -45,7 +45,7 @@ function kpiCards(labels: string[]): string {
   return labels
     .map(
       (label, index) =>
-        `<button class="nx-co-sheet__reporting-kpi" type="button"><span class="nx-co-sheet__reporting-kpi-label">${label}</span><span class="nx-co-sheet__reporting-kpi-frac"><span class="is-submitted">${index}</span><span class="is-muted"> / 12</span></span></button>`,
+        `<div class="nx-co-sheet__reporting-kpi"><span class="nx-co-sheet__reporting-kpi-label">${label}</span><span class="nx-co-sheet__reporting-kpi-frac"><span class="is-submitted">${index}</span><span class="is-muted"> / 12</span></span></div>`,
     )
     .join('');
 }

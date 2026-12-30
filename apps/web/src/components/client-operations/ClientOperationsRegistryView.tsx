@@ -5266,7 +5266,6 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const renderReportingKpis = () => {
     if (periodContentPending) return null;
     if (!reportingDashboard?.kpi_cards) return null;
-    const activeKpi = query?.filter_reporting_kpi ?? reportingDashboard.active_kpi_filter ?? null;
     return (
       <section className="nx-co-registry__kpis" data-testid="client-operations-reporting-dashboard" aria-label={t('clientOperations.registry.reporting.filterAll')}>
         {mobileWorkspace ? (
@@ -5280,39 +5279,20 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
             <span>{t('clientOperations.mobileDesktopOnly')}</span>
           </p>
         ) : null}
-        <div className="nx-co-sheet__reporting-kpis" role="toolbar" aria-label={t('clientOperations.registry.reporting.filterAll')}>
+        <div className="nx-co-sheet__reporting-kpis" role="group" aria-label={t('clientOperations.registry.reporting.filterAll')}>
           {reportingDashboard.kpi_cards.map((card) => {
-            const selected = activeKpi === card.id;
             const countOnly = card.value_kind === 'count';
             const valueLabel = countOnly
               ? String(card.submitted_count)
               : `${card.submitted_count} / ${card.total_count}`;
             return (
-              <button
+              <div
                 key={card.id}
-                type="button"
                 data-testid="client-operations-reporting-kpi"
                 data-kpi-id={card.id}
                 data-value-kind={countOnly ? 'count' : 'ratio'}
-                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${selected ? ' is-selected' : ''}${countOnly ? ' is-count' : ''}${card.id === 'annual' ? ' is-annual' : ''}`}
-                aria-pressed={selected}
+                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${countOnly ? ' is-count' : ''}${card.id === 'annual' ? ' is-annual' : ''}`}
                 aria-label={`${t(card.label_key)} ${valueLabel}`}
-                onClick={() => {
-                  if (!onQueryChange) return;
-                  onQueryChange({
-                    q: query?.q ?? null,
-                    sort_by: query?.sort_by ?? null,
-                    sort_dir: query?.sort_dir ?? null,
-                    filter_operational_reporting: query?.filter_operational_reporting ?? null,
-                    filter_material: query?.filter_material ?? null,
-                    filter_payroll: query?.filter_payroll ?? null,
-                    filter_reporting_type: query?.filter_reporting_type ?? null,
-                    filter_business_type: query?.filter_business_type ?? null,
-                    filter_handler: query?.filter_handler ?? null,
-                    filter_reporting_kpi: selected ? null : card.id,
-                    annual_kpi_tax_year: query?.annual_kpi_tax_year ?? card.annual_tax_year ?? null,
-                  }, { quiet: true });
-                }}
               >
                 <span className="nx-co-sheet__reporting-kpi-label-row">
                   <span className="nx-co-sheet__reporting-kpi-label">{t(card.label_key)}</span>
@@ -5352,7 +5332,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                   <span className={countOnly ? 'is-count' : 'is-submitted'}>{card.submitted_count}</span>
                   {countOnly ? null : <span className="is-muted"> / {card.total_count}</span>}
                 </span>
-              </button>
+              </div>
             );
           })}
         </div>

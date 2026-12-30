@@ -24,7 +24,8 @@ test('CO mobile workspace hides the working table at 768px and does not convert 
   assert.match(view, /headerWorkspaceSlot/);
   assert.match(view, /ClientOperationsPeriodSheetTabs/);
   assert.match(view, /reportingDashboard\.kpi_cards\.map/);
-  assert.match(view, /filter_reporting_kpi: selected \? null : card\.id/);
+  assert.match(view, /data-testid="client-operations-annual-kpi-year"/);
+  assert.doesNotMatch(view, /filter_reporting_kpi: selected \? null : card\.id/);
   assert.match(view, /t\('clientOperations\.mobileDesktopOnly'\)/);
   assert.match(view, /data-testid="client-operations-mobile-desktop-only"/);
   assert.match(view, /headerSearchSlot && !fullscreenOpen && !mobileWorkspace/);

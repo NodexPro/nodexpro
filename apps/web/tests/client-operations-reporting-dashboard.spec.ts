@@ -53,8 +53,28 @@ test('annual KPI year picker is a query param; frontend does not compute the yea
   assert.match(pageSource, /annual_kpi_tax_year/);
 });
 
-test('KPI click is a quiet query change, filing mark is a named command', () => {
-  assert.match(viewSource, /filter_reporting_kpi:\s*selected \? null : card\.id/);
+test('KPI cubes are informational; only the annual year select changes query', () => {
+  const dashSlice = viewSource.slice(
+    viewSource.indexOf('const renderReportingKpis'),
+    viewSource.indexOf('const renderPreviousPeriods'),
+  );
+  assert.doesNotMatch(dashSlice, /<button/);
+  assert.doesNotMatch(dashSlice, /aria-pressed/);
+  assert.doesNotMatch(dashSlice, /filter_reporting_kpi:\s*selected \? null : card\.id/);
+  assert.doesNotMatch(dashSlice, /pointer-events:\s*none/);
+  assert.doesNotMatch(dashSlice, /disabled/);
+  assert.match(dashSlice, /data-testid="client-operations-annual-kpi-year"/);
+  assert.match(dashSlice, /annual_kpi_tax_year:\s*Number\(event\.target\.value\)/);
+  const kpiRule = cssSource.slice(
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi {'),
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi-label-row {'),
+  );
+  assert.match(kpiRule, /cursor:\s*default/);
+  assert.doesNotMatch(kpiRule, /cursor:\s*pointer/);
+  assert.doesNotMatch(kpiRule, /pointer-events:\s*none/);
+  assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi:hover/);
+  assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi\.is-selected/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year[\s\S]*?cursor:\s*pointer/);
   assert.match(viewSource, /mark_client_operations_obligation_reported/);
   assert.match(viewSource, /mark_client_operations_obligation_not_reported/);
   assert.match(viewSource, /confirm_client_operations_obligation_filed_with_payment/);
