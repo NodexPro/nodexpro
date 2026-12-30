@@ -97,6 +97,10 @@ export const orgSettingsFileOpen = (orgId: string, fileAssetId: string) =>
 export const orgFileOpen = (orgId: string, fileAssetId: string) =>
   `/organizations/${orgId}/files/${fileAssetId}/open`;
 export const orgAudit = (id: string) => `/organizations/${id}/audit`;
+export const orgDriveAggregate = (id: string) => `/organizations/${id}/aggregates/drive`;
+export const orgDriveInstaller = (id: string) => `/organizations/${id}/drive/installer`;
+export const orgDriveDocumentContent = (orgId: string, documentId: string) =>
+  `/organizations/${orgId}/drive/documents/${documentId}/content`;
 
 export const orgClients = (orgId: string) => `/organizations/${orgId}/clients`;
 export const orgClientsSearch = (orgId: string) => `/organizations/${orgId}/clients/search`;

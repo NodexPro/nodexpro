@@ -14,6 +14,7 @@
 
 import type { ShellProfile, SidebarAccountBlockModel, UiLanguageCode } from '../../types/api.js';
 import { resolvePersistedUiLanguage, uiLanguageDirection } from '../platform-localization/platform-localization.pure.js';
+import { buildDriveChrome, canShowNodexProDrive, driveChromeLocale } from '../drive/drive-session.pure.js';
 
 export type SidebarAccountBlockInput = {
   user: { email: string; fullName: string | null };
@@ -23,6 +24,8 @@ export type SidebarAccountBlockInput = {
   uiLanguage: UiLanguageCode;
   /** organizations.country_code of the ACTIVE organization (null when unknown). */
   activeOrganizationCountryCode: string | null;
+  hasDocumentsRead?: boolean;
+  driveInstallerAvailable?: boolean;
 };
 
 /** First whitespace-separated token of the authenticated user's full name. Presentation only. */
@@ -94,5 +97,14 @@ export function buildSidebarAccountBlock(input: SidebarAccountBlockInput): Sideb
       firstName !== null
         ? { text: workspaceGreetingFor(firstName, greetingLocale), direction: uiLanguageDirection(greetingLocale) }
         : null,
+    drive: buildDriveChrome({
+      visible: canShowNodexProDrive({
+        hasDocumentsRead: input.hasDocumentsRead === true,
+        hasActiveOrganization: Boolean(activeOrganizationId),
+        shellProfile,
+      }),
+      locale: driveChromeLocale(uiLanguage),
+      installerAvailable: input.driveInstallerAvailable === true,
+    }),
   };
 }

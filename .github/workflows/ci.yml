@@ -78,6 +78,10 @@ jobs:
             tests/owner-system-health/owner-system-health.spec.ts \
             tests/work-engine/work-engine-invoice-retainer.scheduler.spec.ts
 
+      - name: Drive policy tests
+        working-directory: apps/drive
+        run: python3 -m unittest discover -s tests -t .
+
       - name: Web source-lock and pure tests
         working-directory: apps/web
         run: |

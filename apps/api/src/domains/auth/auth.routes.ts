@@ -54,6 +54,7 @@ import { filterSessionEnabledModuleCodes } from '../modules/entitlement.service.
 import { loadEnabledMemberModuleIdSet } from '../modules/member-module-access.service.js';
 import { roleHasOfficeClientAccess } from '../client-operations/organization-client-access.pure.js';
 import { buildSidebarAccountBlock } from './sidebar-account-block.pure.js';
+import { driveInstallerAvailable } from '../drive/drive-installer.service.js';
 import { decideHighRiskPasswordLogin } from '../../shared/login-risk.pure.js';
 import { isHighRiskLoginPending, markHighRiskLoginPending, markMfaChallengePending } from '../../shared/login-risk.service.js';
 import { isPlatformOwnerSession, readAuthenticatorAssurance } from '../../shared/privileged-mfa.pure.js';
@@ -311,6 +312,8 @@ async function buildMeResponse(
       activeOrganizationCountryCode: meCore.activeOrganizationId
         ? (orgCountryById.get(meCore.activeOrganizationId) ?? null)
         : null,
+      hasDocumentsRead: permissions.includes('documents:read'),
+      driveInstallerAvailable: driveInstallerAvailable(),
     }),
   };
 }

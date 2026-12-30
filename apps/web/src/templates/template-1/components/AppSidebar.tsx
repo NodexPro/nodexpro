@@ -164,6 +164,8 @@ export function AppSidebar({
   onSelectOrganization,
   onSetLanguage,
   onLogout,
+  showDrive = true,
+  activeOrganizationId = null,
 }: {
   items: Template1SidebarItem[];
   mode?: SidebarMode;
@@ -174,6 +176,8 @@ export function AppSidebar({
   onSelectOrganization: (organizationId: string) => void | Promise<void>;
   onSetLanguage: (languageCode: 'en' | 'he') => void | Promise<void>;
   onLogout: () => void | Promise<void>;
+  showDrive?: boolean;
+  activeOrganizationId?: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { t } = useI18n();
@@ -391,6 +395,8 @@ export function AppSidebar({
         onSelectOrganization={onSelectOrganization}
         onSetLanguage={onSetLanguage}
         onLogout={onLogout}
+        showDrive={showDrive}
+        activeOrganizationId={activeOrganizationId}
       />
     </aside>
     </>
