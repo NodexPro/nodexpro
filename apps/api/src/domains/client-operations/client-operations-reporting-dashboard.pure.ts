@@ -10,6 +10,7 @@
 
 import { canManuallyConfirmFiling, filingMaterialWarning, type FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
 import { CO_UI } from './client-operations-ui-labels.pure.js';
+import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import {
   incomeTaxAdvancesObligationKey,
   incomeTaxDeductionsObligationKey,
@@ -37,7 +38,23 @@ export const CLIENT_OPERATIONS_REPORTING_KPI_IDS = [
   'capital_declaration',
 ] as const;
 
+/** First tax year the annual KPI cube can select. Older stored filings stay untouched. */
+export const ANNUAL_KPI_FIRST_TAX_YEAR = 2025;
+/** NodexPro starter years: created_at does not restrict annual KPI membership. */
+export const ANNUAL_KPI_STARTER_TAX_YEARS = [2025, 2026] as const;
+
 export type ClientOperationsReportingKpiId = (typeof CLIENT_OPERATIONS_REPORTING_KPI_IDS)[number];
+
+/** RTL header order after ניהול לקוחות: payroll → VAT → income tax → NI deductions → ITA deductions → annual → capital. */
+export const CLIENT_OPERATIONS_REPORTING_KPI_DISPLAY_ORDER: readonly ClientOperationsReportingKpiId[] = [
+  'payroll',
+  'vat',
+  'income_tax',
+  'national_insurance_deductions',
+  'income_tax_deductions',
+  'annual',
+  'capital_declaration',
+];
 
 export const CLIENT_OPERATIONS_PAYMENTS_OUTSTANDING_KPI_ID = 'payments_outstanding' as const;
 
@@ -316,11 +333,131 @@ export function nationalInsuranceDeductionsPeriodicSubmitted(input: {
   return Boolean(input.reported_102) && Boolean(input.reported_100);
 }
 
-export function resolveAnnualReportKpiFact(input: { hasSubmissionForTaxYear: boolean }): {
-  required: true;
+export function calendarYearInBusinessTz(now: Date = new Date()): number {
+  return Number(businessYmd(now).slice(0, 4));
+}
+
+export function buildAnnualKpiTaxYearContract(input?: { now?: Date }): {
+  available_tax_years: number[];
+  default_tax_year: number;
+} {
+  const current = calendarYearInBusinessTz(input?.now);
+  const last = Math.max(ANNUAL_KPI_FIRST_TAX_YEAR, current);
+  const available_tax_years: number[] = [];
+  for (let year = ANNUAL_KPI_FIRST_TAX_YEAR; year <= last; year += 1) {
+    available_tax_years.push(year);
+  }
+  const previous = current - 1;
+  const default_tax_year =
+    previous >= ANNUAL_KPI_FIRST_TAX_YEAR ? previous : ANNUAL_KPI_FIRST_TAX_YEAR;
+  return { available_tax_years, default_tax_year };
+}
+
+export function parseAnnualKpiTaxYearInput(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value)) return value;
+  if (typeof value === 'string' && /^(19|20)\d{2}$/.test(value.trim())) return Number(value.trim());
+  return null;
+}
+
+export function resolveSelectedAnnualKpiTaxYear(input: {
+  requested: unknown;
+  now?: Date;
+}): number {
+  const contract = buildAnnualKpiTaxYearContract({ now: input.now });
+  const requested = parseAnnualKpiTaxYearInput(input.requested);
+  if (requested != null && contract.available_tax_years.includes(requested)) return requested;
+  return contract.default_tax_year;
+}
+
+export function createdCalendarYearForAnnualKpi(
+  createdAt: string | Date | null | undefined,
+): number | null {
+  if (!createdAt) return null;
+  const created = createdAt instanceof Date ? createdAt : new Date(createdAt);
+  if (Number.isNaN(created.getTime())) return null;
+  return Number(businessYmd(created).slice(0, 4));
+}
+
+export function businessOpenedCalendarYearForAnnualKpi(
+  businessOpenedOn: string | null | undefined,
+): number | null {
+  const iso = parseIsoDateOnly(businessOpenedOn);
+  if (!iso) return null;
+  return Number(iso.slice(0, 4));
+}
+
+export function isAnnualKpiStarterTaxYear(taxYear: number): boolean {
+  return (ANNUAL_KPI_STARTER_TAX_YEARS as readonly number[]).includes(taxYear);
+}
+
+export function clientCountsTowardAnnualKpi(input: {
+  taxYear: number;
+  is_archived?: boolean;
+  office_inactive: boolean;
+  created_at?: string | Date | null;
+  business_opened_on?: string | null;
+}): boolean {
+  if (input.is_archived) return false;
+  if (input.office_inactive) return false;
+  const openedYear = businessOpenedCalendarYearForAnnualKpi(input.business_opened_on);
+  if (openedYear != null && openedYear > input.taxYear) return false;
+  const createdYear = createdCalendarYearForAnnualKpi(input.created_at);
+  if (createdYear != null && createdYear > input.taxYear) {
+    const starterLateJoin =
+      isAnnualKpiStarterTaxYear(input.taxYear) && createdYear <= 2026;
+    if (!starterLateJoin) return false;
+  }
+  return true;
+}
+
+export type AnnualKpiPopulationSeed = {
+  client_id: string;
+  created_at: string | null;
+  business_opened_on: string | null;
+  is_archived?: boolean;
+  office_inactive: boolean;
+};
+
+export function buildAnnualKpiRowInputs(input: {
+  taxYear: number;
+  seeds: readonly AnnualKpiPopulationSeed[];
+  submittedClientIds: ReadonlySet<string>;
+}): ReportingKpiRowInput[] {
+  return input.seeds.map((seed) => {
+    const counts = clientCountsTowardAnnualKpi({
+      taxYear: input.taxYear,
+      is_archived: seed.is_archived === true,
+      office_inactive: seed.office_inactive,
+      created_at: seed.created_at,
+      business_opened_on: seed.business_opened_on,
+    });
+    const fact = resolveAnnualReportKpiFact({
+      hasSubmissionForTaxYear: input.submittedClientIds.has(seed.client_id),
+      countsTowardAnnualKpi: counts,
+    });
+    return {
+      client_id: seed.client_id,
+      work_cells_enabled: !seed.office_inactive,
+      row_work_state: seed.office_inactive ? 'inactive' : 'active',
+      reporting_kpi: {
+        annual_required: fact.required,
+        annual_submitted: fact.submitted,
+        capital_required: false,
+        capital_submitted: false,
+      },
+    };
+  });
+}
+
+export function resolveAnnualReportKpiFact(input: {
+  hasSubmissionForTaxYear: boolean;
+  countsTowardAnnualKpi?: boolean;
+}): {
+  required: boolean;
   submitted: boolean;
 } {
-  return { required: true, submitted: Boolean(input.hasSubmissionForTaxYear) };
+  const required = input.countsTowardAnnualKpi !== false;
+  return { required, submitted: required && Boolean(input.hasSubmissionForTaxYear) };
 }
 
 export function resolveCapitalDeclarationKpiFact(input: {
@@ -567,6 +704,10 @@ export type ClientOperationsReportingKpiCard = {
   remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
   /** `count` = one number (payroll כן clients). `ratio` = submitted / total. */
   value_kind: ClientOperationsReportingKpiValueKind;
+  /** Present only on the annual cube — backend-owned year picker. */
+  annual_tax_year?: number;
+  annual_tax_year_options?: number[];
+  annual_tax_year_default?: number;
 };
 
 export type ClientOperationsReportingPreviousPeriodItem = {
@@ -1074,17 +1215,26 @@ function reportingKpiCellCounts(cell: { kpi_counts?: boolean; applicable?: boole
   return cell?.kpi_counts === true;
 }
 
-export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOperationsReportingKpiCard[] {
+export function buildReportingKpiCards(
+  rows: ReportingKpiRowInput[],
+  options?: {
+    annualRows?: ReportingKpiRowInput[];
+    annualTaxYear?: number;
+    annualTaxYearOptions?: readonly number[];
+    annualTaxYearDefault?: number;
+  },
+): ClientOperationsReportingKpiCard[] {
   const cards: ClientOperationsReportingKpiCard[] = [];
-  for (const id of CLIENT_OPERATIONS_REPORTING_KPI_IDS) {
+  for (const id of CLIENT_OPERATIONS_REPORTING_KPI_DISPLAY_ORDER) {
     let submitted = 0;
     let total = 0;
     let remainingTone: ClientOperationsReportingKpiCard['remaining_tone'] = 'neutral';
     const seen = new Set<string>();
     const valueKind = reportingKpiValueKind(id);
+    const sourceRows = id === 'annual' && options?.annualRows ? options.annualRows : rows;
 
     if (id === 'payroll') {
-      for (const [index, row] of rows.entries()) {
+      for (const [index, row] of sourceRows.entries()) {
         if (reportingKpiRowIsOfficeInactive(row)) continue;
         const cell = row.reporting?.cells?.payroll;
         if (!cell?.applicable) continue;
@@ -1106,7 +1256,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
     }
 
     if (id === 'annual' || id === 'capital_declaration') {
-      for (const [index, row] of rows.entries()) {
+      for (const [index, row] of sourceRows.entries()) {
         if (reportingKpiRowIsOfficeInactive(row)) continue;
         const facts = row.reporting_kpi;
         const required = id === 'annual' ? Boolean(facts?.annual_required) : Boolean(facts?.capital_required);
@@ -1120,7 +1270,7 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
       }
     } else {
       const kinds = REPORTING_KPI_KINDS[id].filter((kind) => reportingKindAffectsFilingKpi(kind));
-      for (const [index, row] of rows.entries()) {
+      for (const [index, row] of sourceRows.entries()) {
         if (reportingKpiRowIsOfficeInactive(row)) continue;
         const cells = row.reporting?.cells;
         if (!cells) continue;
@@ -1152,6 +1302,13 @@ export function buildReportingKpiCards(rows: ReportingKpiRowInput[]): ClientOper
       remaining_count: Math.max(0, total - submitted),
       remaining_tone: remainingTone,
       value_kind: valueKind,
+      ...(id === 'annual' && options?.annualTaxYear != null
+        ? {
+            annual_tax_year: options.annualTaxYear,
+            annual_tax_year_options: [...(options.annualTaxYearOptions ?? [])],
+            annual_tax_year_default: options.annualTaxYearDefault ?? options.annualTaxYear,
+          }
+        : {}),
     });
   }
   return cards;
@@ -2321,9 +2478,18 @@ export function buildReportingDashboard(input: {
   kpi_filter: string | null | undefined;
   selected_period_key?: string | null;
   outstanding_period_facts?: readonly PaymentsOutstandingPeriodFact[];
+  annual_rows?: ReportingKpiRowInput[];
+  annual_tax_year?: number;
+  annual_tax_year_options?: readonly number[];
+  annual_tax_year_default?: number;
 }): ClientOperationsReportingDashboard {
   return {
-    kpi_cards: buildReportingKpiCards(input.rows),
+    kpi_cards: buildReportingKpiCards(input.rows, {
+      annualRows: input.annual_rows,
+      annualTaxYear: input.annual_tax_year,
+      annualTaxYearOptions: input.annual_tax_year_options,
+      annualTaxYearDefault: input.annual_tax_year_default,
+    }),
     payments_outstanding_kpi: buildPaymentsOutstandingKpi({
       rows: input.rows,
       outstanding_period_facts: input.outstanding_period_facts ?? [],

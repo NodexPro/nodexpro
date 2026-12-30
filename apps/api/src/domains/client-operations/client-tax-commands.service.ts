@@ -116,6 +116,7 @@ function parseRegistryQuery(raw: unknown): RegistryQueryInput | null {
     workspace_scope: str('workspace_scope'),
     workspace_subject_user_id: str('workspace_subject_user_id'),
     filter_reporting_kpi: str('filter_reporting_kpi'),
+    annual_kpi_tax_year: str('annual_kpi_tax_year') ?? (typeof q.annual_kpi_tax_year === 'number' ? q.annual_kpi_tax_year : null),
   };
 }
 

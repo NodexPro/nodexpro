@@ -2654,13 +2654,13 @@
       "reporting": {
         "kpi": {
           "vat": "VAT",
-          "incomeTax": "Income-tax advances",
-          "incomeTaxDeductions": "Income-tax deductions",
-          "nationalInsuranceDeductions": "NI deductions",
+          "incomeTax": "Income tax",
+          "incomeTaxDeductions": "Income tax deductions",
+          "nationalInsuranceDeductions": "National Insurance deductions",
           "payroll": "Payroll",
           "nationalInsurance": "National Insurance",
           "withholding": "Withholding",
-          "annual": "Annual report",
+          "annual": "Annual reports",
           "capitalDeclaration": "Capital declaration",
           "paymentsOutstanding": "Payments outstanding",
           "paymentsOutstandingTooltip": "Distinct periods with outstanding tax payments, including previous periods"

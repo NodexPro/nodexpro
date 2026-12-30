@@ -651,6 +651,10 @@ function queryFrom(value: unknown): RegistryQueryInput {
     filter_handler: typeof query.filter_handler === 'string' ? query.filter_handler : null,
     filter_reporting_kpi:
       typeof query.filter_reporting_kpi === 'string' ? query.filter_reporting_kpi : null,
+    annual_kpi_tax_year:
+      typeof query.annual_kpi_tax_year === 'number' || typeof query.annual_kpi_tax_year === 'string'
+        ? query.annual_kpi_tax_year
+        : null,
     workspace_scope: typeof query.workspace_scope === 'string' ? query.workspace_scope : null,
     workspace_subject_user_id:
       typeof query.workspace_subject_user_id === 'string' ? query.workspace_subject_user_id : null,

@@ -552,6 +552,9 @@ export type ClientOperationsReportingDashboard = {
     remaining_count: number;
     remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
     value_kind?: 'ratio' | 'count';
+    annual_tax_year?: number;
+    annual_tax_year_options?: number[];
+    annual_tax_year_default?: number;
   }>;
   payments_outstanding_kpi?: {
     id: 'payments_outstanding';
@@ -990,6 +993,7 @@ export type ClientOperationsRegistryViewProps = {
     filter_business_type?: string | null;
     filter_handler?: string | null;
     filter_reporting_kpi?: string | null;
+    annual_kpi_tax_year?: number | string | null;
     workspace_scope?: string | null;
     workspace_subject_user_id?: string | null;
   };
@@ -1006,6 +1010,7 @@ export type ClientOperationsRegistryViewProps = {
       filter_business_type?: string | null;
       filter_handler?: string | null;
       filter_reporting_kpi?: string | null;
+      annual_kpi_tax_year?: number | string | null;
     },
     options?: { quiet?: boolean },
   ) => void;
@@ -1340,6 +1345,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           filter_business_type: query?.filter_business_type ?? null,
           filter_handler: query?.filter_handler ?? null,
           filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+          annual_kpi_tax_year: query?.annual_kpi_tax_year ?? null,
         },
         { quiet: true },
       );
@@ -1357,6 +1363,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       query?.filter_business_type,
       query?.filter_handler,
       query?.filter_reporting_kpi,
+      query?.annual_kpi_tax_year,
     ],
   );
 
@@ -1395,6 +1402,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
           filter_business_type: query?.filter_business_type ?? null,
           filter_handler: query?.filter_handler ?? null,
           filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+          annual_kpi_tax_year: query?.annual_kpi_tax_year ?? null,
           [key]: value,
         },
         { quiet: true },
@@ -1412,6 +1420,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
       query?.filter_business_type,
       query?.filter_handler,
       query?.filter_reporting_kpi,
+      query?.annual_kpi_tax_year,
     ],
   );
 
@@ -1429,10 +1438,18 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
         filter_business_type: null,
         filter_handler: null,
         filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+        annual_kpi_tax_year: query?.annual_kpi_tax_year ?? null,
       },
       { quiet: true },
     );
-  }, [onQueryChange, query?.q, query?.sort_by, query?.sort_dir, query?.filter_reporting_kpi]);
+  }, [
+    onQueryChange,
+    query?.q,
+    query?.sort_by,
+    query?.sort_dir,
+    query?.filter_reporting_kpi,
+    query?.annual_kpi_tax_year,
+  ]);
 
   const focusRegistryClient = (clientId: string) => {
     setSelectedRowId(clientId);
@@ -5277,7 +5294,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 data-testid="client-operations-reporting-kpi"
                 data-kpi-id={card.id}
                 data-value-kind={countOnly ? 'count' : 'ratio'}
-                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${selected ? ' is-selected' : ''}${countOnly ? ' is-count' : ''}`}
+                className={`nx-co-sheet__reporting-kpi is-${card.remaining_tone}${selected ? ' is-selected' : ''}${countOnly ? ' is-count' : ''}${card.id === 'annual' ? ' is-annual' : ''}`}
                 aria-pressed={selected}
                 aria-label={`${t(card.label_key)} ${valueLabel}`}
                 onClick={() => {
@@ -5293,10 +5310,44 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                     filter_business_type: query?.filter_business_type ?? null,
                     filter_handler: query?.filter_handler ?? null,
                     filter_reporting_kpi: selected ? null : card.id,
+                    annual_kpi_tax_year: query?.annual_kpi_tax_year ?? card.annual_tax_year ?? null,
                   }, { quiet: true });
                 }}
               >
-                <span className="nx-co-sheet__reporting-kpi-label">{t(card.label_key)}</span>
+                <span className="nx-co-sheet__reporting-kpi-label-row">
+                  <span className="nx-co-sheet__reporting-kpi-label">{t(card.label_key)}</span>
+                  {card.id === 'annual' && Array.isArray(card.annual_tax_year_options) && card.annual_tax_year_options.length ? (
+                    <select
+                      className="nx-co-sheet__reporting-kpi-year"
+                      data-testid="client-operations-annual-kpi-year"
+                      aria-label={t(card.label_key)}
+                      value={String(card.annual_tax_year ?? card.annual_tax_year_default ?? '')}
+                      onClick={(event) => event.stopPropagation()}
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onChange={(event) => {
+                        event.stopPropagation();
+                        if (!onQueryChange) return;
+                        onQueryChange({
+                          q: query?.q ?? null,
+                          sort_by: query?.sort_by ?? null,
+                          sort_dir: query?.sort_dir ?? null,
+                          filter_operational_reporting: query?.filter_operational_reporting ?? null,
+                          filter_material: query?.filter_material ?? null,
+                          filter_payroll: query?.filter_payroll ?? null,
+                          filter_reporting_type: query?.filter_reporting_type ?? null,
+                          filter_business_type: query?.filter_business_type ?? null,
+                          filter_handler: query?.filter_handler ?? null,
+                          filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+                          annual_kpi_tax_year: Number(event.target.value),
+                        }, { quiet: true });
+                      }}
+                    >
+                      {card.annual_tax_year_options.map((year) => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </span>
                 <span className="nx-co-sheet__reporting-kpi-frac">
                   <span className={countOnly ? 'is-count' : 'is-submitted'}>{card.submitted_count}</span>
                   {countOnly ? null : <span className="is-muted"> / {card.total_count}</span>}
@@ -5375,6 +5426,7 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
               filter_business_type: query?.filter_business_type ?? null,
               filter_handler: query?.filter_handler ?? null,
               filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+              annual_kpi_tax_year: query?.annual_kpi_tax_year ?? null,
             }, { quiet: true });
           }}
         >

@@ -599,11 +599,11 @@ test('dashboard contract echoes sort and kpi filter and always emits seven filin
   assert.deepEqual(
     dashboard.kpi_cards.map((c) => c.id),
     [
+      'payroll',
       'vat',
       'income_tax',
-      'income_tax_deductions',
       'national_insurance_deductions',
-      'payroll',
+      'income_tax_deductions',
       'annual',
       'capital_declaration',
     ],

@@ -736,6 +736,8 @@ export type RegistryQueryInput = {
   workspace_subject_user_id?: string | null;
   /** KPI chip filter — READ/query only (not a write). */
   filter_reporting_kpi?: string | null;
+  /** Independent annual KPI tax year — READ/query only (not a write). */
+  annual_kpi_tax_year?: number | string | null;
 };
 
 /** Canonical created month from `clients.created_at` (Asia/Jerusalem). */

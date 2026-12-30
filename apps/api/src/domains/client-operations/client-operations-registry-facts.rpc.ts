@@ -48,6 +48,7 @@ export type RegistryFactsClientRow = {
   is_archived: boolean;
   status?: string | null;
   ended_at?: string | null;
+  business_opened_on?: string | null;
 };
 
 export type RegistryFactsTaxRow = {
@@ -216,6 +217,11 @@ export function mapClientOperationsRegistryFactsJson(raw: unknown): ClientOperat
         ? row.ended_at == null
           ? null
           : String(row.ended_at)
+        : undefined,
+      business_opened_on: Object.prototype.hasOwnProperty.call(row, 'business_opened_on')
+        ? row.business_opened_on == null
+          ? null
+          : String(row.business_opened_on).slice(0, 10)
         : undefined,
     });
   }

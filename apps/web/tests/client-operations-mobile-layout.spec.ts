@@ -55,21 +55,21 @@ function fixtureHtml(lang: 'he' | 'en'): string {
   const labels =
     lang === 'he'
       ? [
+          'שכר',
           'מע״מ',
-          'מקדמות מס הכנסה',
-          'ניכויי מס הכנסה',
-          'ניכויי ביטוח לאומי',
-          'משכורות',
-          'ביטוח לאומי',
+          'מס הכנסה',
+          'ביטוח לאומי ניכויים',
+          'מס הכנסה ניכויים',
+          'דוחות שנתיים',
           'הצהרת הון',
         ]
       : [
-          'VAT',
-          'Income-tax advances',
-          'Income-tax deductions',
-          'NI deductions',
           'Payroll',
-          'National Insurance',
+          'VAT',
+          'Income tax',
+          'National Insurance deductions',
+          'Income tax deductions',
+          'Annual reports',
           'Capital declaration',
         ];
   const notice =

@@ -171,6 +171,8 @@ router.get('/registry', ...withView, async (req, res, next) => {
       typeof req.query.filter_handler === 'string' ? req.query.filter_handler : null;
     const filterReportingKpiRaw =
       typeof req.query.filter_reporting_kpi === 'string' ? req.query.filter_reporting_kpi : null;
+    const annualKpiTaxYearRaw =
+      typeof req.query.annual_kpi_tax_year === 'string' ? req.query.annual_kpi_tax_year : null;
     const workspaceScopeRaw =
       typeof req.query.workspace_scope === 'string' ? req.query.workspace_scope : null;
     const workspaceSubjectUserIdRaw =
@@ -193,6 +195,7 @@ router.get('/registry', ...withView, async (req, res, next) => {
         filter_business_type: filterBusinessTypeRaw,
         filter_handler: filterHandlerRaw,
         filter_reporting_kpi: filterReportingKpiRaw,
+        annual_kpi_tax_year: annualKpiTaxYearRaw,
         workspace_scope: workspaceScopeRaw,
         workspace_subject_user_id: workspaceSubjectUserIdRaw,
       },

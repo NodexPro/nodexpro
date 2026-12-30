@@ -132,6 +132,15 @@ test('same-period stale command/GET cannot paint a newer view generation or fing
     filter_payroll: null,
   });
   assert.notEqual(payroll, all);
+  const year2025 = clientOperationsRegistryViewFingerprint({
+    operational_period_key: '2026-12',
+    annual_kpi_tax_year: 2025,
+  });
+  const year2026 = clientOperationsRegistryViewFingerprint({
+    operational_period_key: '2026-12',
+    annual_kpi_tax_year: 2026,
+  });
+  assert.notEqual(year2025, year2026);
   assert.equal(
     shouldApplyRegistryViewAggregate({
       responsePeriodKey: '2026-12',

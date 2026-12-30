@@ -14,6 +14,7 @@ export type ClientOperationsRegistryCacheQuery = {
   filter_business_type?: string | null;
   filter_handler?: string | null;
   filter_reporting_kpi?: string | null;
+  annual_kpi_tax_year?: number | string | null;
   workspace_scope?: string | null;
   workspace_subject_user_id?: string | null;
 };
@@ -38,6 +39,7 @@ export function clientOperationsRegistryViewFingerprint(
     fingerprintPart(query?.filter_business_type),
     fingerprintPart(query?.filter_handler),
     fingerprintPart(query?.filter_reporting_kpi),
+    fingerprintPart(query?.annual_kpi_tax_year),
     fingerprintPart(query?.workspace_scope),
     fingerprintPart(query?.workspace_subject_user_id),
   ].join('\0');

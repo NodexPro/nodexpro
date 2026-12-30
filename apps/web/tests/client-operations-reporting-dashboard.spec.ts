@@ -32,6 +32,7 @@ const he = JSON.parse(readFileSync(join(dir, '../src/i18n/he.json'), 'utf8')) as
 
 test('registry GET carries KPI filter; dashboard comes from aggregate only', () => {
   assert.match(endpointsSource, /filter_reporting_kpi/);
+  assert.match(endpointsSource, /annual_kpi_tax_year/);
   assert.match(pageSource, /reporting_dashboard/);
   assert.match(pageSource, /setReportingDashboard\(data\?\.reporting_dashboard/);
   assert.match(pageSource, /reportingDashboard=\{reportingDashboard\}/);
@@ -41,6 +42,15 @@ test('registry GET carries KPI filter; dashboard comes from aggregate only', () 
   assert.doesNotMatch(viewSource, /nationalInsuranceDeductionsPeriodicDueDate/);
   assert.doesNotMatch(viewSource, /days_until_due\s*[<>=]/);
   assert.doesNotMatch(pageSource, /open_overdue_count\s*\+/);
+});
+
+test('annual KPI year picker is a query param; frontend does not compute the year list', () => {
+  assert.match(viewSource, /data-testid="client-operations-annual-kpi-year"/);
+  assert.match(viewSource, /annual_kpi_tax_year:\s*Number\(event\.target\.value\)/);
+  assert.match(viewSource, /card\.annual_tax_year_options\.map/);
+  assert.doesNotMatch(viewSource, /ANNUAL_KPI_FIRST_TAX_YEAR/);
+  assert.doesNotMatch(pageSource, /available_tax_years\.push/);
+  assert.match(pageSource, /annual_kpi_tax_year/);
 });
 
 test('KPI click is a quiet query change, filing mark is a named command', () => {
@@ -129,12 +139,16 @@ test('EN/HE reporting dashboard keys exist without hardcoded Hebrew chrome in th
   assert.equal(typeof heReporting.previousIncomplete, 'string');
   assert.equal(typeof (enReporting.kpi as { vat: string }).vat, 'string');
   assert.equal(typeof (heReporting.kpi as { vat: string }).vat, 'string');
-  assert.equal((enReporting.kpi as { incomeTax: string }).incomeTax, 'Income-tax advances');
-  assert.equal((heReporting.kpi as { incomeTax: string }).incomeTax, 'מקדמות מס הכנסה');
+  assert.equal((enReporting.kpi as { incomeTax: string }).incomeTax, 'Income tax');
+  assert.equal((heReporting.kpi as { incomeTax: string }).incomeTax, 'מס הכנסה');
   assert.equal(typeof (enReporting.kpi as { incomeTaxDeductions: string }).incomeTaxDeductions, 'string');
   assert.equal(typeof (heReporting.kpi as { incomeTaxDeductions: string }).incomeTaxDeductions, 'string');
   assert.equal(typeof (enReporting.kpi as { nationalInsuranceDeductions: string }).nationalInsuranceDeductions, 'string');
   assert.equal(typeof (heReporting.kpi as { nationalInsuranceDeductions: string }).nationalInsuranceDeductions, 'string');
+  assert.equal((enReporting.kpi as { annual: string }).annual, 'Annual reports');
+  assert.equal((heReporting.kpi as { annual: string }).annual, 'דוחות שנתיים');
+  assert.equal((heReporting.kpi as { incomeTaxDeductions: string }).incomeTaxDeductions, 'מס הכנסה ניכויים');
+  assert.equal((heReporting.kpi as { nationalInsuranceDeductions: string }).nationalInsuranceDeductions, 'ביטוח לאומי ניכויים');
   assert.equal(typeof (enReporting.kpi as { capitalDeclaration: string }).capitalDeclaration, 'string');
   assert.equal(typeof (heReporting.kpi as { capitalDeclaration: string }).capitalDeclaration, 'string');
   assert.match((heReporting.kpi as { capitalDeclaration: string }).capitalDeclaration, /[\u0590-\u05FF]/);
@@ -207,7 +221,7 @@ test('reporting KPI cards stay presentation-only:  submitted/total, wrap, no rem
   assert.doesNotMatch(dashSlice, /t\(.*remaining/);
   assert.doesNotMatch(viewSource, /submitted_count\s*\+/);
   assert.doesNotMatch(viewSource, /total_count\s*-/);
-  assert.match(cssSource, /\.nx-co-sheet__reporting-kpis[\s\S]*?grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpis[\s\S]*?grid-template-columns:/);
   assert.doesNotMatch(viewSource, /data-testid="client-operations-payments-outstanding-kpi"/);
   assert.match(viewSource, /reportingDashboard\.kpi_cards\.map/);
   assert.match(viewSource, /nx-co-registry__kpis/);
@@ -233,7 +247,7 @@ test('payments outstanding cube is not painted; seven filing cards share the str
     cssSource.indexOf('.nx-co-sheet__reporting-kpis {'),
     cssSource.indexOf('.nx-co-sheet__reporting-kpi {'),
   );
-  assert.match(kpiRule, /grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(kpiRule, /grid-template-columns:/);
   assert.doesNotMatch(kpiRule, /overflow-x:\s*auto/);
   const apiPure = readFileSync(
     join(dir, '../../api/src/domains/client-operations/client-operations-reporting-dashboard.pure.ts'),

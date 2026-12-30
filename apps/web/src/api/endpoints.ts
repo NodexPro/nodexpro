@@ -182,6 +182,7 @@ export const moduleClientOperationsRegistry = (params?: {
   filter_business_type?: string | null;
   filter_handler?: string | null;
   filter_reporting_kpi?: string | null;
+  annual_kpi_tax_year?: number | string | null;
 }) => {
   const sp = new URLSearchParams();
   if (params?.q?.trim()) sp.set('q', params.q.trim());
@@ -204,6 +205,9 @@ export const moduleClientOperationsRegistry = (params?: {
   if (params?.filter_handler?.trim()) sp.set('filter_handler', params.filter_handler.trim());
   if (params?.filter_reporting_kpi?.trim()) {
     sp.set('filter_reporting_kpi', params.filter_reporting_kpi.trim());
+  }
+  if (params?.annual_kpi_tax_year != null && String(params.annual_kpi_tax_year).trim()) {
+    sp.set('annual_kpi_tax_year', String(params.annual_kpi_tax_year).trim());
   }
   const qs = sp.toString();
   return qs ? `/m/client-operations/registry?${qs}` : '/m/client-operations/registry';

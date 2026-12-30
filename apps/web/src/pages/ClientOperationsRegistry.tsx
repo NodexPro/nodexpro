@@ -56,6 +56,9 @@ type ClientOperationsReportingDashboard = {
     remaining_count: number;
     remaining_tone: 'neutral' | 'warning' | 'urgent' | 'overdue';
     value_kind?: 'ratio' | 'count';
+    annual_tax_year?: number;
+    annual_tax_year_options?: number[];
+    annual_tax_year_default?: number;
   }>;
   previous_periods: {
     incomplete_count: number;
@@ -149,6 +152,7 @@ type RegistryAggregate = {
     filter_business_type?: string | null;
     filter_handler?: string | null;
     filter_reporting_kpi?: string | null;
+    annual_kpi_tax_year?: number | string | null;
     workspace_scope?: string | null;
     workspace_subject_user_id?: string | null;
   };
@@ -302,6 +306,7 @@ export function ClientOperationsRegistry() {
     filter_business_type: string | null;
     filter_handler: string | null;
     filter_reporting_kpi: string | null;
+    annual_kpi_tax_year: number | string | null;
     workspace_scope: string | null;
     workspace_subject_user_id: string | null;
   }>({
@@ -316,6 +321,7 @@ export function ClientOperationsRegistry() {
     filter_business_type: null,
     filter_handler: null,
     filter_reporting_kpi: null,
+    annual_kpi_tax_year: null,
     workspace_scope: null,
     workspace_subject_user_id: null,
   });
@@ -517,6 +523,7 @@ export function ClientOperationsRegistry() {
         filter_business_type: data.query.filter_business_type ?? null,
         filter_handler: data.query.filter_handler ?? null,
         filter_reporting_kpi: data.query.filter_reporting_kpi ?? null,
+        annual_kpi_tax_year: data.query.annual_kpi_tax_year ?? queryRef.current.annual_kpi_tax_year ?? null,
         workspace_scope: data.query.workspace_scope ?? null,
         workspace_subject_user_id: data.query.workspace_subject_user_id ?? null,
       });
@@ -580,6 +587,7 @@ export function ClientOperationsRegistry() {
         filter_business_type?: string | null;
         filter_handler?: string | null;
         filter_reporting_kpi?: string | null;
+        annual_kpi_tax_year?: number | string | null;
         workspace_scope?: string | null;
         workspace_subject_user_id?: string | null;
       },
@@ -601,6 +609,7 @@ export function ClientOperationsRegistry() {
           filter_business_type: nextQuery.filter_business_type ?? null,
           filter_handler: nextQuery.filter_handler ?? null,
           filter_reporting_kpi: nextQuery.filter_reporting_kpi ?? null,
+          annual_kpi_tax_year: nextQuery.annual_kpi_tax_year ?? null,
           workspace_scope: nextQuery.workspace_scope ?? null,
           workspace_subject_user_id: nextQuery.workspace_subject_user_id ?? null,
         });
@@ -655,6 +664,7 @@ export function ClientOperationsRegistry() {
           filter_business_type: nextQuery.filter_business_type ?? null,
           filter_handler: nextQuery.filter_handler ?? null,
           filter_reporting_kpi: nextQuery.filter_reporting_kpi ?? null,
+          annual_kpi_tax_year: nextQuery.annual_kpi_tax_year ?? null,
           workspace_scope: nextQuery.workspace_scope ?? null,
           workspace_subject_user_id: nextQuery.workspace_subject_user_id ?? null,
         });
@@ -778,6 +788,7 @@ export function ClientOperationsRegistry() {
         filter_business_type?: string | null;
         filter_handler?: string | null;
         filter_reporting_kpi?: string | null;
+        annual_kpi_tax_year?: number | string | null;
       },
       options?: { quiet?: boolean },
     ) => {

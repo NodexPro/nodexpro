@@ -2654,13 +2654,13 @@
       "reporting": {
         "kpi": {
           "vat": "מע״מ",
-          "incomeTax": "מקדמות מס הכנסה",
-          "incomeTaxDeductions": "ניכויים מס הכנסה",
+          "incomeTax": "מס הכנסה",
+          "incomeTaxDeductions": "מס הכנסה ניכויים",
           "nationalInsuranceDeductions": "ביטוח לאומי ניכויים",
           "payroll": "שכר",
           "nationalInsurance": "ביטוח לאומי",
           "withholding": "ניכויים",
-          "annual": "דוח שנתי",
+          "annual": "דוחות שנתיים",
           "capitalDeclaration": "הצהרת הון",
           "paymentsOutstanding": "תשלומים שטרם שולמו",
           "paymentsOutstandingTooltip": "תקופות נפרדות עם תשלום מס שטרם שולם, כולל תקופות קודמות"
