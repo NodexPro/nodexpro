@@ -123,6 +123,19 @@ export function installerSha256Matches(actualHex: string, expectedHex: string): 
   return actual === expected;
 }
 
+export function sha256FromSums(text: string, fileName: string): string {
+  const wanted = fileName.replace(/^\.\//, '').toLowerCase();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const match = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(\S+)$/);
+    if (!match) continue;
+    const listed = match[2]!.replace(/^\.\//, '').toLowerCase();
+    if (listed === wanted || listed.endsWith(`/${wanted}`)) {
+      return match[1]!.toLowerCase();
+    }
+  }
+  return '';
+}
+
 export function shouldIncludeDriveInstallerFile(relativePath: string): boolean {
   const parts = relativePath.replaceAll('\\', '/').split('/');
   if (parts.some((part) => DRIVE_INSTALLER_SKIP_DIR.has(part))) return false;

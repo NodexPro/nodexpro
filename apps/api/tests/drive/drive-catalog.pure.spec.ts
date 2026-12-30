@@ -15,6 +15,7 @@ import {
 import {
   buildStoredZip,
   installerSha256Matches,
+  sha256FromSums,
   shouldIncludeDriveInstallerFile,
 } from '../../src/domains/drive/drive-installer.pure.ts';
 import { DRIVE_INSTALLER_DEFAULT_URL, DRIVE_INSTALLER_SHA256 } from '../../src/domains/drive/drive-installer.manifest.ts';
@@ -111,6 +112,13 @@ test('installer zip is a real archive, not an empty placeholder', () => {
   );
   assert.match(DRIVE_INSTALLER_DEFAULT_URL, /releases\/download\/nodexpro-drive\/NodexProDriveSetup\.zip/);
   assert.match(DRIVE_INSTALLER_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(
+    sha256FromSums(
+      `${DRIVE_INSTALLER_SHA256}  NodexProDriveSetup.zip\n`,
+      'NodexProDriveSetup.zip',
+    ),
+    DRIVE_INSTALLER_SHA256,
+  );
   const packed = buildDriveInstallerZip();
   if (resolveDrivePayloadDir()) {
     assert.ok(packed && packed.bytes.length > 100);

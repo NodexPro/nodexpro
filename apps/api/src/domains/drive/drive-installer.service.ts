@@ -13,6 +13,7 @@ import {
   buildStoredZip,
   installerSha256Matches,
   normalizeInstallerSha256,
+  sha256FromSums,
   shouldIncludeDriveInstallerFile,
   type DriveZipEntry,
 } from './drive-installer.pure.js';
@@ -77,6 +78,10 @@ export function installerDownloadUrl(): string {
   return (process.env.NODEXPRO_DRIVE_INSTALLER_URL || DRIVE_INSTALLER_DEFAULT_URL).trim();
 }
 
+export function installerSumsUrl(zipUrl = installerDownloadUrl()): string {
+  return zipUrl.replace(/NodexProDriveSetup\.zip$/i, 'SHA256SUMS.txt');
+}
+
 function packFromPayloadDir(): PackedInstaller | null {
   const root = resolveDrivePayloadDir();
   if (!root) return null;
@@ -87,14 +92,13 @@ function packFromPayloadDir(): PackedInstaller | null {
   return { bytes, file_name: DRIVE_INSTALLER_FILE_NAME, sha256: sha256Hex(bytes) };
 }
 
-function readCachedOfficialZip(): PackedInstaller | null {
-  const expected = expectedInstallerSha256();
-  if (!expected) return null;
-  if (memoryCache && installerSha256Matches(memoryCache.sha256, expected)) return memoryCache;
+function readCachedOfficialZip(expected?: string): PackedInstaller | null {
+  const pin = expected || expectedInstallerSha256();
+  if (memoryCache && (!pin || installerSha256Matches(memoryCache.sha256, pin))) return memoryCache;
   try {
     const bytes = new Uint8Array(readFileSync(cacheZipPath()));
     const sha256 = sha256Hex(bytes);
-    if (!installerSha256Matches(sha256, expected)) return null;
+    if (pin && !installerSha256Matches(sha256, pin)) return null;
     memoryCache = { bytes, file_name: DRIVE_INSTALLER_FILE_NAME, sha256 };
     return memoryCache;
   } catch {
@@ -109,15 +113,40 @@ function persistOfficialZip(bytes: Uint8Array, sha256: string): PackedInstaller 
   return memoryCache;
 }
 
+async function fetchText(url: string, signal: AbortSignal): Promise<string | null> {
+  const res = await fetch(url, {
+    signal,
+    headers: { 'User-Agent': 'NodexPro-Drive-Installer/1.0', Accept: 'text/plain' },
+    redirect: 'follow',
+  });
+  if (!res.ok) return null;
+  return res.text();
+}
+
+export async function resolvePublishedInstallerSha256(signal?: AbortSignal): Promise<string> {
+  const pinned = expectedInstallerSha256();
+  const sumsUrl = installerSumsUrl();
+  if (!sumsUrl || sumsUrl === installerDownloadUrl()) return pinned;
+  try {
+    const text = await fetchText(sumsUrl, signal ?? AbortSignal.timeout(15_000));
+    const fromSums = sha256FromSums(text || '', DRIVE_INSTALLER_FILE_NAME);
+    if (fromSums) return fromSums;
+  } catch {
+    /* fall through to committed pin */
+  }
+  return pinned;
+}
+
 export async function fetchOfficialInstallerZip(): Promise<PackedInstaller | null> {
-  const expected = expectedInstallerSha256();
   const url = installerDownloadUrl();
-  if (!expected || !url) return null;
-  const cached = readCachedOfficialZip();
-  if (cached) return cached;
+  if (!url) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
   try {
+    const expected = await resolvePublishedInstallerSha256(controller.signal);
+    if (!expected) return null;
+    const cached = readCachedOfficialZip(expected);
+    if (cached) return cached;
     const res = await fetch(url, {
       signal: controller.signal,
       headers: { 'User-Agent': 'NodexPro-Drive-Installer/1.0', Accept: 'application/zip,application/octet-stream' },
@@ -158,5 +187,5 @@ export function driveInstallerAvailable(): boolean {
   if (!isDrivePlatformEnabled(process.env.NODEXPRO_DRIVE_DISABLED)) return false;
   if (resolveDrivePayloadDir()) return true;
   if (readCachedOfficialZip()) return true;
-  return Boolean(expectedInstallerSha256() && installerDownloadUrl());
+  return Boolean(installerDownloadUrl());
 }
