@@ -62,6 +62,10 @@ class PolicyTests(unittest.TestCase):
         install = (Path(__file__).resolve().parents[1] / "install.ps1").read_text(encoding="utf-8")
         self.assertNotIn("python", install.lower())
         self.assertIn("NodexProDrive.exe", install)
+        self.assertNotIn("payload", install.lower())
+        cmd = (Path(__file__).resolve().parents[1] / "install.cmd").read_text(encoding="utf-8")
+        self.assertIn("NodexProDrive.exe", cmd)
+        self.assertNotIn("python", cmd.lower())
 
 
 if __name__ == "__main__":

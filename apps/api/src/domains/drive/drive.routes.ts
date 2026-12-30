@@ -5,7 +5,7 @@ import { requirePermission } from '../../middleware/requirePermission.js';
 import { serviceUnavailable } from '../../shared/errors.js';
 import { getDriveCatalogAggregate } from './drive-catalog.service.js';
 import { getDriveDocumentBytes } from './drive-content.service.js';
-import { buildDriveInstallerZip, driveInstallerAvailable } from './drive-installer.service.js';
+import { driveInstallerAvailable, loadDriveInstallerZip } from './drive-installer.service.js';
 import { buildDriveChrome, driveChromeLocale, isDrivePlatformEnabled } from './drive-session.pure.js';
 
 function assertDriveEnabled(): void {
@@ -56,7 +56,7 @@ router.get(
         return res.status(403).json({ code: 'FORBIDDEN', message: 'Organization context required' });
       }
       assertDriveEnabled();
-      const zip = buildDriveInstallerZip();
+      const zip = await loadDriveInstallerZip();
       if (!zip) return res.status(404).json({ code: 'NOT_FOUND', message: 'Drive installer is not available' });
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${zip.file_name}"`);

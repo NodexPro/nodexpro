@@ -7,15 +7,26 @@ from . import service
 
 
 def main() -> int:
+    argv = sys.argv[1:]
+    if not argv:
+        from . import win_install
+
+        win_install.install_this_executable()
+        return service.run()
+
     parser = argparse.ArgumentParser(description="NodexPro Drive")
-    parser.add_argument("command", choices=["login", "start", "stop", "uninstall"])
-    args = parser.parse_args()
+    parser.add_argument("command", choices=["login", "start", "stop", "uninstall", "install"])
+    args = parser.parse_args(argv)
+    if args.command == "install":
+        from . import win_install
+
+        win_install.install_this_executable()
+        return service.run()
     if args.command == "login":
         from . import login_ui
 
         if not login_ui.prompt_login():
             return 1
-        print("Signed in. Drive will start with Windows.")
         return 0
     if args.command == "start":
         return service.run()

@@ -12,7 +12,12 @@ import {
   sanitizeDrivePathSegment,
   type DriveCatalogItem,
 } from '../../src/domains/drive/drive-catalog.pure.ts';
-import { buildStoredZip, shouldIncludeDriveInstallerFile } from '../../src/domains/drive/drive-installer.pure.ts';
+import {
+  buildStoredZip,
+  installerSha256Matches,
+  shouldIncludeDriveInstallerFile,
+} from '../../src/domains/drive/drive-installer.pure.ts';
+import { DRIVE_INSTALLER_DEFAULT_URL, DRIVE_INSTALLER_SHA256 } from '../../src/domains/drive/drive-installer.manifest.ts';
 import { buildDriveInstallerZip, resolveDrivePayloadDir } from '../../src/domains/drive/drive-installer.service.ts';
 import { buildDriveChrome, canShowNodexProDrive, isDrivePlatformEnabled } from '../../src/domains/drive/drive-session.pure.ts';
 
@@ -87,7 +92,25 @@ test('installer zip is a real archive, not an empty placeholder', () => {
   assert.equal(shouldIncludeDriveInstallerFile('nodexpro_drive/api.py'), false);
   assert.equal(shouldIncludeDriveInstallerFile('install.ps1'), true);
   assert.equal(shouldIncludeDriveInstallerFile('NodexProDrive.exe'), true);
+  assert.equal(shouldIncludeDriveInstallerFile('install.cmd'), true);
+  assert.equal(shouldIncludeDriveInstallerFile('NodexProDrive.payload'), false);
   assert.equal(shouldIncludeDriveInstallerFile('__pycache__/x.pyc'), false);
+  assert.equal(
+    installerSha256Matches(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ),
+    true,
+  );
+  assert.equal(
+    installerSha256Matches(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    ),
+    false,
+  );
+  assert.match(DRIVE_INSTALLER_DEFAULT_URL, /releases\/download\/nodexpro-drive\/NodexProDriveSetup\.zip/);
+  assert.match(DRIVE_INSTALLER_SHA256, /^[0-9a-f]{64}$/);
   const packed = buildDriveInstallerZip();
   if (resolveDrivePayloadDir()) {
     assert.ok(packed && packed.bytes.length > 100);
@@ -111,6 +134,7 @@ test('Drive chrome is hidden without documents:read; owner and staff can see it'
     false,
   );
   const he = buildDriveChrome({ visible: true, locale: 'he', installerAvailable: true });
+  assert.match(he.instruction, /Python/);
   assert.equal(he.visible, true);
   assert.equal(he.enabled, true);
   assert.equal(he.installer_available, true);

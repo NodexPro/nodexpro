@@ -5,11 +5,16 @@ Windows Cloud Files client. Documents stay in NodexPro. This PC never receives S
 ## Install
 
 1. In NodexPro, click **NodexPro Drive** next to the profile and download the installer.
-2. Unzip and double-click `install.ps1` (or right-click → Run with PowerShell).
-3. Sign in once with your NodexPro email and password.
-4. Explorer then shows **NodexPro Drive**. The same folder appears in standard Windows file pickers.
+2. Unzip `NodexProDriveSetup.zip`.
+3. Double-click `NodexProDrive.exe` (or `install.cmd`).
+4. Sign in once with your NodexPro email and password.
+5. Explorer then shows **NodexPro Drive**. The same folder appears in standard Windows file pickers.
+
+Do not install Python. Do not type an API address. Do not open a terminal.
 
 Drive starts with Windows. You are not asked for the password again after reboot unless you sign out, switch user, or access is revoked.
+
+Windows SmartScreen may warn because the installer is not yet code-signed. Choose **More info** → **Run anyway**. Do not turn SmartScreen off.
 
 ## Shared office PC
 

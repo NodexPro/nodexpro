@@ -96,7 +96,32 @@ function concat(parts: Uint8Array[]): Uint8Array {
 export const DRIVE_INSTALLER_SKIP_DIR = new Set(['__pycache__', '.pytest_cache', 'node_modules']);
 export const DRIVE_INSTALLER_SKIP_FILE = new Set(['.ds_store']);
 
-const DRIVE_INSTALLER_FILES = new Set(['install.ps1', 'uninstall.ps1', 'readme.md', 'nodexprodrive.exe']);
+const DRIVE_INSTALLER_FILES = new Set([
+  'install.ps1',
+  'install.cmd',
+  'uninstall.ps1',
+  'readme.md',
+  'nodexprodrive.exe',
+]);
+
+export const DRIVE_INSTALLER_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+export const DRIVE_INSTALLER_MAX_BYTES = 40 * 1024 * 1024;
+
+export function normalizeInstallerSha256(value: string | null | undefined): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^sha-?256:/, '');
+}
+
+export function installerSha256Matches(actualHex: string, expectedHex: string): boolean {
+  const actual = normalizeInstallerSha256(actualHex);
+  const expected = normalizeInstallerSha256(expectedHex);
+  if (!DRIVE_INSTALLER_SHA256_PATTERN.test(actual) || !DRIVE_INSTALLER_SHA256_PATTERN.test(expected)) {
+    return false;
+  }
+  return actual === expected;
+}
 
 export function shouldIncludeDriveInstallerFile(relativePath: string): boolean {
   const parts = relativePath.replaceAll('\\', '/').split('/');

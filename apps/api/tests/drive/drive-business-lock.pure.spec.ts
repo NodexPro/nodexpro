@@ -35,5 +35,12 @@ test('Drive does not change Accounting Base, Country Pack, Vault, or Backup Engi
   assert.match(authRoutes, /\/commands\/restore_session/);
   assert.doesNotMatch(login, /api_var/);
   assert.doesNotMatch(install, /python/i);
+  assert.doesNotMatch(install, /\.payload/i);
   assert.match(install, /NodexProDrive\.exe/);
+  const cmd = readFileSync(join(root, 'apps/drive/install.cmd'), 'utf8');
+  assert.match(cmd, /NodexProDrive\.exe/);
+  assert.doesNotMatch(cmd, /python/i);
+  const ignore = readFileSync(join(root, '.gitignore'), 'utf8');
+  assert.match(ignore, /apps\/drive\/\*\.exe/);
+  assert.match(ignore, /apps\/drive\/\*\.payload/);
 });

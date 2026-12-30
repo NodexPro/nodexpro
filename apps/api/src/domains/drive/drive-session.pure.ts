@@ -51,8 +51,8 @@ export function buildDriveChrome(input: {
     download_label: he ? 'הורדת ההתקנה' : 'Download installer',
     close_label: he ? 'סגירה' : 'Close',
     instruction: he
-      ? 'התקינו את NodexPro Drive פעם אחת. לאחר ההתחברות הוא יופיע בסייר Windows ובחלונות בחירת קבצים. המסמכים מגיעים מ-NodexPro לפי ההרשאות הקיימות.'
-      : 'Install NodexPro Drive once. After sign-in it appears in Windows Explorer and file pickers. Documents come from NodexPro using your existing office permissions.',
+      ? 'הורידו את ההתקנה, פתחו את הקובץ והפעילו את NodexProDrive. אין צורך ב-Python, בטרמינל או בהזנת כתובת שרת. לאחר ההתחברות Drive מופיע בסייר Windows.'
+      : 'Download the installer, unzip it, and double-click NodexProDrive. No Python, terminal, or API address. After sign-in it appears in Windows Explorer.',
     download_error: he ? 'לא ניתן להוריד את ההתקנה כעת.' : 'The installer could not be downloaded.',
     installer_available: input.visible && enabled && input.installerAvailable,
     installer_file_name: 'NodexProDriveSetup.zip',
