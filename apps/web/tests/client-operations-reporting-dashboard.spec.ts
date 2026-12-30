@@ -58,16 +58,13 @@ test('KPI cubes are informational; only the annual year select changes query', (
     viewSource.indexOf('const renderReportingKpis'),
     viewSource.indexOf('const renderPreviousPeriods'),
   );
-  assert.doesNotMatch(dashSlice, /<button[^>]*nx-co-sheet__reporting-kpi[^-]/);
-  assert.match(dashSlice, /nx-co-sheet__reporting-kpi-year/);
+  assert.doesNotMatch(dashSlice, /<button[\s\S]*data-testid="client-operations-reporting-kpi"/);
   assert.doesNotMatch(dashSlice, /aria-pressed/);
   assert.doesNotMatch(dashSlice, /filter_reporting_kpi:\s*selected \? null : card\.id/);
   assert.doesNotMatch(dashSlice, /pointer-events:\s*none/);
   assert.doesNotMatch(dashSlice, /disabled/);
   assert.match(dashSlice, /data-testid="client-operations-annual-kpi-year"/);
   assert.match(dashSlice, /annual_kpi_tax_year:\s*Number\(year\)/);
-  assert.match(dashSlice, /createPortal\(/);
-  assert.match(dashSlice, /nx-co-sheet__reporting-kpi-year-menu/);
   const kpiRule = cssSource.slice(
     cssSource.indexOf('.nx-co-sheet__reporting-kpi {'),
     cssSource.indexOf('.nx-co-sheet__reporting-kpi-label-row {'),
@@ -78,7 +75,22 @@ test('KPI cubes are informational; only the annual year select changes query', (
   assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi:hover/);
   assert.doesNotMatch(cssSource, /\.nx-co-sheet__reporting-kpi\.is-selected/);
   assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year[\s\S]*?cursor:\s*pointer/);
-  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-menu[\s\S]*?z-index:\s*1300/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi\.is-annual \.nx-co-sheet__reporting-kpi-label-row[\s\S]*?justify-content:\s*space-between/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-menu[\s\S]*?#123756/);
+  assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-caret/);
+  const yearMenuCss = cssSource.slice(
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi-year-menu {'),
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi-year-option {'),
+  );
+  assert.match(yearMenuCss, /position:\s*fixed/);
+  assert.match(yearMenuCss, /z-index:\s*1300/);
+  assert.doesNotMatch(yearMenuCss, /position:\s*absolute/);
+  assert.match(dashSlice, /createPortal\(/);
+  assert.match(dashSlice, /document\.body/);
+  assert.match(viewSource, /placeAnnualKpiYearMenu/);
+  assert.match(viewSource, /data-testid="client-operations-annual-kpi-year-menu"/);
+  assert.match(cssSource, /minmax\(7\.2rem, 1\.28fr\)/);
+  assert.doesNotMatch(dashSlice, /<select/);
   assert.match(viewSource, /mark_client_operations_obligation_reported/);
   assert.match(viewSource, /mark_client_operations_obligation_not_reported/);
   assert.match(viewSource, /confirm_client_operations_obligation_filed_with_payment/);

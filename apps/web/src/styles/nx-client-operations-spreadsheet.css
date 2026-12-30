@@ -3534,6 +3534,15 @@ button.nx-co-sheet__ni-clip:disabled {
   min-width: 0;
 }
 
+.nx-co-sheet__reporting-kpi.is-annual {
+  overflow: visible;
+}
+
+.nx-co-sheet__reporting-kpi.is-annual .nx-co-sheet__reporting-kpi-label-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .nx-co-sheet__reporting-kpi-label {
   font-size: 10px;
   font-weight: 700;
@@ -3543,30 +3552,58 @@ button.nx-co-sheet__ni-clip:disabled {
   white-space: normal;
 }
 
+.nx-co-sheet__reporting-kpi.is-annual .nx-co-sheet__reporting-kpi-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+}
+
+.nx-co-sheet__reporting-kpi-year-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 2;
+}
+
 .nx-co-sheet__reporting-kpi-year {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
+  gap: 3px;
   flex: 0 0 auto;
   box-sizing: border-box;
-  max-width: 4.4rem;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(247, 250, 255, 0.16);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: inherit;
   font-family: var(--nx-font-family);
   font-size: 11px;
   font-weight: 700;
-  line-height: 18px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.nx-co-sheet__reporting-kpi-year:focus,
+.nx-co-sheet__reporting-kpi-year:focus-visible {
+  outline: none;
+}
+
+.nx-co-sheet__reporting-kpi-year-value {
+  display: inline-block;
+  min-width: 2.7em;
+  text-align: start;
 }
 
 .nx-co-sheet__reporting-kpi-year-caret {
-  font-size: 8px;
-  line-height: 1;
+  display: block;
+  width: 8px;
+  height: 6px;
+  flex: 0 0 auto;
 }
 
 .nx-co-sheet__reporting-kpi-year-menu {
@@ -3574,39 +3611,47 @@ button.nx-co-sheet__ni-clip:disabled {
   z-index: 1300;
   margin: 0;
   padding: 4px;
+  min-width: 4.75rem;
+  max-height: 11.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
   list-style: none;
-  min-width: 88px;
-  overflow: auto;
   box-sizing: border-box;
   border-radius: 8px;
-  border: 1px solid rgba(54, 169, 198, 0.62);
-  background:
-    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.16), transparent 52%),
-    linear-gradient(180deg, rgba(18, 55, 86, 0.96) 0%, rgba(8, 36, 71, 0.98) 100%);
-  box-shadow: 0 12px 28px rgba(4, 12, 28, 0.45);
+  border: 1px solid rgba(66, 165, 255, 0.38);
+  background: #123756;
   color: #ffffff;
-  font-family: var(--nx-font-family);
+  box-shadow: 0 12px 28px rgba(2, 8, 24, 0.42);
 }
 
 .nx-co-sheet__reporting-kpi-year-option {
   display: block;
   width: 100%;
+  margin: 0;
+  padding: 6px 8px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: #ffffff;
   font-family: var(--nx-font-family);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
-  padding: 6px 8px;
-  text-align: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
   cursor: pointer;
-  border-radius: 6px;
 }
 
-.nx-co-sheet__reporting-kpi-year-option.is-selected,
-.nx-co-sheet__reporting-kpi-year-option:hover {
-  background: rgba(38, 140, 255, 0.28);
+.nx-co-sheet__reporting-kpi-year-option:hover,
+.nx-co-sheet__reporting-kpi-year-option:focus-visible {
+  background: rgba(54, 169, 198, 0.28);
+  color: #ffffff;
+  outline: none;
+}
+
+.nx-co-sheet__reporting-kpi-year-option.is-selected {
+  background: rgba(38, 140, 255, 0.42);
+  color: #ffffff;
 }
 
 .nx-co-mobile-desktop-only {
