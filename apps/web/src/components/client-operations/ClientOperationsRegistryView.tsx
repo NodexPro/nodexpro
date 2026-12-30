@@ -1106,6 +1106,8 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
   const headerSearchSlot = useClientOperationsHeaderSearchSlot();
   const headerWorkspaceSlot = useClientOperationsHeaderWorkspaceSlot();
   const [todoBoardOpen, setTodoBoardOpen] = useState(false);
+  const [annualYearOpen, setAnnualYearOpen] = useState(false);
+  const annualYearRef = useRef<HTMLSpanElement | null>(null);
   const [mobileWorkspace, setMobileWorkspace] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -1305,6 +1307,22 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
   }, []);
+
+  useEffect(() => {
+    if (!annualYearOpen) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!annualYearRef.current?.contains(event.target as Node)) setAnnualYearOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAnnualYearOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [annualYearOpen]);
 
   const viewedCheckboxPeriodKey = query?.operational_period_key ?? period?.selected_period_key ?? '';
 
@@ -5297,35 +5315,73 @@ export function ClientOperationsRegistryView(props: ClientOperationsRegistryView
                 <span className="nx-co-sheet__reporting-kpi-label-row">
                   <span className="nx-co-sheet__reporting-kpi-label">{t(card.label_key)}</span>
                   {card.id === 'annual' && Array.isArray(card.annual_tax_year_options) && card.annual_tax_year_options.length ? (
-                    <select
-                      className="nx-co-sheet__reporting-kpi-year"
-                      data-testid="client-operations-annual-kpi-year"
-                      aria-label={t(card.label_key)}
-                      value={String(card.annual_tax_year ?? card.annual_tax_year_default ?? '')}
-                      onClick={(event) => event.stopPropagation()}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onChange={(event) => {
-                        event.stopPropagation();
-                        if (!onQueryChange) return;
-                        onQueryChange({
-                          q: query?.q ?? null,
-                          sort_by: query?.sort_by ?? null,
-                          sort_dir: query?.sort_dir ?? null,
-                          filter_operational_reporting: query?.filter_operational_reporting ?? null,
-                          filter_material: query?.filter_material ?? null,
-                          filter_payroll: query?.filter_payroll ?? null,
-                          filter_reporting_type: query?.filter_reporting_type ?? null,
-                          filter_business_type: query?.filter_business_type ?? null,
-                          filter_handler: query?.filter_handler ?? null,
-                          filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
-                          annual_kpi_tax_year: Number(event.target.value),
-                        }, { quiet: true });
-                      }}
-                    >
-                      {card.annual_tax_year_options.map((year) => (
-                        <option key={year} value={year}>{year}</option>
-                      ))}
-                    </select>
+                    <span className="nx-co-sheet__reporting-kpi-year-wrap" ref={annualYearRef}>
+                      <button
+                        type="button"
+                        className="nx-co-sheet__reporting-kpi-year"
+                        data-testid="client-operations-annual-kpi-year"
+                        aria-label={t(card.label_key)}
+                        aria-haspopup="listbox"
+                        aria-expanded={annualYearOpen}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setAnnualYearOpen((open) => !open);
+                        }}
+                        onMouseDown={(event) => event.stopPropagation()}
+                      >
+                        <span className="nx-co-sheet__reporting-kpi-year-value">
+                          {String(card.annual_tax_year ?? card.annual_tax_year_default ?? '')}
+                        </span>
+                        <svg className="nx-co-sheet__reporting-kpi-year-caret" viewBox="0 0 10 6" aria-hidden="true" focusable="false">
+                          <path
+                            d="M1 1.2 5 5l4-3.8"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                      {annualYearOpen ? (
+                        <ul className="nx-co-sheet__reporting-kpi-year-menu" role="listbox">
+                          {card.annual_tax_year_options.map((year) => {
+                            const selected =
+                              String(year) === String(card.annual_tax_year ?? card.annual_tax_year_default ?? '');
+                            return (
+                              <li key={year} role="presentation">
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  className={`nx-co-sheet__reporting-kpi-year-option${selected ? ' is-selected' : ''}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setAnnualYearOpen(false);
+                                    if (!onQueryChange) return;
+                                    onQueryChange({
+                                      q: query?.q ?? null,
+                                      sort_by: query?.sort_by ?? null,
+                                      sort_dir: query?.sort_dir ?? null,
+                                      filter_operational_reporting: query?.filter_operational_reporting ?? null,
+                                      filter_material: query?.filter_material ?? null,
+                                      filter_payroll: query?.filter_payroll ?? null,
+                                      filter_reporting_type: query?.filter_reporting_type ?? null,
+                                      filter_business_type: query?.filter_business_type ?? null,
+                                      filter_handler: query?.filter_handler ?? null,
+                                      filter_reporting_kpi: query?.filter_reporting_kpi ?? null,
+                                      annual_kpi_tax_year: Number(year),
+                                    }, { quiet: true });
+                                  }}
+                                >
+                                  {year}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : null}
+                    </span>
                   ) : null}
                 </span>
                 <span className="nx-co-sheet__reporting-kpi-frac">
