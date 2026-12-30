@@ -78,6 +78,17 @@ test('KPI cubes are informational; only the annual year select changes query', (
   assert.match(cssSource, /\.nx-co-sheet__reporting-kpi\.is-annual \.nx-co-sheet__reporting-kpi-label-row[\s\S]*?justify-content:\s*space-between/);
   assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-menu[\s\S]*?#123756/);
   assert.match(cssSource, /\.nx-co-sheet__reporting-kpi-year-caret/);
+  const yearMenuCss = cssSource.slice(
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi-year-menu {'),
+    cssSource.indexOf('.nx-co-sheet__reporting-kpi-year-option {'),
+  );
+  assert.match(yearMenuCss, /position:\s*fixed/);
+  assert.match(yearMenuCss, /z-index:\s*1300/);
+  assert.doesNotMatch(yearMenuCss, /position:\s*absolute/);
+  assert.match(dashSlice, /createPortal\(/);
+  assert.match(dashSlice, /document\.body/);
+  assert.match(viewSource, /placeAnnualKpiYearMenu/);
+  assert.match(viewSource, /data-testid="client-operations-annual-kpi-year-menu"/);
   assert.match(cssSource, /minmax\(7\.2rem, 1\.28fr\)/);
   assert.doesNotMatch(dashSlice, /<select/);
   assert.match(viewSource, /mark_client_operations_obligation_reported/);

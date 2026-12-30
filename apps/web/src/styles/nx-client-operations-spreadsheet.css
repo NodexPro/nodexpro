@@ -3607,10 +3607,8 @@ button.nx-co-sheet__ni-clip:disabled {
 }
 
 .nx-co-sheet__reporting-kpi-year-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-end: 0;
-  z-index: 40;
+  position: fixed;
+  z-index: 1300;
   margin: 0;
   padding: 4px;
   min-width: 4.75rem;
@@ -3618,6 +3616,7 @@ button.nx-co-sheet__ni-clip:disabled {
   overflow-x: hidden;
   overflow-y: auto;
   list-style: none;
+  box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid rgba(66, 165, 255, 0.38);
   background: #123756;
