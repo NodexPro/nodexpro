@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n/I18nProvider';
+import { NodexProDriveLaunch, type NodexProDriveChrome } from '../../../components/drive/NodexProDriveLaunch';
+import '../../../styles/nx-drive-launch.css';
 
 export function AppHeader({
   organizations,
@@ -7,12 +9,14 @@ export function AppHeader({
   onSelectOrg,
   user,
   onSignOut,
+  drive,
 }: {
   organizations: { id: string; name: string }[];
   activeOrganizationId: string | null;
   onSelectOrg: (id: string) => Promise<void> | void;
   user: { email: string; fullName: string | null };
   onSignOut: () => Promise<void> | void;
+  drive?: NodexProDriveChrome | null;
 }) {
   const { t } = useI18n();
   const [orgOpen, setOrgOpen] = useState(false);
@@ -98,6 +102,7 @@ export function AppHeader({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+        <NodexProDriveLaunch chrome={drive} orgId={activeOrganizationId} />
         <div style={{ position: 'relative' }}>
           <button
             type="button"

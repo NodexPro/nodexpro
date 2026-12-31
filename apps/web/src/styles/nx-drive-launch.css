@@ -1,0 +1,145 @@
+.nx-drive-launch {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.nx-drive-launch__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  min-width: 0;
+  height: auto;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 6px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #111827;
+  cursor: pointer;
+}
+
+.nx-drive-launch__btn:hover {
+  border-color: #9ca3af;
+}
+
+.nx-drive-launch.is-compact .nx-drive-launch__btn {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.nx-drive-launch__btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t1-appShell--client-operations .nx-drive-launch__btn {
+  color: #f7faff;
+  background: rgba(15, 39, 68, 0.35);
+  border: 1px solid rgba(125, 236, 247, 0.4);
+}
+
+.t1-appShell--client-operations .nx-drive-launch__btn:hover {
+  border-color: rgba(125, 236, 247, 0.7);
+  background: rgba(15, 39, 68, 0.55);
+}
+
+.nx-drive-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.nx-drive-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: rgba(8, 18, 36, 0.45);
+  cursor: pointer;
+}
+
+.nx-drive-modal__panel {
+  position: relative;
+  z-index: 1;
+  width: min(420px, 100%);
+  box-sizing: border-box;
+  padding: 16px 18px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 236, 247, 0.28);
+  background: #0f2744;
+  color: #f7faff;
+  box-shadow: 0 18px 40px rgba(2, 8, 24, 0.45);
+}
+
+.nx-drive-modal__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.nx-drive-modal__copy {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(247, 250, 255, 0.9);
+}
+
+.nx-drive-modal__error {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #f4b4b4;
+}
+
+.nx-drive-modal__footer {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nx-drive-modal__footer .nx-btn {
+  min-width: 96px;
+  padding: 8px 20px;
+  height: auto;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid rgba(125, 236, 247, 0.4);
+  background: #16375c;
+  color: #f7faff;
+}
+
+.nx-drive-modal__footer .nx-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 768px) {
+  .nx-drive-launch__btn span {
+    max-width: 9.5rem;
+  }
+}
+
+.t1-sidebar-account--compact .nx-drive-launch__btn {
+  padding: 6px;
+  min-width: 32px;
+  justify-content: center;
+}
+
+.t1-sidebar-account--compact .nx-drive-launch__btn span {
+  display: none;
+}

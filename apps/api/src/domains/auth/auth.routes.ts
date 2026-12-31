@@ -29,6 +29,7 @@ import {
   issueMfaRecoveryCodes,
   recoverMfaFactor,
   refreshAuthSession,
+  restoreAuthSession,
   verifyMfaRecovery,
   removeMfaFactor,
   replaceMfaFactor,
@@ -54,6 +55,7 @@ import { filterSessionEnabledModuleCodes } from '../modules/entitlement.service.
 import { loadEnabledMemberModuleIdSet } from '../modules/member-module-access.service.js';
 import { roleHasOfficeClientAccess } from '../client-operations/organization-client-access.pure.js';
 import { buildSidebarAccountBlock } from './sidebar-account-block.pure.js';
+import { driveInstallerAvailable } from '../drive/drive-installer.service.js';
 import { decideHighRiskPasswordLogin } from '../../shared/login-risk.pure.js';
 import { isHighRiskLoginPending, markHighRiskLoginPending, markMfaChallengePending } from '../../shared/login-risk.service.js';
 import { isPlatformOwnerSession, readAuthenticatorAssurance } from '../../shared/privileged-mfa.pure.js';
@@ -311,6 +313,8 @@ async function buildMeResponse(
       activeOrganizationCountryCode: meCore.activeOrganizationId
         ? (orgCountryById.get(meCore.activeOrganizationId) ?? null)
         : null,
+      hasDocumentsRead: permissions.includes('documents:read'),
+      driveInstallerAvailable: driveInstallerAvailable(),
     }),
   };
 }
@@ -1031,6 +1035,25 @@ router.post(
   async (req, res, next) => {
     try {
       return res.json(await refreshAuthSession(req.context!, String(req.body?.refresh_token ?? '')));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+router.post(
+  '/commands/restore_session',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => {
+      const display = displaySourceIp(req.trustedClientIp ?? null);
+      return display === 'Unknown' ? 'restore-unverified' : `restore-ip:${display}`;
+    },
+  }),
+  async (req, res, next) => {
+    try {
+      return res.json(await restoreAuthSession(String(req.body?.refresh_token ?? '')));
     } catch (e) {
       next(e);
     }

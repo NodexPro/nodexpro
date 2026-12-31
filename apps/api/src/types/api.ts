@@ -32,6 +32,17 @@ export interface SidebarAccountBlockModel {
   };
   /** Employee workspace top line (היי, <first name>); null for everyone else. */
   workspace_greeting: { text: string; direction: 'ltr' | 'rtl' } | null;
+  /** NodexPro Drive installer chrome. Hidden when the caller cannot read documents. */
+  drive?: {
+    visible: boolean;
+    label: string;
+    download_label: string;
+    close_label: string;
+    instruction: string;
+    download_error: string;
+    installer_available: boolean;
+    installer_file_name: string;
+  };
 }
 
 export type ShellProfile = 'income_only' | 'full_platform' | 'worker' | 'closed';

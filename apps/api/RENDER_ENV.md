@@ -19,6 +19,15 @@ Optional override (not required when postinstall succeeds):
 - `NODEXPRO_REQUIRE_PDF_BROWSER=1` — force hard-fail even outside Render
 - `NODEXPRO_ALLOW_MISSING_PDF_BROWSER=1` — emergency escape hatch (not for normal prod)
 
+NodexPro Drive installer (optional overrides; defaults are the public GitHub Release):
+
+- `NODEXPRO_DRIVE_INSTALLER_URL` — zip URL. Default: `https://github.com/NodexPro/nodexpro/releases/download/nodexpro-drive/NodexProDriveSetup.zip`
+- `NODEXPRO_DRIVE_INSTALLER_SHA256` — pin the published zip. Default is the SHA in `drive-installer.manifest.ts`
+- `NODEXPRO_DRIVE_PAYLOAD_DIR` — local folder with `NodexProDrive.exe` + `install.ps1` (dev only)
+- `NODEXPRO_DRIVE_DISABLED` — exact `1` / `true` kill switch
+
+The Windows PE is **not** stored in git. Render Root Directory `apps/api` fetches the hashed GitHub Release on first download.
+
 ## Required env
 
 Set these environment variables in Render for production deploy:

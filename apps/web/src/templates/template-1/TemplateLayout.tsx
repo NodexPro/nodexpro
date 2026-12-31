@@ -103,6 +103,7 @@ export function TemplateLayout({
         onSelectOrg={onSelectOrg}
         user={user}
         onSignOut={onSignOut}
+        drive={sidebarAccountBlock.drive}
       />
     );
   }
@@ -121,6 +122,10 @@ export function TemplateLayout({
         onSelectOrganization={onSelectOrg}
         onSetLanguage={onSetUiLanguage}
         onLogout={onSignOut}
+        showDrive={Boolean(
+          isUsersRolesWorkspace || isDashboard || isSettings || isOfficeGlassSurface || isClientOperationsModule || isWorkEngineQueuePage,
+        )}
+        activeOrganizationId={activeOrganizationId}
       />
       <div className="t1-shellColumn" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <SmartArchiveHost>

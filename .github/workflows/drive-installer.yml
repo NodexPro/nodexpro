@@ -1,0 +1,75 @@
+name: Drive installer
+
+on:
+  pull_request:
+    paths:
+      - 'apps/drive/**'
+      - '.github/workflows/drive-installer.yml'
+  push:
+    branches: [main, nx-drive-phase02]
+    paths:
+      - 'apps/drive/**'
+      - '.github/workflows/drive-installer.yml'
+  workflow_dispatch:
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Drive policy tests
+        working-directory: apps/drive
+        run: python -m unittest discover -s tests -t .
+
+      - name: Build Windows exe
+        shell: pwsh
+        run: ./apps/drive/build_windows_exe.ps1
+
+      - name: Pack installer zip
+        shell: pwsh
+        run: ./apps/drive/pack_installer.ps1
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NodexProDriveSetup
+          path: |
+            apps/drive/artifacts/NodexProDriveSetup.zip
+            apps/drive/artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-release:
+    needs: windows-build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/nx-drive-phase02' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NodexProDriveSetup
+          path: dist-installer
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nodexpro-drive
+          name: NodexPro Drive
+          body: |
+            Windows installer for NodexPro Drive.
+            Verify SHA-256 using SHA256SUMS.txt before installing.
+          files: |
+            dist-installer/NodexProDriveSetup.zip
+            dist-installer/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          make_latest: true

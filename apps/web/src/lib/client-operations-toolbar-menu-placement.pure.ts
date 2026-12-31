@@ -29,3 +29,27 @@ export function placeClientOperationsToolbarMenu(input: {
   left = Math.min(Math.max(minLeft, left), maxLeft);
   return { top, left };
 }
+
+export function placeAnnualKpiYearMenu(input: {
+  trigger: { left: number; right: number; top: number; bottom: number };
+  menu: { width: number; height: number };
+  viewport: { width: number; height: number };
+  rtl?: boolean;
+  gap?: number;
+}): { top: number; left: number; maxHeight: number } {
+  const gap = input.gap ?? 4;
+  const { trigger, menu, viewport } = input;
+  const spaceBelow = Math.max(0, viewport.height - trigger.bottom - gap);
+  const spaceAbove = Math.max(0, trigger.top - gap);
+  const preferBelow = spaceBelow >= Math.min(160, menu.height) || spaceBelow >= spaceAbove;
+  const available = preferBelow ? spaceBelow : spaceAbove;
+  const maxHeight = Math.max(80, Math.min(menu.height, available, viewport.height - gap * 2));
+  const top = preferBelow
+    ? trigger.bottom + gap
+    : Math.max(gap, trigger.top - maxHeight - gap);
+  const preferredLeft = input.rtl ? trigger.right - menu.width : trigger.left;
+  const minLeft = gap;
+  const maxLeft = Math.max(gap, viewport.width - menu.width - gap);
+  const left = Math.min(Math.max(minLeft, preferredLeft), maxLeft);
+  return { top, left, maxHeight };
+}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SidebarAccountBlockModel } from '../../../types/session';
+import { NodexProDriveLaunch } from '../../../components/drive/NodexProDriveLaunch';
+import '../../../styles/nx-drive-launch.css';
 
 function initialsFromDisplayName(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -15,8 +17,10 @@ export function SidebarAccountBlock(props: {
   onSetLanguage: (languageCode: 'en' | 'he') => void | Promise<void>;
   onLogout: () => void | Promise<void>;
   busy?: boolean;
+  showDrive?: boolean;
+  activeOrganizationId?: string | null;
 }) {
-  const { block, expanded, onSetLanguage, onLogout, busy = false } = props;
+  const { block, expanded, onSetLanguage, onLogout, busy = false, showDrive = true, activeOrganizationId = null } = props;
   const languageSelectorVisible = block.language_selector?.visible !== false;
   const [languageOpen, setLanguageOpen] = useState(false);
   const languageFieldRef = useRef<HTMLDivElement | null>(null);
@@ -43,6 +47,7 @@ export function SidebarAccountBlock(props: {
   if (!expanded) {
     return (
       <div className="t1-sidebar-account t1-sidebar-account--compact" title={block.user_display_name}>
+        {showDrive ? <NodexProDriveLaunch chrome={block.drive} orgId={activeOrganizationId} compact /> : null}
         <button
           type="button"
           className="t1-sidebar-account__avatar"
@@ -118,6 +123,10 @@ export function SidebarAccountBlock(props: {
             </ul>
           ) : null}
         </div>
+      ) : null}
+
+      {showDrive ? (
+        <NodexProDriveLaunch chrome={block.drive} orgId={activeOrganizationId} compact />
       ) : null}
 
       <div className="t1-sidebar-account__user" title={block.user_email}>

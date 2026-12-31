@@ -35,4 +35,15 @@ export type SidebarAccountBlockModel = {
   office_context?: { visible: boolean; label: string; name: string | null };
   /** Employee workspace top line (backend-composed: first name + locale). */
   workspace_greeting?: { text: string; direction: 'ltr' | 'rtl' } | null;
+  /** NodexPro Drive installer chrome from the session aggregate. */
+  drive?: {
+    visible: boolean;
+    label: string;
+    download_label: string;
+    close_label?: string;
+    instruction: string;
+    download_error?: string;
+    installer_available: boolean;
+    installer_file_name: string;
+  };
 };

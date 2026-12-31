@@ -21,3 +21,11 @@ coverage/
 Thumbs.db
 *.log
 npm-debug.log*
+__pycache__/
+**/__pycache__/
+*.pyc
+apps/drive/build/
+apps/drive/artifacts/
+apps/drive/*.exe
+apps/drive/*.payload
+apps/drive/*.spec
