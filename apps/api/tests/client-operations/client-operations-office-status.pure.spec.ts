@@ -25,6 +25,7 @@ import {
   nextOfficeInactivityIntervals,
   officeWorkCommandPeriodKey,
   openInactivityInterval,
+  officeServedAnnualKpiTaxYear,
   operationalMonthKeyFromEndedAt,
   resolveInactivityFromPeriod,
   shouldSkipNewOfficeWorkForPeriod,
@@ -98,6 +99,28 @@ test('legacy inactive clients without intervals do not paint earlier months from
     }),
     [],
   );
+});
+
+test('annual KPI service year uses stored inactivity intervals, not live status or a selected tab', () => {
+  const leftJune2026 = [{ from_period_key: '2026-07', to_period_key: null }];
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2025, intervals: leftJune2026, status: 'inactive', ended_at: '2026-06-15' }),
+    true,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2026, intervals: leftJune2026, status: 'inactive', ended_at: '2026-06-15' }),
+    true,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: leftJune2026, status: 'inactive', ended_at: '2026-06-15' }),
+    false,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: [], status: 'inactive', ended_at: null }),
+    true,
+  );
+  const resumed = [{ from_period_key: '2026-07', to_period_key: '2027-03' }];
+  assert.equal(officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: resumed, status: 'active' }), true);
 });
 
 test('deactivate without ended_at freezes the Jerusalem calendar month of the command, not the selected tab', () => {

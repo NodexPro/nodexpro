@@ -3637,7 +3637,7 @@ async function loadAnnualKpiPopulationInputs(input: {
   }
   let query = supabaseAdmin
     .from('clients')
-    .select('id, created_at, is_archived, status, business_opened_on')
+    .select('id, created_at, is_archived, status, ended_at, business_opened_on')
     .eq('organization_id', input.orgId);
   if (input.authorizedClientIds) query = query.in('id', input.authorizedClientIds);
   const { data, error } = await query;
@@ -3645,7 +3645,7 @@ async function loadAnnualKpiPopulationInputs(input: {
     if (isSupabaseMissingColumnError(error, 'business_opened_on')) {
       let retryQuery = supabaseAdmin
         .from('clients')
-        .select('id, created_at, is_archived, status')
+        .select('id, created_at, is_archived, status, ended_at')
         .eq('organization_id', input.orgId);
       if (input.authorizedClientIds) retryQuery = retryQuery.in('id', input.authorizedClientIds);
       const retry = await retryQuery;
@@ -3657,6 +3657,7 @@ async function loadAnnualKpiPopulationInputs(input: {
           created_at: string | null;
           is_archived: boolean;
           status?: string | null;
+          ended_at?: string | null;
           business_opened_on?: string | null;
         }>,
       });
@@ -3670,6 +3671,7 @@ async function loadAnnualKpiPopulationInputs(input: {
       created_at: string | null;
       is_archived: boolean;
       status?: string | null;
+      ended_at?: string | null;
       business_opened_on?: string | null;
     }>,
   });
@@ -3682,6 +3684,7 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
     created_at: string | null;
     is_archived: boolean;
     status?: string | null;
+    ended_at?: string | null;
     business_opened_on?: string | null;
   }>;
 }): Promise<{
@@ -3689,16 +3692,21 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
   submittedPairs: Array<{ client_id: string; tax_year: number }>;
 }> {
   const clientIds = input.clients.map((row) => row.id);
-  const submissions = await loadAnnualKpiSubmissionFacts({
-    organizationId: input.orgId,
-    clientIds,
-  });
+  const [submissions, intervalsById] = await Promise.all([
+    loadAnnualKpiSubmissionFacts({
+      organizationId: input.orgId,
+      clientIds,
+    }),
+    loadClientOfficeInactivityIntervals(input.orgId, clientIds),
+  ]);
   const seeds: AnnualKpiPopulationSeed[] = input.clients.map((row) => ({
     client_id: row.id,
     created_at: row.created_at,
     business_opened_on: row.business_opened_on ? String(row.business_opened_on).slice(0, 10) : null,
     is_archived: Boolean(row.is_archived),
-    office_inactive: normalizeClientOfficeWorkStatus(row.status) !== 'active',
+    office_status: row.status ?? null,
+    ended_at: row.ended_at ? String(row.ended_at).slice(0, 10) : null,
+    inactivity_intervals: intervalsById.get(row.id) ?? [],
   }));
   return {
     seeds,

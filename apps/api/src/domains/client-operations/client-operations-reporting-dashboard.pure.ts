@@ -9,6 +9,10 @@
  */
 
 import { canManuallyConfirmFiling, filingMaterialWarning, type FilingEvidenceRow } from './client-operations-filing-evidence.pure.js';
+import {
+  officeServedAnnualKpiTaxYear,
+  type OfficeInactivityInterval,
+} from './client-operations-office-status.pure.js';
 import { CO_UI } from './client-operations-ui-labels.pure.js';
 import { businessYmd, parseIsoDateOnly } from '../../shared/business-time.js';
 import {
@@ -393,13 +397,26 @@ export function isAnnualKpiStarterTaxYear(taxYear: number): boolean {
 export function clientCountsTowardAnnualKpi(input: {
   taxYear: number;
   is_archived?: boolean;
-  /** Current office inactivity (live Core status), not the selected monthly tab. */
+  /** Live inactive is not an annual KPI exclusion. Kept for call-site compat. */
   office_inactive?: boolean;
+  office_status?: string | null;
+  ended_at?: string | null;
+  inactivity_intervals?: readonly OfficeInactivityInterval[];
   created_at?: string | Date | null;
   business_opened_on?: string | null;
 }): boolean {
+  void input.office_inactive;
   if (input.is_archived) return false;
-  if (input.office_inactive) return false;
+  if (
+    !officeServedAnnualKpiTaxYear({
+      taxYear: input.taxYear,
+      intervals: input.inactivity_intervals,
+      ended_at: input.ended_at,
+      status: input.office_status,
+    })
+  ) {
+    return false;
+  }
   const openedYear = businessOpenedCalendarYearForAnnualKpi(input.business_opened_on);
   if (openedYear != null && openedYear > input.taxYear) return false;
   const createdYear = createdCalendarYearForAnnualKpi(input.created_at);
@@ -416,6 +433,10 @@ export type AnnualKpiPopulationSeed = {
   created_at: string | null;
   business_opened_on: string | null;
   is_archived?: boolean;
+  office_status?: string | null;
+  ended_at?: string | null;
+  inactivity_intervals?: readonly OfficeInactivityInterval[];
+  /** Ignored for annual population. Live inactive is not an automatic exclusion. */
   office_inactive?: boolean;
 };
 
@@ -475,7 +496,9 @@ export function buildAnnualKpiRowInputs(input: {
     const inApplicableActive = clientCountsTowardAnnualKpi({
       taxYear: input.taxYear,
       is_archived: seed.is_archived === true,
-      office_inactive: seed.office_inactive === true,
+      office_status: seed.office_status,
+      ended_at: seed.ended_at,
+      inactivity_intervals: seed.inactivity_intervals,
       created_at: seed.created_at,
       business_opened_on: seed.business_opened_on,
     });

@@ -1,8 +1,12 @@
 /**
  * Annual KPI cube — independent yearly cohort (A ∪ B).
- * A = currently active non-archived clients matching annual applicability.
+ * A = clients whose selected tax year intersects office service (opened-on / starter rules).
  * B = unique clients with a registered submitted annual report for the tax year.
- * Fails on month-coupled inactivity / monthly activeSafe / operational-period filing filters.
+ * Live clients.status=inactive is not an automatic exclusion. Monthly tabs do not filter the cube.
+ *
+ * CHANGED 91ed2f7a → this lock: live inactive no longer drops unsubmitted clients from A
+ * when the tax year intersects service. Previous 83/45 assumed current inactivity excluded
+ * unsubmitted inactives; owner replaced that with historical office responsibility.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +21,7 @@ import {
   uniqueAnnualKpiSubmittedClientIds,
   type AnnualKpiPopulationSeed,
 } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
+import { officeServedAnnualKpiTaxYear } from '../../src/domains/client-operations/client-operations-office-status.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -36,17 +41,31 @@ function annualCard(
 function seed(input: {
   id: string;
   opened?: string | null;
-  inactive?: boolean;
   archived?: boolean;
   created?: string;
+  status?: string | null;
+  ended_at?: string | null;
+  intervals?: AnnualKpiPopulationSeed['inactivity_intervals'];
 }): AnnualKpiPopulationSeed {
   return {
     client_id: input.id,
     created_at: input.created ?? '2026-01-01T00:00:00.000Z',
     business_opened_on: input.opened === undefined ? '2025-06-01' : input.opened,
-    office_inactive: input.inactive === true,
     is_archived: input.archived === true,
+    office_status: input.status ?? 'active',
+    ended_at: input.ended_at ?? null,
+    inactivity_intervals: input.intervals ?? [],
   };
+}
+
+function leftOfficeInJune2026(id: string, extra: { opened?: string | null } = {}): AnnualKpiPopulationSeed {
+  return seed({
+    id,
+    opened: extra.opened,
+    status: 'inactive',
+    ended_at: '2026-06-15',
+    intervals: [{ from_period_key: '2026-07', to_period_key: null }],
+  });
 }
 
 function submittedFact(
@@ -69,7 +88,10 @@ function submittedFact(
   };
 }
 
-/** Synthetic office matching the locked 2025 A∪B shape: 78 applicable active ∪ 45 filers = 83/45. */
+/**
+ * Synthetic 2025 office: 78 applicable active + 4 inactive served in 2025 + 3 opened-2026 filers.
+ * Archive-without-filing is present but not in A (rule not owner-approved; kept as prior exclusion).
+ */
 function locked2025Office() {
   const applicableActive = Array.from({ length: 78 }, (_, i) => seed({ id: `a${i + 1}` }));
   const openedAfterUnfiled = Array.from({ length: 5 }, (_, i) =>
@@ -78,18 +100,16 @@ function locked2025Office() {
   const openedAfterFiled = Array.from({ length: 3 }, (_, i) =>
     seed({ id: `late-filed-${i + 1}`, opened: '2026-04-01' }),
   );
-  const inactiveFiled = [seed({ id: 'inactive-filed-1', inactive: true }), seed({ id: 'inactive-filed-2', inactive: true })];
-  const inactiveUnfiled = [
-    seed({ id: 'inactive-open-1', inactive: true }),
-    seed({ id: 'inactive-open-2', inactive: true }),
-    seed({ id: 'inactive-open-3', inactive: true }),
-  ];
+  const inactiveFiled = [leftOfficeInJune2026('inactive-filed-1'), leftOfficeInJune2026('inactive-filed-2')];
+  const inactiveUnfiled = [leftOfficeInJune2026('inactive-open-1'), leftOfficeInJune2026('inactive-open-2')];
+  const archivedUnfiled = seed({ id: 'archived-open', archived: true });
   const seeds = [
     ...applicableActive,
     ...openedAfterUnfiled,
     ...openedAfterFiled,
     ...inactiveFiled,
     ...inactiveUnfiled,
+    archivedUnfiled,
   ];
   const filedClients = [
     ...applicableActive.slice(0, 40).map((row) => row.client_id),
@@ -109,7 +129,25 @@ function locked2025Office() {
   return { seeds, facts, pairs: annualKpiSubmittedPairsFromFacts(facts) };
 }
 
-test('locked 2025 cohort is 83/45 remaining 38; 43 November + 2 December filings are 45 unique clients', () => {
+test('office service year includes cessation year and excludes later years without resume or filing', () => {
+  const intervals = [{ from_period_key: '2026-07', to_period_key: null }];
+  assert.equal(officeServedAnnualKpiTaxYear({ taxYear: 2025, intervals, status: 'inactive', ended_at: '2026-06-15' }), true);
+  assert.equal(officeServedAnnualKpiTaxYear({ taxYear: 2026, intervals, status: 'inactive', ended_at: '2026-06-15' }), true);
+  assert.equal(officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals, status: 'inactive', ended_at: '2026-06-15' }), false);
+});
+
+test('unknown inactivity history does not invent ended_at and does not exclude', () => {
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2025, intervals: [], status: 'inactive', ended_at: null }),
+    true,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: [], status: 'inactive', ended_at: null }),
+    true,
+  );
+});
+
+test('synthetic 2025 office is 85/45 remaining 40 when four inactive clients were served in 2025', () => {
   const office = locked2025Office();
   assert.equal(uniqueAnnualKpiSubmittedClientIds({ taxYear: 2025, pairs: office.pairs }).size, 45);
   assert.equal(uniqueAnnualKpiSubmittedClientIds({ taxYear: 2024, pairs: office.pairs }).size, 1);
@@ -117,56 +155,57 @@ test('locked 2025 cohort is 83/45 remaining 38; 43 November + 2 December filings
   const nov = annualCard(office.seeds, office.pairs);
   const dec = annualCard(office.seeds, office.pairs);
   assert.equal(nov?.submitted_count, 45);
-  assert.equal(nov?.total_count, 83);
-  assert.equal(nov?.remaining_count, 38);
+  assert.equal(nov?.total_count, 85);
+  assert.equal(nov?.remaining_count, 40);
   assert.deepEqual(
     { submitted: nov?.submitted_count, total: nov?.total_count },
     { submitted: dec?.submitted_count, total: dec?.total_count },
   );
 });
 
-test('sequential 2025 regression: add / file / inactivate / unfile / switch month', () => {
+test('sequential 2025 regression: add / file / stop service / unfile / switch month', () => {
   const office = locked2025Office();
   let seeds = [...office.seeds];
   let pairs = [...office.pairs];
 
   const start = annualCard(seeds, pairs);
-  assert.equal(start?.total_count, 83);
+  assert.equal(start?.total_count, 85);
   assert.equal(start?.submitted_count, 45);
 
   seeds = [...seeds, seed({ id: 'new-opened-2025', opened: '2025-08-01' })];
   const step1 = annualCard(seeds, pairs);
-  assert.equal(step1?.total_count, 84);
+  assert.equal(step1?.total_count, 86);
   assert.equal(step1?.submitted_count, 45);
 
   seeds = [...seeds, seed({ id: 'new-opened-2026', opened: '2026-02-01' })];
   const step2 = annualCard(seeds, pairs);
-  assert.equal(step2?.total_count, 84);
+  assert.equal(step2?.total_count, 86);
   assert.equal(step2?.submitted_count, 45);
 
   seeds = [...seeds, seed({ id: 'new-opened-2025-b', opened: '2025-09-15' })];
   const step3 = annualCard(seeds, pairs);
-  assert.equal(step3?.total_count, 85);
+  assert.equal(step3?.total_count, 87);
   assert.equal(step3?.submitted_count, 45);
 
   pairs = [...pairs, { client_id: 'a41', tax_year: 2025 }];
   const step4 = annualCard(seeds, pairs);
-  assert.equal(step4?.total_count, 85);
+  assert.equal(step4?.total_count, 87);
   assert.equal(step4?.submitted_count, 46);
 
-  seeds = seeds.map((row) => (row.client_id === 'a1' ? { ...row, office_inactive: true } : row));
+  seeds = seeds.map((row) => (row.client_id === 'a1' ? leftOfficeInJune2026('a1') : row));
   const step5 = annualCard(seeds, pairs);
-  assert.equal(step5?.total_count, 85);
+  assert.equal(step5?.total_count, 87);
   assert.equal(step5?.submitted_count, 46);
 
-  seeds = seeds.map((row) => (row.client_id === 'a42' ? { ...row, office_inactive: true } : row));
+  // CHANGED: stopping service in 2026 no longer drops an unsubmitted 2025 client from A.
+  seeds = seeds.map((row) => (row.client_id === 'a42' ? leftOfficeInJune2026('a42') : row));
   const step6 = annualCard(seeds, pairs);
-  assert.equal(step6?.total_count, 84);
+  assert.equal(step6?.total_count, 87);
   assert.equal(step6?.submitted_count, 46);
 
   pairs = pairs.filter((row) => row.client_id !== 'a2');
   const step7 = annualCard(seeds, pairs);
-  assert.equal(step7?.total_count, 84);
+  assert.equal(step7?.total_count, 87);
   assert.equal(step7?.submitted_count, 45);
 
   const novTab = annualCard(seeds, pairs);
@@ -175,20 +214,45 @@ test('sequential 2025 regression: add / file / inactivate / unfile / switch mont
     { submitted: novTab?.submitted_count, total: novTab?.total_count },
     { submitted: decTab?.submitted_count, total: decTab?.total_count },
   );
-  assert.equal(novTab?.total_count, 84);
+  assert.equal(novTab?.total_count, 87);
   assert.equal(novTab?.submitted_count, 45);
 });
 
-test('unfiling an inactive client drops them from both counters', () => {
-  const seeds = [
-    seed({ id: 'active-open' }),
-    seed({ id: 'inactive-filed', inactive: true }),
-  ];
+test('stopping service in 2026 keeps 2025 and 2026; 2027 drops without resume or filing', () => {
+  const seeds = [leftOfficeInJune2026('left')];
+  assert.equal(annualCard(seeds, [], 2025)?.total_count, 1);
+  assert.equal(annualCard(seeds, [], 2026)?.total_count, 1);
+  assert.equal(annualCard(seeds, [], 2027)?.total_count, 0);
+  assert.equal(annualCard(seeds, [{ client_id: 'left', tax_year: 2027 }], 2027)?.total_count, 1);
+  assert.equal(annualCard(seeds, [{ client_id: 'left', tax_year: 2027 }], 2027)?.submitted_count, 1);
+});
+
+test('unsubmitted client stays in KPI for service years and leaves later years', () => {
+  const seeds = [leftOfficeInJune2026('unfiled')];
+  assert.equal(annualCard(seeds, [], 2025)?.submitted_count, 0);
+  assert.equal(annualCard(seeds, [], 2025)?.total_count, 1);
+  assert.equal(annualCard(seeds, [], 2027)?.total_count, 0);
+});
+
+test('resume of office service brings later tax years back into set A', () => {
+  const paused = seed({
+    id: 'resumed',
+    status: 'active',
+    intervals: [{ from_period_key: '2026-07', to_period_key: '2027-03' }],
+  });
+  assert.equal(annualCard([paused], [], 2025)?.total_count, 1);
+  assert.equal(annualCard([paused], [], 2026)?.total_count, 1);
+  assert.equal(annualCard([paused], [], 2027)?.total_count, 1);
+});
+
+test('filing survives later inactivity; unfiling a served inactive client keeps the denominator', () => {
+  const seeds = [seed({ id: 'active-open' }), leftOfficeInJune2026('inactive-filed')];
   const withFiling = annualCard(seeds, [{ client_id: 'inactive-filed', tax_year: 2025 }]);
   const afterUnfile = annualCard(seeds, []);
   assert.equal(withFiling?.total_count, 2);
   assert.equal(withFiling?.submitted_count, 1);
-  assert.equal(afterUnfile?.total_count, 1);
+  // CHANGED: unfile no longer drops a 2025-served inactive client from A.
+  assert.equal(afterUnfile?.total_count, 2);
   assert.equal(afterUnfile?.submitted_count, 0);
 });
 
@@ -202,6 +266,12 @@ test('filing a client who opened after the tax year adds them to both counters',
   assert.equal(after?.submitted_count, 1);
 });
 
+test('opened in 2026 without a 2025 filing is not in KPI 2025', () => {
+  const card = annualCard([seed({ id: 'late', opened: '2026-03-01' })], []);
+  assert.equal(card?.total_count, 0);
+  assert.equal(card?.submitted_count, 0);
+});
+
 test('archiving a client with a filed report keeps the filing in both counters', () => {
   const live = [seed({ id: 'filed' }), seed({ id: 'open' })];
   const archived = [seed({ id: 'filed', archived: true }), seed({ id: 'open' })];
@@ -213,22 +283,9 @@ test('archiving a client with a filed report keeps the filing in both counters',
   assert.equal(after?.total_count, 2);
 });
 
-test('pending and inactive unsubmitted clients are not in set A', () => {
-  const card = annualCard(
-    [
-      seed({ id: 'active' }),
-      seed({ id: 'inactive', inactive: true }),
-      seed({ id: 'pending', inactive: true }),
-    ],
-    [],
-  );
-  assert.equal(card?.total_count, 1);
-  assert.equal(card?.submitted_count, 0);
-});
-
 test('annual KPI is identical on every monthly tab including later inactivity', () => {
   const seeds: AnnualKpiPopulationSeed[] = [
-    seed({ id: 'filed-then-inactive', inactive: true }),
+    leftOfficeInJune2026('filed-then-inactive'),
     seed({ id: 'active-filed' }),
     seed({ id: 'active-open' }),
   ];
@@ -236,10 +293,7 @@ test('annual KPI is identical on every monthly tab including later inactivity', 
     submittedFact('filed-then-inactive'),
     submittedFact('active-filed', { submitted_on: '2026-12-01', filed_in_operational_period_key: '2026-12' }),
   ]);
-  const nov = annualCard(
-    seeds.map((row) => ({ ...row, office_inactive: row.client_id === 'filed-then-inactive' ? false : row.office_inactive })),
-    pairs,
-  );
+  const nov = annualCard(seeds, pairs);
   const dec = annualCard(seeds, pairs);
   assert.deepEqual(
     { submitted: nov?.submitted_count, total: nov?.total_count },
@@ -247,12 +301,6 @@ test('annual KPI is identical on every monthly tab including later inactivity', 
   );
   assert.equal(nov?.submitted_count, 2);
   assert.equal(nov?.total_count, 3);
-});
-
-test('changing live office inactivity does not drop an already submitted annual report', () => {
-  const card = annualCard([seed({ id: 'filed', inactive: true })], [{ client_id: 'filed', tax_year: 2025 }]);
-  assert.equal(card?.submitted_count, 1);
-  assert.equal(card?.total_count, 1);
 });
 
 test('a new filing increases the 2025 counter by 1; unmark decreases by 1', () => {
@@ -326,7 +374,7 @@ test('historical dashboard still uses the independent annual cohort', () => {
   assert.equal(annual?.total_count, 1);
 });
 
-test('registry GET and command refresh share one independent annual loader with live office status', () => {
+test('registry GET and command refresh share one annual loader with stored service intervals', () => {
   const registry = readFileSync(
     join(dir, '../../src/domains/client-operations/client-operations.service.ts'),
     'utf8',
@@ -340,17 +388,17 @@ test('registry GET and command refresh share one independent annual loader with 
   assert.doesNotMatch(registry, /annual_kpi_population_complete/);
   assert.doesNotMatch(registry, /operationalPeriodKey: input\.selectedPeriodKey/);
   const loader = registry.slice(registry.indexOf('async function loadAnnualKpiPopulationInputs'));
-  const loaderBody = loader.slice(0, loader.indexOf('async function loadClientOfficeStatusFacts'));
+  const loaderBody = loader.slice(0, loader.indexOf('async function loadAnnualKpiSubmissionFacts'));
   assert.doesNotMatch(loaderBody, /selectedPeriodKey/);
   assert.doesNotMatch(loaderBody, /filed_in_operational_period_key/);
   assert.doesNotMatch(loaderBody, /buildClientOperationsRowWorkPresentation/);
-  assert.doesNotMatch(loaderBody, /loadClientOfficeInactivityIntervals/);
   assert.doesNotMatch(loaderBody, /\.eq\('is_archived',\s*false\)/);
+  assert.doesNotMatch(loaderBody, /normalizeClientOfficeWorkStatus\(row\.status\) !== 'active'/);
   assert.match(loaderBody, /eq\('organization_id', input\.orgId\)/);
   assert.match(loaderBody, /authorizedClientIds/);
-  assert.match(loaderBody, /normalizeClientOfficeWorkStatus\(row\.status\) !== 'active'/);
-  assert.match(loaderBody, /eq\('organization_id', input\.organizationId\)/);
-  assert.match(loaderBody, /tab_scope/);
-  assert.match(loaderBody, /status/);
+  assert.match(loaderBody, /loadClientOfficeInactivityIntervals\(input\.orgId, clientIds\)/);
+  assert.match(loaderBody, /ended_at/);
+  assert.match(registry, /eq\('organization_id', input\.organizationId\)/);
+  assert.match(registry, /tab_scope/);
   assert.match(registry, /annual_rows: annualKpiRows/);
 });
