@@ -22,6 +22,7 @@ import {
   type AnnualKpiPopulationSeed,
 } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
 import {
+  isOfficeWorkInactiveInOperationalPeriod,
   nextOfficeInactivityIntervals,
   officeServedAnnualKpiTaxYear,
 } from '../../src/domains/client-operations/client-operations-office-status.pure.js';
@@ -132,7 +133,7 @@ function locked2025Office() {
   return { seeds, facts, pairs: annualKpiSubmittedPairsFromFacts(facts) };
 }
 
-test('inactivity command: December start keeps 2026 and drops 2027; January start keeps 2026', () => {
+test('inactivity command: December start keeps 2026; January start keeps 2027 as the cessation year', () => {
   const fromDecember = nextOfficeInactivityIntervals({
     previousStatus: 'active',
     nextStatus: 'inactive',
@@ -153,9 +154,26 @@ test('inactivity command: December start keeps 2026 and drops 2027; January star
     ended_at: null,
   });
   assert.deepEqual(fromJanuary, [{ from_period_key: '2027-01', to_period_key: null }]);
+  assert.equal(
+    isOfficeWorkInactiveInOperationalPeriod({
+      operationalPeriodKey: '2026-12',
+      intervals: fromJanuary,
+      status: 'inactive',
+    }),
+    false,
+  );
+  assert.equal(
+    isOfficeWorkInactiveInOperationalPeriod({
+      operationalPeriodKey: '2027-01',
+      intervals: fromJanuary,
+      status: 'inactive',
+    }),
+    true,
+  );
   const janSeed = seed({ id: 'left-jan', status: 'inactive', intervals: fromJanuary });
   assert.equal(annualCard([janSeed], [], 2026)?.total_count, 1);
-  assert.equal(annualCard([janSeed], [], 2027)?.total_count, 0);
+  assert.equal(annualCard([janSeed], [], 2027)?.total_count, 1);
+  assert.equal(annualCard([janSeed], [], 2028)?.total_count, 0);
 });
 
 test('re-saving already-inactive with no intervals does not invent a cessation month', () => {
@@ -274,6 +292,31 @@ test('unsubmitted client stays in KPI for service years and leaves later years',
   assert.equal(annualCard(seeds, [], 2025)?.submitted_count, 0);
   assert.equal(annualCard(seeds, [], 2025)?.total_count, 1);
   assert.equal(annualCard(seeds, [], 2027)?.total_count, 0);
+});
+
+test('unfiling a January-cessation inactive client keeps the 2027 denominator', () => {
+  const intervals = [{ from_period_key: '2027-01', to_period_key: null }];
+  const jan = seed({ id: 'jan-left', status: 'inactive', intervals });
+  const filed = annualCard([jan], [{ client_id: 'jan-left', tax_year: 2027 }], 2027);
+  assert.equal(filed?.total_count, 1);
+  assert.equal(filed?.submitted_count, 1);
+  const unfiled = annualCard([jan], [], 2027);
+  assert.equal(unfiled?.total_count, 1);
+  assert.equal(unfiled?.submitted_count, 0);
+  assert.equal(annualCard([jan], [], 2028)?.total_count, 0);
+});
+
+test('reactivation after January 2027 inactivity keeps 2027 and later years', () => {
+  const closed = nextOfficeInactivityIntervals({
+    previousStatus: 'inactive',
+    nextStatus: 'active',
+    existingIntervals: [{ from_period_key: '2027-01', to_period_key: null }],
+    commandPeriodKey: '2027-06',
+  });
+  assert.deepEqual(closed, [{ from_period_key: '2027-01', to_period_key: '2027-05' }]);
+  const back = seed({ id: 'back', status: 'active', intervals: closed });
+  assert.equal(annualCard([back], [], 2027)?.total_count, 1);
+  assert.equal(annualCard([back], [], 2028)?.total_count, 1);
 });
 
 test('resume of office service brings later tax years back into set A', () => {

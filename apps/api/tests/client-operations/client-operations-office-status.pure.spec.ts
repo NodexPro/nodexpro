@@ -121,6 +121,19 @@ test('annual KPI service year uses stored inactivity intervals, not live status 
   );
   const resumed = [{ from_period_key: '2026-07', to_period_key: '2027-03' }];
   assert.equal(officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: resumed, status: 'active' }), true);
+  const leftJanuary2027 = [{ from_period_key: '2027-01', to_period_key: null }];
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2026, intervals: leftJanuary2027, status: 'inactive' }),
+    true,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2027, intervals: leftJanuary2027, status: 'inactive' }),
+    true,
+  );
+  assert.equal(
+    officeServedAnnualKpiTaxYear({ taxYear: 2028, intervals: leftJanuary2027, status: 'inactive' }),
+    false,
+  );
 });
 
 test('deactivate without ended_at freezes the Jerusalem calendar month of the command, not the selected tab', () => {

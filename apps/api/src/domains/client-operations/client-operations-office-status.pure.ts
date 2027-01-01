@@ -89,9 +89,11 @@ export function inactivityFromPeriodDisagreesWithCommandCalendar(input: {
 }
 
 /**
- * Annual KPI set A: tax year intersects office service, including the cessation year.
+ * Annual KPI set A: tax year intersects office service, including the cessation year
+ * regardless of the month service stopped (January included; the next year is not).
  * Live clients.status=inactive is not an automatic exclusion.
  * Does not invent ended_at. Unknown history (no intervals, no ended_at) does not exclude.
+ * Monthly inactivity greying stays on periodCoveredByInactivity — this helper is annual membership only.
  */
 export function officeServedAnnualKpiTaxYear(input: {
   taxYear: number;
@@ -108,7 +110,14 @@ export function officeServedAnnualKpiTaxYear(input: {
       const key = `${yearToken}-${String(month).padStart(2, '0')}`;
       if (!periodCoveredByInactivity(key, intervals)) return true;
     }
-    return false;
+    const lastActiveMonth = operationalMonthKeyFromEndedAt(input.ended_at);
+    if (lastActiveMonth) {
+      return year <= Number(lastActiveMonth.slice(0, 4));
+    }
+    return intervals.some((interval) => {
+      const from = String(interval.from_period_key ?? '').trim();
+      return isOperationalPeriodKey(from) && from.slice(0, 4) === yearToken;
+    });
   }
   const lastActiveMonth = operationalMonthKeyFromEndedAt(input.ended_at);
   if (lastActiveMonth && normalizeClientOfficeWorkStatus(input.status) === 'inactive') {
