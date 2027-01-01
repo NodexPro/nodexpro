@@ -560,7 +560,11 @@ export function historicalPeriodUsesFrozenSnapshot(
 
 /**
  * מקדמות טיפול חיצוני only. Cadence (חודשי / דו־חודשי) stays on Reporting Calendar helpers.
- * Frozen snapshot for this month wins; earlier months never inherit today's live handling.
+ * Handling is never reconstructed from snapshot applicability.
+ * applicable=false, NULL snapshot fields, and a missing snapshot are not טיפול חיצוני.
+ * Live handling applies to the open period and later tabs only — not retroactive.
+ * Historical ITA טיפול חיצוני cannot be frozen without a snapshot handling column
+ * (migration not approved). Closed months therefore stay office.
  */
 export function resolveIncomeTaxAdvancePeriodHandling(input: {
   periodKey: string;
@@ -570,9 +574,9 @@ export function resolveIncomeTaxAdvancePeriodHandling(input: {
   configured: boolean;
   frequencyDue: boolean;
 }): 'office' | 'external' {
-  const snapshotExternal =
-    input.configured && input.frequencyDue && input.snapshotApplicable === false;
-  if (snapshotExternal) return 'external';
+  void input.snapshotApplicable;
+  void input.configured;
+  void input.frequencyDue;
   if (input.periodKey < input.openPeriodKey) return 'office';
   return isIncomeTaxAdvanceExternalHandling(input.liveHandling) ? 'external' : 'office';
 }

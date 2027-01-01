@@ -105,7 +105,7 @@ test('2 — live טיפול חיצוני from a later open period does not rewri
   assert.equal(debt.incomplete, true);
 });
 
-test('2b — frozen November טיפול חיצוני snapshot stays excluded after live handling returns to office', () => {
+test('2b — stale snapshot applicable=false does not mark open-period office ITA as טיפול חיצוני', () => {
   const responsible = itaOfficeResponsible({
     periodKey: '2026-11',
     openPeriodKey: OPEN_NOV,
@@ -117,7 +117,7 @@ test('2b — frozen November טיפול חיצוני snapshot stays excluded aft
     officeResponsible: responsible,
     submitted: false,
   });
-  assert.equal(responsible, false);
+  assert.equal(responsible, true);
   assert.equal(debt.incomplete, false);
 });
 

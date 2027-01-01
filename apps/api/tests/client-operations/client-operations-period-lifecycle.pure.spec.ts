@@ -121,7 +121,7 @@ test('ITA טיפול חיצוני in 11.26 leaves 10.26 office work and greys 11
   assertReloadStable('2026-12', '2026-11', after, null);
 });
 
-test('changing ITA handling in 12.26 does not rewrite frozen 11.26 טיפול חיצוני', () => {
+test('stale snapshot applicable=false does not paint live office ITA as טיפול חיצוני', () => {
   const novFrozen = officeSnap({
     income_tax_advance_applicable: false,
     income_tax_advance_frequency: 'monthly',
@@ -133,8 +133,8 @@ test('changing ITA handling in 12.26 does not rewrite frozen 11.26 טיפול ח
   });
   const nov = semantics('2026-11', '2026-11', liveDec, novFrozen);
   const dec = semantics('2026-12', '2026-11', liveDec, null);
-  assert.equal(nov.income_tax_advance.handling, 'external');
-  assert.equal(nov.income_tax_advance.due, false);
+  assert.equal(nov.income_tax_advance.handling, 'office');
+  assert.equal(nov.income_tax_advance.due, true);
   assert.equal(dec.income_tax_advance.handling, 'office');
   assert.equal(dec.income_tax_advance.due, true);
 });
