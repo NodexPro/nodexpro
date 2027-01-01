@@ -10,7 +10,9 @@ import {
   buildAvailableOperationalPeriods,
   clientExistsInOperationalPeriod,
   computeOperationalPeriodApplicability,
+  isCurrentOpenOperationalPeriodKey,
   isOperationalPeriodKey,
+  periodKeysToReconcileOnTaxSave,
   resolveDefaultOperationalPeriodKey,
   type OperationalPeriodSnapshotInputs,
 } from './client-operations-operational-period.pure.js';
@@ -400,13 +402,37 @@ export async function ensurePeriodApplicabilitySnapshots(input: {
   return result;
 }
 
+async function loadClientSnapshotPeriodKeys(input: {
+  organizationId: string;
+  clientId: string;
+  fromPeriodKey: string;
+}): Promise<string[]> {
+  const { data, error } = await supabaseAdmin
+    .from('client_operations_period_applicability_snapshots')
+    .select('operational_period_key')
+    .eq('organization_id', input.organizationId)
+    .eq('client_id', input.clientId)
+    .gte('operational_period_key', input.fromPeriodKey);
+  assertQueryError(error, 'Failed to list client period snapshots for reconcile');
+  return [
+    ...new Set(
+      ((data ?? []) as Array<{ operational_period_key: string }>)
+        .map((row) => row.operational_period_key)
+        .filter(isOperationalPeriodKey),
+    ),
+  ];
+}
+
 /**
  * After canonical מיסים tax-settings save: rebuild applicability for the
- * CURRENT/OPEN operational period only (default_period_key).
+ * effective period (selected tab if it is the open month or later, otherwise
+ * the current/open period) and every later opened or already-captured grain.
  *
- * Persistence: ONE atomic RPC (DELETE + INSERT in a single plpgsql transaction).
- * Applicability business logic stays in computeOperationalPeriodApplicability.
- * Historical period rows are never touched.
+ * Persistence: ONE atomic RPC per grain (DELETE + INSERT in a single plpgsql
+ * transaction). Applicability stays in computeOperationalPeriodApplicability.
+ * Historical period rows (before open, or before the effective tab) are never
+ * touched. A later tax save refreshes later grains so a stale capture cannot
+ * hide April-forward obligations after that month closes.
  *
  * Stale-payload prevention: pass client_tax_settings.updated_at; RPC rejects
  * if canonical settings changed under the lock → API reloads and retries.
@@ -423,8 +449,11 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
 }> {
   const openPeriodKey = resolveDefaultOperationalPeriodKey(input.now);
   const selected = String(input.operationalPeriodKey ?? '').trim();
+  const selectedIsOpen = isCurrentOpenOperationalPeriodKey(selected, input.now);
   const operationalPeriodKey =
-    isOperationalPeriodKey(selected) && selected >= openPeriodKey ? selected : openPeriodKey;
+    selectedIsOpen || (isOperationalPeriodKey(selected) && selected >= openPeriodKey)
+      ? selected
+      : openPeriodKey;
   const clientId = String(input.clientId ?? '').trim();
   if (!clientId) {
     return { reconciled: false, operational_period_key: operationalPeriodKey };
@@ -432,6 +461,21 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
   if (isOperationalPeriodKey(selected) && selected < openPeriodKey) {
     return { reconciled: false, operational_period_key: openPeriodKey };
   }
+
+  const [existingSnapshotPeriodKeys, openedPeriodKeys] = await Promise.all([
+    loadClientSnapshotPeriodKeys({
+      organizationId: input.organizationId,
+      clientId,
+      fromPeriodKey: operationalPeriodKey,
+    }),
+    listOpenedWorkYearPeriodKeys(input.organizationId),
+  ]);
+  const candidateKeys = periodKeysToReconcileOnTaxSave({
+    effectivePeriodKey: operationalPeriodKey,
+    openPeriodKey,
+    existingSnapshotPeriodKeys,
+    openedPeriodKeys,
+  });
 
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -465,15 +509,14 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
       return { reconciled: false, operational_period_key: operationalPeriodKey };
     }
 
-    if (
-      !clientExistsInOperationalPeriod({
-        client_created_at: (client as { created_at?: string | null }).created_at ?? null,
-        operational_period_key: operationalPeriodKey,
-      })
-    ) {
-      // Client not yet in this period — clear any accidental current snapshot via RPC with
-      // empty applicability? Prefer leave ensure-path alone: delete-only is not exposed.
-      // No snapshot row required when client does not exist in period.
+    const clientCreatedAt = (client as { created_at?: string | null }).created_at ?? null;
+    const periodKeys = candidateKeys.filter((periodKey) =>
+      clientExistsInOperationalPeriod({
+        client_created_at: clientCreatedAt,
+        operational_period_key: periodKey,
+      }),
+    );
+    if (!periodKeys.length) {
       return { reconciled: true, operational_period_key: operationalPeriodKey };
     }
 
@@ -493,52 +536,54 @@ export async function reconcileCurrentOpenPeriodApplicabilitySnapshotForClient(i
       national_insurance_deductions_file_number:
         tax?.national_insurance_deductions_file_number ?? null,
     };
-    const appl = computeOperationalPeriodApplicability(operationalPeriodKey, inputs);
     const expectedTaxUpdatedAt =
       (tax as { updated_at?: string | null } | null)?.updated_at ?? null;
 
-    const { error: rpcError } = await supabaseAdmin.rpc(
-      'replace_client_operations_period_applicability_snapshot',
-      {
-        p_organization_id: input.organizationId,
-        p_client_id: clientId,
-        p_operational_period_key: operationalPeriodKey,
-        p_vat_type: inputs.vat_type,
-        p_vat_frequency: inputs.vat_frequency,
-        p_payroll_flag: inputs.payroll_flag,
-        p_income_tax_advance_enabled: inputs.income_tax_advance_enabled,
-        p_income_tax_advance_frequency: inputs.income_tax_advance_frequency,
-        p_income_tax_deductions_enabled: inputs.income_tax_deductions_enabled,
-        p_income_tax_deductions_frequency: inputs.income_tax_deductions_frequency,
-        p_national_insurance_type: inputs.national_insurance_type,
-        p_national_insurance_monthly_amount: inputs.national_insurance_monthly_amount,
-        p_national_insurance_deductions_file_number:
-          inputs.national_insurance_deductions_file_number,
-        p_vat_applicable: appl.vat_applicable,
-        p_payroll_applicable: appl.payroll_applicable,
-        p_income_tax_advance_applicable: appl.income_tax_advance_applicable,
-        p_income_tax_deductions_applicable: appl.income_tax_deductions_applicable,
-        p_national_insurance_applicable: appl.national_insurance_applicable,
-        p_national_insurance_deductions_applicable: appl.national_insurance_deductions_applicable,
-        p_row_visible: appl.row_visible,
-        p_client_created_at: (client as { created_at?: string | null }).created_at ?? null,
-        p_expected_tax_settings_updated_at: expectedTaxUpdatedAt,
-      },
-    );
-
-    if (!rpcError) {
-      return { reconciled: true, operational_period_key: operationalPeriodKey };
+    let stale = false;
+    for (const periodKey of periodKeys) {
+      const appl = computeOperationalPeriodApplicability(periodKey, inputs);
+      const { error: rpcError } = await supabaseAdmin.rpc(
+        'replace_client_operations_period_applicability_snapshot',
+        {
+          p_organization_id: input.organizationId,
+          p_client_id: clientId,
+          p_operational_period_key: periodKey,
+          p_vat_type: inputs.vat_type,
+          p_vat_frequency: inputs.vat_frequency,
+          p_payroll_flag: inputs.payroll_flag,
+          p_income_tax_advance_enabled: inputs.income_tax_advance_enabled,
+          p_income_tax_advance_frequency: inputs.income_tax_advance_frequency,
+          p_income_tax_deductions_enabled: inputs.income_tax_deductions_enabled,
+          p_income_tax_deductions_frequency: inputs.income_tax_deductions_frequency,
+          p_national_insurance_type: inputs.national_insurance_type,
+          p_national_insurance_monthly_amount: inputs.national_insurance_monthly_amount,
+          p_national_insurance_deductions_file_number:
+            inputs.national_insurance_deductions_file_number,
+          p_vat_applicable: appl.vat_applicable,
+          p_payroll_applicable: appl.payroll_applicable,
+          p_income_tax_advance_applicable: appl.income_tax_advance_applicable,
+          p_income_tax_deductions_applicable: appl.income_tax_deductions_applicable,
+          p_national_insurance_applicable: appl.national_insurance_applicable,
+          p_national_insurance_deductions_applicable: appl.national_insurance_deductions_applicable,
+          p_row_visible: appl.row_visible,
+          p_client_created_at: clientCreatedAt,
+          p_expected_tax_settings_updated_at: expectedTaxUpdatedAt,
+        },
+      );
+      if (!rpcError) continue;
+      const msg = String(rpcError.message ?? '');
+      if (msg.includes('CLIENT_OPERATIONS_SNAPSHOT_REPLACE_STALE_TAX_SETTINGS') && attempt < maxAttempts) {
+        stale = true;
+        break;
+      }
+      throw new AppError(
+        500,
+        msg || 'Failed to atomically replace current-open period applicability snapshot',
+        'SUPABASE_ERROR',
+      );
     }
-
-    const msg = String(rpcError.message ?? '');
-    if (msg.includes('CLIENT_OPERATIONS_SNAPSHOT_REPLACE_STALE_TAX_SETTINGS') && attempt < maxAttempts) {
-      continue;
-    }
-    throw new AppError(
-      500,
-      msg || 'Failed to atomically replace current-open period applicability snapshot',
-      'SUPABASE_ERROR',
-    );
+    if (stale) continue;
+    return { reconciled: true, operational_period_key: operationalPeriodKey };
   }
 
   throw new AppError(

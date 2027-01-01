@@ -205,6 +205,31 @@ export function isCurrentOpenOperationalPeriodKey(
   return periodKey === resolveDefaultOperationalPeriodKey(now);
 }
 
+/**
+ * Tax-save snapshot rebuild grain: the effective period and every later opened
+ * or already-captured month. Historical months (before the open tab, or before
+ * the selected effective tab) are never rewritten.
+ */
+export function periodKeysToReconcileOnTaxSave(input: {
+  effectivePeriodKey: string;
+  openPeriodKey: string;
+  existingSnapshotPeriodKeys?: readonly string[];
+  openedPeriodKeys?: readonly string[];
+}): string[] {
+  const effective = input.effectivePeriodKey;
+  const open = input.openPeriodKey;
+  if (!isOperationalPeriodKey(effective) || !isOperationalPeriodKey(open)) return [];
+  if (effective < open) return [];
+  const keys = new Set<string>([effective]);
+  for (const key of [
+    ...(input.existingSnapshotPeriodKeys ?? []),
+    ...(input.openedPeriodKeys ?? []),
+  ]) {
+    if (isOperationalPeriodKey(key) && key >= effective) keys.add(key);
+  }
+  return [...keys].sort();
+}
+
 function norm(value: string | null | undefined): string {
   return String(value ?? '')
     .trim()

@@ -1,6 +1,6 @@
 /**
  * Current/open CO period reconciliation after מיסים tax-settings save.
- * Historical snapshots remain frozen; only default_period_key may rebuild.
+ * Historical snapshots remain frozen; the effective period and later opened/captured grains may rebuild.
  * Persistence is atomic via CO-175 RPC (see atomic-snapshot-replace.spec).
  */
 import test from 'node:test';

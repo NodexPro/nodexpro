@@ -1164,6 +1164,7 @@ export function taxSettingsObligationIdentityKey(row: Pick<
 export type UpdateClientTaxSettingsOptions = {
   /** Command path rebuilds tax_tab via getClientOperationsCase — skip the discarded extra GET. */
   skipReadback?: boolean;
+  operationalPeriodKey?: string | null;
 };
 
 export type UpdateClientTaxSettingsResult = ClientTaxSettingsResponse & {
@@ -1687,13 +1688,14 @@ export async function updateClientTaxSettings(
       payload: { client_id: clientId },
     }),
   ];
-  // Historical period snapshots remain frozen (delete+reinsert only default_period_key).
+  // Historical period snapshots remain frozen. Open/future grains >= effective period rebuild.
   // Command path overlaps reconcile with obligation recompute. Direct callers still reconcile here.
   if (needs_period_reconcile && !options?.skipReadback) {
     postWrite.push(
       reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
         organizationId: orgId,
         clientId,
+        operationalPeriodKey: options?.operationalPeriodKey,
       }),
     );
   }

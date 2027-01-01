@@ -124,10 +124,16 @@ export async function executeClientOperationsTaxSettingsCommand(
   if (command !== 'update_tax_settings') {
     throw badRequest(`Unknown tax-settings command: ${command || '(empty)'}`);
   }
-  const body =
+  const raw =
     payload && typeof payload === 'object' && !Array.isArray(payload)
-      ? (payload as UpdateClientTaxSettingsBody)
-      : ({} as UpdateClientTaxSettingsBody);
+      ? (payload as Record<string, unknown>)
+      : {};
+  const body = raw as UpdateClientTaxSettingsBody;
+  const registryQuery = parseRegistryQueryInput(raw.registry_query);
+  const selectedPeriodKey =
+    (typeof raw.operational_period_key === 'string' ? raw.operational_period_key.trim() : '') ||
+    registryQuery.operational_period_key ||
+    null;
   const updated = await updateClientTaxSettings(ctx, clientId, body, { skipReadback: true });
   const afterWrite: Array<Promise<unknown>> = [];
   if (updated.needs_period_reconcile && ctx.organizationId) {
@@ -135,6 +141,7 @@ export async function executeClientOperationsTaxSettingsCommand(
       reconcileCurrentOpenPeriodApplicabilitySnapshotForClient({
         organizationId: ctx.organizationId,
         clientId,
+        operationalPeriodKey: selectedPeriodKey,
       }),
     );
   }
