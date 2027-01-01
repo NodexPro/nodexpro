@@ -279,6 +279,7 @@ import {
 } from './client-operations-workspace.pure.js';
 import { resolveOrganizationActiveRuleset } from '../country-pack/organization-country.service.js';
 import {
+  annualKpiSubmittedPairsFromFacts,
   buildAnnualKpiRowInputs,
   buildAnnualKpiTaxYearContract,
   buildReportingDashboard,
@@ -288,6 +289,7 @@ import {
   resolveAnnualReportKpiFact,
   resolveCapitalDeclarationKpiFact,
   resolveSelectedAnnualKpiTaxYear,
+  uniqueAnnualKpiSubmittedClientIds,
   type AnnualKpiPopulationSeed,
   type ClientOperationsReportingDashboard,
   type ClientOperationsSelfEmployedNiOperations,
@@ -718,9 +720,6 @@ export type ClientOperationsRegistryPreSearchMaterialization = {
   stage_timings: Record<string, number>;
   materialized_at_ms: number;
   clients_needing_setup?: ClientOperationsClientNeedingSetup[];
-  annual_kpi_seeds?: AnnualKpiPopulationSeed[];
-  annual_kpi_submitted_pairs?: Array<{ client_id: string; tax_year: number }>;
-  annual_kpi_population_complete?: boolean;
 };
 
 function decorateRegistryPeriod(input: {
@@ -1103,56 +1102,35 @@ export async function listClientOperationsRegistry(
   );
   const isHistoricalSheet = materialization.period.selected_sheet_kind === 'historical';
   recordRequestOperationMeta({ historical: isHistoricalSheet, write: false });
-  let annualKpiSeeds = materialization.annual_kpi_seeds ?? [];
-  let annualKpiSubmittedPairs = materialization.annual_kpi_submitted_pairs ?? [];
-  if (!isHistoricalSheet && materialization.annual_kpi_population_complete !== true) {
-    const loadedAnnualKpi = await loadAnnualKpiPopulationInputs({
-      orgId,
-      authorizedClientIds: materializationAccess.authorized_client_ids,
-      selectedPeriodKey,
-    });
-    annualKpiSeeds = loadedAnnualKpi.seeds;
-    annualKpiSubmittedPairs = loadedAnnualKpi.submittedPairs;
-  }
-  const annualKpiSubmittedIds = new Set(
-    annualKpiSubmittedPairs
-      .filter((row) => row.tax_year === annualKpiTaxYear)
-      .map((row) => row.client_id),
-  );
-  let annualKpiRows = buildAnnualKpiRowInputs({
+  const loadedAnnualKpi = await loadAnnualKpiPopulationInputs({
+    orgId,
+    authorizedClientIds: materializationAccess.authorized_client_ids,
+  });
+  const annualKpiSubmittedIds = uniqueAnnualKpiSubmittedClientIds({
     taxYear: annualKpiTaxYear,
-    seeds: annualKpiSeeds,
+    pairs: loadedAnnualKpi.submittedPairs,
+  });
+  const annualKpiRows = buildAnnualKpiRowInputs({
+    taxYear: annualKpiTaxYear,
+    seeds: loadedAnnualKpi.seeds,
     submittedClientIds: annualKpiSubmittedIds,
   });
-  if (anyBusinessFilter) {
-    const allowed = new Set(filteredCanonicalRows.map((row) => row.client_id));
-    annualKpiRows = annualKpiRows.filter((row) => allowed.has(String(row.client_id ?? '')));
-  }
-  const reporting_dashboard = isHistoricalSheet
-    ? buildReportingDashboard({
-        rows: [],
-        previous_periods: { incomplete_count: 0, overdue_count: 0, periods: [] },
-        sort_by,
-        kpi_filter: null,
-        selected_period_key: selectedPeriodKey,
-        outstanding_period_facts: [],
-        annual_rows: [],
-        annual_tax_year: annualKpiTaxYear,
-        annual_tax_year_options: annualKpiYearContract.available_tax_years,
-        annual_tax_year_default: annualKpiYearContract.default_tax_year,
-      })
-    : buildReportingDashboard({
-        rows: filteredCanonicalRows,
-        previous_periods: materialization.reporting_previous_periods,
-        sort_by,
-        kpi_filter: filter_reporting_kpi,
-        selected_period_key: selectedPeriodKey,
-        outstanding_period_facts: materialization.reporting_outstanding_payment_periods ?? [],
-        annual_rows: annualKpiRows,
-        annual_tax_year: annualKpiTaxYear,
-        annual_tax_year_options: annualKpiYearContract.available_tax_years,
-        annual_tax_year_default: annualKpiYearContract.default_tax_year,
-      });
+  const reporting_dashboard = buildReportingDashboard({
+    rows: isHistoricalSheet ? [] : filteredCanonicalRows,
+    previous_periods: isHistoricalSheet
+      ? { incomplete_count: 0, overdue_count: 0, periods: [] }
+      : materialization.reporting_previous_periods,
+    sort_by,
+    kpi_filter: isHistoricalSheet ? null : filter_reporting_kpi,
+    selected_period_key: selectedPeriodKey,
+    outstanding_period_facts: isHistoricalSheet
+      ? []
+      : materialization.reporting_outstanding_payment_periods ?? [],
+    annual_rows: annualKpiRows,
+    annual_tax_year: annualKpiTaxYear,
+    annual_tax_year_options: annualKpiYearContract.available_tax_years,
+    annual_tax_year_default: annualKpiYearContract.default_tax_year,
+  });
   // Manual rows: same pipeline as buildManualRowsForRegistryAggregate — values loaded pre-search,
   // `materializeClientOperationsManualRows` applies searchQ per request.
   const manual_rows =
@@ -2573,7 +2551,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
   const annualSubmissionsByClientId = new Map<string, typeof annualSubmissionFacts>();
   const annualSubmissionsByClient = new Set<string>();
   const annualKpiSubmittedByClient = new Set<string>();
-  const annualKpiSubmittedPairs: Array<{ client_id: string; tax_year: number }> = [];
   for (const row of annualSubmissionFacts) {
     const list = annualSubmissionsByClientId.get(row.client_id) ?? [];
     list.push(row);
@@ -2581,9 +2558,8 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     if (row.tax_year === annualReportTaxYear && row.submitted_on) {
       annualSubmissionsByClient.add(row.client_id);
     }
-    if (row.submitted_on) {
-      annualKpiSubmittedPairs.push({ client_id: row.client_id, tax_year: row.tax_year });
-      if (row.tax_year === annualKpiTaxYear) annualKpiSubmittedByClient.add(row.client_id);
+    if (row.submitted_on && row.tax_year === annualKpiTaxYear) {
+      annualKpiSubmittedByClient.add(row.client_id);
     }
   }
   const capitalSubmittedOnByInstanceId = new Map<string, string>();
@@ -3123,21 +3099,6 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     deductionFileClosureByClient,
     vatHandlingByClient,
   });
-  const annualKpiSeeds: AnnualKpiPopulationSeed[] = activeSafe.map((c) => {
-    const office = officeStatusById.get(c.id);
-    const work = buildClientOperationsRowWorkPresentation(office?.status ?? c.status, {
-      ended_at: office?.ended_at ?? c.ended_at ?? null,
-      operationalPeriodKey: selectedPeriodKey,
-      intervals: officeInactivityById.get(c.id) ?? [],
-    });
-    return {
-      client_id: c.id,
-      created_at: c.created_at,
-      business_opened_on: c.business_opened_on ?? businessOpenedOnByClient.get(c.id) ?? null,
-      is_archived: Boolean(c.is_archived),
-      office_inactive: work.work_cells_enabled === false,
-    };
-  });
   const finished = finishMaterialization(
     sharedInputs,
     builtRows,
@@ -3145,12 +3106,7 @@ async function buildClientOperationsRegistryPreSearchMaterialization(input: {
     outstandingPaymentPeriodFactsFromLoad(reportingDashboardLoad as ReportingDashboardLoad),
     clientsNeedingSetup,
   );
-  return {
-    ...finished,
-    annual_kpi_seeds: annualKpiSeeds,
-    annual_kpi_submitted_pairs: annualKpiSubmittedPairs,
-    annual_kpi_population_complete: incrementalIds.length === 0,
-  };
+  return finished;
 }
 
 /** אופציות קריאה לאגרגט תיק — לא משנות נתונים ב-DB */
@@ -3672,14 +3628,13 @@ async function loadBusinessOpenedOnByClient(
 async function loadAnnualKpiPopulationInputs(input: {
   orgId: string;
   authorizedClientIds: string[] | null;
-  selectedPeriodKey: string;
 }): Promise<{
   seeds: AnnualKpiPopulationSeed[];
   submittedPairs: Array<{ client_id: string; tax_year: number }>;
 }> {
   let query = supabaseAdmin
     .from('clients')
-    .select('id, created_at, is_archived, status, ended_at, business_opened_on')
+    .select('id, created_at, is_archived, business_opened_on')
     .eq('organization_id', input.orgId)
     .eq('is_archived', false);
   if (input.authorizedClientIds) {
@@ -3691,19 +3646,16 @@ async function loadAnnualKpiPopulationInputs(input: {
     if (isSupabaseMissingColumnError(error, 'business_opened_on')) {
       const retry = await supabaseAdmin
         .from('clients')
-        .select('id, created_at, is_archived, status, ended_at')
+        .select('id, created_at, is_archived')
         .eq('organization_id', input.orgId)
         .eq('is_archived', false);
       if (retry.error) throw new AppError(500, retry.error.message, 'SUPABASE_ERROR');
       return loadAnnualKpiPopulationInputsFromClientRows({
         orgId: input.orgId,
-        selectedPeriodKey: input.selectedPeriodKey,
         clients: (retry.data ?? []) as Array<{
           id: string;
           created_at: string | null;
           is_archived: boolean;
-          status?: string | null;
-          ended_at?: string | null;
           business_opened_on?: string | null;
         }>,
       });
@@ -3712,13 +3664,10 @@ async function loadAnnualKpiPopulationInputs(input: {
   }
   return loadAnnualKpiPopulationInputsFromClientRows({
     orgId: input.orgId,
-    selectedPeriodKey: input.selectedPeriodKey,
     clients: (data ?? []) as Array<{
       id: string;
       created_at: string | null;
       is_archived: boolean;
-      status?: string | null;
-      ended_at?: string | null;
       business_opened_on?: string | null;
     }>,
   });
@@ -3726,13 +3675,10 @@ async function loadAnnualKpiPopulationInputs(input: {
 
 async function loadAnnualKpiPopulationInputsFromClientRows(input: {
   orgId: string;
-  selectedPeriodKey: string;
   clients: Array<{
     id: string;
     created_at: string | null;
     is_archived: boolean;
-    status?: string | null;
-    ended_at?: string | null;
     business_opened_on?: string | null;
   }>;
 }): Promise<{
@@ -3740,36 +3686,20 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
   submittedPairs: Array<{ client_id: string; tax_year: number }>;
 }> {
   const clientIds = input.clients.map((row) => row.id);
-  const [inactivityById, statusById, submissions] = await Promise.all([
-    loadClientOfficeInactivityIntervals(input.orgId, clientIds),
-    loadClientOfficeStatusFacts(input.orgId, clientIds),
-    loadAnnualSubmissionFactsForClients({
-      organizationId: input.orgId,
-      clientIds,
-    }),
-  ]);
-  const seeds: AnnualKpiPopulationSeed[] = input.clients.map((row) => {
-    const office = statusById.get(row.id);
-    const work = buildClientOperationsRowWorkPresentation(office?.status ?? row.status, {
-      ended_at: office?.ended_at ?? row.ended_at ?? null,
-      operationalPeriodKey: input.selectedPeriodKey,
-      intervals: inactivityById.get(row.id) ?? [],
-    });
-    return {
-      client_id: row.id,
-      created_at: row.created_at,
-      business_opened_on: row.business_opened_on ? String(row.business_opened_on).slice(0, 10) : null,
-      is_archived: Boolean(row.is_archived),
-      office_inactive: work.work_cells_enabled === false,
-    };
+  const submissions = await loadAnnualSubmissionFactsForClients({
+    organizationId: input.orgId,
+    clientIds,
   });
-  const submittedPairs: Array<{ client_id: string; tax_year: number }> = [];
-  for (const row of submissions) {
-    if (row.tab_scope === 'capital_declaration') continue;
-    if (!row.submitted_on) continue;
-    submittedPairs.push({ client_id: row.client_id, tax_year: row.tax_year });
-  }
-  return { seeds, submittedPairs };
+  const seeds: AnnualKpiPopulationSeed[] = input.clients.map((row) => ({
+    client_id: row.id,
+    created_at: row.created_at,
+    business_opened_on: row.business_opened_on ? String(row.business_opened_on).slice(0, 10) : null,
+    is_archived: Boolean(row.is_archived),
+  }));
+  return {
+    seeds,
+    submittedPairs: annualKpiSubmittedPairsFromFacts(submissions),
+  };
 }
 
 async function loadClientOfficeStatusFacts(

@@ -147,7 +147,7 @@ test('business_opened_on after the KPI year excludes; missing date does not', ()
   );
 });
 
-test('inactive and archived clients are excluded from annual KPI population', () => {
+test('archived clients are excluded; monthly office inactivity is not an annual KPI exclusion', () => {
   assert.equal(
     clientCountsTowardAnnualKpi({
       taxYear: 2025,
@@ -155,7 +155,7 @@ test('inactive and archived clients are excluded from annual KPI population', ()
       created_at: '2025-01-01T00:00:00.000Z',
       business_opened_on: null,
     }),
-    false,
+    true,
   );
   assert.equal(
     clientCountsTowardAnnualKpi({
@@ -265,8 +265,8 @@ test('numerator uses the same population as the denominator', () => {
   const submitted = new Set(['in', 'opened-late', 'inactive']);
   const rows = buildAnnualKpiRowInputs({ taxYear: 2025, seeds, submittedClientIds: submitted });
   const annual = buildReportingKpiCards([], { annualRows: rows }).find((c) => c.id === 'annual');
-  assert.equal(annual?.total_count, 1);
-  assert.equal(annual?.submitted_count, 1);
+  assert.equal(annual?.total_count, 2);
+  assert.equal(annual?.submitted_count, 2);
   assert.equal(
     rows.find((row) => row.client_id === 'opened-late')?.reporting_kpi?.annual_required,
     false,
@@ -360,6 +360,9 @@ test('registry aggregate uses the independent KPI year without rewriting filing 
   assert.match(registry, /resolveAnnualReportTaxYearForOperationalPeriod\(selectedPeriodKey\)/);
   assert.match(registry, /clientCountsTowardAnnualKpi/);
   assert.match(registry, /buildAnnualKpiRowInputs/);
+  assert.match(registry, /loadAnnualKpiPopulationInputs\(\{\s*orgId,\s*authorizedClientIds:/);
+  assert.match(registry, /uniqueAnnualKpiSubmittedClientIds/);
+  assert.doesNotMatch(registry, /annual_kpi_population_complete/);
   assert.match(registry, /row\.tax_year === annualReportTaxYear && row\.submitted_on/);
   assert.match(filing, /export async function fileClientOperationsAnnualReport/);
   assert.match(filing, /APPLY_ANNUAL_REPORT_FILED_ATOMIC_RPC/);
