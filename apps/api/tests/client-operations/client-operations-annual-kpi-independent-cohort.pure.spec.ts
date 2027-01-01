@@ -21,7 +21,10 @@ import {
   uniqueAnnualKpiSubmittedClientIds,
   type AnnualKpiPopulationSeed,
 } from '../../src/domains/client-operations/client-operations-reporting-dashboard.pure.js';
-import { officeServedAnnualKpiTaxYear } from '../../src/domains/client-operations/client-operations-office-status.pure.js';
+import {
+  nextOfficeInactivityIntervals,
+  officeServedAnnualKpiTaxYear,
+} from '../../src/domains/client-operations/client-operations-office-status.pure.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 
@@ -128,6 +131,45 @@ function locked2025Office() {
   ];
   return { seeds, facts, pairs: annualKpiSubmittedPairsFromFacts(facts) };
 }
+
+test('inactivity command: December start keeps 2026 and drops 2027; January start keeps 2026', () => {
+  const fromDecember = nextOfficeInactivityIntervals({
+    previousStatus: 'active',
+    nextStatus: 'inactive',
+    existingIntervals: [],
+    commandPeriodKey: '2026-12',
+    ended_at: null,
+  });
+  assert.deepEqual(fromDecember, [{ from_period_key: '2026-12', to_period_key: null }]);
+  const decSeed = seed({ id: 'left-dec', status: 'inactive', intervals: fromDecember });
+  assert.equal(annualCard([decSeed], [], 2026)?.total_count, 1);
+  assert.equal(annualCard([decSeed], [], 2027)?.total_count, 0);
+
+  const fromJanuary = nextOfficeInactivityIntervals({
+    previousStatus: 'active',
+    nextStatus: 'inactive',
+    existingIntervals: [],
+    commandPeriodKey: '2027-01',
+    ended_at: null,
+  });
+  assert.deepEqual(fromJanuary, [{ from_period_key: '2027-01', to_period_key: null }]);
+  const janSeed = seed({ id: 'left-jan', status: 'inactive', intervals: fromJanuary });
+  assert.equal(annualCard([janSeed], [], 2026)?.total_count, 1);
+  assert.equal(annualCard([janSeed], [], 2027)?.total_count, 0);
+});
+
+test('re-saving already-inactive with no intervals does not invent a cessation month', () => {
+  assert.deepEqual(
+    nextOfficeInactivityIntervals({
+      previousStatus: 'inactive',
+      nextStatus: 'inactive',
+      existingIntervals: [],
+      commandPeriodKey: '2026-12',
+      ended_at: null,
+    }),
+    [],
+  );
+});
 
 test('office service year includes cessation year and excludes later years without resume or filing', () => {
   const intervals = [{ from_period_key: '2026-07', to_period_key: null }];
