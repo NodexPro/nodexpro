@@ -393,13 +393,13 @@ export function isAnnualKpiStarterTaxYear(taxYear: number): boolean {
 export function clientCountsTowardAnnualKpi(input: {
   taxYear: number;
   is_archived?: boolean;
-  /** Monthly office inactivity is not an annual KPI exclusion. Kept for call-site compat. */
+  /** Current office inactivity (live Core status), not the selected monthly tab. */
   office_inactive?: boolean;
   created_at?: string | Date | null;
   business_opened_on?: string | null;
 }): boolean {
-  void input.office_inactive;
   if (input.is_archived) return false;
+  if (input.office_inactive) return false;
   const openedYear = businessOpenedCalendarYearForAnnualKpi(input.business_opened_on);
   if (openedYear != null && openedYear > input.taxYear) return false;
   const createdYear = createdCalendarYearForAnnualKpi(input.created_at);
@@ -425,13 +425,17 @@ export function annualKpiSubmittedPairsFromFacts(
     tax_year: number | string;
     submitted_on?: string | null;
     tab_scope?: string | null;
+    status?: string | null;
   }>,
 ): Array<{ client_id: string; tax_year: number }> {
   const pairs: Array<{ client_id: string; tax_year: number }> = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    if (String(row.tab_scope ?? '') === 'capital_declaration') continue;
+    const scope = String(row.tab_scope ?? 'annual_report').trim() || 'annual_report';
+    if (scope !== 'annual_report') continue;
     if (!row.submitted_on) continue;
+    const status = String(row.status ?? 'submitted').trim() || 'submitted';
+    if (status !== 'submitted') continue;
     const taxYear = Number(row.tax_year);
     const clientId = String(row.client_id ?? '').trim();
     if (!clientId || !Number.isInteger(taxYear)) continue;
@@ -461,29 +465,34 @@ export function buildAnnualKpiRowInputs(input: {
   seeds: readonly AnnualKpiPopulationSeed[];
   submittedClientIds: ReadonlySet<string>;
 }): ReportingKpiRowInput[] {
-  return input.seeds.map((seed) => {
-    const counts = clientCountsTowardAnnualKpi({
+  const seen = new Set<string>();
+  const rows: ReportingKpiRowInput[] = [];
+  for (const seed of input.seeds) {
+    const clientId = String(seed.client_id ?? '').trim();
+    if (!clientId || seen.has(clientId)) continue;
+    seen.add(clientId);
+    const hasSubmission = input.submittedClientIds.has(clientId);
+    const inApplicableActive = clientCountsTowardAnnualKpi({
       taxYear: input.taxYear,
       is_archived: seed.is_archived === true,
+      office_inactive: seed.office_inactive === true,
       created_at: seed.created_at,
       business_opened_on: seed.business_opened_on,
     });
-    const fact = resolveAnnualReportKpiFact({
-      hasSubmissionForTaxYear: input.submittedClientIds.has(seed.client_id),
-      countsTowardAnnualKpi: counts,
-    });
-    return {
-      client_id: seed.client_id,
+    const required = inApplicableActive || hasSubmission;
+    rows.push({
+      client_id: clientId,
       work_cells_enabled: true,
       row_work_state: 'active' as const,
       reporting_kpi: {
-        annual_required: fact.required,
-        annual_submitted: fact.submitted,
+        annual_required: required,
+        annual_submitted: hasSubmission,
         capital_required: false,
         capital_submitted: false,
       },
-    };
-  });
+    });
+  }
+  return rows;
 }
 
 export function resolveAnnualReportKpiFact(input: {

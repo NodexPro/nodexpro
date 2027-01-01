@@ -147,7 +147,7 @@ test('business_opened_on after the KPI year excludes; missing date does not', ()
   );
 });
 
-test('archived clients are excluded; monthly office inactivity is not an annual KPI exclusion', () => {
+test('set A excludes live inactivity and archive; monthly tab inactivity is not the annual signal', () => {
   assert.equal(
     clientCountsTowardAnnualKpi({
       taxYear: 2025,
@@ -155,7 +155,7 @@ test('archived clients are excluded; monthly office inactivity is not an annual 
       created_at: '2025-01-01T00:00:00.000Z',
       business_opened_on: null,
     }),
-    true,
+    false,
   );
   assert.equal(
     clientCountsTowardAnnualKpi({
@@ -166,6 +166,15 @@ test('archived clients are excluded; monthly office inactivity is not an annual 
       business_opened_on: null,
     }),
     false,
+  );
+  assert.equal(
+    clientCountsTowardAnnualKpi({
+      taxYear: 2025,
+      office_inactive: false,
+      created_at: '2025-01-01T00:00:00.000Z',
+      business_opened_on: null,
+    }),
+    true,
   );
 });
 
@@ -241,7 +250,7 @@ test('a 2024 filing does not increment 2025 or 2026 annual KPI', () => {
   );
 });
 
-test('numerator uses the same population as the denominator', () => {
+test('denominator is A ∪ B: filings stay even when inactive, archived, or opened after the year', () => {
   const seeds = [
     {
       client_id: 'in',
@@ -256,25 +265,35 @@ test('numerator uses the same population as the denominator', () => {
       office_inactive: false,
     },
     {
-      client_id: 'inactive',
+      client_id: 'inactive-filed',
       created_at: '2026-01-01T00:00:00.000Z',
       business_opened_on: null,
       office_inactive: true,
     },
+    {
+      client_id: 'inactive-open',
+      created_at: '2026-01-01T00:00:00.000Z',
+      business_opened_on: null,
+      office_inactive: true,
+    },
+    {
+      client_id: 'archived-filed',
+      created_at: '2026-01-01T00:00:00.000Z',
+      business_opened_on: null,
+      office_inactive: false,
+      is_archived: true,
+    },
   ];
-  const submitted = new Set(['in', 'opened-late', 'inactive']);
+  const submitted = new Set(['in', 'opened-late', 'inactive-filed', 'archived-filed']);
   const rows = buildAnnualKpiRowInputs({ taxYear: 2025, seeds, submittedClientIds: submitted });
   const annual = buildReportingKpiCards([], { annualRows: rows }).find((c) => c.id === 'annual');
-  assert.equal(annual?.total_count, 2);
-  assert.equal(annual?.submitted_count, 2);
-  assert.equal(
-    rows.find((row) => row.client_id === 'opened-late')?.reporting_kpi?.annual_required,
-    false,
-  );
-  assert.equal(
-    rows.find((row) => row.client_id === 'opened-late')?.reporting_kpi?.annual_submitted,
-    false,
-  );
+  assert.equal(annual?.total_count, 4);
+  assert.equal(annual?.submitted_count, 4);
+  assert.equal(rows.find((row) => row.client_id === 'opened-late')?.reporting_kpi?.annual_required, true);
+  assert.equal(rows.find((row) => row.client_id === 'opened-late')?.reporting_kpi?.annual_submitted, true);
+  assert.equal(rows.find((row) => row.client_id === 'inactive-filed')?.reporting_kpi?.annual_required, true);
+  assert.equal(rows.find((row) => row.client_id === 'inactive-open')?.reporting_kpi?.annual_required, false);
+  assert.equal(rows.find((row) => row.client_id === 'archived-filed')?.reporting_kpi?.annual_submitted, true);
 });
 
 test('switching KPI year changes only the annual card; other KPI ids keep tab rows', () => {

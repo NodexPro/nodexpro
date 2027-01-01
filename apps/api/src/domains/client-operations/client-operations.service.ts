@@ -3632,23 +3632,23 @@ async function loadAnnualKpiPopulationInputs(input: {
   seeds: AnnualKpiPopulationSeed[];
   submittedPairs: Array<{ client_id: string; tax_year: number }>;
 }> {
+  if (input.authorizedClientIds && !input.authorizedClientIds.length) {
+    return { seeds: [], submittedPairs: [] };
+  }
   let query = supabaseAdmin
     .from('clients')
-    .select('id, created_at, is_archived, business_opened_on')
-    .eq('organization_id', input.orgId)
-    .eq('is_archived', false);
-  if (input.authorizedClientIds) {
-    if (!input.authorizedClientIds.length) return { seeds: [], submittedPairs: [] };
-    query = query.in('id', input.authorizedClientIds);
-  }
+    .select('id, created_at, is_archived, status, business_opened_on')
+    .eq('organization_id', input.orgId);
+  if (input.authorizedClientIds) query = query.in('id', input.authorizedClientIds);
   const { data, error } = await query;
   if (error) {
     if (isSupabaseMissingColumnError(error, 'business_opened_on')) {
-      const retry = await supabaseAdmin
+      let retryQuery = supabaseAdmin
         .from('clients')
-        .select('id, created_at, is_archived')
-        .eq('organization_id', input.orgId)
-        .eq('is_archived', false);
+        .select('id, created_at, is_archived, status')
+        .eq('organization_id', input.orgId);
+      if (input.authorizedClientIds) retryQuery = retryQuery.in('id', input.authorizedClientIds);
+      const retry = await retryQuery;
       if (retry.error) throw new AppError(500, retry.error.message, 'SUPABASE_ERROR');
       return loadAnnualKpiPopulationInputsFromClientRows({
         orgId: input.orgId,
@@ -3656,6 +3656,7 @@ async function loadAnnualKpiPopulationInputs(input: {
           id: string;
           created_at: string | null;
           is_archived: boolean;
+          status?: string | null;
           business_opened_on?: string | null;
         }>,
       });
@@ -3668,6 +3669,7 @@ async function loadAnnualKpiPopulationInputs(input: {
       id: string;
       created_at: string | null;
       is_archived: boolean;
+      status?: string | null;
       business_opened_on?: string | null;
     }>,
   });
@@ -3679,6 +3681,7 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
     id: string;
     created_at: string | null;
     is_archived: boolean;
+    status?: string | null;
     business_opened_on?: string | null;
   }>;
 }): Promise<{
@@ -3686,7 +3689,7 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
   submittedPairs: Array<{ client_id: string; tax_year: number }>;
 }> {
   const clientIds = input.clients.map((row) => row.id);
-  const submissions = await loadAnnualSubmissionFactsForClients({
+  const submissions = await loadAnnualKpiSubmissionFacts({
     organizationId: input.orgId,
     clientIds,
   });
@@ -3695,11 +3698,57 @@ async function loadAnnualKpiPopulationInputsFromClientRows(input: {
     created_at: row.created_at,
     business_opened_on: row.business_opened_on ? String(row.business_opened_on).slice(0, 10) : null,
     is_archived: Boolean(row.is_archived),
+    office_inactive: normalizeClientOfficeWorkStatus(row.status) !== 'active',
   }));
   return {
     seeds,
     submittedPairs: annualKpiSubmittedPairsFromFacts(submissions),
   };
+}
+
+async function loadAnnualKpiSubmissionFacts(input: {
+  organizationId: string;
+  clientIds: string[];
+}): Promise<
+  Array<{
+    client_id: string;
+    tax_year: number;
+    submitted_on: string | null;
+    tab_scope: string | null;
+    status: string | null;
+  }>
+> {
+  if (!input.clientIds.length) return [];
+  const scoped = (select: string) =>
+    supabaseAdmin
+      .from('client_annual_submission_rows')
+      .select(select)
+      .eq('organization_id', input.organizationId)
+      .in('client_id', input.clientIds);
+  let { data, error } = await scoped('client_id, tax_year, submitted_on, tab_scope, status');
+  if (error && isSupabaseMissingColumnError(error, 'status')) {
+    const retry = await scoped('client_id, tax_year, submitted_on, tab_scope');
+    data = retry.data;
+    error = retry.error;
+  }
+  if (error && isSupabaseMissingColumnError(error, 'tab_scope')) {
+    const retry = await scoped('client_id, tax_year, submitted_on, status');
+    data = retry.data;
+    error = retry.error;
+  }
+  if (error && isSupabaseMissingColumnError(error, 'status')) {
+    const retry = await scoped('client_id, tax_year, submitted_on');
+    data = retry.data;
+    error = retry.error;
+  }
+  if (error) throw new AppError(500, error.message || 'Failed to load annual KPI submission facts', 'SUPABASE_ERROR');
+  return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+    client_id: String(row.client_id),
+    tax_year: Number(row.tax_year),
+    submitted_on: row.submitted_on ? String(row.submitted_on) : null,
+    tab_scope: row.tab_scope == null ? null : String(row.tab_scope),
+    status: row.status == null ? null : String(row.status),
+  }));
 }
 
 async function loadClientOfficeStatusFacts(
